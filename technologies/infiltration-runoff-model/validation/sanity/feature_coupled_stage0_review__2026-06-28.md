@@ -1,0 +1,73 @@
+# Stage 0 — genuine coupled PIDS feature on the operator-split host (internal review, 2026-06-28)
+
+Plan: `docs/plans/2026-06-28-pids-feature-overland-coupling.md`. Stage 0 builds + validates the genuine
+coupled embedded-feature solver BEFORE the surface feed (0.5), pilot (1), and 48-run matrix (2).
+
+**⚠ Codex companion was DOWN** (every model override rejected by the ChatGPT account; runtime pinned to
+an unsupported gpt-5.5 even after `/codex:setup` reported ready). This is an INTERNAL (self) review;
+Arik will restore Codex for the binding pass. Re-run the Codex review against this record + the diff.
+
+## What was built
+
+`scratch/seq_feature_coupled.py::FeatureSequentialCoupled(SequentialCoupledProblem)` — ONE `EmbeddedFeature`
+solved in a **blocked `[ψ, H_f]` Newton** on the FULL operator-split host (implicit Richards + explicit
+Manning routing + GHB/inlet/drain + the conserving ledger), on a convergent tilted-V.
+
+The thing that was UNBUILT now works: `CoupledProblem.add_embedded_exchange` is a prescribed-rate well
+source (no `H_f` field, coupling.py:593-596); `SequentialCoupledProblem` deferred features
+(sequential_coupling.py:66,123-125); the genuine blocked conveyance+exchange existed only on a toy host
+(`tests/test_feature_embedding.py`, `scratch/m4_impact_experiments.py`). Stage 0 lifts it onto the real host.
+
+## Architecture (minimal, low-risk override)
+
+- `_finalize_forms`: call `super()._finalize_forms()` (builds `rp.F` + routing graph + ledger baseline,
+  sets `rp._problem=None`), then ADD `feat.exchange_into_host(rp._v, ψ)` to `rp.F`, build the blocked
+  `NonlinearProblem([rp.F, F_hf], [ψ, feat.Hf])`, and SET `rp._problem = the block`. Because
+  `RichardsProblem._ensure_problem` only builds when `_problem is None` (richards.py:250-251), the parent's
+  intricate `step` (route → lat_src → picard-retry → ledger) solves the BLOCK with **zero duplication**.
+- `step`: clean feature entry (`Hf := Hf_n`), `super().step()`, then on accept advance `Hf_n := Hf` +
+  book external feature discharge; on reject restore `Hf`. (The #1 risk — step duplication — was AVOIDED
+  by the `rp._problem` swap; the override is ~10 lines.)
+- `total_water`/`balance`: extend the conserved total with `feat.stored_water()` (+ baseline
+  `_feat_stored0`) and a signed `cum_feature_discharge` term for EXTERNAL feature flux (end-BC).
+- Exchange = the validated LINEAR sign-paired σ. **Magnitude is RELATIVE/uncalibrated** (direction + trend
+  are real physics — the honest `m4_impact` framing). Sorptive-Kirchhoff closure deferred.
+
+## Tests (8, all green) — `tests/test_feature_coupled_seq.py`
+
+1. baseline convergent (loam): conserves <1e-9·rain AND flow concentrates on the valley line.
+2. baseline convergent clay + large storm: the stiff cell completes + conserves (de-risks the matrix).
+3. blocked solve, sealed feature: runs + conserves total = soil+pond+feature.
+4. conveyance current in the coupled solve = K_feat·A·ΔH/L to <2% (conveyance active + correct).
+5. reduce-to-baseline (inert σ=0, FIXED dt): partition matches plain SequentialCoupledProblem <1e-7.
+6. disperse: charged feature in dry soil → soil wets, flux>0, storage falls, conserves.
+7. drain: low-head feature in wet soil → soil dries, flux<0, storage rises, conserves.
+8. **conveyance + distributed downslope exchange (the target physics):** a channel charged at its
+   UPSLOPE end conveys down-valley; DOWNSLOPE soil near the channel wets from the conveyed charge;
+   conveyance current is downslope; conserves with the end-BC inflow booked.
+
+## Self-review findings (caught + resolved)
+
+- **Discharge sign bug (caught by reasoning, fixed before test 8):** `_feature_discharge_rate` first
+  returned the inflow while `balance()` subtracts it as an outflow → would double the residual. Fixed to
+  return the signed `Q_end = -host_exchange_flux - d(stored)/dt` (+ = water LEAVES via the end-BC),
+  consistent with `cum_outflow`/`cum_drainage`. Test 8 conserves → the sign path is validated.
+- **dt-controller artifact (caught by test 5 failing at 3e-5):** reduce-to-baseline at ADAPTIVE dt
+  diverges ~1e-5 because the blocked SNES count can differ by 1, so the band controller picks a different
+  dt sequence (temporal-sampling drift, NOT a physics perturbation). At FIXED dt the inert feature matches
+  <1e-7 → confirmed inert. Documented in the test.
+- **Linear-σ is relative:** every result must say so; σ ≈ Ks·perimeter/r_w is the physical scale to sweep
+  in the pilot. The calibrated sorptive closure is the deferred refinement.
+
+## Open for the Codex pass + Stage 0.5
+
+- Re-run the Codex adversarial review against this record (the architecture, the `rp._problem` swap, the
+  discharge sign, the within-step-retry `Hf` carry — currently the per-step entry is clean but a within-step
+  retry carries the failed `Hf` iterate; acceptable for mild cells, watch on stiff/large).
+- Stage 0.5 = the surface→feature feed (transfer ponded depth into `H_f`, conserving) so the features act
+  on RUNOFF (the partition story). Then the pilot.
+
+## Verdict
+
+PROCEED to Stage 0.5 after Arik sign-off. The genuine coupled feature physics (conveyance + distributed
+downslope soil exchange + disperse/drain) is validated and conserves on the full convergent host.

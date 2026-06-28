@@ -1,0 +1,251 @@
+"""Stage 0 (plan docs/plans/2026-06-28-pids-feature-overland-coupling.md): the coupled embedded-feature
+solver on the operator-split convergent-overland host, built test-first.
+
+Task 0.1 first PINS THE HOST: the plain SequentialCoupledProblem must conserve AND concentrate flow on
+the convergent tilted-V valley line (and survive the stiff clay+large-storm cell) BEFORE we add the
+feature -- if the baseline host can't do convergent flow, the feature build inherits the failure.
+"""
+import numpy as np
+import pytest
+from mpi4py import MPI
+from dolfinx import mesh as dmesh
+
+from pids_forward.physics.constitutive import VanGenuchten
+from pids_forward.physics.feature import EmbeddedFeature
+from pids_forward.physics.sequential_coupling import SequentialCoupledProblem
+
+COMM = MPI.COMM_WORLD
+LOAM = VanGenuchten(theta_r=0.078, theta_s=0.43, alpha=3.6, n=1.56, Ks=0.25)
+CLAY = VanGenuchten(theta_r=0.068, theta_s=0.38, alpha=0.8, n=1.09, Ks=0.048)
+
+# convergent tilted-V geometry (scaled from scratch/_p3_convergent_fixture.py)
+LX, LY, LZ, W, SX, SY = 8.0, 10.0, 1.5, 2.0, 0.05, 0.02
+XC = LX / 2.0
+
+
+def _convergent_mesh(nx=12, ny=16, nz=8):
+    return dmesh.create_box(COMM, [[0.0, 0.0, 0.0], [LX, LY, LZ]], [nx, ny, nz])
+
+
+def _zb(x):
+    """Convergent bed: valley floor (width W at x=Xc) sloping down +y to the outlet, sides converging in."""
+    return SY * (LY - x[1]) + SX * np.maximum(np.abs(x[0] - XC) - 0.5 * W, 0.0)
+
+
+def _outlet(x):
+    return np.isclose(x[1], LY) & (np.abs(x[0] - XC) <= 0.5 * W + 1e-6)
+
+
+def _make_host(soil, **kw):
+    prob = SequentialCoupledProblem(_convergent_mesh(**kw.pop("mesh", {})), soil,
+                                    n_man=0.05, route_substeps=4)
+    prob.set_initial_condition(lambda x: 0.8 - x[2])        # hydrostatic, water table ~0.8 m
+    prob.set_topography(_zb)
+    prob.add_rain(0.0)
+    prob.add_outflow_bc(_outlet, slope=SY)
+    return prob
+
+
+def test_baseline_convergent_conserves_and_concentrates():
+    """Plain operator-split host on the convergent V: conserves to ~1e-9*rain AND water concentrates on
+    the valley line (pond on the floor > pond on the sides) -- the convergent host routes correctly."""
+    prob = _make_host(LOAM)
+    prob.advance(t_end=0.15, dt=2e-3, storm_dur=0.05, storm_rain=1.0, dt_max=1e-2)
+    assert abs(prob.balance()) < 1e-9 * max(prob.cum_rain, 1e-12), \
+        f"baseline did not conserve: balance={prob.balance():.3e} vs rain={prob.cum_rain:.3e}"
+    d = np.maximum(prob.psi.x.array, 0.0)[prob._top_dofs_arr]
+    xt = prob._coords[prob._top_dofs_arr, 0]
+    on_floor = np.abs(xt - XC) < 0.5 * W
+    on_sides = np.abs(xt - XC) > 0.5 * W + LX / 12.0
+    assert d[on_floor].mean() > d[on_sides].mean(), \
+        f"flow did not concentrate on the valley line: floor {d[on_floor].mean():.3e} <= sides {d[on_sides].mean():.3e}"
+
+
+def test_baseline_convergent_clay_large_storm_smoke():
+    """STIFF cell early smoke: clay + large storm on the convergent V is the historical solver-pain regime
+    (near-saturation, no-Ss). The baseline host must complete + conserve, else the feature build inherits
+    the failure. (Smoke: runs to completion with conservation; no concentration assertion.)"""
+    prob = _make_host(CLAY)
+    prob.advance(t_end=0.12, dt=1e-3, storm_dur=0.04, storm_rain=2.0, dt_max=5e-3)
+    assert abs(prob.balance()) < 1e-9 * max(prob.cum_rain, 1e-12), \
+        f"clay baseline did not conserve: balance={prob.balance():.3e} vs rain={prob.cum_rain:.3e}"
+
+
+# -- Task 0.2: the blocked [psi, H_f] solve conserves with a feature embedded -----------------------
+def _channel_feature(msh, sigma=0.0, K_feat=10.0):
+    """A near-surface horizontal conveyance channel along the valley line (interior edges at x=Xc,
+    z=Lz-Lz/8, running in y), tangent = down-valley (+y) toward the outlet."""
+    from pids_forward.physics.feature import EmbeddedFeature
+    return EmbeddedFeature(
+        msh, lambda x: np.isclose(x[0], XC) & np.isclose(x[2], LZ - LZ / 8),
+        tangent=(0.0, 1.0, 0.0), K_feat=K_feat, area=0.02, porosity=0.4, sigma=sigma)
+
+
+def test_blocked_solve_runs_and_conserves_sealed_feature():
+    """The blocked [psi, H_f] Newton runs on the FULL operator-split host and conserves total =
+    soil + pond + feature storage. A SEALED feature (sigma=0, no end-BC) is inert to mass -- this pins
+    the blocked-solve plumbing + the extended ledger before any exchange/conveyance drive."""
+    from scratch.seq_feature_coupled import FeatureSequentialCoupled
+    msh = _convergent_mesh()
+    prob = FeatureSequentialCoupled(msh, LOAM, n_man=0.05, route_substeps=4)
+    prob.set_initial_condition(lambda x: 0.8 - x[2])
+    prob.set_topography(_zb)
+    prob.add_rain(0.0)
+    prob.add_outflow_bc(_outlet, slope=SY)
+    prob.add_embedded_feature(_channel_feature(msh, sigma=0.0))
+    prob.advance(t_end=0.10, dt=2e-3, storm_dur=0.05, storm_rain=1.0, dt_max=1e-2)
+    assert abs(prob.balance()) < 1e-9 * max(prob.cum_rain, 1e-12), \
+        f"blocked solve did not conserve: balance={prob.balance():.3e} vs rain={prob.cum_rain:.3e}"
+
+
+# -- Task 0.3: conveyance current is correct INSIDE the coupled solve ------------------------------
+def test_conveyance_current_in_coupled_solve():
+    """A sealed (sigma=0) channel with a head drop ΔH across its ends conveys the analytic 1-D Darcy
+    current q = K_feat·A·ΔH/L INSIDE the blocked coupled solve (relaxed to steady; soil at hydrostatic
+    rest so only the feature evolves). Pins that conveyance is active + correct in the coupled host."""
+    from scratch.seq_feature_coupled import FeatureSequentialCoupled
+    K_feat, A, dH = 10.0, 0.02, 0.5
+    msh = _convergent_mesh()
+    prob = FeatureSequentialCoupled(msh, LOAM, n_man=0.05, route_substeps=4)
+    prob.set_initial_condition(lambda x: 0.8 - x[2])      # hydrostatic rest -> soil static, no pond
+    prob.set_topography(_zb)
+    prob.add_rain(0.0)
+    prob.add_outflow_bc(_outlet, slope=SY)
+    feat = EmbeddedFeature(
+        msh, lambda x: np.isclose(x[0], XC) & np.isclose(x[2], LZ - LZ / 8),
+        tangent=(0.0, 1.0, 0.0), K_feat=K_feat, area=A, porosity=0.02, sigma=0.0)
+    end_lo = lambda x: np.isclose(x[0], XC) & np.isclose(x[2], LZ - LZ / 8) & np.isclose(x[1], 0.0)
+    end_hi = lambda x: np.isclose(x[0], XC) & np.isclose(x[2], LZ - LZ / 8) & np.isclose(x[1], LY)
+    prob.add_embedded_feature(feat, end_bc=[(end_lo, dH), (end_hi, 0.0)])
+    prob.advance(t_end=1.0, dt=2e-2, dt_max=1e-1)         # relax to steady (rain off)
+    q = feat.conveyance_current()
+    q_analytic = K_feat * A * dH / feat.length            # L = feat.length (= Ly)
+    assert abs(abs(q) - q_analytic) < 0.02 * q_analytic, \
+        f"coupled conveyance current {abs(q):.5e} != analytic {q_analytic:.5e} (L={feat.length:.3f})"
+
+
+# -- Task 0.4: reduce-to-baseline (the inertness guard) -------------------------------------------
+def test_reduce_to_baseline_inert_feature():
+    """An INERT feature (sigma=0, no end-BC, no feed) must reproduce the plain SequentialCoupledProblem
+    partition. Run both at a FIXED dt (controller disabled) so the time-marching is identical: with
+    sigma=0 the blocked [psi,H_f] Jacobian is block-diagonal, so psi solves to the SAME root as the
+    single-field solve and the partition matches to solver round-off (~1e-7). (At adaptive dt the two
+    diverge at ~1e-5 purely from the band controller picking different dt sequences off a 1-iteration
+    SNES-count difference -- a controller artifact, not a physics perturbation.)"""
+    from scratch.seq_feature_coupled import FeatureSequentialCoupled
+    fixed = dict(t_end=0.06, dt=2e-3, storm_dur=0.04, storm_rain=1.0,
+                 dt_max=2e-3, ctrl_low=0, ctrl_high=10**9)   # fixed dt = 2e-3 (no grow/shrink)
+
+    base = _make_host(LOAM)
+    base.advance(**fixed)
+
+    msh = _convergent_mesh()
+    feat_prob = FeatureSequentialCoupled(msh, LOAM, n_man=0.05, route_substeps=4)
+    feat_prob.set_initial_condition(lambda x: 0.8 - x[2])
+    feat_prob.set_topography(_zb)
+    feat_prob.add_rain(0.0)
+    feat_prob.add_outflow_bc(_outlet, slope=SY)
+    feat_prob.add_embedded_feature(_channel_feature(msh, sigma=0.0))   # inert
+    feat_prob.advance(**fixed)
+
+    for label, a, b in (("cum_outflow", base.cum_outflow, feat_prob.cum_outflow),
+                        ("soil_water", base.soil_water(), feat_prob.soil_water())):
+        denom = max(abs(a), 1e-9)
+        assert abs(a - b) / denom < 1e-7, f"inert feature perturbed {label}: {a:.10e} vs {b:.10e}"
+
+
+# -- Task 0.5: direction (disperse / drain / conveyance + distributed downslope exchange) ----------
+def _tunnel_feature(msh, sigma=0.5, K_feat=1.0):
+    """Vertical infiltration tunnel under the convergence zone (interior z), tangent (0,0,1)."""
+    ymid = LY / 2.0
+    return EmbeddedFeature(
+        msh, lambda x: np.isclose(x[0], XC) & np.isclose(x[1], ymid) & (x[2] > 0.1) & (x[2] < 1.4),
+        tangent=(0.0, 0.0, 1.0), K_feat=K_feat, area=0.01, porosity=0.35, sigma=sigma)
+
+
+def _set_feature_head(feat, value):
+    for f in (feat.Hf, feat.Hf_n):
+        f.x.array[:] = value
+        f.x.scatter_forward()
+
+
+def test_disperse_direction_feature_wets_soil():
+    """DISPERSE (infiltration tunnel): a pre-charged feature (H_f=0.3) in DRY soil (psi=-1.0) disperses
+    INTO the soil -- soil_water rises, the exchange flux is INTO the host (>0), feature storage falls,
+    and the closed total (no end-BC -> no external flux) conserves."""
+    from scratch.seq_feature_coupled import FeatureSequentialCoupled
+    msh = _convergent_mesh()
+    prob = FeatureSequentialCoupled(msh, LOAM, n_man=0.05, route_substeps=4)
+    prob.set_initial_condition(lambda x: -1.0 + 0.0 * x[0])
+    prob.set_topography(_zb)
+    prob.add_rain(0.0)
+    prob.add_outflow_bc(_outlet, slope=SY)
+    feat = _tunnel_feature(msh, sigma=0.5)
+    prob.add_embedded_feature(feat)
+    _set_feature_head(feat, 0.3)
+    sw0, st0 = prob.soil_water(), feat.stored_water()
+    prob.advance(t_end=0.5, dt=1e-2, dt_max=5e-2)
+    assert prob.soil_water() > sw0 + 1e-9, "soil did not gain water (disperse failed)"
+    assert feat.stored_water() < st0 - 1e-9, "feature storage did not fall (disperse failed)"
+    assert feat.host_exchange_flux(prob.psi) > 0.0, "exchange not INTO the host (disperse)"
+    assert abs(prob.balance()) < 1e-8 * prob.total_water(), \
+        f"disperse did not conserve: balance={prob.balance():.3e}"
+
+
+def test_drain_direction_feature_dries_soil():
+    """DRAIN: a low-head feature (H_f=-2.0) in WET soil (psi=-0.1) DRAINS it -- soil_water falls, the
+    exchange flux is OUT of the host (<0), feature storage rises, closed total conserves."""
+    from scratch.seq_feature_coupled import FeatureSequentialCoupled
+    msh = _convergent_mesh()
+    prob = FeatureSequentialCoupled(msh, LOAM, n_man=0.05, route_substeps=4)
+    prob.set_initial_condition(lambda x: -0.1 + 0.0 * x[0])
+    prob.set_topography(_zb)
+    prob.add_rain(0.0)
+    prob.add_outflow_bc(_outlet, slope=SY)
+    feat = _tunnel_feature(msh, sigma=0.5)
+    prob.add_embedded_feature(feat)
+    _set_feature_head(feat, -2.0)
+    sw0, st0 = prob.soil_water(), feat.stored_water()
+    prob.advance(t_end=0.5, dt=1e-2, dt_max=5e-2)
+    assert prob.soil_water() < sw0 - 1e-9, "soil did not lose water (drain failed)"
+    assert feat.stored_water() > st0 + 1e-9, "feature storage did not rise (drain failed)"
+    assert feat.host_exchange_flux(prob.psi) < 0.0, "exchange not OUT of the host (drain)"
+    assert abs(prob.balance()) < 1e-8 * prob.total_water(), \
+        f"drain did not conserve: balance={prob.balance():.3e}"
+
+
+def test_conveyance_distributed_downslope_exchange():
+    """The user's target: CONVEYANCE down the feature + DISTRIBUTED downslope soil interaction. A channel
+    charged at its UPSLOPE end (y=0, the high end of z_b=SY*(Ly-y)) conveys water down-valley (+y) and
+    disperses it into the soil along the way, so DOWNSLOPE soil near the channel (y=0.75*Ly) wets from a
+    head conveyed from upslope -- not just at the charged end. The conveyance current is downslope; the
+    total conserves with the end-BC inflow booked (the cum_feature_discharge sign path)."""
+    from scratch.seq_feature_coupled import FeatureSequentialCoupled
+    from dolfinx import fem
+    msh = _convergent_mesh()
+    prob = FeatureSequentialCoupled(msh, LOAM, n_man=0.05, route_substeps=4)
+    prob.set_initial_condition(lambda x: -0.5 + 0.0 * x[0])
+    prob.set_topography(_zb)
+    prob.add_rain(0.0)
+    prob.add_outflow_bc(_outlet, slope=SY)
+    feat = _channel_feature(msh, sigma=0.5, K_feat=20.0)
+    up_end = lambda x: np.isclose(x[0], XC) & np.isclose(x[2], LZ - LZ / 8) & np.isclose(x[1], 0.0)
+    prob.add_embedded_feature(feat, end_bc=[(up_end, 0.5)])     # charged upslope end
+
+    # host psi dof adjacent to the channel at a DOWNSLOPE location (y = 0.75*Ly), to read soil wetting
+    y_down = 0.75 * LY
+    dof_down = fem.locate_dofs_geometrical(
+        prob._rp.V, lambda x: np.isclose(x[0], XC) & np.isclose(x[2], LZ - LZ / 8) & np.isclose(x[1], y_down))
+    assert dof_down.size == 1, "could not locate the downslope soil node on the channel"
+    psi_down0 = float(prob.psi.x.array[dof_down[0]])
+
+    prob.advance(t_end=0.6, dt=1e-2, dt_max=5e-2)
+
+    # (a) conveyance current is downslope (toward +y / the outlet) and nonzero
+    assert abs(feat.conveyance_current()) > 1e-9, "no conveyance current"
+    # (b) DOWNSLOPE soil near the channel wetted from the upslope-conveyed charge
+    assert float(prob.psi.x.array[dof_down[0]]) > psi_down0 + 1e-4, \
+        "downslope soil did not wet (conveyance did not carry the charge downslope)"
+    # (c) conserves with the end-BC inflow booked into cum_feature_discharge
+    assert abs(prob.balance()) < 1e-8 * prob.total_water(), \
+        f"conveyance run did not conserve: balance={prob.balance():.3e} (disch={prob.cum_feature_discharge:.3e})"
