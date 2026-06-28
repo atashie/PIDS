@@ -72,13 +72,12 @@ def test_baseline_convergent_clay_large_storm_smoke():
 
 
 # -- Task 0.2: the blocked [psi, H_f] solve conserves with a feature embedded -----------------------
-def _channel_feature(msh, sigma=0.0, K_feat=10.0):
+def _channel_feature(msh, sigma=0.0, K_feat=10.0, area=0.02):
     """A near-surface horizontal conveyance channel along the valley line (interior edges at x=Xc,
     z=Lz-Lz/8, running in y), tangent = down-valley (+y) toward the outlet."""
-    from pids_forward.physics.feature import EmbeddedFeature
     return EmbeddedFeature(
         msh, lambda x: np.isclose(x[0], XC) & np.isclose(x[2], LZ - LZ / 8),
-        tangent=(0.0, 1.0, 0.0), K_feat=K_feat, area=0.02, porosity=0.4, sigma=sigma)
+        tangent=(0.0, 1.0, 0.0), K_feat=K_feat, area=area, porosity=0.4, sigma=sigma)
 
 
 def test_blocked_solve_runs_and_conserves_sealed_feature():
@@ -249,3 +248,63 @@ def test_conveyance_distributed_downslope_exchange():
     # (c) conserves with the end-BC inflow booked into cum_feature_discharge
     assert abs(prob.balance()) < 1e-8 * prob.total_water(), \
         f"conveyance run did not conserve: balance={prob.balance():.3e} (disch={prob.cum_feature_discharge:.3e})"
+
+
+# -- Stage 0.5: surface -> feature feed (the features act on RUNOFF) -------------------------------
+_FEED_FOOTPRINT = lambda x: np.abs(x[0] - XC) <= 0.5 * W      # the valley floor (over the channel)
+# Gentle, physically-moderate feature params keep the near-surface soil SUB-SATURATED (a high-sigma /
+# aggressive-feed / tiny-channel combo over-charges H_f and slams the soil to the no-Ss saturation wall
+# -> dt-collapse; the linear-sigma magnitude is relative, so the regime is chosen for robustness).
+_FEED_STORM = dict(t_end=0.18, dt=2e-3, storm_dur=0.05, storm_rain=1.0, dt_max=5e-3)
+_FEED_CH = dict(sigma=0.1, K_feat=20.0, area=0.05)
+_FEED_COEFF = 10.0
+
+
+def test_feature_feed_conserves():
+    """A storm ponds on the valley floor; the feed captures it INTO the channel (pond -> H_f), which
+    disperses into the soil. The conserved total (soil + pond + feature storage) closes -- the feed is an
+    INTERNAL transfer (pond down == feature storage up), not booked as discharge."""
+    from scratch.seq_feature_coupled import FeatureSequentialCoupled
+    msh = _convergent_mesh()
+    prob = FeatureSequentialCoupled(msh, LOAM, n_man=0.05, route_substeps=4)
+    prob.set_initial_condition(lambda x: 0.8 - x[2])
+    prob.set_topography(_zb)
+    prob.add_rain(0.0)
+    prob.add_outflow_bc(_outlet, slope=SY)
+    prob.add_embedded_feature(_channel_feature(msh, **_FEED_CH))
+    prob.add_feature_feed(_FEED_FOOTPRINT, coeff=_FEED_COEFF)
+    prob.advance(**_FEED_STORM)
+    assert prob.cum_feature_feed > 1e-6, "feed captured no water (test vacuous)"
+    assert abs(prob.balance()) < 1e-8 * max(prob.cum_rain, prob.total_water()), \
+        f"feed run did not conserve: balance={prob.balance():.3e} (feed={prob.cum_feature_feed:.3e})"
+
+
+def test_feature_feed_shifts_partition():
+    """Feature ON vs OFF: the channel+feed intercepts concentrated surface runoff (runoff DECREASES) and
+    NET-DISPERSES the captured water into the soil (fed-in minus still-held > 0 -- the capture->subsurface
+    pathway). The net soil-water vs channel-storage SPLIT is sigma/time-dependent (the relative-magnitude
+    caveat): a near-surface CHANNEL holds/conveys (the plan's 'less on-slope infiltration'), a deep TUNNEL
+    delivers more to soil -- characterized in the pilot. Here we pin the robust, non-tautological shift:
+    runoff captured + net-dispersed to soil + conserves. (Effect >> the ~1e-5 adaptive-dt artifact.)"""
+    from scratch.seq_feature_coupled import FeatureSequentialCoupled
+    base = _make_host(LOAM)
+    base.advance(**_FEED_STORM)
+
+    msh = _convergent_mesh()
+    on = FeatureSequentialCoupled(msh, LOAM, n_man=0.05, route_substeps=4)
+    on.set_initial_condition(lambda x: 0.8 - x[2])
+    on.set_topography(_zb)
+    on.add_rain(0.0)
+    on.add_outflow_bc(_outlet, slope=SY)
+    feat = _channel_feature(msh, **_FEED_CH)
+    on.add_embedded_feature(feat)
+    on.add_feature_feed(_FEED_FOOTPRINT, coeff=_FEED_COEFF)
+    on.advance(**_FEED_STORM)
+
+    net_to_soil = on.cum_feature_feed - feat.stored_water()    # captured minus still-held = net to soil
+    assert on.cum_outflow < base.cum_outflow - 1e-6, \
+        f"feature did not reduce runoff: {on.cum_outflow:.6e} vs baseline {base.cum_outflow:.6e}"
+    assert net_to_soil > 1e-4, \
+        f"feature did not net-disperse captured runoff into the soil: feed={on.cum_feature_feed:.4e} held={feat.stored_water():.4e}"
+    assert abs(on.balance()) < 1e-8 * max(on.cum_rain, on.total_water()), \
+        f"feature-on run did not conserve: balance={on.balance():.3e}"

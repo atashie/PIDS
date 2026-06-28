@@ -48,10 +48,14 @@ class FeatureSequentialCoupled(SequentialCoupledProblem):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self._feat = None
-        self._feat_end_bc = None      # optional (locator, value) Dirichlet on H_f (a feature end)
+        self._feat_end_bc = None      # optional list of (locator, value) Dirichlet on H_f (feature ends)
         self._blk_problem = None
         self._feat_stored0 = None     # feature storage at the IC (ledger baseline)
-        self.cum_feature_discharge = 0.0   # cumulative EXTERNAL feature flux (end-BC discharge + feed)
+        self.cum_feature_discharge = 0.0   # cumulative EXTERNAL feature flux (end-BC discharge; + = out)
+        self.last_feature_discharge = 0.0
+        self._feeds = []              # surface->feature feeds: (footprint_top_dofs, intake Constant)
+        self.cum_feature_feed = 0.0   # cumulative pond->feature transfer [m^3] (INTERNAL; diagnostic only)
+        self.last_feature_feed = 0.0
 
     # -- feature registration -------------------------------------------------
     def add_embedded_feature(self, feat, *, end_bc=None):
@@ -76,6 +80,50 @@ class FeatureSequentialCoupled(SequentialCoupledProblem):
                 raise ValueError("add_embedded_feature: end_bc locator matched no H_f dof.")
             bcs.append(fem.dirichletbc(PETSc.ScalarType(float(val)), dofs, self._feat.V))
         return bcs
+
+    def add_feature_feed(self, locator, coeff):
+        """SURFACE -> FEATURE feed: capture ponded runoff at the top-surface footprint matched by
+        ``locator`` (``q = coeff * d`` [m/day], ``d = max(psi,0)``, like a grate inlet) and transfer the
+        captured VOLUME into the feature's stored head H_f (uniformly over Gamma -- conveyance then
+        redistributes it). This is how the feature acts on RUNOFF: pond -> feature -> (conveyance +
+        dispersal) soil/discharge. INTERNAL to the conserved total (pond down == feature storage up, to
+        machine precision), so it does NOT enter cum_feature_discharge. ``coeff`` [1/day] (Constant or
+        float). Footprint = the TOP dofs matched by ``locator``."""
+        if self._feat is None:
+            raise RuntimeError("add_feature_feed requires a feature (call add_embedded_feature first).")
+        top = self._top_dofs_arr
+        sel = top[locator(self._coords[top].T)]
+        if sel.size == 0:
+            raise ValueError("add_feature_feed: locator matched no TOP-surface node.")
+        C = coeff if isinstance(coeff, fem.Constant) else fem.Constant(
+            self.mesh, PETSc.ScalarType(float(coeff)))
+        if not float(C.value) >= 0.0:
+            raise ValueError(f"add_feature_feed requires coeff >= 0 [1/day]; got {coeff!r}")
+        self._feeds.append((np.sort(sel).astype(np.int64), C))
+        return C
+
+    def _apply_feature_feed(self, dt):
+        """Transfer captured pond into H_f, CONSERVING (pond removed == feature storage added). Called on
+        an accepted step AFTER the parent's surface update, on the post-Richards pond. dHf uniform over
+        Gamma: phi*A*dHf*|Gamma| == V_removed, so the conserved total is invariant under the feed."""
+        feat = self._feat
+        psi = self._rp.psi.x.array
+        v_tot = 0.0
+        for (dofs, C) in self._feeds:
+            d_post = np.maximum(psi[dofs], 0.0)
+            coeff = float(C.value)
+            remove = np.minimum(coeff * d_post * dt, d_post)        # depth removed (clamped to the pond)
+            psi[dofs] -= remove
+            V = float(np.sum(remove * self._A_i[dofs]))             # volume captured [m^3]
+            if V > 0.0:
+                dHf = V / (feat.porosity * feat.area * feat.length)  # uniform over Gamma
+                feat.Hf.x.array[feat._gamma_dofs] += dHf
+                v_tot += V
+        if self._feeds:
+            self._rp.psi.x.scatter_forward()
+            feat.Hf.x.scatter_forward()
+        self.last_feature_feed = v_tot / dt if dt > 0 else 0.0
+        self.cum_feature_feed += v_tot
 
     # -- form assembly: wrap the parent then build the blocked problem --------
     def _finalize_forms(self):
@@ -126,11 +174,17 @@ class FeatureSequentialCoupled(SequentialCoupledProblem):
         self._last_dt = dt
         conv, it = super().step(dt)        # solves the blocked [psi, H_f] problem
         if conv:
+            # 1. book the EXTERNAL end-BC discharge from the SOLVED state (before the feed, which is an
+            #    internal pond->feature transfer that must NOT be counted as discharge).
             disch = self._feature_discharge_rate()
-            feat.Hf_n.x.array[:] = feat.Hf.x.array
-            feat.Hf_n.x.scatter_forward()
             self.cum_feature_discharge += dt * disch
             self.last_feature_discharge = disch
+            # 2. apply the surface->feature feed (pond -> H_f, conserving); re-sync references after.
+            self._apply_feature_feed(dt)
+            self._rp.psi_n.x.array[:] = self._rp.psi.x.array
+            self._rp.psi_n.x.scatter_forward()
+            feat.Hf_n.x.array[:] = feat.Hf.x.array
+            feat.Hf_n.x.scatter_forward()
         else:
             feat.Hf.x.array[:] = Hf_entry
             feat.Hf.x.scatter_forward()

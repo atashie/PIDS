@@ -67,7 +67,41 @@ source (no `H_f` field, coupling.py:593-596); `SequentialCoupledProblem` deferre
 - Stage 0.5 = the surface→feature feed (transfer ponded depth into `H_f`, conserving) so the features act
   on RUNOFF (the partition story). Then the pilot.
 
-## Verdict
+## Verdict (Stage 0)
 
 PROCEED to Stage 0.5 after Arik sign-off. The genuine coupled feature physics (conveyance + distributed
 downslope soil exchange + disperse/drain) is validated and conserves on the full convergent host.
+
+---
+
+# Stage 0.5 — surface -> feature feed (2026-06-28)
+
+`FeatureSequentialCoupled.add_feature_feed(locator, coeff)`: capture ponded runoff `q=coeff*d` at a
+top-surface footprint and transfer the VOLUME into `H_f` (uniform over Gamma; conveyance redistributes).
+This is how the features act on RUNOFF: pond -> feature -> (conveyance + dispersal) soil/discharge.
+
+**Conservation: the feed is an INTERNAL transfer** (pond removed == feature storage added, machine-exact:
+`dHf = V/(phi*A*|Gamma|)` so `phi*A*dHf*|Gamma| == V`), so it does NOT touch `cum_feature_discharge`; the
+conserved total (soil+pond+feature) is invariant. Sequencing in `step`: book the end-BC discharge from the
+SOLVED state FIRST (pre-feed), THEN apply the feed, then re-sync `psi_n`/`Hf_n` to the post-feed state.
+
+**2 tests (green), total 10/10:** (0.5.1) feed conserves over a storm; (0.5.2) feature ON vs OFF =
+runoff captured (down) + the captured runoff NET-DISPERSES into the soil (`cum_feature_feed - stored > 0`).
+
+**Honest findings (caught while building):**
+- **Linear-sigma MAGNITUDE fragility (real, expected):** aggressive params (coeff=100, sigma=0.5, tiny
+  channel) over-charge `H_f` -> a huge unbounded `sigma*(H_f-psi)` flux slams the near-surface soil to the
+  no-Ss saturation wall -> dt-collapse at recession. The fix is a physically GENTLE regime (bigger channel
+  storage, sigma=0.1, coeff=10, milder storm) keeping the soil sub-saturated. The unbounded linear flux is
+  the known limitation the sorptive-Kirchhoff closure (deferred) would cap. **For the matrix, clay+large is
+  the stiff cell to watch; sub-step/cap the dispersal if it collapses.**
+- **Partition direction is feature-type + sigma dependent (the relative-magnitude caveat, reaffirmed):** a
+  near-surface CHANNEL with gentle sigma INTERCEPTS+HOLDS (soil water slightly DOWN -- the plan's 'less
+  on-slope infiltration'); the deep TUNNEL is the 'more infiltration' mode. So 0.5.2 pins the robust,
+  non-tautological shift (captures runoff + net-disperses to soil + conserves), NOT a specific soil-water
+  sign. The channel-vs-tunnel + sigma split is to be characterized in the pilot.
+
+## Verdict (Stage 0.5)
+
+PROCEED to Stage 1 (pilot) after Arik sign-off + the binding Codex pass once restored. The feed works,
+conserves, and shifts the partition; the magnitude is relative (sweep sigma in the pilot; watch clay+large).
