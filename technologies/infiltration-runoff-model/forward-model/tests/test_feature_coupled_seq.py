@@ -214,40 +214,43 @@ def test_drain_direction_feature_dries_soil():
 
 
 def test_conveyance_distributed_downslope_exchange():
-    """The user's target: CONVEYANCE down the feature + DISTRIBUTED downslope soil interaction. A channel
-    charged at its UPSLOPE end (y=0, the high end of z_b=SY*(Ly-y)) conveys water down-valley (+y) and
-    disperses it into the soil along the way, so DOWNSLOPE soil near the channel (y=0.75*Ly) wets from a
-    head conveyed from upslope -- not just at the charged end. The conveyance current is downslope; the
-    total conserves with the end-BC inflow booked (the cum_feature_discharge sign path)."""
+    """The user's target: CONVEYANCE down the feature + DISTRIBUTED soil interaction. A charged, coarse-
+    fill (high-K) channel conveys water along its length and SORPTIVELY disperses it into the soil, so the
+    soil near the channel DOWNSLOPE (y=0.75*Ly) ends WETTER WITH the channel than the no-feature baseline
+    (confound-free vs gravity redistribution of the non-hydrostatic IC). Conveyance current is active; the
+    total conserves with the end-BC discharge booked."""
     from scratch.seq_feature_coupled import FeatureSequentialCoupled
     from dolfinx import fem
-    msh = _convergent_mesh()
-    prob = FeatureSequentialCoupled(msh, LOAM, n_man=0.05, route_substeps=4)
-    prob.set_initial_condition(lambda x: -0.5 + 0.0 * x[0])
-    prob.set_topography(_zb)
-    prob.add_rain(0.0)
-    prob.add_outflow_bc(_outlet, slope=SY)
-    feat = _channel_feature(msh, sigma=0.5, K_feat=20.0)
-    up_end = lambda x: np.isclose(x[0], XC) & np.isclose(x[2], LZ - LZ / 8) & np.isclose(x[1], 0.0)
-    prob.add_embedded_feature(feat, end_bc=[(up_end, 0.5)])     # charged upslope end
-
-    # host psi dof adjacent to the channel at a DOWNSLOPE location (y = 0.75*Ly), to read soil wetting
+    storm = dict(t_end=0.6, dt=1e-2, dt_max=5e-2)             # rain off; the charged channel drives it
     y_down = 0.75 * LY
-    dof_down = fem.locate_dofs_geometrical(
-        prob._rp.V, lambda x: np.isclose(x[0], XC) & np.isclose(x[2], LZ - LZ / 8) & np.isclose(x[1], y_down))
-    assert dof_down.size == 1, "could not locate the downslope soil node on the channel"
-    psi_down0 = float(prob.psi.x.array[dof_down[0]])
+    _loc = lambda x: np.isclose(x[0], XC) & np.isclose(x[2], LZ - LZ / 8) & np.isclose(x[1], y_down)
 
-    prob.advance(t_end=0.6, dt=1e-2, dt_max=5e-2)
+    def _build(with_feat):
+        msh = _convergent_mesh()
+        cls = FeatureSequentialCoupled if with_feat else SequentialCoupledProblem
+        p = cls(msh, LOAM, n_man=0.05, route_substeps=4)
+        p.set_initial_condition(lambda x: -0.5 + 0.0 * x[0])
+        p.set_topography(_zb); p.add_rain(0.0); p.add_outflow_bc(_outlet, slope=SY)
+        feat = None
+        if with_feat:
+            feat = _channel_feature(msh, sigma=0.5, K_feat=864.0)
+            up_end = lambda x: np.isclose(x[0], XC) & np.isclose(x[2], LZ - LZ / 8) & np.isclose(x[1], 0.0)
+            p.add_embedded_feature(feat, end_bc=[(up_end, 0.5)])   # charged upslope end
+        return p, feat
 
-    # (a) conveyance current is downslope (toward +y / the outlet) and nonzero
+    base, _ = _build(False); base.advance(**storm)
+    dof_b = fem.locate_dofs_geometrical(base._rp.V, _loc)
+    psi_base = float(base.psi.x.array[dof_b[0]])
+
+    on, feat = _build(True); on.advance(**storm)
+    dof_o = fem.locate_dofs_geometrical(on._rp.V, _loc)
+    assert dof_o.size == 1, "could not locate the downslope soil node on the channel"
+
     assert abs(feat.conveyance_current()) > 1e-9, "no conveyance current"
-    # (b) DOWNSLOPE soil near the channel wetted from the upslope-conveyed charge
-    assert float(prob.psi.x.array[dof_down[0]]) > psi_down0 + 1e-4, \
-        "downslope soil did not wet (conveyance did not carry the charge downslope)"
-    # (c) conserves with the end-BC inflow booked into cum_feature_discharge
-    assert abs(prob.balance()) < 1e-8 * prob.total_water(), \
-        f"conveyance run did not conserve: balance={prob.balance():.3e} (disch={prob.cum_feature_discharge:.3e})"
+    assert float(on.psi.x.array[dof_o[0]]) > psi_base + 1e-4, \
+        "downslope soil not wetter WITH the channel than baseline (no conveyance+disperse delivery)"
+    assert abs(on.balance()) < 1e-8 * on.total_water(), \
+        f"conveyance run did not conserve: balance={on.balance():.3e} (disch={on.cum_feature_discharge:.3e})"
 
 
 # -- Stage 0.5: surface -> feature feed (the features act on RUNOFF) -------------------------------

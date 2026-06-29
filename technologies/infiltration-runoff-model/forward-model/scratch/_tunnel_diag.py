@@ -8,9 +8,9 @@ import numpy as np
 sys.path.insert(0, "scratch")
 from seq_feature_matrix import build, STORMS, XC, LY, LZ  # noqa: E402
 
-prob, msh, feats = build("loam", "tunnel")
+prob, msh, feats = build("loam", "single")     # single central channel+tunnel (tunnel = tn4 at x=Xc)
 prob._ensure_built()
-tn = feats["tunnel"]
+tn = feats["tn4"]
 gco = tn.V.tabulate_dof_coordinates()[tn._gamma_dofs]
 order = np.argsort(-gco[:, 2])                       # top-down
 gdofs = tn._gamma_dofs[order]

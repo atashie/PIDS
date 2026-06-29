@@ -49,6 +49,9 @@ class FeatureSequentialCoupled(SequentialCoupledProblem):
     }
     H_MAX_DEFAULT = 0.5      # feature overflow head [m]: feed stops filling above this (excess pond stays)
     H_REF = 0.005            # feature-emptying scale [m]: disperse -> 0 only as H_f -> 0 (conduit empties at 0)
+    R_W = 0.075              # feature radius [m] (150 mm diameter)
+    R_OUT = 0.5              # disperse far-field radius [m] (~half the 1 m network spacing)
+    G_GEO = 2.0 * np.pi / np.log(R_OUT / R_W)   # cylindrical wall conductance per ridge length [-]
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -105,24 +108,24 @@ class FeatureSequentialCoupled(SequentialCoupledProblem):
                 bcs.append(fem.dirichletbc(PETSc.ScalarType(float(val)), dofs, f.V))
         return bcs
 
-    # -- the capacity-capped exchange -----------------------------------------
-    def _throttle(self, Hf, psi):
-        """Directional capacity throttle w. DISPERSE (H_f>psi) = kr(psi)·air(psi)·feat_water(H_f):
-        MOBILITY kr -> 0 into dry soil (a dry soil conducts slowly -- this is the dominant realistic limit
-        and keeps the FC flux physical, not a huge Ks·(H_f-psi) gradient), AIR capacity
-        (theta_s-theta)/(theta_s-theta_r) -> 0 into saturated soil (no-Ss storage cap), and feat_water
-        -> 0 as the conduit empties (it can't give water it doesn't hold; H_f stays >= 0). DRAIN
-        (H_f<psi, soil wetter) = kr (mobility-limited extraction)."""
-        s = self.soil
-        air = ufl.max_value((s.theta_s - s.theta_ufl(psi)) / (s.theta_s - s.theta_r), 0.0)
-        kr = s.K_ufl(psi) / s.Ks
-        feat_water = ufl.max_value(ufl.min_value(Hf / self.H_REF, 1.0), 0.0)   # feature-emptying cap
-        return ufl.conditional(ufl.gt(Hf, psi), kr * air * feat_water, kr)
-
+    # -- the sorptive (Kirchhoff) capacity-capped exchange ---------------------
     def _exch_density(self, f, psi):
-        """Per-length capacity-capped exchange flux density (+ = feature -> soil/host)."""
-        wall = 2.0 * np.pi * float(self.soil.Ks)
-        return f.sigma * wall * self._throttle(f.Hf, psi) * (f.Hf - psi)
+        """Per-length SORPTIVE exchange flux density (+ = feature -> soil/host). Driver = the soil's
+        Kirchhoff matric flux potential difference int_psi^Hf K dpsi = Phi(Hf)-Phi(psi): it is LARGE into
+        DRY soil (capillary sorptivity -- a saturated wall against dry soil drives a strong flux, so the
+        feature wets the surrounding soil across the WHOLE vertical profile, not just where it is already
+        wet), -> 0 as the soil saturates (psi->Hf), and BOUNDED (Phi saturates as K->0/Ks, so no
+        huge-gradient stiffness -- the failure of the linear kr*(Hf-psi) form). Cylindrical wall
+        conductance G_GEO = 2*pi/ln(R_out/r_w). DISPERSE (Hf>psi) is gated by the soil's remaining AIR
+        capacity (no-Ss storage cap: stops over-pressuring saturated soil) and by feat_water (the conduit
+        empties at Hf=0, can't give water it doesn't hold); DRAIN (Hf<psi) uses the full Kirchhoff (the
+        soil mobility is already inside the integral)."""
+        s = self.soil
+        dPhi = s.kirchhoff_ufl(psi, f.Hf)                          # int_psi^Hf K dpsi = Phi(Hf)-Phi(psi)
+        air = ufl.max_value((s.theta_s - s.theta_ufl(psi)) / (s.theta_s - s.theta_r), 0.0)
+        feat_water = ufl.max_value(ufl.min_value(f.Hf / self.H_REF, 1.0), 0.0)
+        g = ufl.conditional(ufl.gt(f.Hf, psi), air * feat_water, 1.0)   # disperse: air+empty caps; drain: full
+        return f.sigma * self.G_GEO * g * dPhi
 
     # -- form assembly: wrap the parent then build the blocked problem --------
     def _finalize_forms(self):

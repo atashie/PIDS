@@ -52,8 +52,10 @@ STORMS = {"small": dict(rain=0.5, dur=0.08), "large": dict(rain=1.5, dur=0.06)}
 RECESS = 0.45                                          # recession after the storm [day] (settle the partition)
 DIAM = 0.15                                            # 150 mm = min auger-drilled/dug diameter (Arik)
 AREA = np.pi * (DIAM / 2.0) ** 2                       # ~0.01767 m^2 circular cross-section
-CH = dict(sigma=1.0, K_feat=20.0, area=AREA, porosity=0.4)    # sigma = wall efficiency in [0,1]
-TN = dict(sigma=1.0, K_feat=1.0, area=AREA, porosity=0.35)
+COARSE_SAND_KS = 864.0                                 # ~1 cm/s, coarse well-sorted sand fill (Arik):
+                                                       # the feature conveys/fills near-instantly vs the storm
+CH = dict(sigma=1.0, K_feat=COARSE_SAND_KS, area=AREA, porosity=0.4)    # sigma = wall efficiency in [0,1]
+TN = dict(sigma=1.0, K_feat=COARSE_SAND_KS, area=AREA, porosity=0.4)
 FEED_COEFF = 10.0
 OUT = os.path.join(os.path.dirname(__file__), "_featmat_{}_{}_{}_{}.npz")   # soil_storm_domain_config
 
