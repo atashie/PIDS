@@ -48,6 +48,7 @@ class FeatureSequentialCoupled(SequentialCoupledProblem):
         "ksp_type": "preonly", "pc_type": "lu", "pc_factor_mat_solver_type": "mumps",
     }
     H_MAX_DEFAULT = 0.5      # feature overflow head [m]: feed stops filling above this (excess pond stays)
+    H_REF = 0.005            # feature-emptying scale [m]: disperse -> 0 only as H_f -> 0 (conduit empties at 0)
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -106,13 +107,17 @@ class FeatureSequentialCoupled(SequentialCoupledProblem):
 
     # -- the capacity-capped exchange -----------------------------------------
     def _throttle(self, Hf, psi):
-        """Directional capacity throttle w(psi): DISPERSE (H_f>psi) limited by AIR capacity
-        (theta_s-theta)/(theta_s-theta_r) -> 0 at saturation (no-Ss storage cap); DRAIN (H_f<psi) limited
-        by mobility kr -> 0 when dry."""
+        """Directional capacity throttle w. DISPERSE (H_f>psi) = kr(psi)·air(psi)·feat_water(H_f):
+        MOBILITY kr -> 0 into dry soil (a dry soil conducts slowly -- this is the dominant realistic limit
+        and keeps the FC flux physical, not a huge Ks·(H_f-psi) gradient), AIR capacity
+        (theta_s-theta)/(theta_s-theta_r) -> 0 into saturated soil (no-Ss storage cap), and feat_water
+        -> 0 as the conduit empties (it can't give water it doesn't hold; H_f stays >= 0). DRAIN
+        (H_f<psi, soil wetter) = kr (mobility-limited extraction)."""
         s = self.soil
         air = ufl.max_value((s.theta_s - s.theta_ufl(psi)) / (s.theta_s - s.theta_r), 0.0)
         kr = s.K_ufl(psi) / s.Ks
-        return ufl.conditional(ufl.gt(Hf, psi), air, kr)
+        feat_water = ufl.max_value(ufl.min_value(Hf / self.H_REF, 1.0), 0.0)   # feature-emptying cap
+        return ufl.conditional(ufl.gt(Hf, psi), kr * air * feat_water, kr)
 
     def _exch_density(self, f, psi):
         """Per-length capacity-capped exchange flux density (+ = feature -> soil/host)."""

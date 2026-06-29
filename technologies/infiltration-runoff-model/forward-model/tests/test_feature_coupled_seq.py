@@ -333,3 +333,24 @@ def test_two_features_block_conserves():
     assert ch.stored_water() > 1e-9 and tn.stored_water() > 1e-9, "a feature stayed empty (block not active)"
     assert abs(prob.balance()) < 1e-8 * max(prob.cum_rain, prob.total_water()), \
         f"two-feature block did not conserve: balance={prob.balance():.3e}"
+
+
+def test_feature_does_not_overdrain_into_dry_soil():
+    """REGRESSION (the field-capacity-IC bug): a fed feature in VERY DRY soil (ψ=−3.36 m = field capacity)
+    disperses but must NOT reach NEGATIVE storage -- a conduit empties at H_f=0, it cannot pull down to soil
+    suction. Without the kr (slow into dry) + feature-emptying caps, H_f was dragged to −3.36 m → negative
+    'storage' → >100% apparent infiltration. Here storage stays ≥ ~0 and the run conserves."""
+    from scratch.seq_feature_coupled import FeatureSequentialCoupled
+    msh = _convergent_mesh()
+    prob = FeatureSequentialCoupled(msh, LOAM, n_man=0.05, route_substeps=4)
+    prob.set_initial_condition(lambda x: -3.36 + 0.0 * x[0])      # field capacity (dry)
+    prob.set_topography(_zb)
+    prob.add_rain(0.0)
+    prob.add_outflow_bc(_outlet, slope=SY)
+    feat = _channel_feature(msh, **_FEED_CH)
+    prob.add_embedded_feature(feat)
+    prob.add_feature_feed(_FEED_FOOTPRINT, coeff=_FEED_COEFF)
+    prob.advance(t_end=0.30, dt=2e-3, storm_dur=0.06, storm_rain=1.0, dt_max=5e-3)
+    assert feat.stored_water() > -1e-6, f"feature reached NEGATIVE storage: {feat.stored_water():.4e}"
+    assert abs(prob.balance()) < 1e-8 * max(prob.cum_rain, prob.total_water()), \
+        f"dry-soil feed did not conserve: balance={prob.balance():.3e}"
