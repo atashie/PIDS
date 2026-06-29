@@ -105,3 +105,52 @@ runoff captured (down) + the captured runoff NET-DISPERSES into the soil (`cum_f
 
 PROCEED to Stage 1 (pilot) after Arik sign-off + the binding Codex pass once restored. The feed works,
 conserves, and shifts the partition; the magnitude is relative (sweep sigma in the pilot; watch clay+large).
+
+---
+
+# Stage 1 pilot — findings + the capacity-capped exchange fix (2026-06-28)
+
+Pilot harness `scratch/seq_feature_matrix.py` (convergent tilted-V, build(soil,config,domain)). Ran loam ×
+{small,large} × {none,channel,tunnel,both}; all conserve. Arik reviewed the viz and asked three sharp
+questions that drove the fixes below.
+
+## Q1/Q3 (jagged saturation; "depth looks ~180 mm but you said 1500 mm") — the coarse mesh + zoom
+The domain IS 1500 mm; the cross-section zooms to the top 300 mm. The pilot used a UNIFORM nz=8 mesh →
+z-levels at 0,187.5,375,…,1500 mm, so only ONE node row (187.5 mm) sits in the 300 mm window → white below
++ a 2-row triangulation that LOOKS jagged. The underlying profile is smooth + physical (centre column:
+S=1.00 ponded surface → 0.81 drier middle ~375 mm → 1.00 capillary fringe at the WT ~700 mm). The r=3
+near-surface package fixes both (fine near-surface rows, accurate partition).
+
+## Q2 (tunnel/layer interaction) — a REAL physics problem the pilot caught
+`scratch/_tunnel_diag.py` printed H_f vs soil ψ along the tunnel: the linear-σ exchange had NO CAP, so the
+feed over-charged the feature (**H_f → +26..+40 m** in a 1.5 m domain) and forced water into the no-Ss
+saturated soil (**ψ → +0.9..+4.3 m**, unphysical). Conservation held (sign-paired) but the STATE was wrong
+→ the tunnel + large-storm results were untrustworthy.
+
+**THE FIX (`scratch/seq_feature_coupled.py`, commit `ca545fb`):**
+`exch = eff·(2π·Ks)·w(ψ)·(H_f−ψ)` per ridge length. `2π·Ks` = saturated cylindrical wall conductance
+(derived scale, not a knob); `eff`=feat.sigma∈[0,1] = wall efficiency/lining (0=sealed); `w(ψ)` =
+DIRECTIONAL capacity throttle — disperse (H_f>ψ) limited by soil AIR capacity (θs−θ)/(θs−θr)→0 at
+saturation (the no-Ss storage cap, so the feature cannot over-pressurize saturated soil), drain (H_f<ψ)
+limited by kr. **Feature OVERFLOW:** the feed is capped at the feature headroom (H_f≤h_max); un-captured
+pond stays on the surface→runs off. Sign-paired host/feature → conserves. Verified: H_f→+0.1..+1.3 m,
+ψ→O(1 m). 11 TDD tests pass. Feature diameter → **150 mm** (min auger bore) per Arik.
+
+## What the FIXED model shows (loam, large; `scratch/_drain_domain_diag.py`)
+| domain | runoff | infil | matrix-drain | ψ_max | single-feature Δrunoff |
+|---|---|---|---|---|---|
+| closed | 0.133 | 0.677 | 0 | +1.54 | +0.3..+0.6 pp |
+| draining | 0.115 | 0.885 | 0.51 | +0.54 | +0.5..+1.2 pp |
+
+- **Domain dominates:** the Darcian base GHB sheds ~51% and relieves saturation — the draining domain is
+  the realistic, well-behaved setting (closed = worst-case contrast).
+- **One 150 mm feature is UNDERSIZED** for a 7.2 m³ hillslope storm (wall ~0.5 m², conveyance K·A ~0.02
+  m³/day → handles ~5%, overflows ~95%; ≈ 1/20th of a real ~2 m-spaced network). Floor siting → slight
+  +runoff (locally saturates the wet floor). This is correct physics, not a bug.
+
+## Disposition + next
+Model is physically sound (bounded, conserving, realistic). The small single-feature effect is correct
+(undersizing) — PIDS value needs a NETWORK. **GOAL reaffirmed (Arik): realism above all; size/density/
+placement optimization is FUTURE.** Next deliverable: a comparison HTML — single central channel+tunnel
+vs a parallel network (channels+tunnels every 1 m upslope on both sides). The sorptive-Kirchhoff closure
+remains the deferred exchange refinement; the binding Codex review is pending the companion restore.

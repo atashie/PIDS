@@ -33,14 +33,20 @@ from pids_forward.physics.feature import EmbeddedFeature
 from scratch.seq_feature_coupled import FeatureSequentialCoupled
 
 COMM = MPI.COMM_WORLD
+# Soil hydraulics (reviewed 2026-06-28 vs Carsel&Parrish 1988 / Rosetta / USDA-NRCS): loam + silt = Carsel
+# (realistic); clay + sand switched to ROSETTA class-averages (Schaap 2001) -- Carsel clay's flat n=1.09 +
+# low theta_s=0.38 gave an unphysical S_FC=0.91 (Rosetta -> 0.72); Carsel sand Ks was down-rated. alpha[1/m].
 SOILS = {
-    "loam": VanGenuchten(theta_r=0.078, theta_s=0.43, alpha=3.6,  n=1.56, Ks=0.25),
-    "sand": VanGenuchten(theta_r=0.045, theta_s=0.43, alpha=14.5, n=2.68, Ks=1.5),
-    "clay": VanGenuchten(theta_r=0.068, theta_s=0.38, alpha=0.8,  n=1.09, Ks=0.048),
+    "loam": VanGenuchten(theta_r=0.078, theta_s=0.43,  alpha=3.6,  n=1.56, Ks=0.25),   # Carsel (validated)
+    "silt": VanGenuchten(theta_r=0.034, theta_s=0.46,  alpha=1.6,  n=1.37, Ks=0.06),   # Carsel
+    "sand": VanGenuchten(theta_r=0.053, theta_s=0.375, alpha=3.52, n=3.18, Ks=6.43),   # Rosetta
+    "clay": VanGenuchten(theta_r=0.098, theta_s=0.459, alpha=1.50, n=1.25, Ks=0.148),  # Rosetta (S_FC 0.91->0.72)
 }
+PSI_FC = -3.36                                          # field capacity = -33 kPa = -336 cm (uniform IC)
 LX, LY, LZ, W, SX, SY = 8.0, 10.0, 1.5, 2.0, 0.05, 0.02
 XC = LX / 2.0
-NX, NY, NZ = 12, 16, 8
+NX, NY, NZ = 8, 16, 8                                  # nx=8 -> integer (1 m) x-nodes for the network
+NET_X = [1, 2, 3, 4, 5, 6, 7]                          # network channel+tunnel units (1 m spacing; x=4=central)
 Z_CH = LZ - LZ / 8                                   # channel depth-level (interior node level)
 STORMS = {"small": dict(rain=0.5, dur=0.08), "large": dict(rain=1.5, dur=0.06)}
 RECESS = 0.45                                          # recession after the storm [day] (settle the partition)
@@ -49,7 +55,7 @@ AREA = np.pi * (DIAM / 2.0) ** 2                       # ~0.01767 m^2 circular c
 CH = dict(sigma=1.0, K_feat=20.0, area=AREA, porosity=0.4)    # sigma = wall efficiency in [0,1]
 TN = dict(sigma=1.0, K_feat=1.0, area=AREA, porosity=0.35)
 FEED_COEFF = 10.0
-OUT = os.path.join(os.path.dirname(__file__), "_featmat_{}_{}_{}.npz")
+OUT = os.path.join(os.path.dirname(__file__), "_featmat_{}_{}_{}_{}.npz")   # soil_storm_domain_config
 
 
 def _mesh():
@@ -64,18 +70,36 @@ def _outlet(x):
     return np.isclose(x[1], LY) & (np.abs(x[0] - XC) <= 0.5 * W + 1e-6)
 
 
-def _channel(msh):
-    return EmbeddedFeature(msh, lambda x: np.isclose(x[0], XC) & np.isclose(x[2], Z_CH),
+def _channel(msh, xi):
+    return EmbeddedFeature(msh, lambda x: np.isclose(x[0], xi) & np.isclose(x[2], Z_CH),
                            tangent=(0.0, 1.0, 0.0), **CH)
 
 
-def _tunnel(msh):
-    return EmbeddedFeature(msh, lambda x: np.isclose(x[0], XC) & np.isclose(x[1], LY / 2)
+def _tunnel(msh, xi):
+    return EmbeddedFeature(msh, lambda x: np.isclose(x[0], xi) & np.isclose(x[1], LY / 2)
                            & (x[2] > 0.1) & (x[2] < 1.4), tangent=(0.0, 0.0, 1.0), **TN)
 
 
-def build(soil_name, config):
-    """Return (prob, feats) for a feature config on the convergent V (closed domain)."""
+def _add_unit(prob, msh, xi):
+    """One PIDS unit at cross-slope x=xi: a conveyance channel (down-valley, near-surface) + an
+    infiltration tunnel (vertical), both fed from the x=xi surface strip -- capture + convey-downslope +
+    disperse, no piped outfall. Returns (channel, tunnel)."""
+    ch, tn = _channel(msh, xi), _tunnel(msh, xi)
+    prob.add_embedded_feature(ch)
+    prob.add_embedded_feature(tn)
+    prob.add_feature_feed(lambda x, xi=xi: (np.abs(x[0] - xi) < 0.5) & (np.abs(x[1] - LY / 2) < 0.5),
+                          FEED_COEFF, feat=tn)                    # tunnel: its surface node (added first)
+    prob.add_feature_feed(lambda x, xi=xi: np.abs(x[0] - xi) < 0.5, FEED_COEFF, feat=ch)  # channel: the strip
+    return ch, tn
+
+
+GHB_COND, GHB_HEXT = 0.5, PSI_FC   # Darcian base drainage on z=0: external head at field capacity, so a
+                                   # FC soil starts in equilibrium and drains only storm percolation above FC
+
+
+def build(soil_name, config, domain="closed"):
+    """Return (prob, feats) for a feature config on the convergent V. domain='closed' (no-flow box) or
+    'draining' (Darcian GHB on the base z=0 -> groundwater leaves the matrix)."""
     msh = _mesh()
     soil = SOILS[soil_name]
     feats = {}
@@ -83,22 +107,17 @@ def build(soil_name, config):
         prob = SequentialCoupledProblem(msh, soil, n_man=0.05, route_substeps=4)
     else:
         prob = FeatureSequentialCoupled(msh, soil, n_man=0.05, route_substeps=4)
-    prob.set_initial_condition(lambda x: 0.8 - x[2])
+    prob.set_initial_condition(lambda x: PSI_FC + 0.0 * x[0])     # uniform field capacity (no water table)
     prob.set_topography(_zb)
     prob.add_rain(0.0)
     prob.add_outflow_bc(_outlet, slope=SY)
-    if config in ("channel", "both"):
-        ch = _channel(msh)
-        end = lambda x: np.isclose(x[0], XC) & np.isclose(x[2], Z_CH) & np.isclose(x[1], LY)
-        prob.add_embedded_feature(ch, end_bc=[(end, 0.0)])         # discharge at the outlet end
-        prob.add_feature_feed(lambda x: np.abs(x[0] - XC) <= 0.5 * W, FEED_COEFF, feat=ch)
-        feats["channel"] = ch
-    if config in ("tunnel", "both"):
-        tn = _tunnel(msh)
-        prob.add_embedded_feature(tn)
-        prob.add_feature_feed(lambda x: (np.abs(x[0] - XC) <= 0.5 * W) & (np.abs(x[1] - LY / 2) <= LY / 8),
-                              FEED_COEFF, feat=tn)
-        feats["tunnel"] = tn
+    if domain == "draining":
+        prob.add_drainage_bc(lambda x: np.isclose(x[2], 0.0), conductance=GHB_COND, external_head=GHB_HEXT)
+    units = {"none": [], "single": [int(XC)], "network": NET_X}[config]
+    for xi in units:
+        ch, tn = _add_unit(prob, msh, xi)
+        feats[f"ch{xi}"] = ch
+        feats[f"tn{xi}"] = tn
     return prob, msh, feats
 
 
@@ -106,11 +125,11 @@ def _feat_storage(prob):
     return sum(rec["feat"].stored_water() for rec in getattr(prob, "_feats", []))
 
 
-def run(soil_name, storm_name, config):
+def run(soil_name, storm_name, domain, config):
     storm = STORMS[storm_name]
     rain, dur = storm["rain"], storm["dur"]
     t_end = dur + RECESS
-    prob, msh, feats = build(soil_name, config)
+    prob, msh, feats = build(soil_name, config, domain)
     prob._ensure_built()                                          # build forms + routing graph + ledger baseline
     top_area = prob._top_area
     R_in = rain * top_area * dur
@@ -122,9 +141,11 @@ def run(soil_name, storm_name, config):
     top_x, top_y = prob._coords[top, 0], prob._coords[top, 1]
     plane = np.where(np.abs(vc[:, 0] - XC) < 1e-6)[0]            # the x=Lx/2 y-z cross-section
     plane_y, plane_z = vc[plane, 1], vc[plane, 2]
+    planex = np.where(np.abs(vc[:, 1] - LY / 2) < 1e-6)[0]       # the y=Ly/2 x-z cross-section (sees all channels)
+    planex_x, planex_z = vc[planex, 0], vc[planex, 2]
 
     snap_targets = [0.5 * dur, dur, t_end]
-    ts, snap_psi, snap_d, snap_done = [], [], [], []
+    ts, snap_psi, snap_psix, snap_d, snap_done = [], [], [], [], []
     t, dt, nstep = 0.0, dur / 40.0, 0
     rain_c = prob._rain_c
     t0 = time.perf_counter()
@@ -153,6 +174,7 @@ def run(soil_name, storm_name, config):
                    getattr(prob, "cum_feature_discharge", 0.0), getattr(prob, "cum_feature_feed", 0.0)])
         if targets and t >= targets[0] - 1e-12:
             snap_psi.append(prob.psi.x.array[plane].copy())
+            snap_psix.append(prob.psi.x.array[planex].copy())
             snap_d.append(np.maximum(prob.psi.x.array[top], 0.0).copy())
             snap_done.append(t)
             targets.pop(0)
@@ -164,27 +186,31 @@ def run(soil_name, storm_name, config):
     routed = prob.cum_outflow / R_in
     feat_disch = getattr(prob, "cum_feature_discharge", 0.0) / R_in
     infil = (prob.soil_water() - sw0 + prob.cum_drainage) / R_in
-    out = OUT.format(soil_name, storm_name, config)
+    out = OUT.format(soil_name, storm_name, domain, config)
     np.savez(
         out, ts=ts, snap_t=np.array(snap_done),
         top_x=top_x, top_y=top_y, snap_d=np.array(snap_d),
         plane_y=plane_y, plane_z=plane_z, snap_psi=np.array(snap_psi),
+        planex_x=planex_x, planex_z=planex_z, snap_psix=np.array(snap_psix),
         theta_r=SOILS[soil_name].theta_r, theta_s=SOILS[soil_name].theta_s,
         alpha=SOILS[soil_name].alpha, vg_n=SOILS[soil_name].n, Ks=SOILS[soil_name].Ks,
         top_area=top_area, R_in=R_in, sw0=sw0, Lx=LX, Ly=LY, Lz=LZ, W=W, Xc=XC, SY=SY, z_ch=Z_CH,
-        rain=rain, storm=dur, soil=soil_name, storm_name=storm_name, config=config,
+        net_x=np.array(NET_X), rain=rain, storm=dur, soil=soil_name, storm_name=storm_name,
+        domain=domain, config=config, mdrain_R=prob.cum_drainage / R_in,
         routed_R=routed, infil_R=infil, feat_discharge_R=feat_disch,
         cum_feature_feed=getattr(prob, "cum_feature_feed", 0.0),
+        cum_feature_overflow=getattr(prob, "cum_feature_overflow", 0.0),
         feat_storage_end=_feat_storage(prob), balance=bal, collapsed=collapsed)
-    print(f"  {soil_name}/{storm_name}/{config}: routed/R={routed:.3f} infil/R={infil:.3f} "
-          f"feat_disch/R={feat_disch:.3f} feed={getattr(prob,'cum_feature_feed',0.0):.3f} "
-          f"|bal|={abs(bal):.1e} [{nstep} steps {time.perf_counter()-t0:.0f}s] -> {os.path.basename(out)}",
-          flush=True)
+    print(f"  {soil_name}/{storm_name}/{domain}/{config}: routed/R={routed:.3f} infil/R={infil:.3f} "
+          f"mdrain/R={prob.cum_drainage/R_in:.3f} feat_disch/R={feat_disch:.3f} "
+          f"feed={getattr(prob,'cum_feature_feed',0.0):.2f} |bal|={abs(bal):.1e} "
+          f"[{nstep} steps {time.perf_counter()-t0:.0f}s] -> {os.path.basename(out)}", flush=True)
 
 
 if __name__ == "__main__":
     soil = sys.argv[1] if len(sys.argv) > 1 else "loam"
     storm = sys.argv[2] if len(sys.argv) > 2 else "large"
-    config = sys.argv[3] if len(sys.argv) > 3 else "both"
-    print(f"FEATURE MATRIX -- {soil}/{storm}/{config} (convergent V, closed)", flush=True)
-    run(soil, storm, config)
+    domain = sys.argv[3] if len(sys.argv) > 3 else "draining"
+    config = sys.argv[4] if len(sys.argv) > 4 else "network"
+    print(f"FEATURE MATRIX -- {soil}/{storm}/{domain}/{config} (convergent V)", flush=True)
+    run(soil, storm, domain, config)

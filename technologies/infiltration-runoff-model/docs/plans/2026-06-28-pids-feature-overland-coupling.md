@@ -10,6 +10,28 @@
 
 ---
 
+## STATUS (2026-06-28, updated)
+
+**Stages 0, 0.5, 1 BUILT + COMMITTED on `main`** (`157a586`, `2263886`, `ca545fb`). `FeatureSequentialCoupled`
+(`scratch/seq_feature_coupled.py`) solves one+ features in a blocked `[ψ,H_f…]` Newton on the operator-split
+host; 11 TDD tests; conserves ~1e-11. **GOAL REAFFIRMED (Arik): hydrologically REALISTIC physics that
+accurately describes PIDS impact — realism above all; size/density/placement OPTIMIZATION is FUTURE work.**
+
+**The Stage-1 pilot drove a physics fix (record `validation/sanity/feature_coupled_stage0_review__2026-06-28.md`):**
+the first linear-σ exchange was unbounded → over-charged the feature (H_f→+40 m) and over-pressurized no-Ss
+saturated soil (ψ→+4 m). REPLACED by a **capacity-capped, physically-grounded exchange** `eff·(2π·Ks)·w(ψ)·
+(H_f−ψ)` (w = directional capacity throttle: air-capacity for disperse → 0 at saturation, kr for drain) **+
+feature overflow** (feed capped at headroom; excess pond runs off). Bounds H_f and ψ; conserves. **Feature
+diameter = 150 mm.** Findings: the draining domain is the realistic setting (sheds ~51%); a single 150 mm
+feature is physically undersized (~5% of a hillslope storm) → PIDS value needs a NETWORK. **NEXT: a
+comparison HTML — single central channel+tunnel vs a parallel network (channels+tunnels every 1 m).** The
+sorptive-Kirchhoff closure is the deferred exchange refinement; Codex review pending the companion restore.
+
+The Stage 0–2 detail below is the original plan; the linear-σ exchange there is superseded by the
+capacity-capped form above.
+
+---
+
 ## Background & binding constraints (read before starting)
 
 **Why this is a build, not a script** (confirmed in code):
