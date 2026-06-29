@@ -129,15 +129,18 @@ def main():
                 rows.append(f"<tr><td>{dm}</td><td>{st}</td><td>{s}</td><td>{cells[0]}</td><td>{cells[1]}</td>"
                             f"<td><b>{cells[2]}</b></td><td>{dnet:+.1f} pp</td><td>{feed:.2f}</td>"
                             f"<td>{ovf:.2f}</td><td>{bal:.0e}</td></tr>")
-    # bar grids per domain + network x-z cross-sections (draining/large)
+    # At FIELD CAPACITY the wetting front never reaches the 1.5 m base (mdrain=0), so draining == closed
+    # for every cell -- show one domain (closed) for the bars; the table proves the equivalence.
+    dm_show = "closed"
     sections = []
-    for dm in DOMAINS:
-        bars = "".join(f'<img src="data:image/png;base64,{fig_bars(data, s, st, dm)}">'
-                       for st in STORMS for s in SOILS if (s, st, dm, "none") in data)
-        sections.append(f'<div class="blk"><h2>{dm} domain — partition by config</h2><div class="row">{bars}</div></div>')
-    xsecs = "".join(f'<img src="data:image/png;base64,{fig_network_xz(data[(s,"large","draining","network")])}">'
-                    for s in SOILS if (s, "large", "draining", "network") in data)
-    sections.append(f'<div class="blk"><h2>Network subsurface (draining, large storm) — x-z saturation + '
+    for st in STORMS:
+        bars = "".join(f'<img src="data:image/png;base64,{fig_bars(data, s, st, dm_show)}">'
+                       for s in SOILS if (s, st, dm_show, "none") in data)
+        sections.append(f'<div class="blk"><h2>{st} storm — partition by config '
+                        f'(closed = draining at FC)</h2><div class="row">{bars}</div></div>')
+    xsecs = "".join(f'<img src="data:image/png;base64,{fig_network_xz(data[(s,"large",dm_show,"network")])}">'
+                    for s in SOILS if (s, "large", dm_show, "network") in data)
+    sections.append(f'<div class="blk"><h2>Network subsurface (large storm) — x-z saturation + '
                     f'channel(■)/tunnel(┊) footprints</h2><div class="row">{xsecs}</div></div>')
     html = f"""<!doctype html><html><head><meta charset="utf-8">
 <title>PIDS network vs single — runoff/infiltration partition</title>
@@ -160,12 +163,17 @@ Conserves to ~1e-11. Generated {date}.</div>
  {''.join(rows)}</table>
 {''.join(sections)}
 <div class="note"><b>Read.</b> Stacked bars = how the storm input splits (surface runoff / soil infiltration /
- matrix drainage out the base / water held in feature+pond). The DOMAIN dominates (draining sheds a large
- fraction out the base and relieves saturation). Feature IMPACT (Δrunoff) is condition-dependent and modest:
- with soil CAPACITY (small storm / unsaturated) the features cut runoff; when the soil is near SATURATION
- (large storm), near-surface dispersal can mildly INCREASE runoff (it concentrates water into already-wet
- soil) and most captured pond OVERFLOWS — a single 150 mm feature, even at 1 m spacing, is small vs a
- hillslope storm. This is the realistic baseline; size/density/placement OPTIMIZATION is the next workstream.</div>
+ matrix drainage out the base / water held in feature+pond). <b>At field capacity the wetting front stays
+ shallow — it never reaches the 1.5 m base — so matrix drainage = 0 and the DRAINING domain is identical to
+ CLOSED</b> (the table shows both; drainage will matter only for a WET antecedent with a water table). Runoff
+ by texture: sand 0% (Ks≫rain — it drains, features have nothing to capture), loam ~12–17%, clay ~22–25%,
+ silt ~26–27% (highest — low Ks + high retention). <b>Feature impact is modest and condition-dependent</b>
+ (these are small 150 mm features): they CUT runoff where the soil has capacity (loam/small, silt/large,
+ clay/large: network down to −2.5 pp by capturing concentrated runoff and slow-releasing it into the dry
+ soil), and can mildly RAISE it when the soil is wetter and dispersal concentrates (loam/large). The
+ NETWORK generally beats the single unit (spreading dispersal avoids local saturation — e.g. clay/small
+ single +2.5 pp vs network +0.6 pp). Realistic physics; the size/density/placement that maximize benefit
+ are the next (optimization) workstream.</div>
 </body></html>"""
     out = os.path.join(HERE, f"feature_network_viz__{date}.html")
     with open(out, "w", encoding="utf-8") as f:
