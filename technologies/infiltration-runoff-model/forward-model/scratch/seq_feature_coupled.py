@@ -1,96 +1,86 @@
-"""Stage 0 spike (plan docs/plans/2026-06-28-pids-feature-overland-coupling.md): GENUINE coupled PIDS
-embedded feature on the operator-split convergent-overland host.
+"""Stage 0/1 spike (plan docs/plans/2026-06-28-pids-feature-overland-coupling.md): GENUINE coupled PIDS
+embedded feature(s) on the operator-split convergent-overland host, with a CAPACITY-CAPPED exchange +
+feature OVERFLOW (the physics fix from the Stage-1 pilot diagnostic).
 
 The production paths do NOT give genuine conveyance: CoupledProblem.add_embedded_exchange is a
 prescribed-rate ridge source (coupling.py:593-596), SequentialCoupledProblem defers features
-(sequential_coupling.py:66,123-125). The blocked [psi,H_f] Newton with conveyance + storage +
-sign-paired exchange is demonstrated only on a toy host (tests/test_feature_embedding.py,
-scratch/m4_impact_experiments.py). THIS lifts it onto the FULL operator-split host (Richards + Manning
-routing + GHB/inlet/drain + the conserving ledger) on a convergent tilted-V.
+(sequential_coupling.py:66,123-125). This lifts the blocked [psi, H_f...] Newton (conveyance + storage +
+exchange) onto the FULL operator-split host (Richards + Manning routing + GHB/inlet/drain + the conserving
+ledger) on a convergent tilted-V, with one or more features (channel + tunnel together).
 
-DESIGN (minimal, low-risk override of SequentialCoupledProblem):
-  * _finalize_forms: let the parent build rp.F (bulk + pond + GHB + interior) + the routing graph +
-    the ledger baseline; then ADD feat.exchange_into_host(rp._v, psi) to rp.F and build a BLOCKED
-    NonlinearProblem([rp.F, F_hf], [psi, feat.Hf]); SET rp._problem = the block. Because
-    RichardsProblem._ensure_problem only builds when _problem is None (richards.py:250-251), the
-    parent's step then solves the BLOCK with NO duplication of its route/retry/ledger logic.
-  * step: clean feature entry (Hf := Hf_n), call super().step() (which solves the block), then on
-    accept advance Hf_n := Hf + book any external feature discharge; on reject restore Hf.
-  * balance/total_water: extend the conserved total with the feature storage + a cum_feature_discharge
-    term for EXTERNAL feature flux (the end-BC conveyance discharge; the Stage-0.5 surface feed).
+THE EXCHANGE (capacity-capped, physically grounded -- fixes the pilot's H_f-explosion / soil
+over-pressurization):
+  exch_density = eff * (2*pi*Ks) * w(psi) * (H_f - psi)          [per unit ridge length]
+  * (2*pi*Ks) is the SATURATED cylindrical wall conductance (a derived scale, not an ad-hoc sigma).
+  * eff in [0,1] is the wall EFFICIENCY / lining factor (feat.sigma; 0 = clay-lined / sealed).
+  * w(psi) is the DIRECTIONAL capacity throttle: DISPERSE (H_f>psi) is limited by the soil's remaining
+    AIR capacity (theta_s-theta)/(theta_s-theta_r) -> 0 as the soil SATURATES (the no-Ss storage cap, so
+    the feature cannot over-pressurize saturated soil); DRAIN (H_f<psi) is limited by mobility kr(psi)
+    -> 0 as the soil dries. Sign-paired host/feature on the SAME edges -> conserves to machine precision.
+FEATURE OVERFLOW: the surface->feature feed is capped at the feature's headroom (H_f mean <= h_max); the
+un-captured pond STAYS on the surface (-> routes/runs off). Together the throttle bounds psi and the feed
+cap bounds H_f -- a soakaway fills, the soil around it saturates, and the excess overflows (the real
+behaviour the diagnostic showed missing).
 
-Exchange = the validated LINEAR sign-paired sigma (feature.py exchange_into_*): direction/trend are real
-physics, MAGNITUDE is relative/uncalibrated (the honest m4_impact framing). The sorptive-Kirchhoff
-closure is the deferred refinement.
+Linear-in-(H_f-psi) with the Ks scale -> magnitude is PHYSICALLY GROUNDED but still approximate (the full
+sorptive-Kirchhoff closure is the deferred refinement). Serial-only.
 """
 from __future__ import annotations
 
 import numpy as np
 import ufl
 from dolfinx import fem
+from dolfinx import mesh as dmesh
 from dolfinx.fem.petsc import NonlinearProblem
+from mpi4py import MPI
 from petsc4py import PETSc
 
 from pids_forward.physics.sequential_coupling import SequentialCoupledProblem
 
 
 class FeatureSequentialCoupled(SequentialCoupledProblem):
-    """SequentialCoupledProblem + ONE genuine embedded feature solved in a blocked [psi, H_f] Newton."""
+    """SequentialCoupledProblem + embedded feature(s) (capacity-capped exchange + overflow) in a blocked
+    [psi, H_f...] Newton."""
 
-    # blocked ponding solve: 'basic' linesearch (bt/cp stall on ponding onset -- the parent's rationale)
-    # + MUMPS direct on the [psi,H_f] block.
     _BLK_PETSC = {
         "snes_type": "newtonls", "snes_linesearch_type": "basic",
         "snes_rtol": 1e-9, "snes_atol": 1e-11, "snes_max_it": 40,
         "ksp_type": "preonly", "pc_type": "lu", "pc_factor_mat_solver_type": "mumps",
     }
+    H_MAX_DEFAULT = 0.5      # feature overflow head [m]: feed stops filling above this (excess pond stays)
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self._feat = None
-        self._feat_end_bc = None      # optional list of (locator, value) Dirichlet on H_f (feature ends)
+        self._feats = []              # list of dicts: feat, end_bc, h_max, stored0, stored_prev, Hf_entry
+        self._feeds = []              # surface->feature feeds: (footprint_top_dofs, intake Constant, feat)
+        self._exch_forms = []         # per-feature host-exchange flux scalar form (+ = into the host)
         self._blk_problem = None
-        self._feat_stored0 = None     # feature storage at the IC (ledger baseline)
-        self.cum_feature_discharge = 0.0   # cumulative EXTERNAL feature flux (end-BC discharge; + = out)
+        self.cum_feature_discharge = 0.0   # cumulative EXTERNAL feature flux (end-BC; + = leaves system)
         self.last_feature_discharge = 0.0
-        self._feeds = []              # surface->feature feeds: (footprint_top_dofs, intake Constant)
-        self.cum_feature_feed = 0.0   # cumulative pond->feature transfer [m^3] (INTERNAL; diagnostic only)
+        self.cum_feature_feed = 0.0   # cumulative pond->feature transfer [m^3] (INTERNAL; diagnostic)
+        self.cum_feature_overflow = 0.0    # pond NOT captured because the feature was full [m^3] (diag)
         self.last_feature_feed = 0.0
+        self._last_dt = 0.0
 
     # -- feature registration -------------------------------------------------
-    def add_embedded_feature(self, feat, *, end_bc=None):
-        """Register ONE EmbeddedFeature (conveyance + storage + sign-paired sigma exchange) into the
-        blocked solve. ``end_bc`` = optional LIST of ``(locator, value)`` Dirichlet specs on ``H_f``
-        (e.g. ``[(low_end, h_out)]`` for a conveyance discharge end, or ``[(top_end, h_in)]`` for a
-        charged inlet end, or both ends to impose a head drop)."""
-        if self._feat is not None:
-            raise NotImplementedError("FeatureSequentialCoupled currently supports ONE feature.")
-        self._feat = feat
-        self._feat_end_bc = list(end_bc) if end_bc else None
+    def add_embedded_feature(self, feat, *, end_bc=None, h_max=None):
+        """Register an EmbeddedFeature into the blocked solve. ``end_bc`` = optional list of
+        ``(locator, value)`` H_f Dirichlets (e.g. a conveyance discharge end). ``h_max`` = the overflow
+        head [m] (the feed stops filling the feature above it; default H_MAX_DEFAULT). ``feat.sigma`` is
+        the wall EFFICIENCY in [0,1] (0 = sealed)."""
+        self._feats.append({"feat": feat, "end_bc": list(end_bc) if end_bc else None,
+                            "h_max": float(self.H_MAX_DEFAULT if h_max is None else h_max), "stored0": None})
         self._built = False
         return feat
 
-    def _end_bc_list(self):
-        if not self._feat_end_bc:
-            return []
-        bcs = []
-        for loc, val in self._feat_end_bc:
-            dofs = fem.locate_dofs_geometrical(self._feat.V, loc)
-            if dofs.size == 0:
-                raise ValueError("add_embedded_feature: end_bc locator matched no H_f dof.")
-            bcs.append(fem.dirichletbc(PETSc.ScalarType(float(val)), dofs, self._feat.V))
-        return bcs
-
-    def add_feature_feed(self, locator, coeff):
-        """SURFACE -> FEATURE feed: capture ponded runoff at the top-surface footprint matched by
-        ``locator`` (``q = coeff * d`` [m/day], ``d = max(psi,0)``, like a grate inlet) and transfer the
-        captured VOLUME into the feature's stored head H_f (uniformly over Gamma -- conveyance then
-        redistributes it). This is how the feature acts on RUNOFF: pond -> feature -> (conveyance +
-        dispersal) soil/discharge. INTERNAL to the conserved total (pond down == feature storage up, to
-        machine precision), so it does NOT enter cum_feature_discharge. ``coeff`` [1/day] (Constant or
-        float). Footprint = the TOP dofs matched by ``locator``."""
-        if self._feat is None:
+    def add_feature_feed(self, locator, coeff, feat=None):
+        """SURFACE -> FEATURE feed: capture ponded runoff ``q=coeff*d`` at the top-surface footprint and
+        transfer the captured VOLUME into ``feat`` (uniform over Gamma), CAPPED at the feature headroom
+        (H_f mean <= h_max); the un-captured pond stays on the surface (overflow). INTERNAL to the
+        conserved total, so NOT booked as discharge. ``feat`` defaults to the first feature."""
+        if not self._feats:
             raise RuntimeError("add_feature_feed requires a feature (call add_embedded_feature first).")
+        target = feat if feat is not None else self._feats[0]["feat"]
         top = self._top_dofs_arr
         sel = top[locator(self._coords[top].T)]
         if sel.size == 0:
@@ -99,105 +89,151 @@ class FeatureSequentialCoupled(SequentialCoupledProblem):
             self.mesh, PETSc.ScalarType(float(coeff)))
         if not float(C.value) >= 0.0:
             raise ValueError(f"add_feature_feed requires coeff >= 0 [1/day]; got {coeff!r}")
-        self._feeds.append((np.sort(sel).astype(np.int64), C))
+        self._feeds.append((np.sort(sel).astype(np.int64), C, target))
         return C
 
-    def _apply_feature_feed(self, dt):
-        """Transfer captured pond into H_f, CONSERVING (pond removed == feature storage added). Called on
-        an accepted step AFTER the parent's surface update, on the post-Richards pond. dHf uniform over
-        Gamma: phi*A*dHf*|Gamma| == V_removed, so the conserved total is invariant under the feed."""
-        feat = self._feat
-        psi = self._rp.psi.x.array
-        v_tot = 0.0
-        for (dofs, C) in self._feeds:
-            d_post = np.maximum(psi[dofs], 0.0)
-            coeff = float(C.value)
-            remove = np.minimum(coeff * d_post * dt, d_post)        # depth removed (clamped to the pond)
-            psi[dofs] -= remove
-            V = float(np.sum(remove * self._A_i[dofs]))             # volume captured [m^3]
-            if V > 0.0:
-                dHf = V / (feat.porosity * feat.area * feat.length)  # uniform over Gamma
-                feat.Hf.x.array[feat._gamma_dofs] += dHf
-                v_tot += V
-        if self._feeds:
-            self._rp.psi.x.scatter_forward()
-            feat.Hf.x.scatter_forward()
-        self.last_feature_feed = v_tot / dt if dt > 0 else 0.0
-        self.cum_feature_feed += v_tot
+    def _end_bcs_all(self):
+        bcs = []
+        for rec in self._feats:
+            f = rec["feat"]
+            bcs.append(f.pin_bc())
+            for (loc, val) in (rec["end_bc"] or []):
+                dofs = fem.locate_dofs_geometrical(f.V, loc)
+                if dofs.size == 0:
+                    raise ValueError("add_embedded_feature: end_bc locator matched no H_f dof.")
+                bcs.append(fem.dirichletbc(PETSc.ScalarType(float(val)), dofs, f.V))
+        return bcs
+
+    # -- the capacity-capped exchange -----------------------------------------
+    def _throttle(self, Hf, psi):
+        """Directional capacity throttle w(psi): DISPERSE (H_f>psi) limited by AIR capacity
+        (theta_s-theta)/(theta_s-theta_r) -> 0 at saturation (no-Ss storage cap); DRAIN (H_f<psi) limited
+        by mobility kr -> 0 when dry."""
+        s = self.soil
+        air = ufl.max_value((s.theta_s - s.theta_ufl(psi)) / (s.theta_s - s.theta_r), 0.0)
+        kr = s.K_ufl(psi) / s.Ks
+        return ufl.conditional(ufl.gt(Hf, psi), air, kr)
+
+    def _exch_density(self, f, psi):
+        """Per-length capacity-capped exchange flux density (+ = feature -> soil/host)."""
+        wall = 2.0 * np.pi * float(self.soil.Ks)
+        return f.sigma * wall * self._throttle(f.Hf, psi) * (f.Hf - psi)
 
     # -- form assembly: wrap the parent then build the blocked problem --------
     def _finalize_forms(self):
         super()._finalize_forms()          # builds rp.F, routing graph, ledger baseline; rp._problem=None
-        if self._feat is None:
+        if not self._feats:
             return
         rp = self._rp
-        feat = self._feat
-        v_f = ufl.TestFunction(feat.V)
-        # couple the feature into the psi residual (sign-paired with the feature block -> conservative)
-        rp.F = rp.F + feat.exchange_into_host(rp._v, rp.psi)
-        # the H_f residual: storage + 1-D conveyance + exchange-into-feature + the off-Gamma pin allocation
-        F_hf = (feat.storage_form(v_f, rp.dt) + feat.conveyance_form(v_f)
-                + feat.exchange_into_feature(v_f, rp.psi) + feat.Hf * v_f * feat._dPoff)
+        F_hfs, funcs = [], [rp.psi]
+        # ONE shared ridge meshtags for the host-exchange terms in F_psi (one subdomain_data per integral
+        # type per form). Tag k+1 = feature k's edges.
+        edim = self._feats[0]["feat"]._edim
+        all_e = np.concatenate([rec["feat"].feat_edges for rec in self._feats])
+        all_t = np.concatenate([np.full(rec["feat"].feat_edges.size, k + 1, dtype=np.int32)
+                                for k, rec in enumerate(self._feats)])
+        if np.unique(all_e).size != all_e.size:
+            raise NotImplementedError("features share a ridge edge (overlapping Gamma).")
+        order = np.argsort(all_e)
+        host_ft = dmesh.meshtags(self.mesh, edim, all_e[order], all_t[order])
+        dG_host = ufl.Measure("ridge", domain=self.mesh, subdomain_data=host_ft)
+        self._exch_forms = []
+        for k, rec in enumerate(self._feats):
+            f = rec["feat"]
+            v_f = ufl.TestFunction(f.V)
+            exch = self._exch_density(f, rp.psi)                 # + = feature -> soil
+            rp.F = rp.F - exch * rp._v * dG_host(k + 1)          # source into the host soil
+            F_hfs.append(f.storage_form(v_f, rp.dt) + f.conveyance_form(v_f)
+                         + exch * v_f * f.dGamma + f.Hf * v_f * f._dPoff)   # sink on H_f (same edges)
+            funcs.append(f.Hf)
+            self._exch_forms.append(fem.form(exch * dG_host(k + 1)))        # host-exchange flux (+into host)
+            if rec["stored0"] is None:
+                rec["stored0"] = f.stored_water()
         self._blk_problem = NonlinearProblem(
-            [rp.F, F_hf], [rp.psi, feat.Hf], bcs=[feat.pin_bc()] + self._end_bc_list(),
+            [rp.F] + F_hfs, funcs, bcs=self._end_bcs_all(),
             petsc_options_prefix="featseq_", petsc_options=self._BLK_PETSC, kind="mpi")
-        rp._problem = self._blk_problem    # the parent's step solves THIS block (richards.py:250-251)
-        if self._feat_stored0 is None:
-            self._feat_stored0 = feat.stored_water()
+        rp._problem = self._blk_problem
 
     # -- external feature flux (booked into cum_feature_discharge) -------------
-    def _feature_discharge_rate(self):
-        """Net EXTERNAL feature flux [m^3/day], SIGNED so + = water LEAVES the system via the feature
-        end-BC (a conveyance discharge), - = water ENTERS (a charged inlet) -- matching cum_outflow /
-        cum_drainage (positive sinks subtracted in balance()). From the feature water balance
-        d(stored)/dt = (soil -> feature) - Q_end, with (soil -> feature) = -host_exchange_flux
-        (host_exchange_flux is + INTO the host), so Q_end = -host_exchange_flux - d(stored)/dt. Returns 0
-        with no end-BC (the soil<->feature exchange is internal to the conserved total)."""
-        if self._feat_end_bc is None:
+    def _feature_discharge_rate(self, k):
+        """Net EXTERNAL feature flux [m^3/day] for feature k via its end-BC, + = leaves the system. From
+        d(stored)/dt = (soil->feature) - Q_end with (soil->feature) = -(host exchange), so
+        Q_end = -host_exch - d(stored)/dt. 0 with no end-BC."""
+        rec = self._feats[k]
+        if not rec["end_bc"]:
             return 0.0
-        feat = self._feat
-        d_stored = (feat.stored_water() - self._feat_stored_prev) / self._last_dt if self._last_dt else 0.0
-        host_exch = feat.host_exchange_flux(self._rp.psi)   # + = into the host (feature loses to soil)
-        return -host_exch - d_stored                        # Q_end: + = leaves the system via the end-BC
+        f = rec["feat"]
+        d_stored = (f.stored_water() - rec["stored_prev"]) / self._last_dt if self._last_dt else 0.0
+        host_exch = self.mesh.comm.allreduce(fem.assemble_scalar(self._exch_forms[k]), op=MPI.SUM)
+        return -host_exch - d_stored
+
+    def _apply_feature_feed(self, dt):
+        """Transfer captured pond into each fed feature's H_f, CAPPED at h_max (overflow) and CONSERVING
+        (pond removed == feature storage added)."""
+        psi = self._rp.psi.x.array
+        v_tot = overflow = 0.0
+        for (dofs, C, feat) in self._feeds:
+            d_post = np.maximum(psi[dofs], 0.0)
+            remove_full = np.minimum(float(C.value) * d_post * dt, d_post)   # depth the feed would take
+            V_full = float(np.sum(remove_full * self._A_i[dofs]))
+            if V_full <= 0.0:
+                continue
+            cap = feat.porosity * feat.area * feat.length                    # storage per unit head [m^2]
+            rec = next(r for r in self._feats if r["feat"] is feat)
+            headroom = cap * max(0.0, rec["h_max"] - feat.stored_water() / cap) if cap > 0 else 0.0
+            scale = 1.0 if V_full <= headroom else (headroom / V_full if headroom > 0 else 0.0)
+            V_t = scale * V_full
+            psi[dofs] -= scale * remove_full                                 # remove only the captured pond
+            if V_t > 0.0:
+                feat.Hf.x.array[feat._gamma_dofs] += V_t / cap
+            v_tot += V_t
+            overflow += V_full - V_t                                         # left on the surface
+        if self._feeds:
+            self._rp.psi.x.scatter_forward()
+            for rec in self._feats:
+                rec["feat"].Hf.x.scatter_forward()
+        self.last_feature_feed = v_tot / dt if dt > 0 else 0.0
+        self.cum_feature_feed += v_tot
+        self.cum_feature_overflow += overflow
 
     # -- time stepping: feature retry-safety + ledger around the parent step ---
     def step(self, dt: float):
-        if self._feat is None:
+        if not self._feats:
             return super().step(dt)
-        feat = self._feat
         self._ensure_built()
-        # clean per-step entry: the feature iterate restarts from the accepted t_n reference.
-        feat.Hf.x.array[:] = feat.Hf_n.x.array
-        feat.Hf.x.scatter_forward()
-        Hf_entry = feat.Hf.x.array.copy()
-        self._feat_stored_prev = feat.stored_water()
         self._last_dt = dt
-        conv, it = super().step(dt)        # solves the blocked [psi, H_f] problem
+        for rec in self._feats:
+            f = rec["feat"]
+            f.Hf.x.array[:] = f.Hf_n.x.array
+            f.Hf.x.scatter_forward()
+            rec["Hf_entry"] = f.Hf.x.array.copy()
+            rec["stored_prev"] = f.stored_water()
+        conv, it = super().step(dt)            # solves the blocked [psi, H_f...] problem
         if conv:
-            # 1. book the EXTERNAL end-BC discharge from the SOLVED state (before the feed, which is an
-            #    internal pond->feature transfer that must NOT be counted as discharge).
-            disch = self._feature_discharge_rate()
+            disch = sum(self._feature_discharge_rate(k) for k in range(len(self._feats)))
             self.cum_feature_discharge += dt * disch
             self.last_feature_discharge = disch
-            # 2. apply the surface->feature feed (pond -> H_f, conserving); re-sync references after.
             self._apply_feature_feed(dt)
             self._rp.psi_n.x.array[:] = self._rp.psi.x.array
             self._rp.psi_n.x.scatter_forward()
-            feat.Hf_n.x.array[:] = feat.Hf.x.array
-            feat.Hf_n.x.scatter_forward()
+            for rec in self._feats:
+                f = rec["feat"]
+                f.Hf_n.x.array[:] = f.Hf.x.array
+                f.Hf_n.x.scatter_forward()
         else:
-            feat.Hf.x.array[:] = Hf_entry
-            feat.Hf.x.scatter_forward()
+            for rec in self._feats:
+                f = rec["feat"]
+                f.Hf.x.array[:] = rec["Hf_entry"]
+                f.Hf.x.scatter_forward()
         return conv, it
 
     # -- ledger: include the feature storage + external discharge --------------
     def total_water(self) -> float:
-        base = super().total_water()
-        return base + (self._feat.stored_water() if self._feat is not None else 0.0)
+        return super().total_water() + sum(rec["feat"].stored_water() for rec in self._feats)
 
     def balance(self) -> float:
         self._ensure_built()
-        feat0 = self._feat_stored0 or 0.0
+        feat0 = sum((rec["stored0"] or 0.0) for rec in self._feats)
         dtotal = self.total_water() - (self._w0 + self._surf0 + feat0)
         return dtotal - (self.cum_rain - self.cum_outflow - self.cum_drainage
                          - self.cum_feature_discharge + self.cum_handoff_imbalance)
