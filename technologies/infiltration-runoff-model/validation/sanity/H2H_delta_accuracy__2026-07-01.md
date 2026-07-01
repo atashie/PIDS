@@ -67,4 +67,24 @@ in ParFlow (no lateral GHB) so infiltrated water stays and total outflow = overl
 (c) an IC where in-house conserves (FC, its validated regime — applied to both codes). This isolates the real
 question: does the in-house abstraction reproduce ParFlow's resolved TRENCH effect.
 
-_(ATTEMPT 2 pending decision)_
+---
+
+## ★ DECISION (Arik, 2026-07-01): ParFlow-PRIMARY — retire the in-house feature layer for this endeavor
+
+**Attempt 2 was NOT run.** Arik decided on the accumulated evidence, which is sufficient without a cleaner
+comparison:
+- **In-house cannot resolve features** (W0a: brute-force material zone collapses at realistic size — a solver
+  formulation limit, not fixable by mesh/edge/Jacobian).
+- **Its instant-saturation abstraction is conservation-fragile** (attempt 1: 5 % with a wet antecedent, the
+  phantom exceeding the signal; 3 % at the trench extreme; only 0.22 % for a single feature in dry soil).
+- **Its operator-split baseline has no clean converged absolute** (the ~24 pp gap vs monolithic; route_substeps
+  calibrated-not-convergeable — see the W1 finding).
+- **Its speed edge is modest** (~2× at this scale) and would not survive ParFlow parallelization.
+- **ParFlow does what in-house cannot:** resolves the feature (W0b, with analytic Jacobian + tol 1e-6), gives a
+  grid-converged partition (0.909→0.908), and carries published DOE/CONUS validation pedigree.
+
+**New posture:** ParFlow is the primary (likely sole) engine for this endeavor. PIDS features = resolved
+high-K material zones in ParFlow (W0 proved viable). The in-house Richards+overland base engine remains a
+validated historical asset but is **not** the vehicle here; the in-house feature layer (embedded + instant-
+saturation) is **retired for this endeavor**. See the reframed strategy + the open credibility-independence
+question (what provides the independent cross-check now that in-house is not the primary).

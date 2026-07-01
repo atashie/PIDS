@@ -1,5 +1,18 @@
 # PIDS Forward-Model — Strategy Reset & Resolved-Feature Plan (2026-06-30, rev. 3 — post-Codex ×2)
 
+> **★★ MAJOR PIVOT (Arik, 2026-07-01): ParFlow-PRIMARY — the in-house engine is retired for this endeavor.**
+> After W0 + a cross-code head-to-head, the in-house model lost its justification: it cannot resolve features
+> (W0a collapse), its instant-saturation abstraction is conservation-fragile (H2H: 5% wet / 3% trench), its
+> operator-split baseline has no clean converged absolute (the ~24pp gap + calibrated route_substeps), and its
+> speed edge is modest. ParFlow does all of it — resolves the feature (analytic Jac + tol 1e-6), grid-converges
+> (0.909→0.908), and carries published pedigree. **NEW PLAN: implement PIDS features directly in ParFlow as
+> resolved high-K zones; ParFlow owns the converged baseline + the feature sweeps.** The workstreams below are
+> REFRAMED (W1 = ParFlow converged baseline [mostly done]; W2 = parameterized ParFlow feature decks, not the
+> in-house instant-saturation productionization; W3 = credibility via ParFlow's own convergence + pedigree +
+> the hand-calc bound + an OPEN question on the independent second-code cross-check; W4 = pftools sweeps;
+> W5 = retire in-house feature layer + docs). Binding record `validation/sanity/H2H_delta_accuracy__2026-07-01.md`.
+> **NEXT = settle the credibility-independence question, then W2 (ParFlow feature decks).**
+>
 > **★ W0 DE-RISK COMPLETE (2026-07-01) — PROCEED.** Both prongs answered (record
 > `validation/sanity/W0_derisk__2026-06-30.md`): **W0a RED** (in-house brute-force resolved material zone
 > confirmed dead — root cause = operator-split + no specific storage, not resolution/edge/Jacobian → use the
