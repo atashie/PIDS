@@ -86,6 +86,9 @@ STORM = dict(rate=0.50, storm_dur=0.30, t_end=0.50)   # VERBATIM from feature_pr
 SCENARIOS = {
     "clay_feature": dict(soil=CLAY, feature=FEATURE, **STORM),
     "loam_feature": dict(soil=LOAM, feature=FEATURE, **STORM),
+    # H2H (2026-07-01): baseline = the feature Box filled with CLAY (identical grid/mesh, zone K == matrix
+    # -> NO feature) so the feature-vs-baseline delta isolates ONLY the coarse-sand contrast.
+    "clay_baseline": dict(soil=CLAY, feature=CLAY, **STORM),
 }
 
 N_STORM_FRAMES = 20
@@ -257,7 +260,10 @@ def configure_static(r, soil, feature):
     r.Solver = "Richards"
     r.Solver.MaxIter = 25000
     r.Solver.Nonlinear.MaxIter = 200
-    r.Solver.Nonlinear.ResidualTol = 1e-8
+    # ResidualTol 1e-6 (was 1e-8): W0b/B3 FINDING -- the strict 1e-8 STALLS in the stiff convergent regime
+    # (KINSOL_STEP_LT_STPTOL, residual plateaus ~1e-7 near-miss); 1e-6 completes the full storm, 0 failures,
+    # 3x faster. 1e-6 is a standard, defensible nonlinear tol for overland-coupled Richards. (PF_TOL overrides.)
+    r.Solver.Nonlinear.ResidualTol = float(os.environ.get("PF_TOL", "1e-6"))
     r.Solver.Nonlinear.EtaChoice = "EtaConstant"
     r.Solver.Nonlinear.EtaValue = 1e-3
     r.Solver.Nonlinear.UseJacobian = os.environ.get("PF_JAC", "1").strip() != "0"
