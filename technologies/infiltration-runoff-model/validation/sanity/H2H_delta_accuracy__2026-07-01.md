@@ -40,6 +40,31 @@ gap); single feature, one storm, one geometry — a direction test, not a full v
 
 ---
 
-## Results
+## Results — ATTEMPT 1 (single 0.15 m tunnel): INCONCLUSIVE (confounded)
 
-_(pending — in-house baseline+feature; ParFlow baseline+feature)_
+| code | baseline | feature | delta | notes |
+|---|---|---|---|---|
+| in-house | routed/R=0.4522 | routed/R=0.4380 (intake/R=+0.0037, **\|bal\|/R=5.2%**) | **−1.42 pp** | ~40-50 s/run |
+| ParFlow | 0.918 (infil 0.1478) | 0.918 (infil 0.1478) | **0.00** | identical to 4 sig figs; ~1m45/run |
+
+**Verdict: INCONCLUSIVE — three confounds, not a real disagreement:**
+1. **Feature too small to signal in ParFlow.** 0.15 m tunnel = 0.19 % of the 3×4 m surface at ~2.4 cells
+   across → negligible/under-resolved. ParFlow (conservative) correctly reports ~0. Not "no effect" — "too
+   small to measure at domain scale." (Matches the validated in-house single-tunnel −0.6 pp = small; the −21 %
+   was a continuous TRENCH.)
+2. **In-house −1.42 pp is largely PHANTOM.** Runoff drop (1.42 %) EXCEEDS actual intake (0.37 %), and \|bal\|
+   = 5.2 % — most of the apparent effect is conservation error, not interception. Cause: the hydrostatic
+   water-table IC put the feature column in saturated soil, breaking the storage-buffer bound (validated case
+   used a drier FC IC → 0.22 %). **Finding: the instant-saturation abstraction's conservation is regime-fragile
+   (degrades badly with a saturated antecedent).**
+3. **Base-BC + metric mismatch.** In-house = closed base, overland-only metric; ParFlow = open lateral-GW
+   drain, overland+GW LUMPED metric. A real feature effect (overland→infiltration→GW) is invisible in ParFlow's
+   lumped metric AND its infiltrated water exits as GW instead of staying to reduce runoff.
+
+**→ Redesign needed (ATTEMPT 2):** (a) a BIGGER feature (a **trench along the convergence line** — the
+in-house-validated −21 % regime, a signal well above the noise floor in both codes); (b) **matched closed base**
+in ParFlow (no lateral GHB) so infiltrated water stays and total outflow = overland-only, matching in-house;
+(c) an IC where in-house conserves (FC, its validated regime — applied to both codes). This isolates the real
+question: does the in-house abstraction reproduce ParFlow's resolved TRENCH effect.
+
+_(ATTEMPT 2 pending decision)_
