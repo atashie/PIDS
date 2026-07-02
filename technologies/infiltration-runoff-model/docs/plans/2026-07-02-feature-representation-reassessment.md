@@ -226,7 +226,9 @@ Full record: `validation/sanity/feature_probes_E1E2_porosity__2026-07-02.md`. Su
   storage (dry-starting reservoir), supply-limited intake; **unit-cell-scale scope, exhausts at storm end**.
 - **E1b + E2: both PFMG walls are contrast/preconditioner-conditional, not physical.** SMG opens both
   (answer-invariant, 0.000 pp control); E1b opens wall A at 58× under plain PFMG. Near-surface feature
-  convergence now ESTABLISHED (0.04 pp); w=0.15 runs at tol 1e-6. Walker2 rejected (stalls the valid case).
+  convergence ~~ESTABLISHED~~ *(superseded — DOWNGRADED to "supported" in the post-verdict review
+  paragraph below: the all-SMG baseline control stalls, so the 0.04 pp comparison is cross-
+  preconditioner)*; w=0.15 runs at tol 1e-6. Walker2 rejected (stalls the valid case).
 - **Decision-table row hit: E1 saturates + walls open → Tier P = equivalent-zone INSIDE ParFlow** (mild
   contrast, width-normalized-consistent across every tested grid), single code through W4; in-house
   embedded revival stays optional (E3 gate) for speed/field-scale/credibility-independence.
