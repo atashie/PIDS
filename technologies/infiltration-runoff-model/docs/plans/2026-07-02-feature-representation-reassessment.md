@@ -242,6 +242,39 @@ near-surface claim is DOWNGRADED to supported (the all-SMG baseline control stal
 preconditioner dominates; SMG is a per-case lever**); the 86.4 SMG fill is a labeled deviation from the
 PFMG-only pre-registration (conclusion robust without it).
 
+## 12. Architecture verdict (2026-07-02, discussed with Arik)
+
+The question — *can a modified ParFlow or modified in-house model incorporate realistic connected PIDS
+features (infiltration/storage/conveyance), or is there a fundamental Richards mismatch?* — answered:
+
+- **No fundamental mismatch — with Richards as the SOIL HOST.** Every soil-side process PIDS needs
+  (sharp intake fronts, capillary barriers, exfiltration, unsaturated redistribution) is Richards' home
+  turf and is validated somewhere in our stack (Tier-R resolved unit cells; the M4 exchange laws).
+- **Monolithic single-continuum resolution IS the mismatch — now evidence-based.** Every monolithic
+  attempt failed the same way (in-house resolved zones: formulation-dead [no-Ss degeneracy]; the
+  blocked-[ψ,H_f] Newton: not physical + conservative; ParFlow at extreme contrast × thin cells:
+  per-case conditioning pockets, completion non-monotonic in grid/tol/Ks/preconditioner); every
+  split/represented approach succeeded (sequential overland; M4 laws — zero solver failures ever;
+  equivalent-zone at mild contrast). Connectivity makes resolving strictly worse (global conditioning;
+  boundary-coupling sensitivity — the DirEquil sign-flip) and representation strictly easier (a routed
+  graph exchanging with Richards — the sequential-overland pattern, buried).
+- **The feature INTERIOR is partially outside Richards' validity:** partially-saturated fast flow in
+  coarse fills is macropore/film-regime physics (why MACRO uses a kinematic wave); open segments are
+  conduit flow. The regime structure rescues this: features are either dry-waiting or full (fill <0.1 d
+  in the tested storm), and a full fill is plain Darcy conveyance. The interior needs ~3 numbers
+  (storage volume, interface conductance, conveyance capacity), not a PDE — E1 proved the interior
+  dynamics are budget-irrelevant at unit-cell scale.
+- **Both "modified" paths are concrete:** ParFlow = Tier R + optionally an operator-split network
+  SIDECAR exchanging via per-step source terms (the CLM coupling pattern — no fork of the C core);
+  in-house = the M4 laws + a routed 1-D network per the sequential pattern + an Ss-style saturation
+  regularization (the W0a killer; numerics, not physics), gated by E3.
+- **The one core function validated NOWHERE is conveyance-to-outlet** — the load-bearing open hole.
+  Falsifiers for this verdict are queued as tests: exchange laws failing in the conveyance-limited
+  regime, or coupled-network conservation fragility (H2H-phantom-like).
+
+**Forward plan: `2026-07-02-two-tier-feature-roadmap.md`** (Phase A = T-R2 finite-conductance outlet;
+B = W4 design-rule sweeps; C = unit-cell + first connected reference; D = Tier-P host decision).
+
 ## 9. Key citations
 
 Vimoke & Taylor 1962 (drain effective-K correction; HYDRUS); Fipps, Skaggs & Tanji 1986; Hooghoudt 1940 /

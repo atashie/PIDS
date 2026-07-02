@@ -5,6 +5,17 @@
 > in-house model's folders, or the global memory index. Running notes for this
 > track go in [`NOTES.md`](NOTES.md), not the global memory.
 
+> **⚠ ROLE UPDATE (2026-07-01/02) — §1/§3 below are SUPERSEDED.** ParFlow is now the **PRIMARY engine
+> (Tier R)** for PIDS-feature reference science — the ParFlow-PRIMARY pivot (2026-07-01) and the
+> two-tier reassessment (2026-07-02, [`../docs/plans/2026-07-02-feature-representation-reassessment.md`](../docs/plans/2026-07-02-feature-representation-reassessment.md)):
+> ParFlow owns the resolved, grid-consistent **numerical truth** for features inside its solver envelope
+> (analytic Jacobian + `ResidualTol=1e-6` mandatory; PFMG/SMG = per-case levers; mild-contrast fills
+> validated Ks-independent), and a **represented feature network (Tier P)** is validated against it.
+> "PIDS features are out of scope here" no longer holds — the feature workflow lives in `cases/`
+> (`feature_trench_tiltedv.py`, `run_feature_sweep.py`, `run_probe_ks_solver.py` + TDD analysis). The
+> in-house DOLFinx model remains a validated historical asset; its embedded-feature revival is optional
+> (E3-gated). Forward plan: [`../docs/plans/2026-07-02-two-tier-feature-roadmap.md`](../docs/plans/2026-07-02-two-tier-feature-roadmap.md).
+
 ## 1. Purpose
 ParFlow is the open-source, community-standard integrated 3-D variably-saturated +
 overland flow model we stand up **alongside** the in-house [`../forward-model/`](../forward-model/)
@@ -82,3 +93,5 @@ Kollet & Maxwell 2006, *Adv. Water Resour.* 29(7):945–958 · Maxwell et al. 20
 | 2026-06-08 | **Phase A complete.** Docker Engine (`docker.io` 29.1.3) installed in WSL; `parflow/parflow:latest` pulled (digest `sha256:ac194a1…`); smoke test `example_single.tcl` passed (`Problem solved`, no errors, 0.12 s). Recipe documented in [`INSTALL.md`](INSTALL.md). |
 | 2026-06-08 | **Phase B started.** B1 Python/pftools idiom validated; B2 clean 1-D loam infiltration column ([`cases/column_1d.py`](cases/column_1d.py)) runs on ParFlow 3.15.0 and passes physical sanity — IC saturation matches analytic vG to 4 d.p., mass-balance error 2.9e-6. Worked up in [`USAGE.md`](USAGE.md). Pending Codex review of the track. |
 | 2026-06-08 | **Codex review** (read-only) of the track: no correctness bug in the deck (grid/BCs/cycle/solver/vG mapping/flux-sign all validated). Fixed 3 doc-accuracy items: (1) readout now computes the **full** storage balance — ParFlow conserves to **2.1e-9**; the 2.9e-6 θ-residual is the compressible S·Ss·ψ term the in-house model lacks; (2) air-entry delta broadened (θ, K, near-sat tangent, front speed); (3) docstring run-cmd aligned to the explicit mount path. |
+| 2026-07-01 | **ROLE PIVOT: ParFlow-PRIMARY** (strategy reset; the in-house feature layer retired for this endeavor). W0b: ParFlow resolves the clay/coarse-fill ~5,838× contrast to completion with the **analytic Jacobian + `ResidualTol=1e-6`** (both mandatory). **W2:** parameterized feature-trench workflow shipped (`cases/feature_trench_tiltedv.py` + TDD host-side analysis + resumable driver); closed-base infiltration-trench headline banked. |
+| 2026-07-02 | **Two-tier reassessment + E1/E2 probes + TWO corrections (porosity accounting; effective-width quantization).** Headline restated: **≈ −41.1 pp runoff reduction per meter of trench width** (per-width grid-converged from the coarse grid; **Ks-INDEPENDENT 5.8×→58,000×** = storage-dominated at unit-cell scale). Solver walls were **PFMG-conditional** (SMG = per-case lever, answer-invariant; Walker2 rejected). **Tier P = equivalent-zone at mild contrast.** Records: [`../validation/sanity/feature_probes_E1E2_porosity__2026-07-02.md`](../validation/sanity/feature_probes_E1E2_porosity__2026-07-02.md) (+ the v1 record's ⚠ blocks). Roadmap: Phase A = finite-conductance outlet (conveyance archetype). |
