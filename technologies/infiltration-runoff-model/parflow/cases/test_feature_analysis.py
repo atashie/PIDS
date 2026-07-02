@@ -1,0 +1,152 @@
+"""Tests for feature_analysis.py -- host-side ParFlow trench-workflow analysis.
+
+The load-bearing piece is the direct Manning edge-flux reconstruction of overland outflow at the
+y=W outlet (Codex flagged it needs its own validation gate). These tests pin the ARITHMETIC with
+clean hand-computable values; the physical validation (does it match ParFlow's scheme) is the
+run-time G-edgeflux gate against total_out_nogw.
+
+Run (WSL pids-fem):  cd parflow/cases && python -m pytest test_feature_analysis.py -q
+"""
+import numpy as np
+import pytest
+
+import feature_analysis as fa
+
+
+# ---- manning_outflow_rate: volumetric overland outflow across an edge row [m^3/day] ----
+# rate = sum_x (sqrt(slope)/n_pf) * d^(5/3) * dx
+
+def test_manning_single_cell_unit_everything():
+    # d=1, slope=1 (sqrt=1), n=1, dx=1 -> 1 * 1^(5/3) * 1 = 1.0
+    assert fa.manning_outflow_rate(np.array([1.0]), slope=1.0, n_pf=1.0, dx=1.0) == pytest.approx(1.0)
+
+
+def test_manning_depth_five_thirds_power():
+    # d=8 -> 8^(5/3) = 2^5 = 32  (pins the exponent)
+    assert fa.manning_outflow_rate(np.array([8.0]), slope=1.0, n_pf=1.0, dx=1.0) == pytest.approx(32.0)
+
+
+def test_manning_scales_inverse_n_sqrt_slope_and_dx():
+    # d=1, slope=0.04 (sqrt=0.2), n=2, dx=3 -> 0.2/2 * 1 * 3 = 0.3
+    assert fa.manning_outflow_rate(np.array([1.0]), slope=0.04, n_pf=2.0, dx=3.0) == pytest.approx(0.3)
+
+
+def test_manning_sums_over_cells_zero_depth_no_contribution():
+    # cells [0,1,0,1], unit params -> 2 * 1 = 2.0
+    assert fa.manning_outflow_rate(np.array([0.0, 1.0, 0.0, 1.0]), slope=1.0, n_pf=1.0, dx=1.0) == pytest.approx(2.0)
+
+
+# ---- cumulative_edge_flux: time-integrated overland volume [m^3] (trapezoid) ----
+
+def test_cumulative_constant_rate_is_rate_times_duration():
+    d = np.array([[1.0], [1.0], [1.0]])  # (nt=3, nx=1), constant depth
+    out = fa.cumulative_edge_flux(d, times=np.array([0.0, 1.0, 2.0]), slope=1.0, n_pf=1.0, dx=1.0)
+    assert out[0] == pytest.approx(0.0)
+    assert out[-1] == pytest.approx(2.0)  # rate 1.0 over duration 2.0
+
+
+def test_cumulative_ramp_uses_trapezoid():
+    d = np.array([[0.0], [1.0]])  # rate ramps 0 -> 1
+    out = fa.cumulative_edge_flux(d, times=np.array([0.0, 1.0]), slope=1.0, n_pf=1.0, dx=1.0)
+    assert out[-1] == pytest.approx(0.5)  # trapz((0,1)) over dt=1
+
+
+# ---- partition: cum_rain / soil_storage_change / pond_change / total_out / frac ----
+
+def test_partition_arithmetic():
+    # W_soil = theta.sum * cell_vol(=1): [0.20, 0.22] -> dSoil = 0.02
+    theta = np.array([0.20, 0.22]).reshape(2, 1, 1, 1)
+    # top-cell pressure -> d = max(psi,0): [0, 0.03] -> pond_change 0.03
+    press = np.array([-0.5, 0.03]).reshape(2, 1, 1, 1)
+    p = fa.partition(times=np.array([0.0, 0.3]), press=press, theta=theta,
+                     dx=1.0, dy=1.0, dz=1.0, rate=0.5, storm_dur=0.3)
+    assert p["cum_rain"] == pytest.approx(0.15)            # 0.5 * area(1) * 0.3
+    assert p["soil_storage_change"] == pytest.approx(0.02)
+    assert p["pond_change"] == pytest.approx(0.03)
+    assert p["total_out"] == pytest.approx(0.10)           # 0.15 - 0.02 - 0.03
+    assert p["frac"] == pytest.approx(0.10 / 0.15)
+
+
+def test_partition_weights_z_layers_by_dz_scale():
+    # variable-dz (near-surface package): W_soil is a VOLUME integral -> weight each z-layer by dz_scale.
+    # 2 layers, dz_scale=[0.5, 1.5] (sum=NZ=2); only the thick top layer's theta changes by 0.2.
+    theta = np.array([[[[0.1]], [[0.2]]], [[[0.1]], [[0.4]]]])   # (nt=2, nz=2, ny=1, nx=1)
+    press = np.full((2, 2, 1, 1), -0.5)                          # no ponding
+    p = fa.partition(times=np.array([0.0, 0.3]), press=press, theta=theta,
+                     dx=1.0, dy=1.0, dz=1.0, rate=0.0, storm_dur=0.3,
+                     dz_scale=np.array([0.5, 1.5]))
+    assert p["soil_storage_change"] == pytest.approx(0.30)      # 1.5 * (0.4 - 0.2) = 0.30 (not the uniform 0.20)
+
+
+# ---- overland_edge_flux from a press field: must pick TOP-z + OUTLET-y (last indices) ----
+
+def test_overland_edge_flux_picks_top_z_and_outlet_y():
+    # n_man_si=86400 -> n_pf=1.0; only the top-z / outlet-y cell is wet at t=1
+    press = np.full((2, 2, 2, 1), -1.0)   # (nt, nz, ny, nx)
+    press[1, 1, 1, 0] = 1.0               # t=1, top-z, outlet-y
+    out = fa.overland_edge_flux(times=np.array([0.0, 1.0]), press=press,
+                                slope_y=1.0, n_man_si=86400.0, dx=1.0)
+    assert out[-1] == pytest.approx(0.5)  # rate 0->1, trapz = 0.5
+
+
+def test_overland_edge_flux_ignores_nonoutlet_and_subsurface_cells():
+    press = np.full((2, 2, 2, 1), -1.0)
+    press[1, 1, 1, 0] = 1.0   # top-z, outlet-y -> counts
+    press[1, 1, 0, 0] = 5.0   # top-z, y=0 (not the outlet) -> must be ignored
+    press[1, 0, 1, 0] = 5.0   # outlet-y, z=0 (subsurface) -> must be ignored
+    out = fa.overland_edge_flux(times=np.array([0.0, 1.0]), press=press,
+                                slope_y=1.0, n_man_si=86400.0, dx=1.0)
+    assert out[-1] == pytest.approx(0.5)
+
+
+# ---- difference_of_runs: overland = total_out(nogw); gw = total_out(full) - total_out(nogw) ----
+
+def test_difference_of_runs_splits_overland_and_gw():
+    d = fa.difference_of_runs(full={"total_out": 1.0}, nogw={"total_out": 0.7})
+    assert d["overland"] == pytest.approx(0.7)
+    assert d["gw"] == pytest.approx(0.3)
+
+
+# ---- feature_delta: feature - baseline ----
+
+def test_feature_delta_lumped_and_overland():
+    base = {"frac": 0.90, "overland_edge": 0.5, "total_out": 0.68, "cum_rain": 1.0}
+    feat = {"frac": 0.85, "overland_edge": 0.4, "total_out": 0.64, "cum_rain": 1.0}
+    d = fa.feature_delta(base, feat)
+    assert d["d_lumped_frac_pp"] == pytest.approx(-5.0)         # (0.85-0.90)*100
+    assert d["d_overland"] == pytest.approx(-0.1)              # 0.4 - 0.5
+    assert d["d_overland_frac_pp"] == pytest.approx(-10.0)     # -0.1 / 1.0 * 100
+
+
+# ---- gate_edgeflux: does the reconstruction close to the overland-only NOGW total_out? ----
+
+def test_gate_edgeflux_passes_within_tolerance():
+    nogw = {"overland_edge": 0.500, "total_out": 0.505, "cum_rain": 1.0}
+    passed, err_pp = fa.gate_edgeflux(nogw, tol_pp=1.0)
+    assert passed
+    assert err_pp == pytest.approx(0.5)   # |0.500 - 0.505| / 1.0 * 100
+
+
+def test_gate_edgeflux_fails_when_mismatch_exceeds_tolerance():
+    nogw = {"overland_edge": 0.5, "total_out": 0.6, "cum_rain": 1.0}
+    passed, err_pp = fa.gate_edgeflux(nogw, tol_pp=1.0)
+    assert not passed
+    assert err_pp == pytest.approx(10.0)
+
+
+# ---- analyze_run: wires partition + overland_edge_flux from an npz-like dict + carries metadata ----
+
+def test_analyze_run_merges_partition_overland_and_metadata():
+    press = np.full((2, 2, 2, 1), -1.0)
+    press[1, 1, 1, 0] = 1.0          # top-z, outlet-y wet at t=1 -> overland_edge = 0.5
+    theta = np.full((2, 2, 2, 1), 0.1)   # constant -> soil_storage_change = 0
+    npz = dict(times=np.array([0.0, 1.0]), press=press, theta=theta,
+               dx=1.0, dy=1.0, dz=1.0, rate=0.5, storm_dur=1.0,
+               slope_y=1.0, n_man=86400.0,             # n_pf = 1.0
+               feature_on=True, trench_w=0.30, setback_cells=0, nogw=False)
+    s = fa.analyze_run(npz)
+    assert s["overland_edge"] == pytest.approx(0.5)
+    assert s["soil_storage_change"] == pytest.approx(0.0)
+    assert bool(s["feature_on"]) is True
+    assert bool(s["nogw"]) is False
+    assert s["trench_w"] == pytest.approx(0.30)

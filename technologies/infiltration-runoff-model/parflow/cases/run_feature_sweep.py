@@ -1,0 +1,253 @@
+#!/usr/bin/env python3
+"""ParFlow PIDS feature-trench SWEEP driver (v1) -- reproducible orchestration + analysis.
+
+Decision (Arik, 2026-07-01): BANK the CLOSED-BASE (NOGW) reading as the v1 headline -- the clean,
+cross-validated infiltration-trench number (the drain-open scenario is BC-artifact-dominated: the
+full-depth high-K trench short-circuits the DirEquil constant-head face). So the sweep is the
+closed-base width sweep + a grid-convergence rung, plus a couple of drain-open + setback runs to
+BOUND the artifact (not as a headline).
+
+Runs Docker-in-WSL (USAGE.md conventions: native /root fs, explicit mount path). Skips completed
+runs (idempotent/resumable). Analysis reuses the tested feature_analysis functions.
+
+    (inside WSL)  python run_feature_sweep.py --run       # execute pending docker runs (skip done)
+                  python run_feature_sweep.py --analyze    # load npzs -> deltas/gates/table -> .csv
+                  python run_feature_sweep.py              # both
+
+Long run phase -> launch --run detached in the background (the W0 lesson).
+"""
+import argparse
+import os
+import shutil
+import subprocess
+
+import numpy as np
+
+import feature_analysis as fa
+
+RUN_DIR = "/root/parflow-runs/trench_v1"
+SUMDIR = os.path.join(RUN_DIR, "summaries")
+DECK = "feature_trench_tiltedv.py"
+IMAGE = "parflow/parflow:latest"
+
+COARSE = (48, 20, 16)
+FINE = (72, 30, 16)
+FINE2 = (96, 40, 16)     # 9.6 cells across a 0.30 m trench
+FINE3 = (128, 54, 16)    # 12.8 cells across (held in reserve pending the 96 rung)
+
+
+def _spec(label, env, grid=COARSE):
+    return dict(label=label, env=env, grid=grid)
+
+
+# v1 matrix. base_* + feat_w0.3_* (coarse) already exist from the smoke slice -> auto-skipped.
+MATRIX = [
+    _spec("base_full", {"PF_FEATURE": "0"}),                                  # artifact context
+    _spec("base_nogw", {"PF_FEATURE": "0", "PF_NOGW": "1"}),                  # headline baseline
+    # w=0.15 (2.4 cells across) STALLS at tol 1e-6: KINSOL_KRYLOV_FAILURE, residual plateau 7.64e-6
+    # (the stiff-convergent near-miss W0b documented). Relax to 1e-5 (residual 7.6e-6 < 1e-5) -- the
+    # documented numerical lever; tol-insensitivity spot-checked at w=0.30 (feat_w0.3_nogw_tol1e5).
+    _spec("feat_w0.15_nogw", {"PF_TRENCH_W": "0.15", "PF_NOGW": "1", "PF_TOL": "1e-5"}),   # headline sweep
+    _spec("feat_w0.3_nogw", {"PF_TRENCH_W": "0.30", "PF_NOGW": "1"}),
+    _spec("feat_w0.6_nogw", {"PF_TRENCH_W": "0.60", "PF_NOGW": "1"}),
+    # tol-insensitivity spot-check: w=0.30 at 1e-5 vs the 1e-6 headline (must agree -> mixed-tol sweep OK)
+    _spec("feat_w0.3_nogw_tol1e5", {"PF_TRENCH_W": "0.30", "PF_NOGW": "1", "PF_TOL": "1e-5"}),
+    _spec("feat_w0.3_full", {"PF_TRENCH_W": "0.30"}),                        # artifact context (touching)
+    _spec("feat_w0.3_full_sb2", {"PF_TRENCH_W": "0.30", "PF_TRENCH_SETBACK": "2"}),  # artifact bound
+    # near-surface VERTICAL convergence (Arik's chosen direction): closed-base, top cell 62.5->18mm at
+    # CONSTANT NZ. Thin top cell is stiffer -> needs SUBSTEPS=20 (thin-cell CFL; the general stall fix).
+    _spec("base_nogw_zg1.15", {"PF_FEATURE": "0", "PF_NOGW": "1", "PF_ZGROWTH": "1.15", "PF_SUBSTEPS": "20"}),
+    _spec("feat_w0.3_nogw_zg1.15", {"PF_TRENCH_W": "0.30", "PF_NOGW": "1", "PF_ZGROWTH": "1.15", "PF_SUBSTEPS": "20"}),
+    # HORIZONTAL (feature-resolution) convergence ladder -- the feature effect is not converged at 72
+    # (-11 -> -14.7 pp); refine NX. Near-surface walls for the feature, so this is the viable direction.
+    _spec("base_nogw_fine", {"PF_FEATURE": "0", "PF_NOGW": "1", "PF_SUBSTEPS": "20"}, FINE),
+    _spec("feat_w0.3_nogw_fine", {"PF_TRENCH_W": "0.30", "PF_NOGW": "1", "PF_SUBSTEPS": "20"}, FINE),
+    _spec("base_nogw_96", {"PF_FEATURE": "0", "PF_NOGW": "1", "PF_SUBSTEPS": "20"}, FINE2),
+    _spec("feat_w0.3_nogw_96", {"PF_TRENCH_W": "0.30", "PF_NOGW": "1", "PF_SUBSTEPS": "20"}, FINE2),
+    _spec("base_nogw_128", {"PF_FEATURE": "0", "PF_NOGW": "1", "PF_SUBSTEPS": "20"}, FINE3),
+    _spec("feat_w0.3_nogw_128", {"PF_TRENCH_W": "0.30", "PF_NOGW": "1", "PF_SUBSTEPS": "20"}, FINE3),
+]
+
+
+def tag_for(env, grid):
+    """Replicate the deck's output tag exactly (soil=clay default)."""
+    nx, ny, nz = grid
+    gridsuf = f"_g{nx}x{ny}x{nz}"
+    tol = env.get("PF_TOL", "1e-6")
+    tolsuf = "" if tol == "1e-6" else f"_tol{tol}"
+    zg = float(env.get("PF_ZGROWTH", "1.0"))
+    zsuf = "" if zg == 1.0 else f"_zg{zg:g}"     # PF_SUBSTEPS is a solver knob -> NOT in the tag
+    feature_on = env.get("PF_FEATURE", "1") != "0"
+    nogw = env.get("PF_NOGW", "") == "1"
+    if feature_on:
+        w = float(env.get("PF_TRENCH_W", "0.30"))
+        sb = int(env.get("PF_TRENCH_SETBACK", "0"))
+        sbs = f"_sb{sb}" if sb else ""
+        return f"clay_feat_w{w:g}{sbs}{'_nogw' if nogw else ''}{tolsuf}{zsuf}{gridsuf}"
+    return f"clay_base{'_nogw' if nogw else ''}{tolsuf}{zsuf}{gridsuf}"
+
+
+def npz_path(env, grid):
+    return os.path.join(SUMDIR, f"trench_{tag_for(env, grid)}.npz")
+
+
+def run_one(spec):
+    tag = tag_for(spec["env"], spec["grid"])
+    npz = npz_path(spec["env"], spec["grid"])
+    if os.path.exists(npz):
+        print(f"[skip] {spec['label']:22s} ({tag}) -- npz exists", flush=True)
+        return
+    nx, ny, nz = spec["grid"]
+    env = {**spec["env"], "PF_NX": str(nx), "PF_NY": str(ny), "PF_NZ": str(nz)}
+    env_args = []
+    for k, v in env.items():
+        env_args += ["-e", f"{k}={v}"]
+    cmd = ["docker", "run", "--rm"] + env_args + ["-v", f"{RUN_DIR}:/data", IMAGE, DECK, "1", "1", "1"]
+    log = os.path.join(RUN_DIR, f"sweep_{spec['label']}.log")
+    print(f"[run ] {spec['label']:22s} ({tag}) grid={nx}x{ny}x{nz} -> {os.path.basename(log)}", flush=True)
+    with open(log, "w") as lf:
+        subprocess.run(cmd, stdout=lf, stderr=subprocess.STDOUT, check=False)
+    ok = os.path.exists(npz)
+    print(f"[{'done' if ok else 'FAIL'}] {spec['label']:22s} -- {'npz written' if ok else 'NO NPZ (see log)'}",
+          flush=True)
+
+
+def do_run():
+    # copy the current deck into the run dir (reproducibility: the container runs the mounted copy)
+    src = os.path.join(os.path.dirname(os.path.abspath(__file__)), DECK)
+    os.makedirs(RUN_DIR, exist_ok=True)
+    shutil.copy(src, os.path.join(RUN_DIR, DECK))
+    print(f"=== sweep --run : {len(MATRIX)} specs (skipping completed); deck refreshed ===", flush=True)
+    for spec in MATRIX:
+        run_one(spec)
+    print("=== sweep --run DONE ===", flush=True)
+
+
+def _summ(env, grid):
+    p = npz_path(env, grid)
+    return fa.analyze_run(fa.load(p)) if os.path.exists(p) else None
+
+
+def do_analyze():
+    # collect summaries by label
+    S = {spec["label"]: _summ(spec["env"], spec["grid"]) for spec in MATRIX}
+    have = {k: v for k, v in S.items() if v is not None}
+    print(f"=== sweep --analyze : {len(have)}/{len(MATRIX)} runs available ===")
+    print("labels:", ", ".join(sorted(have)))
+    stalled = sorted(k for k, v in have.items() if v.get("stalled"))
+    if stalled:
+        print(f"⚠ STALLED (storm truncated -> partial-storm, INVALID partition): {', '.join(stalled)}")
+
+    # ---- CLOSED-BASE width sweep (the v1 HEADLINE) ----
+    print("\n## CLOSED-BASE (NOGW) width sweep -- the headline (infiltration trench)")
+    print("   metric: runoff = overland-only total_out; Δ vs base_nogw; +soil = retained infiltration")
+    base = S.get("base_nogw")
+    rows = []
+    hdr = f"{'width [m]':>9s} {'runoff frac':>11s} {'Δrunoff [pp]':>12s} {'Δoverland(edge)[pp]':>19s} {'Δretained[m^3]':>14s} {'Gedge[pp]':>10s}"
+    print(hdr)
+    print("-" * len(hdr))
+    if base:
+        ge_b = fa.gate_edgeflux(base, tol_pp=1.0)[1]
+        print(f"{'0 (base)':>9s} {base['frac']:11.4f} {'--':>12s} {'--':>19s} {'--':>14s} {ge_b:10.2f}")
+        for w, lab in (("0.15", "feat_w0.15_nogw"), ("0.30", "feat_w0.3_nogw"), ("0.60", "feat_w0.6_nogw")):
+            f = S.get(lab)
+            if not f:
+                print(f"{w:>9s} {'(pending)':>11s}")
+                continue
+            d = fa.feature_delta(base, f)
+            drun_pp = (f["frac"] - base["frac"]) * 100.0
+            ge = fa.gate_edgeflux(f, tol_pp=1.0)[1]
+            print(f"{w:>9s} {f['frac']:11.4f} {drun_pp:+12.2f} {d['d_overland_frac_pp']:+19.2f} "
+                  f"{d['d_soil_storage']:+14.4f} {ge:10.2f}")
+            rows.append((w, f["frac"], drun_pp, d["d_overland_frac_pp"], d["d_soil_storage"], ge))
+
+    # ---- near-surface VERTICAL convergence (Arik's direction): uniform vs zg1.15 ----
+    print("\n## NEAR-SURFACE VERTICAL CONVERGENCE (closed-base): uniform (top 62.5mm) vs zg1.15 (top 18mm)")
+    bu, bz = S.get("base_nogw"), S.get("base_nogw_zg1.15")
+    fu, fz = S.get("feat_w0.3_nogw"), S.get("feat_w0.3_nogw_zg1.15")
+    if bu and bz and fu and fz:
+        b_ins = abs(bu["frac"] - bz["frac"]) * 100.0
+        print(f"   baseline frac: uniform={bu['frac']:.4f}  zg1.15={bz['frac']:.4f}  (|Δ|={b_ins:.2f} pp)"
+              f"{'  [zg STALLED]' if bz.get('stalled') else '  -> near-surface-INSENSITIVE' if b_ins < 1 else ''}")
+        if fz.get("stalled") or bz.get("stalled"):
+            print("   feature zg1.15 STALLED (stiffness WALL @ SUBSTEPS 20 & 40) -> near-surface convergence of the "
+                  "FEATURE effect NOT established (the viable direction is horizontal, above)")
+        else:
+            du, dz = (fu["frac"] - bu["frac"]) * 100.0, (fz["frac"] - bz["frac"]) * 100.0
+            print(f"   Δrunoff: uniform={du:+.2f} pp  zg1.15={dz:+.2f} pp  |Δ|={abs(du - dz):.2f} pp  -> "
+                  f"{'CONVERGED (<1pp)' if abs(du - dz) < 1.0 else 'NOT converged'}")
+    else:
+        print("   (near-surface rungs pending)")
+
+    # ---- HORIZONTAL (feature-resolution) convergence ladder ----
+    print("\n## HORIZONTAL LADDER (w=0.30 nogw): feature Δrunoff vs NX (near-surface walls -> horizontal is viable)")
+    ladder = [(48, "base_nogw", "feat_w0.3_nogw"), (72, "base_nogw_fine", "feat_w0.3_nogw_fine"),
+              (96, "base_nogw_96", "feat_w0.3_nogw_96"), (128, "base_nogw_128", "feat_w0.3_nogw_128")]
+    prev = None
+    for nx, bl, fl in ladder:
+        b, f = S.get(bl), S.get(fl)
+        across = 0.30 / (3.0 / nx)
+        if not (b and f):
+            print(f"   NX={nx:3d} ({across:4.1f} across): (pending)")
+            continue
+        if b.get("stalled") or f.get("stalled"):
+            print(f"   NX={nx:3d} ({across:4.1f} across): STALLED (invalid)")
+            continue
+        d = (f["frac"] - b["frac"]) * 100.0
+        step = f"   |Δ vs prev| = {abs(d - prev):.2f} pp" if prev is not None else ""
+        print(f"   NX={nx:3d} ({across:4.1f} across): Δrunoff = {d:+.2f} pp{step}")
+        prev = d
+
+    # ---- tol-insensitivity spot-check (w=0.30 nogw: 1e-6 headline vs 1e-5) ----
+    print("\n## TOL-INSENSITIVITY (w=0.30 nogw): 1e-6 vs 1e-5 (must agree -> the mixed-tol sweep is valid)")
+    f6, f5 = S.get("feat_w0.3_nogw"), S.get("feat_w0.3_nogw_tol1e5")
+    if f6 and f5:
+        if f5.get("stalled"):
+            print("   1e-5 check STALLED (INVALID) -- completion is tol-sensitive (part of the fragility finding)")
+        else:
+            dpp = abs(f6["frac"] - f5["frac"]) * 100.0
+            print(f"   frac: 1e-6={f6['frac']:.4f}  1e-5={f5['frac']:.4f}  |Δ|={dpp:.3f} pp  -> "
+                  f"{'INSENSITIVE (<0.5pp)' if dpp < 0.5 else 'SENSITIVE (!)'}")
+    else:
+        print("   (tol-check run pending)")
+
+    # ---- artifact bound: drain-open FULL, trench touching vs 2-cell setback ----
+    print("\n## BC-ARTIFACT BOUND (drain-open FULL, w=0.30): touching vs 2-cell setback")
+    bfl, ftouch, fsb = S.get("base_full"), S.get("feat_w0.3_full"), S.get("feat_w0.3_full_sb2")
+    if bfl and ftouch:
+        dt = (ftouch["frac"] - bfl["frac"]) * 100.0
+        print(f"   touching : Δlumped_frac = {dt:+.2f} pp  (feat frac {ftouch['frac']:.4f})")
+    if bfl and fsb:
+        ds = (fsb["frac"] - bfl["frac"]) * 100.0
+        print(f"   setback=2: Δlumped_frac = {ds:+.2f} pp  (feat frac {fsb['frac']:.4f})")
+        if ftouch:
+            print(f"   |touching - setback| = {abs(dt - ds):.2f} pp  -> "
+                  f"{'BC-insensitive (<1pp)' if abs(dt - ds) < 1.0 else 'BC-SENSITIVE (artifact confirmed)'}")
+    else:
+        print("   (setback run pending)")
+
+    # ---- write CSV ----
+    if rows:
+        csv = os.path.join(RUN_DIR, "sweep_results_closedbase.csv")
+        with open(csv, "w") as f:
+            f.write("width_m,runoff_frac,d_runoff_pp,d_overland_frac_pp,d_retained_m3,gate_edgeflux_pp\n")
+            for r in rows:
+                f.write(",".join(f"{x}" for x in r) + "\n")
+        print(f"\n-> wrote {csv}")
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--run", action="store_true")
+    ap.add_argument("--analyze", action="store_true")
+    a = ap.parse_args()
+    if not (a.run or a.analyze):
+        a.run = a.analyze = True
+    if a.run:
+        do_run()
+    if a.analyze:
+        do_analyze()
+
+
+if __name__ == "__main__":
+    main()
