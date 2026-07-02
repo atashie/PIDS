@@ -77,14 +77,20 @@ def tag_for(env, grid):
     tolsuf = "" if tol == "1e-6" else f"_tol{tol}"
     zg = float(env.get("PF_ZGROWTH", "1.0"))
     zsuf = "" if zg == 1.0 else f"_zg{zg:g}"     # PF_SUBSTEPS is a solver knob -> NOT in the tag
+    pc = env.get("PF_PRECOND", "PFMG")
+    pcsuf = "" if pc == "PFMG" else f"_pc{pc}"    # E2: non-default preconditioner tagged
+    eta = env.get("PF_ETA", "EtaConstant")
+    etasuf = "" if eta == "EtaConstant" else f"_eta{eta}"  # E2: non-default KINSOL forcing tagged
     feature_on = env.get("PF_FEATURE", "1") != "0"
     nogw = env.get("PF_NOGW", "") == "1"
     if feature_on:
         w = float(env.get("PF_TRENCH_W", "0.30"))
         sb = int(env.get("PF_TRENCH_SETBACK", "0"))
         sbs = f"_sb{sb}" if sb else ""
-        return f"clay_feat_w{w:g}{sbs}{'_nogw' if nogw else ''}{tolsuf}{zsuf}{gridsuf}"
-    return f"clay_base{'_nogw' if nogw else ''}{tolsuf}{zsuf}{gridsuf}"
+        ks = float(env.get("PF_FEAT_KS", "864"))
+        kssuf = "" if ks == 864.0 else f"_ks{ks:g}"  # E1: non-default fill Ks tagged (collision guard)
+        return f"clay_feat_w{w:g}{sbs}{kssuf}{'_nogw' if nogw else ''}{tolsuf}{zsuf}{pcsuf}{etasuf}{gridsuf}"
+    return f"clay_base{'_nogw' if nogw else ''}{tolsuf}{zsuf}{pcsuf}{etasuf}{gridsuf}"
 
 
 def npz_path(env, grid):

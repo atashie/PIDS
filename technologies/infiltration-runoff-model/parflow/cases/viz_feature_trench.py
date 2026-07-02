@@ -115,8 +115,9 @@ def main():
     for x, y in zip(nxs, dvals):
         a.annotate(f"{y:.1f}", (x, y), textcoords="offset points", xytext=(0, 8), fontsize=8)
     a.set_xlabel("NX (horizontal / feature resolution)"); a.set_ylabel("Δ runoff at w=0.30 [pp]")
-    a.set_title("Horizontal ladder — feature effect CONVERGES to ≈ −13.8 pp (Δ 3.67→0.92 pp)", fontsize=10)
-    a.axhline(-13.8, color="#27ae60", ls="--", lw=1, alpha=0.7)
+    a.set_title("Horizontal ladder — feature effect CONVERGES to ≈ −12.9 pp (Δ 3.42→0.85 pp; porosity-corrected)",
+                fontsize=10)
+    a.axhline(-12.85, color="#27ae60", ls="--", lw=1, alpha=0.7)
     a.invert_yaxis()
 
     img = fig_to_b64(fig)
@@ -129,11 +130,13 @@ code{{background:#eee;padding:1px 4px}}</style></head><body>
 <p>Convergent clay tilted-V, high-K trench (Ks=864) on the convergence line, closed-base (overland-only)
 metric, baseline-vs-feature Δ. Deck <code>feature_trench_tiltedv.py</code>; record
 <code>validation/sanity/parflow_feature_trench_v1__2026-07-01.md</code>.</p>
-<div class="warn"><b>Honesty label:</b> <b>w=0.30 is grid-converged</b> (≈ −13.8 pp; the horizontal ladder
-in panel 4 settles, successive Δ 3.67→0.92 pp). The <b>panel-1 magnitudes are COARSE</b> — 0.15/0.60 are
-lower bounds (per-width convergence not run; ~25 % larger expected). Baseline fully converged; the
-<b>trend</b> (wider → more runoff cut) is grid-robust; near-surface refinement of the feature walls. Per
-the record.</div>
+<div class="warn"><b>Honesty label:</b> <b>w=0.30 is grid-converged</b> (≈ −12.9 pp; the horizontal ladder
+in panel 4 settles, successive Δ 3.42→0.85 pp). All numbers carry the <b>2026-07-02 POROSITY CORRECTION</b>
+(v1 saved θ with the matrix porosity inside the fill, overstating the delta ~0.7–1.9 pp; see the probe
+record). The <b>panel-1 magnitudes are COARSE</b> — 0.15/0.60 are lower bounds (per-width convergence not
+run; ~25 % larger expected). Baseline fully converged; the <b>trend</b> (wider → more runoff cut) is
+grid-robust. The former "feature × thin-cell wall" is <b>PFMG-conditional</b>: SMG completes it
+(answer-invariant) — see the 2026-07-02 probe record.</div>
 <img src="data:image/png;base64,{img}" style="width:100%"/>
 </body></html>"""
     outpath = os.path.join(OUT, "feature_trench_v1__2026-07-01.html")

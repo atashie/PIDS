@@ -114,6 +114,39 @@ def gate_edgeflux(nogw, tol_pp=1.0):
 
 
 # ---------------------------------------------------------------------------
+# Feature-zone porosity correction (E1-verification finding, 2026-07-02)
+# ---------------------------------------------------------------------------
+FEAT_POROSITY_LEGACY = 0.43   # every v1 run used the coarse-sand fill (deck FEATURE dict theta_s)
+
+
+def corrected_theta(npz):
+    """theta with per-cell porosity inside the feature box.
+
+    v1 npzs saved theta = matrix_theta_s * S EVERYWHERE, overstating water inside the fill
+    (porosity 0.43 vs clay 0.459) and biasing the trench delta ~1 pp toward more runoff cut.
+    Legacy npzs (no ``theta_percell`` flag): rescale in-box theta by feat_porosity/matrix_porosity.
+    Fixed-deck npzs carry ``theta_percell=True`` and pass through untouched. Cell membership is by
+    center-in-box (matching ParFlow's geometry assignment; all current runs use full-depth trenches,
+    so the z mask is trivially all-true and the uniform-z ``z`` centers stored in zg npzs are moot).
+    """
+    theta = np.asarray(npz["theta"], float)
+    if not bool(np.asarray(npz["feature_on"])):
+        return theta
+    if "theta_percell" in npz and bool(np.asarray(npz["theta_percell"])):
+        return theta
+    por_m = float(np.asarray(npz["porosity"]))
+    por_f = float(np.asarray(npz["feat_porosity"])) if "feat_porosity" in npz else FEAT_POROSITY_LEGACY
+    fb = np.asarray(npz["feat_box"], float)
+    x, y, z = (np.asarray(npz[k], float) for k in ("x", "y", "z"))
+    ix = np.flatnonzero((x >= fb[0] - 1e-12) & (x <= fb[1] + 1e-12))
+    iy = np.flatnonzero((y >= fb[2] - 1e-12) & (y <= fb[3] + 1e-12))
+    iz = np.flatnonzero((z >= fb[4] - 1e-12) & (z <= fb[5] + 1e-12))
+    out = theta.copy()
+    out[np.ix_(np.arange(theta.shape[0]), iz, iy, ix)] *= por_f / por_m
+    return out
+
+
+# ---------------------------------------------------------------------------
 # Glue: load an .npz + produce a per-run summary
 # ---------------------------------------------------------------------------
 def _f(npz, key):
@@ -129,7 +162,7 @@ def load(path):
 
 def analyze_run(npz):
     """Full per-run summary: lumped partition + the direct overland edge-flux + carried metadata."""
-    p = partition(times=npz["times"], press=npz["press"], theta=npz["theta"],
+    p = partition(times=npz["times"], press=npz["press"], theta=corrected_theta(npz),
                   dx=_f(npz, "dx"), dy=_f(npz, "dy"), dz=_f(npz, "dz"),
                   rate=_f(npz, "rate"), storm_dur=_f(npz, "storm_dur"),
                   dz_scale=(npz.get("dz_scale") if hasattr(npz, "get") else None))

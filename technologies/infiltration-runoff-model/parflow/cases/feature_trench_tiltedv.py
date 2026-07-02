@@ -28,6 +28,11 @@ WHAT CHANGED vs. the probe:
   * BASELINE toggle PF_FEATURE=0 -> the feature zone is omitted ENTIRELY (identical uniform mesh,
     zone-K == matrix) -> the cleanest feature-vs-baseline delta. PF_FEATURE=1 (default) -> trench on.
   * npz metadata extended: trench_w, trench_depth, feat_ks, setback_cells, feature_on.
+  * PROBE knobs (2026-07-02, E1/E2): PF_PRECOND (PFMG default | SMG | MGSemi) and PF_ETA (EtaConstant
+    default | Walker1 | Walker2); non-default values are TAGGED, as is non-default PF_FEAT_KS (_ks<v>).
+  * POROSITY CORRECTION (2026-07-02): theta is saved with PER-CELL porosity (fill theta_s inside the
+    trench box; theta_percell=True + feat_porosity metadata). v1 npzs used the matrix theta_s
+    everywhere -> feature_analysis.corrected_theta rescales those legacy npzs on load.
 
 Metric variants (as in the probe): PF_NOGW=1 closes the y=W subsurface drain -> overland-only outflow
 (the analysis validates a direct Manning edge-flux against this). PF_SCENARIOS selects the matrix soil.
@@ -76,6 +81,8 @@ SETBACK = int(os.environ.get("PF_TRENCH_SETBACK", "0"))        # cells the down-
 FEAT_KS = float(os.environ.get("PF_FEAT_KS", "864.0"))         # trench fill conductivity [m/day]
 TOL = os.environ.get("PF_TOL", "1e-6").strip()                 # nonlinear ResidualTol (1e-6 default; tagged if not)
 ZGROWTH = float(os.environ.get("PF_ZGROWTH", "1.0"))          # near-surface vertical refinement (1=uniform; >1 thins top)
+PRECOND = os.environ.get("PF_PRECOND", "PFMG").strip()        # E2 probe: linear preconditioner (tagged if not PFMG)
+ETA = os.environ.get("PF_ETA", "EtaConstant").strip()         # E2 probe: KINSOL forcing EtaConstant|Walker1|Walker2 (tagged)
 
 
 def dz_scale_list():
@@ -286,15 +293,16 @@ def configure_static(r, soil, feature, feature_on):
     r.Solver.MaxIter = 25000
     r.Solver.Nonlinear.MaxIter = 200
     r.Solver.Nonlinear.ResidualTol = float(TOL)
-    r.Solver.Nonlinear.EtaChoice = "EtaConstant"
-    r.Solver.Nonlinear.EtaValue = 1e-3
+    r.Solver.Nonlinear.EtaChoice = ETA               # E2 knob; W0b-validated default = EtaConstant 1e-3
+    if ETA == "EtaConstant":
+        r.Solver.Nonlinear.EtaValue = 1e-3
     r.Solver.Nonlinear.UseJacobian = os.environ.get("PF_JAC", "1").strip() != "0"
     r.Solver.Nonlinear.DerivativeEpsilon = 1e-12
     r.Solver.Nonlinear.StepTol = 1e-16
     r.Solver.Nonlinear.Globalization = "LineSearch"
     r.Solver.Linear.KrylovDimension = 20
     r.Solver.Linear.MaxRestart = 2
-    r.Solver.Linear.Preconditioner = "PFMG"
+    r.Solver.Linear.Preconditioner = PRECOND         # E2 knob; PFMG = the v1-banked default
     r.Solver.PrintOverlandSum = True
 
 
@@ -319,8 +327,10 @@ def _final_press(out_dir, run_name):
     return files[-1]
 
 
-def _read_series(out_dir, run_name, dump, theta_s):
-    """Read all (time, pressure(z,y,x), theta(z,y,x), overlandsum(y,x)) frames, sorted by step."""
+def _read_series(out_dir, run_name, dump, por):
+    """Read all (time, pressure(z,y,x), theta(z,y,x), overlandsum(y,x)) frames, sorted by step.
+    ``por`` is the PER-CELL porosity field (NZ,NY,NX) -- fill porosity inside the trench box
+    (the 2026-07-02 correction: a scalar matrix theta_s overstated in-fill water ~1 pp of delta)."""
     files = sorted(glob.glob(os.path.join(out_dir, f"{run_name}.out.press.*.pfb")),
                    key=lambda p: int(os.path.basename(p).split(".")[-2]))
     times, press, theta, osum = [], [], [], []
@@ -330,7 +340,7 @@ def _read_series(out_dir, run_name, dump, theta_s):
         S = np.asarray(read_pfb(os.path.join(out_dir, f"{run_name}.out.satur.{i:05d}.pfb")))
         times.append(i * dump)
         press.append(P.copy())
-        theta.append(theta_s * S)
+        theta.append(por * S)
         of = os.path.join(out_dir, f"{run_name}.out.overlandsum.{i:05d}.pfb")
         osum.append(np.asarray(read_pfb(of)) if os.path.exists(of) else np.zeros((1, NY, NX)))
     return (np.array(times, float), np.array(press, float),
@@ -340,6 +350,18 @@ def _read_series(out_dir, run_name, dump, theta_s):
 def run_scenario(soil_name, out_root):
     soil = SOILS[soil_name]
     theta_s = soil["theta_s"]
+    # per-cell porosity: matrix everywhere, FILL inside the trench box (center-in-box, matching
+    # ParFlow's geometry assignment; z centers respect the variable-dz skin)
+    por = np.full((NZ, NY, NX), theta_s)
+    if FEATURE_ON:
+        xcents = (np.arange(NX) + 0.5) * DX
+        ycents = (np.arange(NY) + 0.5) * DY
+        dzs_l = np.array(dz_scale_list()) * DZ
+        zcents = np.cumsum(dzs_l) - dzs_l / 2.0
+        ixf = np.flatnonzero((xcents >= FX0 - 1e-12) & (xcents <= FX1 + 1e-12))
+        iyf = np.flatnonzero((ycents >= FY0 - 1e-12) & (ycents <= FY1 + 1e-12))
+        izf = np.flatnonzero((zcents >= FZ0 - 1e-12) & (zcents <= FZ1 + 1e-12))
+        por[np.ix_(izf, iyf, ixf)] = FEATURE["theta_s"]
     rate, storm_dur, t_end = STORM["rate"], STORM["storm_dur"], STORM["t_end"]
     rec_dur = t_end - storm_dur
 
@@ -347,11 +369,14 @@ def run_scenario(soil_name, out_root):
     gridsuf = f"_g{NX}x{NY}x{NZ}"
     tolsuf = "" if TOL == "1e-6" else f"_tol{TOL}"     # non-default tol tagged (honest filename; coexist)
     zsuf = "" if ZGROWTH == 1.0 else f"_zg{ZGROWTH:g}"  # near-surface-z package tagged (coexist w/ uniform)
+    pcsuf = "" if PRECOND == "PFMG" else f"_pc{PRECOND}"    # E2: non-default preconditioner tagged
+    etasuf = "" if ETA == "EtaConstant" else f"_eta{ETA}"   # E2: non-default forcing tagged
     if FEATURE_ON:
         sb = f"_sb{SETBACK}" if SETBACK else ""
-        tag = f"{soil_name}_feat_w{TRENCH_W:g}{sb}{'_nogw' if nogw else ''}{tolsuf}{zsuf}{gridsuf}"
+        kssuf = "" if FEAT_KS == 864.0 else f"_ks{FEAT_KS:g}"  # E1: non-default fill Ks tagged
+        tag = f"{soil_name}_feat_w{TRENCH_W:g}{sb}{kssuf}{'_nogw' if nogw else ''}{tolsuf}{zsuf}{pcsuf}{etasuf}{gridsuf}"
     else:
-        tag = f"{soil_name}_base{'_nogw' if nogw else ''}{tolsuf}{zsuf}{gridsuf}"
+        tag = f"{soil_name}_base{'_nogw' if nogw else ''}{tolsuf}{zsuf}{pcsuf}{etasuf}{gridsuf}"
     out_dir = os.path.join(out_root, tag)
     mkdir(out_dir)
 
@@ -368,7 +393,7 @@ def run_scenario(soil_name, out_root):
     r.Patch.z_upper.BCPressure.alltime.Value = -rate  # negative = into the domain
     _set_timing(r, dt_s, dump_s, storm_dur)
     r.run(working_directory=out_dir)
-    t_s, p_s, th_s, os_s = _read_series(out_dir, f"{tag}_storm", dump_s, theta_s)
+    t_s, p_s, th_s, os_s = _read_series(out_dir, f"{tag}_storm", dump_s, por)
     storm_final = os.path.basename(_final_press(out_dir, f"{tag}_storm"))
 
     # ---- phase 2: recession (rain off, restart from storm's final pressure) --
@@ -384,7 +409,7 @@ def run_scenario(soil_name, out_root):
     r.Patch.z_upper.BCPressure.alltime.Value = 0.0    # recession: no rain
     _set_timing(r, dt_r, dump_r, rec_dur)
     r.run(working_directory=out_dir)
-    t_r, p_r, th_r, os_r = _read_series(out_dir, f"{tag}_rec", dump_r, theta_s)
+    t_r, p_r, th_r, os_r = _read_series(out_dir, f"{tag}_rec", dump_r, por)
 
     # ---- concatenate (drop phase-2 t=0, the shared boundary frame) ----------
     times = np.concatenate([t_s, storm_dur + t_r[1:]])
@@ -404,7 +429,9 @@ def run_scenario(soil_name, out_root):
              feature_on=FEATURE_ON, trench_w=(TRENCH_W if FEATURE_ON else np.nan),
              trench_depth=(TRENCH_DEPTH if FEATURE_ON else np.nan), setback_cells=SETBACK,
              dz_scale=np.array(dz_scale_list()), zgrowth=ZGROWTH,
-             rate=rate, storm_dur=storm_dur, t_end=t_end, nogw=nogw)
+             rate=rate, storm_dur=storm_dur, t_end=t_end, nogw=nogw,
+             precond=PRECOND, eta_choice=ETA,
+             feat_porosity=(FEATURE["theta_s"] if FEATURE_ON else np.nan), theta_percell=True)
 
     # ---- physical-sanity readout (the AUTHORITATIVE analysis is feature_analysis.py; this is a smoke print) ----
     # ParFlow's mass-consistent OverlandFlow surface store is max(psi_top, 0) (B4 / README S5c).

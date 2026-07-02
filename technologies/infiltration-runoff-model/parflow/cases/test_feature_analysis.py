@@ -143,7 +143,10 @@ def test_analyze_run_merges_partition_overland_and_metadata():
     npz = dict(times=np.array([0.0, 1.0]), press=press, theta=theta,
                dx=1.0, dy=1.0, dz=1.0, rate=0.5, storm_dur=1.0,
                slope_y=1.0, n_man=86400.0,             # n_pf = 1.0
-               feature_on=True, trench_w=0.30, setback_cells=0, nogw=False)
+               feature_on=True, trench_w=0.30, setback_cells=0, nogw=False,
+               # feature npzs always carry the porosity-correction keys (the deck saves them):
+               porosity=0.459, feat_box=np.array([0.0, 1.0, 0.0, 1.0, 0.0, 1.0]),
+               x=np.array([0.5]), y=np.array([0.5, 1.5]), z=np.array([0.5, 1.5]))
     s = fa.analyze_run(npz)
     assert s["overland_edge"] == pytest.approx(0.5)
     assert s["soil_storage_change"] == pytest.approx(0.0)

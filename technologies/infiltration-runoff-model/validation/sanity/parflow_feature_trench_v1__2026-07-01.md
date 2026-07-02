@@ -10,6 +10,21 @@ driver `run_feature_sweep.py`. Runs Docker-in-WSL at `/root/parflow-runs/trench_
 infiltration-trench number. The drain-open (conveyance) scenario is BC-artifact-dominated (below), deferred
 to a follow-on with a proper finite-conductance outlet.
 
+## ⚠ 2026-07-02 CORRECTION — fill-porosity accounting (headline revised −13.8 → **−12.9 pp**)
+
+The v1 deck converted ParFlow saturation to θ with the **matrix** θ_s (0.459) everywhere, including
+inside the fill (θ_s = 0.43) — overstating trench storage by (0.459−0.43)·ΔS·V_trench and biasing every
+FEATURE delta toward more runoff cut (baselines unaffected). Caught by the E1 probe verification
+(`validation/sanity/feature_probes_E1E2_porosity__2026-07-02.md`); fixed in `feature_analysis.corrected_theta`
+(legacy npzs, TDD) and in the deck (per-cell porosity + `theta_percell` flag going forward). **Corrected
+numbers:** width sweep −5.14 / −10.27 / −25.68 pp @ w=0.15/0.30/0.60 (was −5.48/−11.02/−27.6); horizontal
+ladder −10.27/−13.70/−12.85 (steps 3.42→0.85 pp, still under the 1 pp gate) → **converged headline
+≈ −12.9 pp** (was −13.8). The edge-flux gate cannot adjudicate a sub-pp storage correction (the Manning
+reconstruction carries its own ~1–2 pp error; baseline Gedge 1.95 pp, untouched) — the correction stands on
+arithmetic, not inference. Also superseded by the same probe record: the "feature × thin-top-cell wall NOT
+fixable by dt" claim is **PFMG-conditional** (SMG completes it, answer-invariant to 0.000 pp), and the
+w=0.15-needs-tol-1e-5 lever is unnecessary under SMG (completes at 1e-6, same corrected delta −5.14 pp).
+
 ---
 
 ## Method (metric structure, rev. 2 post-Codex)
