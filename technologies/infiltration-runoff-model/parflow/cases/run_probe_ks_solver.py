@@ -8,8 +8,11 @@ reassessment.md S5 (post-Codex rev. 2) and are implemented here as tested pure f
   * ks_star / saturates -- E1: K* = the smallest Ks such that every rung >= K* is VALID and within
     1 pp of the banked 864 reference, INCLUDING the 8640 top rung (upward insensitivity -- without
     it, NOT saturated). "Saturates" iff K* <= 86.4. Classification is FINAL only after a 96x40x16
-    confirm at K* passes |delta_96(K*) - (-13.78 pp)| <= 1 pp (run after the coarse ladder; the
-    --analyze output prints the pending command).
+    confirm at K* passes |delta_96(K*) - D96_REF_PP| <= 1 pp (D96_REF_PP = -12.85, the porosity-
+    corrected 96-rung value; amended from the v1 record's biased -13.78 before the confirm was
+    unblinded -- see the probe record S0). NOTE post-review: the 96 rungs share effective width
+    0.3125 m (10 columns), so the confirm is internally consistent; the per-width headline is
+    -41.1 pp/m (probe record S6).
   * wall_opened -- E2: 41/41 frames + storm phase complete (no partial-storm artifact).
   * control_gate -- E2 answer-invariance: variant frac vs the banked PFMG frac on the VALID case;
     <= 0.1 pp pass, <= 0.5 pp flag (usable with caution), else REJECT (the variant moves the

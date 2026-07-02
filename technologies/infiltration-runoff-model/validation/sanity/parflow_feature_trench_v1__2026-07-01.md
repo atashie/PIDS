@@ -10,20 +10,35 @@ driver `run_feature_sweep.py`. Runs Docker-in-WSL at `/root/parflow-runs/trench_
 infiltration-trench number. The drain-open (conveyance) scenario is BC-artifact-dominated (below), deferred
 to a follow-on with a proper finite-conductance outlet.
 
-## ⚠ 2026-07-02 CORRECTION — fill-porosity accounting (headline revised −13.8 → **−12.9 pp**)
+## ⚠ 2026-07-02 CORRECTIONS (two) — headline restated: **≈ −41 pp per meter of trench width (−12.3 pp @ a true 0.30 m)**
 
-The v1 deck converted ParFlow saturation to θ with the **matrix** θ_s (0.459) everywhere, including
-inside the fill (θ_s = 0.43) — overstating trench storage by (0.459−0.43)·ΔS·V_trench and biasing every
-FEATURE delta toward more runoff cut (baselines unaffected). Caught by the E1 probe verification
-(`validation/sanity/feature_probes_E1E2_porosity__2026-07-02.md`); fixed in `feature_analysis.corrected_theta`
-(legacy npzs, TDD) and in the deck (per-cell porosity + `theta_percell` flag going forward). **Corrected
-numbers:** width sweep −5.14 / −10.27 / −25.68 pp @ w=0.15/0.30/0.60 (was −5.48/−11.02/−27.6); horizontal
-ladder −10.27/−13.70/−12.85 (steps 3.42→0.85 pp, still under the 1 pp gate) → **converged headline
-≈ −12.9 pp** (was −13.8). The edge-flux gate cannot adjudicate a sub-pp storage correction (the Manning
-reconstruction carries its own ~1–2 pp error; baseline Gedge 1.95 pp, untouched) — the correction stands on
-arithmetic, not inference. Also superseded by the same probe record: the "feature × thin-top-cell wall NOT
-fixable by dt" claim is **PFMG-conditional** (SMG completes it, answer-invariant to 0.000 pp), and the
-w=0.15-needs-tol-1e-5 lever is unnecessary under SMG (completes at 1e-6, same corrected delta −5.14 pp).
+**The body below is the ORIGINAL record — its numbers are superseded as follows** (full audit trail:
+`validation/sanity/feature_probes_E1E2_porosity__2026-07-02.md`, esp. §0 and §6).
+
+**Correction 1 — fill-porosity accounting.** The v1 deck converted ParFlow saturation to θ with the
+**matrix** θ_s (0.459) everywhere, including inside the fill (θ_s = 0.43) — overstating trench storage by
+(0.459−0.43)·ΔS·V_trench and biasing every FEATURE delta toward more runoff cut (baselines unaffected).
+Fixed in `feature_analysis.corrected_theta` (legacy npzs, TDD) + the deck (per-cell porosity,
+`theta_percell` flag). Corrected: width sweep −5.14/−10.27/−25.68 pp (was −5.48/−11.02/−27.6); ladder
+−10.27/−13.70/−12.85 (was −11.02/−14.70/−13.78). The edge-flux gate cannot adjudicate a sub-pp storage
+correction (its own error ~1–2 pp; baseline Gedge 1.95 pp untouched) — the correction is arithmetic.
+
+**Correction 2 — effective-width quantization (Codex findings-review #1).** The trench box is fixed in
+meters but cells join by center-in-box, so the EFFECTIVE width jitters across grids: NX 48/72/96 →
+**4/8/10 columns = 0.25/0.333/0.3125 m** (the body's "4.8/7.2/9.6 cells across" are nominal). Width-
+normalizing **collapses the ladder completely**: −41.09/−41.09/−41.10 pp per meter at 48/72/96 — and the
+coarse width sweep gives the SAME constant (−41.10/−41.09/−41.09 pp/m at w_eff 0.125/0.25/0.625).
+**Consequences:** the "ladder convergence 3.42→0.85 pp" and the "overshoot at 72" were width jitter — the
+**per-width response was grid-converged from the coarse grid all along**; the "coarse under-counts ~25 %"
+framing is RETIRED (it was the 0.25/0.3125 width ratio); the "0.15/0.60 are lower bounds" framing is
+RETIRED (exact per effective width). **Restated headline: ≈ −41.1 pp runoff reduction per meter of trench
+width (this clay unit cell + storm); a true 0.30 m trench ⇒ ≈ −12.3 pp** (the earlier "−12.9" was the
+effective-0.3125 m realization at NX=96).
+
+**Also superseded:** the "feature × thin-top-cell wall NOT fixable by dt" claim is **PFMG-conditional**
+(SMG completes it answer-invariantly; but SMG is NOT uniformly robust either — it stalls the zg BASELINE
+that PFMG completes → per-case lever, not a panacea); the w=0.15 tol-1e-5 lever is unnecessary under SMG
+(completes at 1e-6, same corrected delta −5.14 pp).
 
 ---
 
@@ -132,7 +147,7 @@ partial-storm artifact). The feature at *uniform* z completes fine — so it is 
 high-K-trench × clay stiffness. **→ near-surface convergence of the FEATURE effect cannot be established;
 the viable convergence direction for the feature is HORIZONTAL (below).**
 
-### ★ HORIZONTAL (feature-resolution) convergence ladder (w=0.30 nogw) — CONVERGING (~−13.8 pp)
+### ★ HORIZONTAL (feature-resolution) convergence ladder (w=0.30 nogw) — CONVERGING (~−13.8 pp) *(⚠ superseded — the "convergence" was effective-width quantization; see the ⚠ block)*
 
 All rungs complete cleanly at SUBSTEPS=20 (41 frames, VALID — timestep pairing fixes the horizontal
 stall). Baseline stays 0.8991 at every NX (grid-robust); the feature effect:
@@ -188,7 +203,7 @@ Every number tagged: **coarse** (v1) vs converged (pending fine rung); **lumped-
 **drain-open** (BC-artifact-bounded, not headline); **single-trench** (v1) vs array/unit-cell (phase 2);
 ParFlow numerics = analytic Jacobian + tol 1e-6 (numerical, not fitted physical/exchange parameters).
 
-## Verdict — v1 workflow DELIVERED; robust TREND; feature-effect MAGNITUDES not grid-converged
+## Verdict — v1 workflow DELIVERED; robust TREND; feature-effect MAGNITUDES not grid-converged *(⚠ numbers superseded by the two corrections — see the ⚠ block; restated headline ≈ −41.1 pp/m ⇒ −12.3 pp @ 0.30 m)*
 
 | gate | result |
 |---|---|

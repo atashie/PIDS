@@ -65,7 +65,8 @@ def main():
     a2.plot(widths, dRet, "s--", color="#2980b9", lw=2, label="Δ retained infil [m³]")
     a2.set_ylabel("Δ retained infiltration [m³]", color="#2980b9")
     a2.tick_params(axis="y", labelcolor="#2980b9")
-    a.set_title("Width response — closed-base (COARSE 48×20×16 = LOWER BOUNDS, not converged)", fontsize=10)
+    a.set_title("Width response — closed-base; LINEAR at −41.1 pp per EFFECTIVE meter (eff. w 0.125/0.25/0.625 m)",
+                fontsize=10)
 
     # -- Panel 2: cross-slope ponding d(x) at storm-end, baseline vs feature w=0.30 --
     a = ax[0, 1]
@@ -115,9 +116,9 @@ def main():
     for x, y in zip(nxs, dvals):
         a.annotate(f"{y:.1f}", (x, y), textcoords="offset points", xytext=(0, 8), fontsize=8)
     a.set_xlabel("NX (horizontal / feature resolution)"); a.set_ylabel("Δ runoff at w=0.30 [pp]")
-    a.set_title("Horizontal ladder — feature effect CONVERGES to ≈ −12.9 pp (Δ 3.42→0.85 pp; porosity-corrected)",
-                fontsize=10)
-    a.axhline(-12.85, color="#27ae60", ls="--", lw=1, alpha=0.7)
+    a.set_title("Ladder — raw Δ tracks EFFECTIVE width (4/8/10 cols = 0.25/0.333/0.3125 m);\n"
+                "width-normalized −41.1 pp/m ⇒ −12.33 pp at EVERY rung", fontsize=10)
+    a.axhline(-12.33, color="#27ae60", ls="--", lw=1, alpha=0.7)
     a.invert_yaxis()
 
     img = fig_to_b64(fig)
@@ -130,13 +131,15 @@ code{{background:#eee;padding:1px 4px}}</style></head><body>
 <p>Convergent clay tilted-V, high-K trench (Ks=864) on the convergence line, closed-base (overland-only)
 metric, baseline-vs-feature Δ. Deck <code>feature_trench_tiltedv.py</code>; record
 <code>validation/sanity/parflow_feature_trench_v1__2026-07-01.md</code>.</p>
-<div class="warn"><b>Honesty label:</b> <b>w=0.30 is grid-converged</b> (≈ −12.9 pp; the horizontal ladder
-in panel 4 settles, successive Δ 3.42→0.85 pp). All numbers carry the <b>2026-07-02 POROSITY CORRECTION</b>
-(v1 saved θ with the matrix porosity inside the fill, overstating the delta ~0.7–1.9 pp; see the probe
-record). The <b>panel-1 magnitudes are COARSE</b> — 0.15/0.60 are lower bounds (per-width convergence not
-run; ~25 % larger expected). Baseline fully converged; the <b>trend</b> (wider → more runoff cut) is
-grid-robust. The former "feature × thin-cell wall" is <b>PFMG-conditional</b>: SMG completes it
-(answer-invariant) — see the 2026-07-02 probe record.</div>
+<div class="warn"><b>Honesty label (post-corrections + Codex review, 2026-07-02):</b> headline =
+<b>≈ −41.1 pp runoff cut per meter of trench width</b> (five geometry realizations agree to ±0.01 pp/m;
+a true 0.30 m trench ⇒ <b>≈ −12.3 pp</b>). Axis labels are NOMINAL widths — the deltas correspond to
+EFFECTIVE center-in-box widths (panel 1: 0.125/0.25/0.625 m; panel 4: 0.25/0.333/0.3125 m); the apparent
+"ladder convergence" was <b>width quantization</b> (the per-width response is grid-converged from the
+coarse grid). All numbers carry the <b>porosity correction</b> (v1 saved θ with matrix porosity inside
+the fill). Mechanism: the fill's drainable storage — <b>Ks-INDEPENDENT</b> (5.8×→58,000× contrast).
+The former "feature × thin-cell wall" is <b>PFMG-conditional</b> (SMG completes it, answer-invariant;
+but SMG stalls the zg BASELINE → per-case lever, not a panacea). Record: probe §6.</div>
 <img src="data:image/png;base64,{img}" style="width:100%"/>
 </body></html>"""
     outpath = os.path.join(OUT, "feature_trench_v1__2026-07-01.html")

@@ -228,8 +228,19 @@ Full record: `validation/sanity/feature_probes_E1E2_porosity__2026-07-02.md`. Su
   (answer-invariant, 0.000 pp control); E1b opens wall A at 58× under plain PFMG. Near-surface feature
   convergence now ESTABLISHED (0.04 pp); w=0.15 runs at tol 1e-6. Walker2 rejected (stalls the valid case).
 - **Decision-table row hit: E1 saturates + walls open → Tier P = equivalent-zone INSIDE ParFlow** (mild
-  contrast, exact at the converged grid), single code through W4; in-house embedded revival stays optional
-  (E3 gate) for speed/field-scale/credibility-independence.
+  contrast, width-normalized-consistent across every tested grid), single code through W4; in-house
+  embedded revival stays optional (E3 gate) for speed/field-scale/credibility-independence.
+
+**Post-verdict Codex findings-review (same day; probe record §6):** 11 findings, all dispositioned. The
+critical one (#1) REFRAMED the headline: the ladder was confounded by **effective-width quantization**
+(center-in-box gives 4/8/10 columns = 0.25/0.333/0.3125 m across NX 48/72/96); width-normalizing collapses
+ladder AND width sweep to one constant — **≈ −41.1 pp runoff reduction per meter of trench width
+(±0.01 pp/m over five geometry realizations); a true 0.30 m trench ⇒ ≈ −12.3 pp.** The per-width response
+was grid-converged from the coarse grid all along; "coarse under-counts 25 %" and "0.15/0.60 lower bounds"
+are RETIRED. Also: the storage mechanism is now quantitative (Δ = fill drainable storage / rain); the
+near-surface claim is DOWNGRADED to supported (the all-SMG baseline control stalls — **neither
+preconditioner dominates; SMG is a per-case lever**); the 86.4 SMG fill is a labeled deviation from the
+PFMG-only pre-registration (conclusion robust without it).
 
 ## 9. Key citations
 

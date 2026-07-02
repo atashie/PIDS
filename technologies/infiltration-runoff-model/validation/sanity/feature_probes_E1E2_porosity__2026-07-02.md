@@ -125,4 +125,73 @@ physics doesn't use at this scale.
 
 **Verdict: probes complete, all pre-registered gates resolved. Corrected headline −12.9 pp stands
 (confirmed twice: PFMG at Ks=864 and at K\*=0.864). Tier-P = ParFlow equivalent-zone; proceed to W4 on
-this basis after sign-off.**
+this basis after sign-off.** *(⚠ headline framing superseded by §6 below — the per-width restatement.)*
+
+---
+
+## 6. Codex findings review (2026-07-02, post-commit b198b2a) — dispositions + the width-quantization resolution
+
+Codex adversarially reviewed the committed findings; 11 findings. The load-bearing one (#1) resolves the
+last puzzle in this record and **reframes the headline**.
+
+**#1 (critical, ACCEPTED → RESOLVED): the horizontal ladder was confounded by effective-width
+quantization.** The trench box is fixed in meters but cells join by center-in-box, so the EFFECTIVE width
+jitters across grids (the record's "4.8/7.2/9.6 cells across" were nominal-width/DX, not actual counts):
+
+| NX | fill columns | eff. width [m] | Δ (corrected) [pp] | **per meter [pp/m]** | normalized to 0.30 m [pp] |
+|---|---|---|---|---|---|
+| 48 | 4 | 0.2500 | −10.27 | **−41.09** | −12.33 |
+| 72 | 8 | 0.3333 | −13.70 | **−41.09** | −12.33 |
+| 96 | 10 | 0.3125 | −12.85 | **−41.10** | −12.33 |
+
+And the coarse width sweep is the SAME constant: w_eff 0.125/0.25/0.625 m → −41.10/−41.09/−41.09 pp/m.
+**Five independent geometry realizations, one number.** Consequences: (a) the "ladder convergence
+3.42→0.85 pp" and the "overshoot at NX=72" were width jitter — **the per-width response was
+grid-converged from the coarse grid all along** (±0.01 pp/m); (b) "coarse under-counts ~25 %" RETIRED
+(the 0.25/0.3125 width ratio); (c) "0.15/0.60 are coarse lower bounds" RETIRED (exact per effective
+width); (d) **RESTATED HEADLINE: ≈ −41.1 pp runoff reduction per meter of trench width (this clay unit
+cell + storm); a true 0.30 m trench ⇒ ≈ −12.3 pp** (§0's "−12.9" = the effective-0.3125 m realization at
+NX=96). E1 and the 96-confirm are unaffected (same-grid comparisons; both 96 runs = 10 columns, checked).
+
+**#9 (minor, CLOSED — mechanism now quantitative):** linear-in-width (−41.1 pp/m × 5 realizations) ×
+Ks-independence (§1) × the fill dynamic signature (fields differ by **0.26–0.62 m of head during filling**
+frames 1–5, collapsing to 2.4 mm once full → trench full between t≈0.075–0.15 in the slowest rung) ×
+storage arithmetic (Δretained/rain = 41.1 pp/m ↔ the fill's drainable pore volume). **The delta IS the
+fill's drainable storage per storm at unit-cell scale.** W4 design hypothesis: per-storm benefit ≈
+drainable feature volume / rain volume.
+
+**#6 (CLOSED — mask premise now demonstrated):** data-derived fill columns (dry-sand θ=0.072 vs clay
+0.432 at t=0, crisp boundaries) exactly match the center-in-box mask ({22,23,24,25} at NX=48) → the
+correction box equals ParFlow's assignment.
+
+**#2 (major, ACCEPTED — claim DOWNGRADED):** the near-surface "0.04 pp ESTABLISHED" compared an SMG
+feature run to a PFMG baseline. The all-SMG closure attempt **STALLED** (base zg1.15 under SMG: 26
+frames — the mirror image of wall A) → **neither preconditioner dominates; completion is per-case
+empirical; SMG is a validated LEVER, not a panacea.** Downgraded: near-surface insensitivity of the
+feature effect is *supported* (−10.31 vs −10.27 pp raw; −41.2 vs −41.1 pp/m; single-case invariance
+control) but not certified all-else-equal.
+
+**#3 (major, ACCEPTED — labeled deviation):** the 86.4 SMG-sourced fill is an explicit AMENDMENT to the
+pre-registered PFMG-only ladder (under the strict rule, K\*=864). The Ks-independence conclusion does not
+hinge on it: the PFMG-valid rungs 0.864/8.64/8640 ≡ ref at 0.0003 pp, and equivalent-zone-at-mild-contrast
+rests on the PFMG-valid 0.864/8.64 rungs.
+
+**#4 (major, ACCEPTED):** the stale −13.78 in the driver docstring is fixed; the "amended before
+unblinding" ordering is asserted-not-provable from single-commit history — acknowledged. Process rule
+going forward: **commit pre-registrations before running.**
+
+**#5/#11 (ACCEPTED):** the v1 record's ⚠ block now covers BOTH corrections and marks its body historical;
+cross-document numbers unified to the per-width framing.
+
+**#7 (pass):** no pond/storage double-count. **#8 (CLOSED):** the SMG control is a genuinely distinct
+solve — max field difference 2.65×10⁻⁴ m, fracs 0.79639056 vs 0.79639159 (0.0001 pp); "0.000 pp" was
+rounding, not file identity.
+
+**#10 (minor, ACCEPTED):** verdict wording softened — "exact at the converged grid" → "width-normalized-
+consistent (±0.01 pp/m) across every tested grid"; scope unchanged (clay, one storm, unit-cell,
+closed-base).
+
+**REVISED VERDICT (decision unchanged, headline restated):** Tier P = equivalent-zone in ParFlow; W4 at
+mild contrast with SMG-as-lever. **Headline: ≈ −41.1 pp runoff reduction per meter of trench width at
+this unit cell; a true 0.30 m trench ⇒ ≈ −12.3 pp** — grid-consistent at every tested resolution,
+Ks-independent, storage-mechanism quantitative.
