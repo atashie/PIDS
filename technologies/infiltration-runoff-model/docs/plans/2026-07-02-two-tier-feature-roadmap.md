@@ -1,7 +1,8 @@
 # Two-Tier Feature Roadmap — from a validated unit cell to connected PIDS networks
 
 **Date:** 2026-07-02 · **Status:** rev. 2 (post-Codex adversarial review — 11 findings, all accepted;
-§Review at bottom) — awaiting Arik approval · **Premise:** the architecture verdict
+§Review at bottom) — **APPROVED by Arik 2026-07-02 ("proceed") → Phase A in execution; A0 design +
+A2/B0/B1 pre-registrations in `2026-07-02-A0-conveyance-outlet-spike.md`** · **Premise:** the architecture verdict
 (`2026-07-02-feature-representation-reassessment.md` §12): **Richards as the soil HOST + an embedded 1-D
 feature network** (storage + interface exchange + Darcy conveyance) is the right and field-standard
 architecture; monolithic single-continuum resolution of connected networks is the evidence-based dead
