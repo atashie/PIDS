@@ -17,7 +17,8 @@ without running anything:
   along-axis elevation gradient** (subsurface z is box z; the terrain tilt does not exist down there).
   Its free surface rises to z=H and then the trench is inert — intake stops. That is EXACTLY the E1
   mechanism we measured ("fills by t≈0.075–0.15 then inert"): E1's Ks-independence is not just a
-  regime observation, it is *structural* — the flat closed box has no conveyance pathway at all.
+  regime observation, it is *structural* — the flat closed box offers **no terrain-grade conveyance
+  gradient** (mm–cm pond-depth differences remain the only in-domain driver; A1 #10 wording).
 - v1's FULL-variant "conveyance" signal was driven entirely by the DirEquil face holding head at
   H_EXT=0.20 below the vessel level — an engineered head drop at a BC face. That is the BC artifact
   Codex #2 flagged (touching-vs-setback flips the sign by 14.6 pp).
@@ -55,6 +56,11 @@ machinery, solver block all unchanged). Four y-strips, slopes by-geom boxes (the
 - **Lane isolation on the pad**: SX=0 and kinematic routing ⇒ no cross-column flow; the gap stream
   exits in columns 0–7, trench discharge exits in the trench columns (22–25 at NX=48). Columns
   between/outside carry pad rain only (predictable, monitored — §4 G-lane).
+- **The berm is an overland-ONLY barrier (A1 #2 wording):** kinematic routing cannot ascend its
+  positive slope, but the subsurface beneath it is continuous BY DESIGN — the trench passes under it
+  (that is the interception function), and slow clay underflow is real physics, not an artifact.
+  Any saturation-excess daylighting on the pad outside the trench columns lands in the G-lane
+  monitor — the leak observable is gated, not assumed away.
 - Rain stays a uniform z_upper BC over the whole (extended) surface; every strip's rain share is
   routed somewhere metered, and the budget is global.
 - FULL/DirEquil is retired for this archetype: closed base + closed y=4.8 subsurface face
@@ -63,10 +69,14 @@ machinery, solver block all unchanged). Four y-strips, slopes by-geom boxes (the
   depth-to-water) — a sensible hillslope antecedent, identical for baseline and feature.
 
 **New/changed knobs** (all tagged when non-default; TDD on tags): `PF_OUTLET_PAD` (0 default = v1
-byte-identical; 1 = TFG + pad construction, tag `_pad`), `PF_STORM_DUR` (0.30 default untagged; else
-`_sd{v:g}`; recession fixed at 0.30 d after storm end), `PF_PAD_LEN` (0.6), `PF_BERM_SY` (0.05),
-`PF_GAP_SIDE` (left|right). npz gains: `eff_width` (from the porosity mask), `pad_on`, `strip table`
-(slope map metadata), `tfg`, `gap_cols`/`trench_cols` masks.
+ParFlow-config-identical, npz gains additive metadata keys only; 1 = TFG + pad construction, tag
+`_pad`), `PF_STORM_DUR` (0.30 default untagged; else `_sd{v:g}`; recession fixed at 0.30 d after
+storm end), `PF_PAD_LEN` (0.6), `PF_BERM_SY` (0.05), `PF_GAP_SIDE` (left|right). npz gains (A1 #1:
+ALL of these actually saved, so every meter is reproducible from the npz alone): `eff_width`,
+`pad_on`, `tfg`, `gap_cols`, `trench_cols`, `strips` (name/y0/y1 table), `meter_jpair`,
+`meter_sy_pair`, `meter_delev`, `pad_len`, `berm_sy`, `gap_side`, and the ParFlow-native `vely_plane`
+slice (§3). Pad-mode frame density doubled in the storm (40 storm + 20 recession = **61 frames**;
+A1 #8) with the sampling self-check registered in §4.
 
 ## 3. Metering (Codex #2: independent observables, no residual attribution)
 
@@ -77,27 +87,40 @@ masks at the y=4.8 row):
 1. **Q_gap** — catchment runoff through the spillway (columns 0–7).
 2. **Q_trenchlane** — trench discharge + that lane's own pad rain (columns 22–25).
 3. **Q_monitor** — all other columns; must equal their pad-rain share (isolation check).
-4. **CQ_plane** — the feature-throughput observable: cumulative Darcy flux across a y-face plane
-   through the trench cross-section at the mid-berm row, reconstructed from saved pressure fields:
-   `q = −K_face · (Δψ/DY + S_local) · A_face` summed over in-trench faces, trapezoid in time.
-   K_face = harmonic mean (interior faces: fill‖fill). TFG makes the elevation term LOCAL (the
-   strip's SY at the plane) — no global elevation integration, no curl ambiguity.
-5. **Vessel sub-budget** (cross-check): Δstorage(pad-reach vessel cells) vs CQ_plane minus
-   Q_trenchlane-minus-its-rain — closure corroborates both meters.
+4. **CQ_plane** — the feature-throughput observable, at the berm→pad y-face within the trench
+   cross-section. **PRIMARY (A1 #4): ParFlow's OWN face flux** — pad-mode runs set
+   `Solver.PrintVelocities = True`; the deck saves the `vely` slice at the metering face
+   (`vely_plane`, (nt, nz, ncols_x)); CQ_plane_pf = Σ vely·A_face, trapezoid in time. No
+   reconstruction assumptions (upwinding, kr, TFG metric terms) — it IS the solver's flux.
+   **Cross-check (was primary pre-A1): the two-point reconstruction** `q = K_face·(ψ_a − ψ_b −
+   delev)/DY · A_face` (harmonic K, LOCAL piecewise-planar elevation step `meter_delev`,
+   saturated-face gating ψ>0 both sides). Registered fallback: if PrintVelocities is unavailable
+   or mis-shaped in the 3.15 Docker image (spike verifies; shape recorded), the reconstruction is
+   primary as originally registered — a labeled deviation, not a silent one.
+5. **Vessel sub-budget** (second cross-check): Δstorage(pad-reach vessel cells) vs CQ_plane minus
+   Q_trenchlane-minus-its-rain — closure corroborates the meters.
+6. **Sampling self-check (A1 #8):** CQ recomputed on every-2nd-frame subsampling must agree with
+   the full-frame value within 3% — else the frame density is inadequate for the transient and the
+   run is re-dumped denser (registered escalation, not a silent acceptance).
 
 CQ_plane is primary for G-reachability/G-regime (it is the throughput); the lane edge fluxes are the
-budget-closure + attribution observables. Both are reproducible from saved fields alone.
+budget-closure + attribution observables. Every meter is reproducible from the npz alone (A1 #1).
 
 ## 4. Registered expectations + spike gates (numbers fixed BEFORE runs)
 
-Conveyance capacity (registered formula): `Q_c ≈ Ks_f · A_wet · S_axis`, A_wet ≈ eff_width × wetted
-depth ≈ 0.25×0.5 = 0.125 m², S_axis ≈ 0.02 ⇒ **Q_c(864) ≈ 2.2 m³/d; Q_c(86.4) ≈ 0.22; Q_c(8640) ≈
-22**. Supply: rain 0.5 m/d × 14.4 m² = 7.2 m³/d, so 864 is conveyance-limited (the regime we want).
-Drainable storage S_drain ≈ 0.26 m³ (E1's 0.22 scaled by trench length 4.8/4.0; MEASURED from θ
-fields per run as `max_t Σ(θ_t−θ_0)·V` over the vessel — the B1 rule). Forcing: **PF_STORM_DUR =
-0.60 d** (rain 4.32 m³): predicted throughput at 864 ≈ (0.6 − t_fill≈0.1)·2.2 ≈ **1.1 m³ ≈ 4×
-S_drain** — comfortably past the ≥2× reachability target without the 1.5 d sledgehammer (which
-remains the registered escalation).
+Conveyance capacity (registered formula, **CORRECTED per A1 #3 before any run**): the implemented
+terrain nets a **0.078 m** drop along the 4.8 m trench axis (catchment −0.02×3.8 = 0.076, diversion
+0, berm RISES +0.05×0.2 = 0.010, pad −0.02×0.6 = 0.012 — the original "0.02×4.8 ≈ 0.10 m" ignored
+the flat diversion and the berm's uphill step). Effective S_axis ≈ 0.078/4.8 ≈ **0.0163**.
+`Q_c ≈ Ks_f · A_wet · S_axis`, A_wet ≈ 0.25×0.5 = 0.125 m² ⇒ **Q_c(864) ≈ 1.75 m³/d; Q_c(86.4) ≈
+0.18; Q_c(8640) ≈ 17.5**. Supply: rain 0.5 m/d × 14.4 m² = 7.2 m³/d, so 864 is conveyance-limited
+(the regime we want). Drainable storage S_drain ≈ 0.26 m³ (E1's 0.22 scaled by trench length
+4.8/4.0; MEASURED from θ fields per run as `max_t Σ(θ_t−θ_0)·V` over the vessel — the B1 rule).
+Forcing: **PF_STORM_DUR = 0.60 d** (rain 4.32 m³): predicted throughput at 864 ≈ (0.6 −
+t_fill≈0.1–0.15)·1.75 ≈ **0.8–0.9 m³ ≈ 3–3.5× S_drain** — still past the ≥2× reachability target
+without the 1.5 d sledgehammer (which remains the registered escalation). The vessel also crosses a
+~1 cm local uphill step under the berm — negligible for a full vessel (level ≫ 1 cm), but recorded
+as part of the construction, and the berm-slope G-BC variant doubles it deliberately.
 
 Spike runs (coarse 48×24×16, SUBSTEPS 5 with the 20 lever allowed per ledger; PFMG default, SMG
 per-case lever, Walker2 banned):
@@ -113,13 +136,22 @@ per-case lever, Walker2 banned):
 - **G-books-pad:** |resid| ≤ 0.5 % of rain with all terms explicit (per §3).
 - **G-lane:** |Q_monitor − its pad-rain share| ≤ 0.5 % of rain; between-lane columns carry no
   discharge signature.
-- **G-meter:** vessel sub-budget closes: |CQ_plane − (ΔS_vessel,pad + Q_trenchlane − its rain)| ≤
-  10 % of CQ_plane at S1 (two independent reconstructions of one flux path).
+- **G-meter (floor semantics per A1 #9):** MEANINGFUL only when CQ_plane ≥ 0.1×S_drain,measured;
+  there, |CQ_plane − (ΔS_vessel,pad + Q_trenchlane − its rain)| ≤ 10 % of CQ_plane. Below the floor
+  (e.g. S3's conveyance-limited rung) the check switches to an ABSOLUTE tolerance ≤ 0.02×S_drain —
+  no divide-by-near-zero, no vacuous pass. Additionally CQ_plane_pf (ParFlow-native) vs the
+  reconstruction must agree within the same tolerance where both exist.
+- **G-meter-sampling:** the §3 subsample self-check ≤ 3 %.
 - **G-reach (S1):** CQ_plane ≥ 2 × S_drain,measured.
 - **G-regime-preview (S1 vs S3):** CQ_plane(864)/CQ_plane(86.4) ≥ 3 (direction + magnitude, not the
   full ladder — that is A2's G-regime).
-- **Solver:** 41/41 frames per run (frame audit; stall ⇒ ledger + SMG retry ⇒ still stalling ⇒
-  report as an envelope finding, not silently dropped).
+- **Solver:** 61/61 frames per pad run (frame audit at the densified pad dump cadence; stall ⇒
+  ledger + SMG retry ⇒ still stalling ⇒ report as an envelope finding, not silently dropped).
+- **Construction sanity (A1 #5/#6, on S2 + S1):** (a) t=0 hydraulic-head profile along the trench
+  axis from the saved first frame — establishes which IC interpretation TFG took (terrain-parallel
+  WT as designed, vs flat-absolute WT ⇒ initial pad seepage = confound ⇒ IC amendment + escalate);
+  (b) ponding/pressure maps at the strip kinks (V line, diversion, berm, gap edges) — no anomalous
+  pooling/oscillation; quantitatively backstopped by G-books-pad + G-lane.
 
 **Escalations (registered):** throughput short at 0.60 d → PF_STORM_DUR=1.5 (one retry) → still
 short = *regime unreachable in this box* → escalate to Arik (bigger box vs Tier-P-first), per the
@@ -136,7 +168,13 @@ At the A0-proven construction (whatever geometry the spike report fixes, re-regi
 - **G-metered-outlet:** G-books-pad + G-meter hold on every completing run.
 - **G-reachability:** CQ_plane ≥ 2× S_drain,measured at the 864 reference (else NO conveyance claim,
   positive or negative).
-- **G-BC:** CQ_plane/rain spread across the four construction variants ≤ 1 pp; Q_gap spread ≤ 1 pp.
+- **G-BC (normalization per A1 #7):** compared in ABSOLUTE m³ and as a fraction of CATCHMENT rain
+  (the y<3.8 area × rate × storm — identical across variants; total-rain normalization is confounded
+  because pad length changes the rain area). Spread across {pad 1.2, berm 0.10, gap right} ≤ 1 pp of
+  catchment rain for CQ_plane AND Q_gap. The setback variant is a MECHANISM composite, not pure
+  construction (it shortens the trench ~8 %): its registered expectation is |ΔCQ| ≤ (its S_drain
+  scaling) + 1 pp. Berm/pad variants remain construction+mild-physics composites (pad storage, the
+  1→2 cm crest) — that is what construction-robustness MEANS here, stated openly.
 - **G-regime:** CQ_plane strictly increasing across the Ks ladder AND range(CQ_plane/rain) ≥ 5 pp —
   conveyance-limited behavior exists and is measurable. (Complement of E1's storage-regime
   Ks-independence.)
@@ -192,8 +230,30 @@ B2's matrix (soils × storms × widths) runs only where B0 licenses mild contras
 5. Runner: A2 run list is registered in §5; `run_feature_sweep.py` grows the new env passthroughs
    (tag tests cover).
 
-## 9. What the A0 report must contain (feeds A1 review + A2)
+## 9. What the A0 report must contain (feeds A2)
 
-Measured S_drain; CQ_plane and all lane fluxes per run; G-gate pass/fail table; lane-leakage map;
-budget residuals; solver ledger (dt floor, SMG uses, frame counts); any construction iteration with
-reason; the re-registered A2 geometry if it moved; runtime per run (battery cost check).
+Measured S_drain; CQ_plane (ParFlow-native + reconstruction) and all lane fluxes per run; G-gate
+pass/fail table incl. sampling self-check; the t=0 head profile + kink maps (§4 construction
+sanity); PrintVelocities availability + `vely` shape as found; lane-leakage map; budget residuals;
+solver ledger (dt floor, SMG uses, frame counts); any construction iteration with reason; the
+re-registered A2 geometry if it moved; runtime per run (battery cost check). Optional escalation
+run (registered): one refined-grid rung if S1/S2 pass but marginally (A1 #5).
+
+## 10. A1 Codex adversarial review (2026-07-02) — 12 findings, verdict SHIP WITH FIXES
+
+All dispositioned before any run; the registration edits above are marked "A1 #n". **#1 (critical,
+ACCEPTED):** npz lacked `trench_cols`/`strips`/`meter_sy_pair` → all saved now; every meter
+npz-reproducible. **#2 (critical, ACCEPTED as wording):** berm = overland-ONLY barrier; subsurface
+continuity is the design (trench passes under); G-lane gates the leak observable. **#3 (major,
+ACCEPTED):** registered capacity corrected — net drop 0.078 m (not 0.096), S_axis 0.0163, Q_c(864)
+≈ 1.75 m³/d, throughput ≈ 0.8–0.9 m³ ≈ 3–3.5× S_drain (conclusion unchanged, numbers re-registered
+pre-run). **#4 (major, ACCEPTED, strengthened):** ParFlow-native `vely` becomes the PRIMARY meter
+(PrintVelocities); reconstruction demoted to cross-check; fallback registered. **#5 (major,
+ACCEPTED):** kink maps on S2 + optional refined rung escalation. **#6 (major, ACCEPTED):** t=0
+head-profile IC check with an explicit confound criterion. **#7 (major, ACCEPTED):** G-BC
+re-normalized (absolute + catchment-rain; setback = mechanism composite with a storage-scaling
+expectation). **#8 (major, ACCEPTED):** pad-mode frames 40+20=61 + the ≤3 % subsample self-check.
+**#9 (major, ACCEPTED):** gate_meter floor semantics (≥0.1×S_drain relative, else absolute
+0.02×S_drain). **#10 (minor, ACCEPTED):** §1 wording tightened to "no terrain-grade conveyance
+gradient". **#11 (minor):** folded into #3. **#12 (minor, intended):** the sweep driver's A2 matrix
+is deliberately pending until the A0 report fixes the geometry.

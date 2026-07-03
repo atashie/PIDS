@@ -133,7 +133,7 @@ FEATURE = dict(theta_r=0.045, theta_s=0.43, alpha=14.5, n=2.68, Ks=FEAT_KS)
 STORM = dict(rate=0.50, storm_dur=STORM_DUR,
              t_end=(0.50 if STORM_DUR == 0.30 else STORM_DUR + 0.30))
 
-N_STORM_FRAMES = 20
+N_STORM_FRAMES = 40 if PAD_ON else 20   # pad mode storm-densified (A1 #8; 61-frame pad audit)
 N_REC_FRAMES = 20
 SUBSTEPS = int(os.environ.get("PF_SUBSTEPS", "5"))    # internal Growth substeps/dump; raise -> smaller dt (thin-cell CFL)
 
@@ -349,6 +349,9 @@ def configure_static(r, soil, feature, feature_on):
         # design decision D1 (spike doc §1): the conveyance archetype needs a REAL bed gradient
         # along the trench axis -- the flat-box idiom has none in a closed domain
         r.Solver.TerrainFollowingGrid = True
+        # A1 #4: dump ParFlow's OWN face fluxes -- the PRIMARY CQ_plane meter (vely at the
+        # berm->pad metering face; the two-point reconstruction is demoted to cross-check)
+        r.Solver.PrintVelocities = True
     r.Solver.MaxIter = 25000
     r.Solver.Nonlinear.MaxIter = 200
     r.Solver.Nonlinear.ResidualTol = float(TOL)
@@ -387,12 +390,15 @@ def _final_press(out_dir, run_name):
 
 
 def _read_series(out_dir, run_name, dump, por):
-    """Read all (time, pressure(z,y,x), theta(z,y,x), overlandsum(y,x)) frames, sorted by step.
-    ``por`` is the PER-CELL porosity field (NZ,NY,NX) -- fill porosity inside the trench box
-    (the 2026-07-02 correction: a scalar matrix theta_s overstated in-fill water ~1 pp of delta)."""
+    """Read all (time, pressure(z,y,x), theta(z,y,x), overlandsum(y,x)[, vely meter-face slice])
+    frames, sorted by step. ``por`` is the PER-CELL porosity field (NZ,NY,NX) -- fill porosity
+    inside the trench box (the 2026-07-02 correction: a scalar matrix theta_s overstated in-fill
+    water ~1 pp of delta). PAD mode also slices ParFlow's vely at the metering face (A1 #4):
+    staggered (NZ,NY+1,NX) -> face index jb; cell-centered fallback -> two-row average (recorded)."""
     files = sorted(glob.glob(os.path.join(out_dir, f"{run_name}.out.press.*.pfb")),
                    key=lambda p: int(os.path.basename(p).split(".")[-2]))
-    times, press, theta, osum = [], [], [], []
+    times, press, theta, osum, vely, vmiss = [], [], [], [], [], 0
+    vmode = "off" if not PAD_ON else "absent"
     for pf in files:
         i = int(os.path.basename(pf).split(".")[-2])
         P = np.asarray(read_pfb(pf))                                  # (NZ, NY, NX)
@@ -402,8 +408,22 @@ def _read_series(out_dir, run_name, dump, por):
         theta.append(por * S)
         of = os.path.join(out_dir, f"{run_name}.out.overlandsum.{i:05d}.pfb")
         osum.append(np.asarray(read_pfb(of)) if os.path.exists(of) else np.zeros((1, NY, NX)))
-    return (np.array(times, float), np.array(press, float),
-            np.array(theta, float), np.array(osum, float))
+        if PAD_ON:
+            vf = os.path.join(out_dir, f"{run_name}.out.vely.{i:05d}.pfb")
+            if os.path.exists(vf):
+                V = np.asarray(read_pfb(vf))
+                ja, jb = GEO["meter_jpair"]
+                if V.shape[1] == NY + 1:
+                    vmode = "faces"
+                    vely.append(V[:, jb, :].copy())    # face jb = between cells ja and jb
+                else:
+                    vmode = "cells"
+                    vely.append(0.5 * (V[:, ja, :] + V[:, jb, :]))
+            else:
+                vmiss += 1
+                vely.append(np.zeros((NZ, NX)))        # t=0 hydrostatic start: ~zero-flow; counted
+    return (np.array(times, float), np.array(press, float), np.array(theta, float),
+            np.array(osum, float), np.array(vely, float) if PAD_ON else None, vmode, vmiss)
 
 
 def run_scenario(soil_name, out_root):
@@ -459,7 +479,7 @@ def run_scenario(soil_name, out_root):
     r.Patch.z_upper.BCPressure.alltime.Value = -rate  # negative = into the domain
     _set_timing(r, dt_s, dump_s, storm_dur)
     r.run(working_directory=out_dir)
-    t_s, p_s, th_s, os_s = _read_series(out_dir, f"{tag}_storm", dump_s, por)
+    t_s, p_s, th_s, os_s, v_s, vmode_s, vmiss_s = _read_series(out_dir, f"{tag}_storm", dump_s, por)
     storm_final = os.path.basename(_final_press(out_dir, f"{tag}_storm"))
 
     # ---- phase 2: recession (rain off, restart from storm's final pressure) --
@@ -475,13 +495,16 @@ def run_scenario(soil_name, out_root):
     r.Patch.z_upper.BCPressure.alltime.Value = 0.0    # recession: no rain
     _set_timing(r, dt_r, dump_r, rec_dur)
     r.run(working_directory=out_dir)
-    t_r, p_r, th_r, os_r = _read_series(out_dir, f"{tag}_rec", dump_r, por)
+    t_r, p_r, th_r, os_r, v_r, vmode_r, vmiss_r = _read_series(out_dir, f"{tag}_rec", dump_r, por)
 
     # ---- concatenate (drop phase-2 t=0, the shared boundary frame) ----------
     times = np.concatenate([t_s, storm_dur + t_r[1:]])
     press = np.concatenate([p_s, p_r[1:]], axis=0)
     theta = np.concatenate([th_s, th_r[1:]], axis=0)
     osum = np.concatenate([os_s, os_r[1:]], axis=0)
+    vely_plane = (np.concatenate([v_s, v_r[1:]], axis=0) if PAD_ON else np.zeros((0, NZ, NX)))
+    vely_mode = vmode_s if PAD_ON else "off"
+    vely_missing = (vmiss_s + vmiss_r) if PAD_ON else 0
 
     xc = (np.arange(NX) + 0.5) * DX
     yc = (np.arange(NY) + 0.5) * DY
@@ -498,13 +521,21 @@ def run_scenario(soil_name, out_root):
              rate=rate, storm_dur=storm_dur, t_end=t_end, nogw=nogw,
              precond=PRECOND, eta_choice=ETA,
              feat_porosity=(FEATURE["theta_s"] if FEATURE_ON else np.nan), theta_percell=True,
-             # A0 conveyance-construction metadata (standing rule 2 + spike doc §3): the analysis
-             # rebuilds lanes/plane from THESE, not from its own geometry assumptions
+             # A0 conveyance-construction metadata (standing rule 2 + spike doc §3, A1 #1: EVERY
+             # meter input saved -- lanes/plane are npz-reproducible, no external geometry needed)
              eff_width=(pad_geometry.eff_width(FX0, FX1, NX, DX) if FEATURE_ON else np.nan),
+             trench_cols=(pad_geometry.cols_in(FX0, FX1, NX, DX) if FEATURE_ON
+                          else np.array([], int)),
              pad_on=PAD_ON, tfg=PAD_ON, pad_len=PAD_LEN, berm_sy=BERM_SY, gap_side=GAP_SIDE,
              gap_cols=(GEO["gap_cols"] if PAD_ON else np.array([], int)),
+             strips_names=np.array([s[0] for s in GEO["strips"]]),
+             strips_y0=np.array([s[1] for s in GEO["strips"]], float),
+             strips_y1=np.array([s[2] for s in GEO["strips"]], float),
              meter_jpair=(np.array(GEO["meter_jpair"], int) if PAD_ON else np.array([-1, -1])),
-             meter_delev=(GEO["meter_delev"] if PAD_ON else np.nan))
+             meter_sy_pair=(np.array(GEO["meter_sy_pair"], float) if PAD_ON
+                            else np.array([np.nan, np.nan])),
+             meter_delev=(GEO["meter_delev"] if PAD_ON else np.nan),
+             vely_plane=vely_plane, vely_mode=vely_mode, vely_missing=vely_missing)
 
     # ---- physical-sanity readout (the AUTHORITATIVE analysis is feature_analysis.py; this is a smoke print) ----
     # ParFlow's mass-consistent OverlandFlow surface store is max(psi_top, 0) (B4 / README S5c).

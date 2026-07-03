@@ -155,11 +155,54 @@ def test_gate_lane_threshold_both_sides():
 def test_gate_meter_sub_budget():
     # CQ_plane vs (vessel pad-reach storage rise + trench-lane edge out - that lane's own rain)
     ok, err = fa.gate_meter(cq_plane=1.0, ds_vessel_pad=0.3, q_trenchlane=0.75,
-                            trenchlane_rain=0.1, tol_frac=0.10)
+                            trenchlane_rain=0.1, s_drain=0.26, tol_frac=0.10)
     assert ok and err == pytest.approx(0.05)
     bad, _ = fa.gate_meter(cq_plane=1.0, ds_vessel_pad=0.5, q_trenchlane=0.75,
-                           trenchlane_rain=0.1, tol_frac=0.10)
+                           trenchlane_rain=0.1, s_drain=0.26, tol_frac=0.10)
     assert not bad
+
+
+def test_gate_meter_floor_semantics_below_floor_uses_absolute():
+    # A1 #9: CQ below 0.1*S_drain -> ABSOLUTE tolerance (0.02*S_drain), no divide-by-near-zero
+    s = 0.26
+    ok, err = fa.gate_meter(cq_plane=0.001, ds_vessel_pad=0.004, q_trenchlane=0.0,
+                            trenchlane_rain=0.0, s_drain=s)                # |err|=0.003 < 0.0052
+    assert ok and err == pytest.approx(0.003)
+    bad, err2 = fa.gate_meter(cq_plane=0.001, ds_vessel_pad=0.010, q_trenchlane=0.0,
+                              trenchlane_rain=0.0, s_drain=s)              # |err|=0.009 > 0.0052
+    assert not bad and err2 == pytest.approx(0.009)
+    # exactly zero CQ must not raise
+    ok0, _ = fa.gate_meter(cq_plane=0.0, ds_vessel_pad=0.0, q_trenchlane=0.0,
+                           trenchlane_rain=0.0, s_drain=s)
+    assert ok0
+
+
+# ---------------------------------------------------------------------------
+# ParFlow-native vely metering (A1 #4) + sampling self-check (A1 #8)
+# ---------------------------------------------------------------------------
+def test_plane_flux_from_vely_exact():
+    # vely_plane (nt, nz, nx_cols): Darcy flux density [m/day] at the metering face
+    vely = np.zeros((3, 2, 4))
+    vely[:, 0, 1] = 2.0                     # one face flowing +y at 2 m/d, layer dzs=1.5
+    vely[:, 1, 2] = -1.0                    # one face flowing -y, layer dzs=0.5
+    times = np.array([0.0, 0.5, 1.0])
+    dzs = np.array([1.5, 0.5])
+    cq = fa.plane_flux_from_vely(times, vely, DX, DZ, dzs)
+    rate = 2.0 * DX * DZ * 1.5 + (-1.0) * DX * DZ * 0.5
+    assert cq[-1] == pytest.approx(rate * 1.0, rel=1e-12)
+    assert cq[1] == pytest.approx(rate * 0.5, rel=1e-12)
+
+
+def test_gate_sampling_selfcheck():
+    # smooth rate: half-sampling agrees; a single-frame spike: it does not
+    times = np.linspace(0.0, 1.0, 41)
+    smooth = 1.0 + 0.2 * times
+    ok, err = fa.gate_sampling(times, smooth, tol_frac=0.03)
+    assert ok and err < 0.001
+    spiky = np.zeros(41)
+    spiky[19] = 10.0                        # odd index: vanishes under [::2] subsampling
+    bad, err2 = fa.gate_sampling(times, spiky, tol_frac=0.03)
+    assert not bad and err2 == pytest.approx(1.0)
 
 
 def test_gate_reach():

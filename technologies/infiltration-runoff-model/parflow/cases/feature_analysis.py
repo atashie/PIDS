@@ -155,6 +155,37 @@ def darcy_plane_flux_y(times, press, jpair, cols, k_a, k_b, dx, dy, dz, dz_scale
     return cum
 
 
+def cumtrap(times, rate):
+    """Cumulative trapezoid of a rate series [units/day] over times [day] -> volume series."""
+    times = np.asarray(times, float)
+    rate = np.asarray(rate, float)
+    cum = np.zeros_like(rate)
+    for i in range(1, rate.size):
+        cum[i] = cum[i - 1] + 0.5 * (rate[i] + rate[i - 1]) * (times[i] - times[i - 1])
+    return cum
+
+
+def plane_flux_from_vely(times, vely_plane, dx, dz, dz_scale):
+    """CQ_plane from ParFlow's OWN saved y-face Darcy flux density (A1 #4 -- the PRIMARY meter).
+
+    ``vely_plane`` is (nt, nz, ncols) [m/day] at the metering face; multiply by the face areas
+    (dx * dz * dz_scale[k]) and integrate. No reconstruction assumptions -- it IS the solver flux."""
+    vely_plane = np.asarray(vely_plane, float)
+    a_face = dx * dz * np.asarray(dz_scale, float)[None, :, None]
+    rate = (vely_plane * a_face).sum(axis=(1, 2))
+    return cumtrap(times, rate)
+
+
+def gate_sampling(times, rate, tol_frac=0.03):
+    """G-meter-sampling (A1 #8): the cumulative from every-2nd-frame subsampling must agree with
+    the full-frame cumulative within tol_frac -- else the dump cadence under-resolves the transient."""
+    full = cumtrap(times, rate)[-1]
+    half = cumtrap(np.asarray(times, float)[::2], np.asarray(rate, float)[::2])[-1]
+    denom = max(abs(full), 1e-300)
+    err = abs(half - full) / denom
+    return (err <= tol_frac, err)
+
+
 def lane_pad_rain(times, rate, storm_dur, ncols, dx, pad_len):
     """A lane's OWN rain [m^3]: pad rows only (diversion/berm-row rain is routed to the gap lane
     by construction), storm-capped. The monitor-gate expectation and the G-meter subtraction."""
@@ -180,11 +211,18 @@ def gate_lane(q_monitor, monitor_rain, cum_rain, tol_frac=0.005):
     return (err <= tol_frac, err)
 
 
-def gate_meter(cq_plane, ds_vessel_pad, q_trenchlane, trenchlane_rain, tol_frac=0.10):
+def gate_meter(cq_plane, ds_vessel_pad, q_trenchlane, trenchlane_rain, s_drain,
+               tol_frac=0.10, floor_frac=0.1, abs_frac=0.02):
     """G-meter: two independent reconstructions of the outlet path agree -- CQ_plane vs
-    (pad-reach vessel storage rise + trench-lane edge out - that lane's own rain)."""
-    err = abs(cq_plane - (ds_vessel_pad + q_trenchlane - trenchlane_rain)) / cq_plane
-    return (err <= tol_frac, err)
+    (pad-reach vessel storage rise + trench-lane edge out - that lane's own rain).
+
+    Floor semantics (A1 #9): relative agreement is meaningful only when CQ_plane >= floor_frac *
+    S_drain; below the floor (conveyance-limited rungs) the check is ABSOLUTE, <= abs_frac * S_drain
+    -- no divide-by-near-zero, no vacuous pass."""
+    err_abs = abs(cq_plane - (ds_vessel_pad + q_trenchlane - trenchlane_rain))
+    if cq_plane < floor_frac * s_drain:
+        return (err_abs <= abs_frac * s_drain, err_abs)
+    return (err_abs / cq_plane <= tol_frac, err_abs / cq_plane)
 
 
 def gate_reach(cq_plane, s_drain, factor=2.0):
