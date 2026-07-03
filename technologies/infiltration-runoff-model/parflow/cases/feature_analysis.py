@@ -114,6 +114,92 @@ def gate_edgeflux(nogw, tol_pp=1.0):
 
 
 # ---------------------------------------------------------------------------
+# A0 conveyance archetype (spike doc §3): per-lane edge metering + the internal
+# Darcy plane (CQ_plane) + vessel storage + the registered gates
+# ---------------------------------------------------------------------------
+def lane_edge_flux(times, press, cols, slope_y, n_man_si, dx):
+    """Cumulative overland outflow [m^3] off the outlet edge row, COLUMN-MASKED (one lane).
+
+    Same reconstruction as overland_edge_flux; ``cols`` selects the lane's x-columns. Summing
+    disjoint lanes reproduces the full row exactly (d^(5/3) is per-cell, additive across cells)."""
+    press = np.asarray(press, float)
+    n_pf = n_man_si / SECONDS_PER_DAY
+    d_outlet = np.maximum(press[:, -1, -1, :], 0.0)[:, np.asarray(cols, int)]
+    return cumulative_edge_flux(d_outlet, times, slope_y, n_pf, dx)
+
+
+def darcy_plane_flux_y(times, press, jpair, cols, k_a, k_b, dx, dy, dz, dz_scale, delev):
+    """CQ_plane: cumulative Darcy flux [m^3] in +y across the y-face between rows jpair=(ja, jb),
+    over the ``cols`` columns (the trench cross-section), from saved pressure fields.
+
+    TFG-aware: hydraulic-head difference = psi_a - psi_b - delev, where ``delev`` is the
+    piecewise-planar elevation step between the two cell CENTERS (pad_geometry meter_delev --
+    local slopes only, no global elevation integration). K_face = harmonic(k_a, k_b).
+    REGISTERED saturated-face gating: a face with EITHER side unsaturated (psi <= 0) contributes
+    zero -- CQ_plane measures saturated vessel throughput; the sub-saturation trickle is excluded
+    by definition and the G-meter sub-budget cross-check bounds any material undercount."""
+    times = np.asarray(times, float)
+    press = np.asarray(press, float)
+    cols = np.asarray(cols, int)
+    ja, jb = jpair
+    psi_a = press[:, :, ja, cols]                     # (nt, nz, ncols)
+    psi_b = press[:, :, jb, cols]
+    k_face = 2.0 / (1.0 / np.asarray(k_a, float) + 1.0 / np.asarray(k_b, float))
+    a_face = dx * dz * np.asarray(dz_scale, float)[None, :, None]     # (1, nz, 1)
+    sat = (psi_a > 0.0) & (psi_b > 0.0)
+    q = np.where(sat, k_face * (psi_a - psi_b - delev) / dy * a_face, 0.0)
+    rate = q.sum(axis=(1, 2))                          # (nt,) volumetric rate [m^3/day]
+    cum = np.zeros_like(rate)
+    for i in range(1, rate.size):
+        cum[i] = cum[i - 1] + 0.5 * (rate[i] + rate[i - 1]) * (times[i] - times[i - 1])
+    return cum
+
+
+def lane_pad_rain(times, rate, storm_dur, ncols, dx, pad_len):
+    """A lane's OWN rain [m^3]: pad rows only (diversion/berm-row rain is routed to the gap lane
+    by construction), storm-capped. The monitor-gate expectation and the G-meter subtraction."""
+    times = np.asarray(times, float)
+    return rate * (ncols * dx * pad_len) * np.minimum(times, storm_dur)
+
+
+def vessel_drainable_storage(theta, mask, layer_vol):
+    """(series, max): vessel storage RISE from t=0, summed over ``mask`` (nz,ny,nx) with per-layer
+    cell volumes ``layer_vol`` (nz,). The B1 rule: drainable storage is MEASURED from theta fields
+    as max_t of this series, not from nominal geometry."""
+    theta = np.asarray(theta, float)
+    mask = np.asarray(mask, bool)
+    vol = np.broadcast_to(np.asarray(layer_vol, float)[:, None, None], mask.shape)
+    dtheta = theta - theta[0]
+    series = np.array([(dtheta[t] * vol)[mask].sum() for t in range(theta.shape[0])])
+    return series, float(series.max())
+
+
+def gate_lane(q_monitor, monitor_rain, cum_rain, tol_frac=0.005):
+    """G-lane: monitor columns carry their own pad rain ONLY (isolation). err as fraction of rain."""
+    err = abs(q_monitor - monitor_rain) / cum_rain
+    return (err <= tol_frac, err)
+
+
+def gate_meter(cq_plane, ds_vessel_pad, q_trenchlane, trenchlane_rain, tol_frac=0.10):
+    """G-meter: two independent reconstructions of the outlet path agree -- CQ_plane vs
+    (pad-reach vessel storage rise + trench-lane edge out - that lane's own rain)."""
+    err = abs(cq_plane - (ds_vessel_pad + q_trenchlane - trenchlane_rain)) / cq_plane
+    return (err <= tol_frac, err)
+
+
+def gate_reach(cq_plane, s_drain, factor=2.0):
+    """G-reach: cumulative feature throughput >= factor x measured drainable storage, else the
+    conveyance regime was never reached and NO conveyance claim (either sign) may be made."""
+    return (cq_plane >= factor * s_drain, cq_plane / s_drain if s_drain > 0 else float("inf"))
+
+
+def gate_books_pad(total_out, lane_sum, cum_rain, tol_frac=0.005):
+    """G-books-pad: the all-lane edge sum closes against the lumped identity within 0.5% of rain."""
+    err = abs(lane_sum - total_out) / cum_rain
+    return (err <= tol_frac, err)
+
+
+# ---------------------------------------------------------------------------
 # Feature-zone porosity correction (E1-verification finding, 2026-07-02)
 # ---------------------------------------------------------------------------
 FEAT_POROSITY_LEGACY = 0.43   # every v1 run used the coarse-sand fill (deck FEATURE dict theta_s)

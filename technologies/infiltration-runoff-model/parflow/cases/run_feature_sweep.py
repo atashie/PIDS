@@ -81,6 +81,15 @@ def tag_for(env, grid):
     pcsuf = "" if pc == "PFMG" else f"_pc{pc}"    # E2: non-default preconditioner tagged
     eta = env.get("PF_ETA", "EtaConstant")
     etasuf = "" if eta == "EtaConstant" else f"_eta{eta}"  # E2: non-default KINSOL forcing tagged
+    # A0 conveyance construction (spike doc §2): pad geometry + storm-duration forcing, all tagged
+    padsuf = ""
+    if env.get("PF_OUTLET_PAD", "") == "1":
+        pl = float(env.get("PF_PAD_LEN", "0.6"))
+        bs = float(env.get("PF_BERM_SY", "0.05"))
+        padsuf = ("_pad" + ("" if pl == 0.6 else f"_pl{pl:g}") + ("" if bs == 0.05 else f"_bs{bs:g}")
+                  + ("" if env.get("PF_GAP_SIDE", "left") == "left" else "_gapr"))
+    sd = float(env.get("PF_STORM_DUR", "0.30"))
+    sdsuf = "" if sd == 0.30 else f"_sd{sd:g}"
     feature_on = env.get("PF_FEATURE", "1") != "0"
     nogw = env.get("PF_NOGW", "") == "1"
     if feature_on:
@@ -89,8 +98,9 @@ def tag_for(env, grid):
         sbs = f"_sb{sb}" if sb else ""
         ks = float(env.get("PF_FEAT_KS", "864"))
         kssuf = "" if ks == 864.0 else f"_ks{ks:g}"  # E1: non-default fill Ks tagged (collision guard)
-        return f"clay_feat_w{w:g}{sbs}{kssuf}{'_nogw' if nogw else ''}{tolsuf}{zsuf}{pcsuf}{etasuf}{gridsuf}"
-    return f"clay_base{'_nogw' if nogw else ''}{tolsuf}{zsuf}{pcsuf}{etasuf}{gridsuf}"
+        return (f"clay_feat_w{w:g}{sbs}{kssuf}{'_nogw' if nogw else ''}{padsuf}{sdsuf}"
+                f"{tolsuf}{zsuf}{pcsuf}{etasuf}{gridsuf}")
+    return f"clay_base{'_nogw' if nogw else ''}{padsuf}{sdsuf}{tolsuf}{zsuf}{pcsuf}{etasuf}{gridsuf}"
 
 
 def npz_path(env, grid):
@@ -119,10 +129,12 @@ def run_one(spec):
 
 
 def do_run():
-    # copy the current deck into the run dir (reproducibility: the container runs the mounted copy)
-    src = os.path.join(os.path.dirname(os.path.abspath(__file__)), DECK)
+    # copy the current deck (+ its pure geometry module) into the run dir (reproducibility: the
+    # container runs the mounted copies; the deck imports pad_geometry)
+    here = os.path.dirname(os.path.abspath(__file__))
     os.makedirs(RUN_DIR, exist_ok=True)
-    shutil.copy(src, os.path.join(RUN_DIR, DECK))
+    for f in (DECK, "pad_geometry.py"):
+        shutil.copy(os.path.join(here, f), os.path.join(RUN_DIR, f))
     print(f"=== sweep --run : {len(MATRIX)} specs (skipping completed); deck refreshed ===", flush=True)
     for spec in MATRIX:
         run_one(spec)

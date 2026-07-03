@@ -1,0 +1,175 @@
+"""TDD for the A0 conveyance-archetype analysis functions (spike doc §3-§4).
+
+New observables (all pure numpy over saved fields, per the registered metering design):
+  * lane_edge_flux      -- per-lane Manning edge flux (column-masked; full row == overland_edge_flux)
+  * darcy_plane_flux_y  -- CQ_plane, the throughput observable: internal Darcy flux across a y-face
+                           plane, TFG local-slope elevation term, SATURATED-FACE gating (registered:
+                           vessel throughput = saturated conveyance; sub-saturation trickle excluded,
+                           the G-meter sub-budget cross-check catches material undercount)
+  * lane_pad_rain       -- a lane's own pad-row rain share (the monitor/meter subtraction term)
+  * vessel_drainable_storage -- max_t sum((theta_t - theta_0) * V) over the vessel mask (B1 rule)
+  * gates: gate_lane / gate_meter / gate_reach / gate_books_pad
+
+Run (WSL): /root/miniforge3/envs/pids-fem/bin/python -m pytest test_conveyance_analysis.py -q
+"""
+import numpy as np
+import pytest
+
+import feature_analysis as fa
+
+NSI = 0.05          # Manning n (SI)
+SY = 0.02
+DX, DY, DZ = 0.0625, 0.2, 0.0625
+
+
+def _press_cube(nt=3, nz=2, ny=4, nx=6, fill=-1.0):
+    return np.full((nt, nz, ny, nx), fill, float)
+
+
+# ---------------------------------------------------------------------------
+# lane_edge_flux
+# ---------------------------------------------------------------------------
+def test_lane_edge_flux_full_row_matches_overland_edge_flux():
+    rng = np.random.default_rng(7)
+    press = rng.uniform(-0.5, 0.05, size=(4, 2, 3, 6))
+    times = np.array([0.0, 0.1, 0.2, 0.3])
+    full = fa.overland_edge_flux(times, press, SY, NSI, DX)
+    lane = fa.lane_edge_flux(times, press, np.arange(6), SY, NSI, DX)
+    assert lane == pytest.approx(full, rel=1e-12)
+
+
+def test_lane_edge_flux_splits_by_columns():
+    press = _press_cube(nt=2, nz=2, ny=3, nx=6)
+    press[:, -1, -1, 1] = 0.01          # ponded outlet-row cell in lane A (col 1)
+    press[:, -1, -1, 4] = 0.02          # deeper pond in lane B (col 4)
+    times = np.array([0.0, 0.5])
+    qa = fa.lane_edge_flux(times, press, [1], SY, NSI, DX)
+    qb = fa.lane_edge_flux(times, press, [4], SY, NSI, DX)
+    qab = fa.lane_edge_flux(times, press, [1, 4], SY, NSI, DX)
+    assert qa[-1] > 0 and qb[-1] > qa[-1]
+    assert qab[-1] == pytest.approx(qa[-1] + qb[-1], rel=1e-12)
+    # d^(5/3) scaling of the split
+    assert qb[-1] / qa[-1] == pytest.approx(2.0 ** (5.0 / 3.0), rel=1e-9)
+
+
+# ---------------------------------------------------------------------------
+# darcy_plane_flux_y (CQ_plane)
+# ---------------------------------------------------------------------------
+def test_darcy_plane_exact_two_cell():
+    # single face, saturated both sides, K uniform: q = K*(psi_a - psi_b - delev)/dy * (dx*dz)
+    nt, nz, ny, nx = 2, 1, 2, 1
+    press = np.zeros((nt, nz, ny, nx))
+    press[:, 0, 0, 0] = 0.30       # up-valley cell (row a)
+    press[:, 0, 1, 0] = 0.10       # down-valley cell (row b)
+    times = np.array([0.0, 1.0])
+    K, delev = 864.0, 0.003
+    cq = fa.darcy_plane_flux_y(times, press, (0, 1), [0], K, K, DX, DY, DZ,
+                               dz_scale=np.ones(nz), delev=delev)
+    q_rate = K * (0.30 - 0.10 - delev) / DY * (DX * DZ)
+    assert cq[-1] == pytest.approx(q_rate * 1.0, rel=1e-12)   # trapezoid over [0,1] at constant rate
+
+
+def test_darcy_plane_harmonic_k():
+    nt, nz, ny, nx = 2, 1, 2, 1
+    press = np.zeros((nt, nz, ny, nx))
+    press[:, 0, 0, 0], press[:, 0, 1, 0] = 0.5, 0.1
+    times = np.array([0.0, 2.0])
+    ka, kb = 864.0, 86.4
+    kf = 2.0 / (1.0 / ka + 1.0 / kb)
+    cq = fa.darcy_plane_flux_y(times, press, (0, 1), [0], ka, kb, DX, DY, DZ,
+                               dz_scale=np.ones(nz), delev=0.0)
+    assert cq[-1] == pytest.approx(kf * (0.4 / DY) * DX * DZ * 2.0, rel=1e-12)
+
+
+def test_darcy_plane_zero_at_equal_head():
+    # equilibrium: psi_a - psi_b == delev  =>  equal hydraulic head  =>  no flux
+    press = np.zeros((2, 1, 2, 1))
+    press[:, 0, 0, 0], press[:, 0, 1, 0] = 0.103, 0.100
+    times = np.array([0.0, 1.0])
+    cq = fa.darcy_plane_flux_y(times, press, (0, 1), [0], 864.0, 864.0, DX, DY, DZ,
+                               dz_scale=np.ones(1), delev=0.003)
+    assert cq[-1] == pytest.approx(0.0, abs=1e-15)
+
+
+def test_darcy_plane_saturated_face_gate():
+    # either side unsaturated (psi <= 0) => the face contributes ZERO (registered CQ definition)
+    press = np.zeros((2, 2, 2, 1))
+    press[:, 0, 0, 0], press[:, 0, 1, 0] = 0.30, 0.10     # z=0 saturated both sides -> counts
+    press[:, 1, 0, 0], press[:, 1, 1, 0] = -0.05, 0.10    # z=1 upwind side unsaturated -> gated out
+    times = np.array([0.0, 1.0])
+    cq = fa.darcy_plane_flux_y(times, press, (0, 1), [0], 864.0, 864.0, DX, DY, DZ,
+                               dz_scale=np.ones(2), delev=0.0)
+    only_z0 = 864.0 * (0.2 / DY) * DX * DZ
+    assert cq[-1] == pytest.approx(only_z0, rel=1e-12)
+
+
+def test_darcy_plane_dz_scale_weighting():
+    press = np.zeros((2, 2, 2, 1))
+    press[:, :, 0, 0], press[:, :, 1, 0] = 0.3, 0.1
+    times = np.array([0.0, 1.0])
+    dzs = np.array([1.5, 0.5])
+    cq = fa.darcy_plane_flux_y(times, press, (0, 1), [0], 864.0, 864.0, DX, DY, DZ,
+                               dz_scale=dzs, delev=0.0)
+    per_unit = 864.0 * (0.2 / DY) * DX * DZ
+    assert cq[-1] == pytest.approx(per_unit * (1.5 + 0.5), rel=1e-12)
+
+
+# ---------------------------------------------------------------------------
+# lane_pad_rain + vessel_drainable_storage
+# ---------------------------------------------------------------------------
+def test_lane_pad_rain_storm_capped():
+    times = np.array([0.0, 0.3, 0.6, 0.9])
+    r = fa.lane_pad_rain(times, rate=0.5, storm_dur=0.6, ncols=4, dx=DX, pad_len=0.6)
+    area = 4 * DX * 0.6
+    assert r[0] == 0.0
+    assert r[1] == pytest.approx(0.5 * area * 0.3)
+    assert r[2] == pytest.approx(0.5 * area * 0.6)
+    assert r[3] == pytest.approx(0.5 * area * 0.6)    # capped after storm end
+
+
+def test_vessel_drainable_storage_max_over_time():
+    nt, nz, ny, nx = 4, 2, 2, 2
+    theta = np.full((nt, nz, ny, nx), 0.10)
+    mask = np.zeros((nz, ny, nx), bool)
+    mask[:, 0, 0] = True                               # a 2-cell vessel column
+    theta[1, :, 0, 0] = 0.30                           # fills ...
+    theta[2, :, 0, 0] = 0.43                           # ... peaks ...
+    theta[3, :, 0, 0] = 0.35                           # ... then partially drains
+    layer_vol = np.array([1.0, 2.0])                   # per-layer cell volume
+    series, smax = fa.vessel_drainable_storage(theta, mask, layer_vol)
+    assert series[0] == 0.0
+    assert smax == pytest.approx((0.43 - 0.10) * (1.0 + 2.0))
+    assert series[3] == pytest.approx((0.35 - 0.10) * 3.0)
+
+
+# ---------------------------------------------------------------------------
+# gates
+# ---------------------------------------------------------------------------
+def test_gate_lane_threshold_both_sides():
+    ok, err = fa.gate_lane(q_monitor=1.004, monitor_rain=1.0, cum_rain=10.0, tol_frac=0.005)
+    assert ok and err == pytest.approx(0.0004)
+    bad, err2 = fa.gate_lane(q_monitor=1.06, monitor_rain=1.0, cum_rain=10.0, tol_frac=0.005)
+    assert not bad and err2 == pytest.approx(0.006)
+
+
+def test_gate_meter_sub_budget():
+    # CQ_plane vs (vessel pad-reach storage rise + trench-lane edge out - that lane's own rain)
+    ok, err = fa.gate_meter(cq_plane=1.0, ds_vessel_pad=0.3, q_trenchlane=0.75,
+                            trenchlane_rain=0.1, tol_frac=0.10)
+    assert ok and err == pytest.approx(0.05)
+    bad, _ = fa.gate_meter(cq_plane=1.0, ds_vessel_pad=0.5, q_trenchlane=0.75,
+                           trenchlane_rain=0.1, tol_frac=0.10)
+    assert not bad
+
+
+def test_gate_reach():
+    assert fa.gate_reach(cq_plane=0.60, s_drain=0.26, factor=2.0)[0]
+    assert not fa.gate_reach(cq_plane=0.40, s_drain=0.26, factor=2.0)[0]
+
+
+def test_gate_books_pad():
+    # all-lane edge sum must close against the lumped identity within 0.5% of rain
+    ok, err = fa.gate_books_pad(total_out=3.00, lane_sum=3.012, cum_rain=4.32)
+    assert ok and err == pytest.approx(0.012 / 4.32)
+    bad, _ = fa.gate_books_pad(total_out=3.00, lane_sum=3.05, cum_rain=4.32)
+    assert not bad

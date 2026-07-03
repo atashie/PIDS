@@ -54,6 +54,8 @@ import numpy as np
 from parflow import Run
 from parflow.tools.fs import mkdir, get_absolute_path
 
+import pad_geometry
+
 try:
     from parflow.tools.io import read_pfb
 except ImportError:
@@ -64,6 +66,23 @@ L, W, H = 3.0, 4.0, 1.0
 NX = int(os.environ.get("PF_NX", "48"))       # cross-slope (channel) direction; even -> channel on a face
 NY = int(os.environ.get("PF_NY", "20"))       # down-valley (outlet) direction
 NZ = int(os.environ.get("PF_NZ", "16"))
+
+# --- A0 conveyance construction (PF_OUTLET_PAD=1; spike doc 2026-07-02 §2) --------------------
+# Terrain-following grid + a down-valley outlet pad: diversion strip routes the channel stream to a
+# spillway gap; a kinematic berm blocks the main span; the trench runs THROUGH the berm and
+# daylights on the pad (its pad reach IS the outlet buffer). Default OFF -> v1 flat-box byte-identical.
+PAD_ON = os.environ.get("PF_OUTLET_PAD", "").strip() == "1"
+PAD_LEN = float(os.environ.get("PF_PAD_LEN", "0.6"))
+BERM_SY = float(os.environ.get("PF_BERM_SY", "0.05"))
+GAP_SIDE = os.environ.get("PF_GAP_SIDE", "left").strip()
+STORM_DUR = float(os.environ.get("PF_STORM_DUR", "0.30"))   # forcing knob (tagged when non-default)
+GEO = pad_geometry.build(nx=NX, dy=0.2, l=L, sx=0.05, sy=0.02, pad_on=PAD_ON,
+                         pad_len=PAD_LEN, berm_sy=BERM_SY, gap_side=GAP_SIDE)
+if PAD_ON:
+    # the registered conveyance grid family is DY=0.2 (coarse); PF_NY must match the construction
+    if NY != GEO["ny_total"]:
+        raise SystemExit(f"PF_OUTLET_PAD=1 needs PF_NY={GEO['ny_total']} (w_total={GEO['w_total']} at DY=0.2), got {NY}")
+    W = GEO["w_total"]
 DX, DY, DZ = L / NX, W / NY, H / NZ
 XC = L / 2.0                                  # central convergence (channel) line
 SX = 0.05                                     # cross-slope toward the channel
@@ -109,7 +128,10 @@ SOILS = {"clay": CLAY, "loam": LOAM}
 # the trench fill = COARSE SAND shape (deck's SAND vG shape), Ks overridable via PF_FEAT_KS
 FEATURE = dict(theta_r=0.045, theta_s=0.43, alpha=14.5, n=2.68, Ks=FEAT_KS)
 
-STORM = dict(rate=0.50, storm_dur=0.30, t_end=0.50)   # VERBATIM from feature_probe_tiltedv.py
+# v1 banked default VERBATIM (0.30 storm / t_end 0.50); non-default PF_STORM_DUR (the A0 forcing
+# knob) gets the REGISTERED 0.30 d recession (spike doc §2)
+STORM = dict(rate=0.50, storm_dur=STORM_DUR,
+             t_end=(0.50 if STORM_DUR == 0.30 else STORM_DUR + 0.30))
 
 N_STORM_FRAMES = 20
 N_REC_FRAMES = 20
@@ -143,9 +165,15 @@ def configure_static(r, soil, feature, feature_on):
         for k, v in enumerate(dzs):
             r.Cell[str(k)].dzScale.Value = v      # Cell 0 = bottom .. NZ-1 = top (per parflow io.py)
 
-    # geoms: full domain (matrix) + left/right half-planes (the V cross-slopes) [+ the trench Box]
+    # geoms: full domain (matrix) + slope geoms [+ the trench Box]. v1: left/right half-planes (the
+    # V cross-slopes). PAD mode: the pad_geometry strip boxes (catch_left/right, div_main, berm_main).
     feat_geom = " feature_input" if feature_on else ""
-    r.GeomInput.Names = "domain_input left_input right_input" + feat_geom
+    if PAD_ON:
+        _slope_boxes = {b[0]: b for b in GEO["slope_x_boxes"] + GEO["slope_y_boxes"]}
+        r.GeomInput.Names = ("domain_input "
+                             + " ".join(n + "_input" for n in _slope_boxes) + feat_geom)
+    else:
+        r.GeomInput.Names = "domain_input left_input right_input" + feat_geom
     r.GeomInput.domain_input.InputType = "Box"
     r.GeomInput.domain_input.GeomName = "domain"
     r.Geom.domain.Lower.X = 0.0
@@ -156,23 +184,35 @@ def configure_static(r, soil, feature, feature_on):
     r.Geom.domain.Upper.Z = H
     r.Geom.domain.Patches = "x_lower x_upper y_lower y_upper z_lower z_upper"
 
-    # left/right half-planes about the channel line XC (for the split cross-slope; tilted_v idiom)
-    r.GeomInput.left_input.InputType = "Box"
-    r.GeomInput.left_input.GeomName = "left"
-    r.Geom.left.Lower.X = 0.0
-    r.Geom.left.Upper.X = XC
-    r.Geom.left.Lower.Y = 0.0
-    r.Geom.left.Upper.Y = W
-    r.Geom.left.Lower.Z = 0.0
-    r.Geom.left.Upper.Z = H
-    r.GeomInput.right_input.InputType = "Box"
-    r.GeomInput.right_input.GeomName = "right"
-    r.Geom.right.Lower.X = XC
-    r.Geom.right.Upper.X = L
-    r.Geom.right.Lower.Y = 0.0
-    r.Geom.right.Upper.Y = W
-    r.Geom.right.Lower.Z = 0.0
-    r.Geom.right.Upper.Z = H
+    if PAD_ON:
+        # pad_geometry strip boxes (full depth; slopes assigned below, geometry here)
+        for name, x0, x1, y0, y1, _v in _slope_boxes.values():
+            r.GeomInput[name + "_input"].InputType = "Box"
+            r.GeomInput[name + "_input"].GeomName = name
+            r.Geom[name].Lower.X = x0
+            r.Geom[name].Upper.X = x1
+            r.Geom[name].Lower.Y = y0
+            r.Geom[name].Upper.Y = y1
+            r.Geom[name].Lower.Z = 0.0
+            r.Geom[name].Upper.Z = H
+    else:
+        # left/right half-planes about the channel line XC (for the split cross-slope; tilted_v idiom)
+        r.GeomInput.left_input.InputType = "Box"
+        r.GeomInput.left_input.GeomName = "left"
+        r.Geom.left.Lower.X = 0.0
+        r.Geom.left.Upper.X = XC
+        r.Geom.left.Lower.Y = 0.0
+        r.Geom.left.Upper.Y = W
+        r.Geom.left.Lower.Z = 0.0
+        r.Geom.left.Upper.Z = H
+        r.GeomInput.right_input.InputType = "Box"
+        r.GeomInput.right_input.GeomName = "right"
+        r.Geom.right.Lower.X = XC
+        r.Geom.right.Upper.X = L
+        r.Geom.right.Lower.Y = 0.0
+        r.Geom.right.Upper.Y = W
+        r.Geom.right.Lower.Z = 0.0
+        r.Geom.right.Upper.Z = H
 
     if feature_on:
         r.GeomInput.feature_input.InputType = "Box"
@@ -255,7 +295,9 @@ def configure_static(r, soil, feature, feature_on):
         r.Patch[p].BCPressure.alltime.Value = 0.0
     # down-valley y=W outlet FACE: lateral-GW outlet as a constant-head (DirEquil) BC -> water table z=H_ext.
     # PF_NOGW=1 -> no-flow wall = the OVERLAND-only control (analysis validates the edge-flux against it).
-    if os.environ.get("PF_NOGW", "").strip() == "1":
+    # PAD mode: ALWAYS closed (the DirEquil face was the BC artifact the pad construction replaces;
+    # the only exits are the two metered overland lanes at the pad edge row).
+    if PAD_ON or os.environ.get("PF_NOGW", "").strip() == "1":
         r.Patch.y_upper.BCPressure.Type = "FluxConst"
         r.Patch.y_upper.BCPressure.Cycle = "constant"
         r.Patch.y_upper.BCPressure.alltime.Value = 0.0
@@ -270,14 +312,27 @@ def configure_static(r, soil, feature, feature_on):
     r.Patch.z_upper.BCPressure.Cycle = "constant"
 
     # CONVERGENT tilted-V topography (tilted_v idiom): both planes route overland toward the channel line,
-    # then down-valley to the y=W outlet.
-    r.TopoSlopesX.Type = "Constant"
-    r.TopoSlopesX.GeomNames = "left right"
-    r.TopoSlopesX.Geom.left.Value = -SX              # x<XC: surface decreases in +x -> routes toward the channel
-    r.TopoSlopesX.Geom.right.Value = SX              # x>XC: surface decreases in -x -> routes toward the channel
-    r.TopoSlopesY.Type = "Constant"
-    r.TopoSlopesY.GeomNames = "domain"
-    r.TopoSlopesY.Geom.domain.Value = -SY            # routes toward +y (the outlet at y=W)
+    # then down-valley to the y=W outlet. PAD mode: the pad_geometry strip slope map (V restricted to
+    # the catchment; diversion routes the channel stream to the spillway gap; kinematic berm; pad lanes).
+    if PAD_ON:
+        r.TopoSlopesX.Type = "Constant"
+        r.TopoSlopesX.GeomNames = "domain " + " ".join(b[0] for b in GEO["slope_x_boxes"])
+        r.TopoSlopesX.Geom.domain.Value = GEO["default_sx"]     # 0.0 (later geoms override)
+        for name, _x0, _x1, _y0, _y1, v in GEO["slope_x_boxes"]:
+            r.TopoSlopesX.Geom[name].Value = v
+        r.TopoSlopesY.Type = "Constant"
+        r.TopoSlopesY.GeomNames = "domain " + " ".join(b[0] for b in GEO["slope_y_boxes"])
+        r.TopoSlopesY.Geom.domain.Value = GEO["default_sy"]     # -SY down-valley default
+        for name, _x0, _x1, _y0, _y1, v in GEO["slope_y_boxes"]:
+            r.TopoSlopesY.Geom[name].Value = v
+    else:
+        r.TopoSlopesX.Type = "Constant"
+        r.TopoSlopesX.GeomNames = "left right"
+        r.TopoSlopesX.Geom.left.Value = -SX          # x<XC: surface decreases in +x -> routes toward the channel
+        r.TopoSlopesX.Geom.right.Value = SX          # x>XC: surface decreases in -x -> routes toward the channel
+        r.TopoSlopesY.Type = "Constant"
+        r.TopoSlopesY.GeomNames = "domain"
+        r.TopoSlopesY.Geom.domain.Value = -SY        # routes toward +y (the outlet at y=W)
     r.Mannings.Type = "Constant"
     r.Mannings.GeomNames = "domain"
     r.Mannings.Geom.domain.Value = N_PF
@@ -290,6 +345,10 @@ def configure_static(r, soil, feature, feature_on):
     # robust nonlinear/overland solver block -- VERBATIM from feature_probe_tiltedv.py, INCLUDING the
     # ANALYTIC Jacobian + ResidualTol=1e-6 (W0b: both required or clay+feature stalls). PF_JAC=0 / PF_TOL override.
     r.Solver = "Richards"
+    if PAD_ON:
+        # design decision D1 (spike doc §1): the conveyance archetype needs a REAL bed gradient
+        # along the trench axis -- the flat-box idiom has none in a closed domain
+        r.Solver.TerrainFollowingGrid = True
     r.Solver.MaxIter = 25000
     r.Solver.Nonlinear.MaxIter = 200
     r.Solver.Nonlinear.ResidualTol = float(TOL)
@@ -371,12 +430,19 @@ def run_scenario(soil_name, out_root):
     zsuf = "" if ZGROWTH == 1.0 else f"_zg{ZGROWTH:g}"  # near-surface-z package tagged (coexist w/ uniform)
     pcsuf = "" if PRECOND == "PFMG" else f"_pc{PRECOND}"    # E2: non-default preconditioner tagged
     etasuf = "" if ETA == "EtaConstant" else f"_eta{ETA}"   # E2: non-default forcing tagged
+    padsuf = ""                                             # A0: pad construction + variants tagged
+    if PAD_ON:
+        padsuf = ("_pad" + ("" if PAD_LEN == 0.6 else f"_pl{PAD_LEN:g}")
+                  + ("" if BERM_SY == 0.05 else f"_bs{BERM_SY:g}")
+                  + ("" if GAP_SIDE == "left" else "_gapr"))
+    sdsuf = "" if STORM_DUR == 0.30 else f"_sd{STORM_DUR:g}"   # A0: forcing duration tagged
     if FEATURE_ON:
         sb = f"_sb{SETBACK}" if SETBACK else ""
         kssuf = "" if FEAT_KS == 864.0 else f"_ks{FEAT_KS:g}"  # E1: non-default fill Ks tagged
-        tag = f"{soil_name}_feat_w{TRENCH_W:g}{sb}{kssuf}{'_nogw' if nogw else ''}{tolsuf}{zsuf}{pcsuf}{etasuf}{gridsuf}"
+        tag = (f"{soil_name}_feat_w{TRENCH_W:g}{sb}{kssuf}{'_nogw' if nogw else ''}"
+               f"{padsuf}{sdsuf}{tolsuf}{zsuf}{pcsuf}{etasuf}{gridsuf}")
     else:
-        tag = f"{soil_name}_base{'_nogw' if nogw else ''}{tolsuf}{zsuf}{pcsuf}{etasuf}{gridsuf}"
+        tag = f"{soil_name}_base{'_nogw' if nogw else ''}{padsuf}{sdsuf}{tolsuf}{zsuf}{pcsuf}{etasuf}{gridsuf}"
     out_dir = os.path.join(out_root, tag)
     mkdir(out_dir)
 
@@ -431,7 +497,14 @@ def run_scenario(soil_name, out_root):
              dz_scale=np.array(dz_scale_list()), zgrowth=ZGROWTH,
              rate=rate, storm_dur=storm_dur, t_end=t_end, nogw=nogw,
              precond=PRECOND, eta_choice=ETA,
-             feat_porosity=(FEATURE["theta_s"] if FEATURE_ON else np.nan), theta_percell=True)
+             feat_porosity=(FEATURE["theta_s"] if FEATURE_ON else np.nan), theta_percell=True,
+             # A0 conveyance-construction metadata (standing rule 2 + spike doc §3): the analysis
+             # rebuilds lanes/plane from THESE, not from its own geometry assumptions
+             eff_width=(pad_geometry.eff_width(FX0, FX1, NX, DX) if FEATURE_ON else np.nan),
+             pad_on=PAD_ON, tfg=PAD_ON, pad_len=PAD_LEN, berm_sy=BERM_SY, gap_side=GAP_SIDE,
+             gap_cols=(GEO["gap_cols"] if PAD_ON else np.array([], int)),
+             meter_jpair=(np.array(GEO["meter_jpair"], int) if PAD_ON else np.array([-1, -1])),
+             meter_delev=(GEO["meter_delev"] if PAD_ON else np.nan))
 
     # ---- physical-sanity readout (the AUTHORITATIVE analysis is feature_analysis.py; this is a smoke print) ----
     # ParFlow's mass-consistent OverlandFlow surface store is max(psi_top, 0) (B4 / README S5c).

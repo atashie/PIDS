@@ -6,7 +6,8 @@ tags byte-identical (regression), and (b) the E1/E2 probe suffixes: _ks<val> (no
 _pc<name> (non-default PF_PRECOND), _eta<choice> (non-default PF_ETA).
 
 Suffix order (deck + driver, single source of truth for humans):
-    clay_{feat_w<w>[_sb<n>][_ks<ks>]|base}[_nogw][_tol<tol>][_zg<g>][_pc<pc>][_eta<eta>]_g<NX>x<NY>x<NZ>
+    clay_{feat_w<w>[_sb<n>][_ks<ks>]|base}[_nogw][_pad[_pl<len>][_bs<sy>][_gapr]][_sd<dur>]
+        [_tol<tol>][_zg<g>][_pc<pc>][_eta<eta>]_g<NX>x<NY>x<NZ>
 
 Run (WSL): /root/miniforge3/envs/pids-fem/bin/python -m pytest test_sweep_tags.py -q
 """
@@ -54,3 +55,32 @@ def test_combined_suffix_order():
            "PF_ZGROWTH": "1.15", "PF_PRECOND": "SMG", "PF_ETA": "Walker2"}
     assert (rs.tag_for(env, G)
             == "clay_feat_w0.3_ks8640_nogw_tol1e-5_zg1.15_pcSMG_etaWalker2_g48x20x16")
+
+
+# ---- A0 conveyance construction (PF_OUTLET_PAD / PF_STORM_DUR; spike doc §2) -------------------
+# suffix order: ..._{feat|base}[..._nogw][_pad[_pl<len>][_bs<sy>][_gapr]][_sd<dur>][_tol]...
+GPAD = (48, 24, 16)     # pad mode extends NY 20 -> 24 (w_total 4.8 at DY=0.2)
+
+
+def test_pad_suffix_and_storm_dur():
+    env = {"PF_TRENCH_W": "0.30", "PF_TRENCH_SETBACK": "1", "PF_OUTLET_PAD": "1",
+           "PF_STORM_DUR": "0.6"}
+    assert rs.tag_for(env, GPAD) == "clay_feat_w0.3_sb1_pad_sd0.6_g48x24x16"
+
+
+def test_pad_baseline():
+    env = {"PF_FEATURE": "0", "PF_OUTLET_PAD": "1", "PF_STORM_DUR": "0.6"}
+    assert rs.tag_for(env, GPAD) == "clay_base_pad_sd0.6_g48x24x16"
+
+
+def test_pad_geometry_variant_suffixes():
+    env = {"PF_TRENCH_W": "0.30", "PF_TRENCH_SETBACK": "3", "PF_OUTLET_PAD": "1",
+           "PF_PAD_LEN": "1.2", "PF_BERM_SY": "0.10", "PF_GAP_SIDE": "right",
+           "PF_STORM_DUR": "0.6"}
+    assert (rs.tag_for(env, (48, 27, 16))
+            == "clay_feat_w0.3_sb3_pad_pl1.2_bs0.1_gapr_sd0.6_g48x27x16")
+
+
+def test_storm_dur_default_is_unsuffixed():
+    env = {"PF_TRENCH_W": "0.30", "PF_NOGW": "1", "PF_STORM_DUR": "0.30"}
+    assert rs.tag_for(env, G) == "clay_feat_w0.3_nogw_g48x20x16"
