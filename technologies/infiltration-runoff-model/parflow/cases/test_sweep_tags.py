@@ -6,8 +6,8 @@ tags byte-identical (regression), and (b) the E1/E2 probe suffixes: _ks<val> (no
 _pc<name> (non-default PF_PRECOND), _eta<choice> (non-default PF_ETA).
 
 Suffix order (deck + driver, single source of truth for humans):
-    clay_{feat_w<w>[_sb<n>][_ks<ks>]|base}[_nogw][_pad[_pl<len>][_bs<sy>][_gapr]][_sd<dur>]
-        [_tol<tol>][_zg<g>][_pc<pc>][_eta<eta>]_g<NX>x<NY>x<NZ>
+    <soil>_{feat_w<w>[_sb<n>][_ks<ks>]|base}[_nogw][_pad[_pl<len>][_bs<sy>][_ps<sy>][_gapr]]
+        [_sd<dur>][_rr<rate>][_tol<tol>][_zg<g>][_pc<pc>][_eta<eta>]_g<NX>x<NY>x<NZ>
 
 Run (WSL): /root/miniforge3/envs/pids-fem/bin/python -m pytest test_sweep_tags.py -q
 """
@@ -83,4 +83,26 @@ def test_pad_geometry_variant_suffixes():
 
 def test_storm_dur_default_is_unsuffixed():
     env = {"PF_TRENCH_W": "0.30", "PF_NOGW": "1", "PF_STORM_DUR": "0.30"}
+    assert rs.tag_for(env, G) == "clay_feat_w0.3_nogw_g48x20x16"
+
+
+def test_pad_sy_variant_suffix():
+    env = {"PF_TRENCH_W": "0.30", "PF_TRENCH_SETBACK": "1", "PF_OUTLET_PAD": "1",
+           "PF_PAD_SY": "0.10", "PF_STORM_DUR": "0.6"}
+    assert rs.tag_for(env, GPAD) == "clay_feat_w0.3_sb1_pad_ps0.1_sd0.6_g48x24x16"
+
+
+# ---- B0 classifier plumbing (roadmap §B0; storms vary rate AND duration; loam soil) -----------
+def test_rain_rate_suffix_and_soil_prefix():
+    # clay short-intense: 1.0 m/d x 0.15 d
+    env = {"PF_TRENCH_W": "0.30", "PF_NOGW": "1", "PF_RAIN_RATE": "1.0", "PF_STORM_DUR": "0.15"}
+    assert rs.tag_for(env, G) == "clay_feat_w0.3_nogw_sd0.15_rr1_g48x20x16"
+    # loam long-gentle: 0.125 m/d x 1.2 d (the loam prefix comes from PF_SCENARIOS)
+    envl = {"PF_FEATURE": "0", "PF_NOGW": "1", "PF_SCENARIOS": "loam",
+            "PF_RAIN_RATE": "0.125", "PF_STORM_DUR": "1.2"}
+    assert rs.tag_for(envl, G) == "loam_base_nogw_sd1.2_rr0.125_g48x20x16"
+
+
+def test_rain_rate_default_is_unsuffixed():
+    env = {"PF_TRENCH_W": "0.30", "PF_NOGW": "1", "PF_RAIN_RATE": "0.5"}
     assert rs.tag_for(env, G) == "clay_feat_w0.3_nogw_g48x20x16"

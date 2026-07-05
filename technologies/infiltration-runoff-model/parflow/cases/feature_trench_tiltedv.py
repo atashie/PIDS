@@ -129,9 +129,11 @@ SOILS = {"clay": CLAY, "loam": LOAM}
 # the trench fill = COARSE SAND shape (deck's SAND vG shape), Ks overridable via PF_FEAT_KS
 FEATURE = dict(theta_r=0.045, theta_s=0.43, alpha=14.5, n=2.68, Ks=FEAT_KS)
 
-# v1 banked default VERBATIM (0.30 storm / t_end 0.50); non-default PF_STORM_DUR (the A0 forcing
-# knob) gets the REGISTERED 0.30 d recession (spike doc §2)
-STORM = dict(rate=0.50, storm_dur=STORM_DUR,
+# v1 banked default VERBATIM (0.5 m/d x 0.30 d / t_end 0.50); non-default PF_STORM_DUR (the A0
+# forcing knob) gets the REGISTERED 0.30 d recession (spike doc §2); PF_RAIN_RATE = the B0
+# classifier's intensity knob (short-intense / long-gentle storms; tagged _rr when non-default)
+RAIN_RATE = float(os.environ.get("PF_RAIN_RATE", "0.5"))
+STORM = dict(rate=RAIN_RATE, storm_dur=STORM_DUR,
              t_end=(0.50 if STORM_DUR == 0.30 else STORM_DUR + 0.30))
 
 N_STORM_FRAMES = 40 if PAD_ON else 20   # pad mode storm-densified (A1 #8)
@@ -458,13 +460,15 @@ def run_scenario(soil_name, out_root):
                   + ("" if PAD_SY == 0.02 else f"_ps{PAD_SY:g}")
                   + ("" if GAP_SIDE == "left" else "_gapr"))
     sdsuf = "" if STORM_DUR == 0.30 else f"_sd{STORM_DUR:g}"   # A0: forcing duration tagged
+    rrsuf = "" if RAIN_RATE == 0.5 else f"_rr{RAIN_RATE:g}"    # B0: rain intensity tagged
     if FEATURE_ON:
         sb = f"_sb{SETBACK}" if SETBACK else ""
         kssuf = "" if FEAT_KS == 864.0 else f"_ks{FEAT_KS:g}"  # E1: non-default fill Ks tagged
         tag = (f"{soil_name}_feat_w{TRENCH_W:g}{sb}{kssuf}{'_nogw' if nogw else ''}"
-               f"{padsuf}{sdsuf}{tolsuf}{zsuf}{pcsuf}{etasuf}{gridsuf}")
+               f"{padsuf}{sdsuf}{rrsuf}{tolsuf}{zsuf}{pcsuf}{etasuf}{gridsuf}")
     else:
-        tag = f"{soil_name}_base{'_nogw' if nogw else ''}{padsuf}{sdsuf}{tolsuf}{zsuf}{pcsuf}{etasuf}{gridsuf}"
+        tag = (f"{soil_name}_base{'_nogw' if nogw else ''}"
+               f"{padsuf}{sdsuf}{rrsuf}{tolsuf}{zsuf}{pcsuf}{etasuf}{gridsuf}")
     out_dir = os.path.join(out_root, tag)
     mkdir(out_dir)
 

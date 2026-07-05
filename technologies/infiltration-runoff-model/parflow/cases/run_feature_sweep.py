@@ -108,6 +108,9 @@ def tag_for(env, grid):
                   + ("" if env.get("PF_GAP_SIDE", "left") == "left" else "_gapr"))
     sd = float(env.get("PF_STORM_DUR", "0.30"))
     sdsuf = "" if sd == 0.30 else f"_sd{sd:g}"
+    rr = float(env.get("PF_RAIN_RATE", "0.5"))
+    rrsuf = "" if rr == 0.5 else f"_rr{rr:g}"    # B0: non-default rain rate tagged
+    soil = env.get("PF_SCENARIOS", "clay").strip() or "clay"   # B0: loam cases
     feature_on = env.get("PF_FEATURE", "1") != "0"
     nogw = env.get("PF_NOGW", "") == "1"
     if feature_on:
@@ -116,9 +119,9 @@ def tag_for(env, grid):
         sbs = f"_sb{sb}" if sb else ""
         ks = float(env.get("PF_FEAT_KS", "864"))
         kssuf = "" if ks == 864.0 else f"_ks{ks:g}"  # E1: non-default fill Ks tagged (collision guard)
-        return (f"clay_feat_w{w:g}{sbs}{kssuf}{'_nogw' if nogw else ''}{padsuf}{sdsuf}"
+        return (f"{soil}_feat_w{w:g}{sbs}{kssuf}{'_nogw' if nogw else ''}{padsuf}{sdsuf}{rrsuf}"
                 f"{tolsuf}{zsuf}{pcsuf}{etasuf}{gridsuf}")
-    return f"clay_base{'_nogw' if nogw else ''}{padsuf}{sdsuf}{tolsuf}{zsuf}{pcsuf}{etasuf}{gridsuf}"
+    return f"{soil}_base{'_nogw' if nogw else ''}{padsuf}{sdsuf}{rrsuf}{tolsuf}{zsuf}{pcsuf}{etasuf}{gridsuf}"
 
 
 def npz_path(env, grid):
