@@ -329,7 +329,16 @@ all runs, late drift ≤ 0.005 %), which a genuine unmetered path could not prod
 **A2 re-registration (supersedes §5's construction line):** battery construction =
 `_pad_ps0.1 sb1 sd0.6` (48×24×16, 81-frame audit, books v2). S1b/S2b/S3b/S4b carry the
 base/864/86.4/duration legs; **7 new runs**: Ks {8.64, 8640} + G-BC family at 864 {pl 1.2, bs 0.10,
-ps 0.06, gap right, sb 3}. G-BC compared in absolute m³ + catchment-rain (3.42 m³) normalization
+ps 0.06, gap right} + sb 3. G-BC compared in absolute m³ + catchment-rain (3.42 m³) normalization
 per §5; ps 0.06 joins the family (outlet-grade sensitivity). G-regime = CQ strictly increasing on
 {8.64, 86.4, 864, 8640} with range ≥ 5 pp of catchment rain.
+
+**sb3 expectation CORRECTED (registered before it runs; supersedes the §5 "~8 % S_drain scaling"
+line):** setback 3 pulls the trench end to y = 4.2 = the berm/pad boundary — it does not shorten
+the trench marginally, it **removes the pad daylight entirely** (outlet amputation). sb3 is
+therefore the **outlet-necessity NEGATIVE CONTROL**, not a G-BC member: expectation = CQ collapses
+(≤ 0.1× S_drain, i.e. iteration-1-like or lower) and the feature delta reverts toward the E1
+storage-only magnitude. Metering note: at sb3 the meter plane's downstream cells are CLAY — the
+two-point reconstruction must use k_b = matrix Ks there (the ParFlow-native `vely` meter is
+unaffected and stays primary).
 

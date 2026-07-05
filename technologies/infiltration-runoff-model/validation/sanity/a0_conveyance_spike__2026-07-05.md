@@ -58,5 +58,8 @@ Solver ledger: PFMG + analytic Jacobian + tol 1e-6 + SUBSTEPS 5 **everywhere, in
 
 Construction = `_pad_ps0.1 sb1 sd0.6` at 48×24×16, 81-frame audit, books v2. Reuses S1b/S2b/S3b/S4b
 as the base/864/86.4/duration legs; 7 new runs: Ks {8.64, 8640} + G-BC family at 864
-{pad_len 1.2, berm_sy 0.10, pad_sy 0.06, gap right, setback 3}. G-BC in absolute m³ +
-catchment-rain (3.42 m³) normalization; setback = mechanism composite (~8 % S_drain scaling term).
+{pad_len 1.2, berm_sy 0.10, pad_sy 0.06, gap right} + **setback 3 = the outlet-necessity NEGATIVE
+CONTROL** (corrected registration, doc §11: sb3 ends the trench at the berm/pad boundary — no pad
+daylight — expectation CQ ≤ 0.1× S_drain and the delta reverts toward E1 storage-only; the
+reconstruction cross-check uses k_b = matrix there). G-BC in absolute m³ + catchment-rain (3.42 m³)
+normalization.

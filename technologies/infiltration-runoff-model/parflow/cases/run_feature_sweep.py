@@ -69,6 +69,22 @@ MATRIX = [
 ]
 
 
+# ---- A2 conveyance battery (A0 doc §11 re-registration; record a0_conveyance_spike__2026-07-05) --
+# construction = _pad_ps0.1 sb1 sd0.6; S1b/S2b/S3b/S4b (already banked) carry base/864/86.4/duration.
+PADGRID = (48, 24, 16)
+_PS = {"PF_OUTLET_PAD": "1", "PF_PAD_SY": "0.10", "PF_TRENCH_SETBACK": "1",
+       "PF_STORM_DUR": "0.6", "PF_TRENCH_W": "0.30"}
+A2_MATRIX = [
+    _spec("a2_ks8.64", {**_PS, "PF_FEAT_KS": "8.64"}, PADGRID),      # ladder bottom rung
+    _spec("a2_ks8640", {**_PS, "PF_FEAT_KS": "8640"}, PADGRID),      # ladder top rung
+    _spec("a2_pl1.2", {**_PS, "PF_PAD_LEN": "1.2"}, (48, 27, 16)),   # G-BC: pad length (W=5.4)
+    _spec("a2_bs0.10", {**_PS, "PF_BERM_SY": "0.10"}, PADGRID),      # G-BC: berm crest x2
+    _spec("a2_ps0.06", {**_PS, "PF_PAD_SY": "0.06"}, PADGRID),       # G-BC: outlet grade
+    _spec("a2_gapr", {**_PS, "PF_GAP_SIDE": "right"}, PADGRID),      # G-BC: spillway side mirror
+    _spec("a2_sb3", {**_PS, "PF_TRENCH_SETBACK": "3"}, PADGRID),     # mechanism composite (~8% S_drain)
+]
+
+
 def tag_for(env, grid):
     """Replicate the deck's output tag exactly (soil=clay default)."""
     nx, ny, nz = grid
@@ -130,17 +146,18 @@ def run_one(spec):
           flush=True)
 
 
-def do_run():
+def do_run(matrix=None, label="sweep"):
     # copy the current deck (+ its pure geometry module) into the run dir (reproducibility: the
     # container runs the mounted copies; the deck imports pad_geometry)
+    matrix = MATRIX if matrix is None else matrix
     here = os.path.dirname(os.path.abspath(__file__))
     os.makedirs(RUN_DIR, exist_ok=True)
     for f in (DECK, "pad_geometry.py"):
         shutil.copy(os.path.join(here, f), os.path.join(RUN_DIR, f))
-    print(f"=== sweep --run : {len(MATRIX)} specs (skipping completed); deck refreshed ===", flush=True)
-    for spec in MATRIX:
+    print(f"=== {label} --run : {len(matrix)} specs (skipping completed); deck refreshed ===", flush=True)
+    for spec in matrix:
         run_one(spec)
-    print("=== sweep --run DONE ===", flush=True)
+    print(f"=== {label} --run DONE ===", flush=True)
 
 
 def _summ(env, grid):
@@ -260,7 +277,11 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--run", action="store_true")
     ap.add_argument("--analyze", action="store_true")
+    ap.add_argument("--a2", action="store_true", help="run the A2 conveyance battery instead of the v1 matrix")
     a = ap.parse_args()
+    if a.a2:
+        do_run(A2_MATRIX, label="A2")
+        return
     if not (a.run or a.analyze):
         a.run = a.analyze = True
     if a.run:

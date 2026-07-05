@@ -85,7 +85,12 @@ def analyze_spike(path):
         jp = tuple(np.asarray(npz["meter_jpair"], int))
         delev = float(np.asarray(npz["meter_delev"]))
         kf = float(np.asarray(npz["feat_Ks"]))
-        s["cq_recon"] = float(fa.darcy_plane_flux_y(times, npz["press"], jp, trench, kf, kf,
+        # downstream side of the meter face: fill only if the trench extends past it (sb3 negative
+        # control ends AT the berm/pad boundary -> clay downstream; registered in doc §11)
+        fy1 = float(np.asarray(npz["feat_box"], float)[3])
+        y_jb = float(np.asarray(npz["y"], float)[jp[1]])
+        kb = kf if fy1 >= y_jb - 1e-12 else float(np.asarray(npz["Ks"]))
+        s["cq_recon"] = float(fa.darcy_plane_flux_y(times, npz["press"], jp, trench, kf, kb,
                                                     dx, dy, dz, dzs, delev)[-1])
         vmode = str(np.asarray(npz["vely_mode"]))
         s["vely_mode"] = vmode
