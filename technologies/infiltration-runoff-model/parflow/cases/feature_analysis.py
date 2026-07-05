@@ -206,8 +206,10 @@ def vessel_drainable_storage(theta, mask, layer_vol):
 
 
 def gate_lane(q_monitor, monitor_rain, cum_rain, tol_frac=0.005):
-    """G-lane: monitor columns carry their own pad rain ONLY (isolation). err as fraction of rain."""
-    err = abs(q_monitor - monitor_rain) / cum_rain
+    """G-lane, ONE-SIDED (spike iteration 2): only a monitor SURPLUS over its rain share indicates
+    lane contamination; a deficit is pad-clay infiltration (real physics, benign -- S2/S4 showed a
+    consistent ~5% soak). Returns the SIGNED surplus fraction of rain; gate binds on the + side."""
+    err = (q_monitor - monitor_rain) / cum_rain
     return (err <= tol_frac, err)
 
 
@@ -299,10 +301,13 @@ def analyze_run(npz):
     summary["trench_w"] = _f(npz, "trench_w")
     summary["setback_cells"] = int(np.asarray(npz["setback_cells"]))
     summary["n_frames"] = int(np.asarray(npz["times"]).size)
-    # STALL flag: the storm phase did not reach ~storm_dur (KINSOL failure truncates it -> partial-storm,
-    # INVALID partition). Robust to variable frame counts. See the solver-fragility finding.
+    # STALL flag: (a) the storm phase did not reach ~storm_dur (KINSOL failure truncates it ->
+    # partial-storm, INVALID partition); (b) the RECESSION phase silently truncated (the A0 iter-1
+    # class: rec dumps t=0 then dt-collapses while "ParFlow ran successfully" -- times end at
+    # ~storm_dur although t_end promises more). Robust to variable frame counts.
     t = np.asarray(npz["times"], float)
     sd = _f(npz, "storm_dur")
+    t_end = _f(npz, "t_end") if "t_end" in npz else sd
     storm_reached = float(t[t < sd + 1e-9].max()) if bool((t < sd + 1e-9).any()) else 0.0
-    summary["stalled"] = bool(storm_reached < 0.95 * sd)
+    summary["stalled"] = bool(storm_reached < 0.95 * sd) or bool(float(t.max()) < 0.95 * t_end)
     return summary

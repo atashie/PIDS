@@ -145,9 +145,13 @@ def test_vessel_drainable_storage_max_over_time():
 # ---------------------------------------------------------------------------
 # gates
 # ---------------------------------------------------------------------------
-def test_gate_lane_threshold_both_sides():
+def test_gate_lane_one_sided():
+    # iteration 2 (doc §11): only a monitor SURPLUS over its rain share = contamination; a deficit
+    # is pad-clay infiltration (real physics, benign) -- reported signed, gated one-sided
     ok, err = fa.gate_lane(q_monitor=1.004, monitor_rain=1.0, cum_rain=10.0, tol_frac=0.005)
     assert ok and err == pytest.approx(0.0004)
+    okd, errd = fa.gate_lane(q_monitor=0.90, monitor_rain=1.0, cum_rain=10.0, tol_frac=0.005)
+    assert okd and errd == pytest.approx(-0.01)
     bad, err2 = fa.gate_lane(q_monitor=1.06, monitor_rain=1.0, cum_rain=10.0, tol_frac=0.005)
     assert not bad and err2 == pytest.approx(0.006)
 

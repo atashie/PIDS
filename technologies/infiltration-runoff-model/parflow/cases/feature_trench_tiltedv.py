@@ -74,10 +74,11 @@ NZ = int(os.environ.get("PF_NZ", "16"))
 PAD_ON = os.environ.get("PF_OUTLET_PAD", "").strip() == "1"
 PAD_LEN = float(os.environ.get("PF_PAD_LEN", "0.6"))
 BERM_SY = float(os.environ.get("PF_BERM_SY", "0.05"))
+PAD_SY = float(os.environ.get("PF_PAD_SY", "0.02"))         # iteration 2: downhill-bank daylight grade
 GAP_SIDE = os.environ.get("PF_GAP_SIDE", "left").strip()
 STORM_DUR = float(os.environ.get("PF_STORM_DUR", "0.30"))   # forcing knob (tagged when non-default)
 GEO = pad_geometry.build(nx=NX, dy=0.2, l=L, sx=0.05, sy=0.02, pad_on=PAD_ON,
-                         pad_len=PAD_LEN, berm_sy=BERM_SY, gap_side=GAP_SIDE)
+                         pad_len=PAD_LEN, berm_sy=BERM_SY, pad_sy=PAD_SY, gap_side=GAP_SIDE)
 if PAD_ON:
     # the registered conveyance grid family is DY=0.2 (coarse); PF_NY must match the construction
     if NY != GEO["ny_total"]:
@@ -133,8 +134,8 @@ FEATURE = dict(theta_r=0.045, theta_s=0.43, alpha=14.5, n=2.68, Ks=FEAT_KS)
 STORM = dict(rate=0.50, storm_dur=STORM_DUR,
              t_end=(0.50 if STORM_DUR == 0.30 else STORM_DUR + 0.30))
 
-N_STORM_FRAMES = 40 if PAD_ON else 20   # pad mode storm-densified (A1 #8; 61-frame pad audit)
-N_REC_FRAMES = 20
+N_STORM_FRAMES = 40 if PAD_ON else 20   # pad mode storm-densified (A1 #8)
+N_REC_FRAMES = 40 if PAD_ON else 20     # + rec-densified (iter-2 #4: books trapezoid) -> 81-frame audit
 SUBSTEPS = int(os.environ.get("PF_SUBSTEPS", "5"))    # internal Growth substeps/dump; raise -> smaller dt (thin-cell CFL)
 
 
@@ -454,6 +455,7 @@ def run_scenario(soil_name, out_root):
     if PAD_ON:
         padsuf = ("_pad" + ("" if PAD_LEN == 0.6 else f"_pl{PAD_LEN:g}")
                   + ("" if BERM_SY == 0.05 else f"_bs{BERM_SY:g}")
+                  + ("" if PAD_SY == 0.02 else f"_ps{PAD_SY:g}")
                   + ("" if GAP_SIDE == "left" else "_gapr"))
     sdsuf = "" if STORM_DUR == 0.30 else f"_sd{STORM_DUR:g}"   # A0: forcing duration tagged
     if FEATURE_ON:
@@ -526,7 +528,8 @@ def run_scenario(soil_name, out_root):
              eff_width=(pad_geometry.eff_width(FX0, FX1, NX, DX) if FEATURE_ON else np.nan),
              trench_cols=(pad_geometry.cols_in(FX0, FX1, NX, DX) if FEATURE_ON
                           else np.array([], int)),
-             pad_on=PAD_ON, tfg=PAD_ON, pad_len=PAD_LEN, berm_sy=BERM_SY, gap_side=GAP_SIDE,
+             pad_on=PAD_ON, tfg=PAD_ON, pad_len=PAD_LEN, berm_sy=BERM_SY, pad_sy=PAD_SY,
+             gap_side=GAP_SIDE,
              gap_cols=(GEO["gap_cols"] if PAD_ON else np.array([], int)),
              strips_names=np.array([s[0] for s in GEO["strips"]]),
              strips_y0=np.array([s[1] for s in GEO["strips"]], float),
@@ -554,9 +557,10 @@ def run_scenario(soil_name, out_root):
     i_se = int(np.argmin(np.abs(times - storm_dur)))
     lbl = f"{'FEATURE w=' + format(TRENCH_W, 'g') + 'm' if FEATURE_ON else 'BASELINE'}"
     lbl += f"{' setback=' + str(SETBACK) + 'cell' if (FEATURE_ON and SETBACK) else ''}"
+    bcs = ("[PAD: closed-face, two metered overland lanes]" if PAD_ON
+           else ("[NO-GW: overland-only]" if nogw else "[FULL: overland+lateral-GW]"))
     print(f"  {tag}: {times.size} frames  [{lbl}]  soil={soil_name} Ks={soil['Ks']} "
-          f"feat_Ks={FEAT_KS if FEATURE_ON else 'n/a'}  "
-          f"{'[NO-GW: overland-only]' if nogw else '[FULL: overland+lateral-GW]'}")
+          f"feat_Ks={FEAT_KS if FEATURE_ON else 'n/a'}  {bcs}")
     print(f"     peak ponding d   = {1000*d_map.max():.2f} mm; d storm-end max = {1000*d_map[i_se].max():.2f} mm")
     # CROSS-slope ponding profile (averaged along y) at storm end -- should PEAK at the channel line x=XC
     prof_x = d_map[i_se].mean(axis=0)

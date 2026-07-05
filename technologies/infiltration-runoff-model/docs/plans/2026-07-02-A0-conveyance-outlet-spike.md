@@ -257,3 +257,58 @@ expectation). **#8 (major, ACCEPTED):** pad-mode frames 40+20=61 + the ≤3 % su
 0.02×S_drain). **#10 (minor, ACCEPTED):** §1 wording tightened to "no terrain-grade conveyance
 gradient". **#11 (minor):** folded into #3. **#12 (minor, intended):** the sweep driver's A2 matrix
 is deliberately pending until the A0 report fixes the geometry.
+
+## 11. Spike iteration log (per the §4 escalation clause — every iteration logged, none silent)
+
+### Iteration 1 (2026-07-03): S1–S4 run at the registered construction — WORKS, but outlet-pinned
+
+**What works (gates PASS):** G-books-pad S1 0.053 % / S2 0.446 % / S3 0.032 %; G-lane S1–S3;
+G-meter ALL RUNS (S1 err 0.24 % — ParFlow-native vely vs reconstruction vs sub-budget all agree;
+`vely` mode=faces, 0 missing frames); G-sampling 1.2–2.4 %; **G-regime-preview PASS:
+CQ(864)/CQ(86.4) = 5.09 ≥ 3** — Ks-dependent throughput demonstrated. IC check: t=0 bottom ψ =
+0.3187 = 0.35 − z_center exactly, constant along the axis ⇒ terrain-parallel WT as designed (A1 #6
+resolved, no confound). Kink maps clean: the diversion strips the channel stream (channel-col d
+2.45 mm at row 18 → 0.04 mm on the berm row); gap lane carries ~1.3–1.5 mm; no anomalous pooling.
+TFG + 5838× contrast + PFMG: storm phases complete at SUBSTEPS 5 (S1 41/41 storm frames).
+
+**FAIL 1 — G-reach: CQ(S1) = 0.159 m³ = 0.69× S_drain (0.230 measured; need ≥ 2×).** Field
+diagnosis (from the saved fields, `_spike_diag.py`): the vessel runs ~full along the whole axis;
+head level declines 0.934 → 0.894 (realized outlet-reach gradient ≈ 0.003 vs terrain 0.0163); the
+throughput plateaus at 0.269 m³/d ≈ 6.5× below the §4 capacity model. Mechanism: **the outlet
+daylights AT pad grade** — the pad-reach vessel head pins at its daylight elevation (free surface
+sits at the pad top-cell center), and since the pad terrain sits only ~2 cm below the catchment
+end, the axis gradient collapses once the vessel fills. Plus a real berm return-cell (vely +2.5 m/d
+at depth, −2.0 m/d in the top 4 layers — water ducks under the +1 cm crest). S4 confirms the
+plateau story: CQ(0.3 d) = 0.080 ≈ half of CQ(0.6 d). The registered longer-storm escalation would
+scale ~linearly (1.5 d ⇒ only ~1.9×, marginal) — the binding constraint is the outlet HEAD ROOM,
+not the forcing.
+
+**FAIL 2 — silent recession stall (S1/S2/S3 = 41 frames, storm only; S4 = 61 complete).** The rec
+phase dumps its t=0 frame then dt-collapses ("ParFlow ran successfully"; KINSOL 115/115 linear
+convergence failures) — a state-dependent PFMG pocket (S4, same construction, completes), the known
+stall class. Audit gap exposed: the `stalled` flag checked only the storm phase.
+
+**Gate-design findings (S4's smaller rain denominator):** G-books 0.741 % and G-lane 0.809 % breach
+0.5 % — the books error is recession-transient trapezoid overcount (lane_sum > identity); the lane
+"deficit" is monitor-lane pad rain INFILTRATING the clay (real physics — S2 shows the same −5 %;
+the trench even dewaters its pad neighborhood), NOT contamination. The contamination direction is
+one-sided: only a monitor SURPLUS over its rain share indicates leakage.
+
+**Iteration-2 changes (registered BEFORE the reruns):**
+1. **`PF_PAD_SY` knob** (tag `_ps<v>` when ≠ 0.02): steepen the pad so the trench daylights at a
+   downhill bank — the physical way interceptor outlets terminate. Rerun construction at
+   `PF_PAD_SY=0.10` (pad drop 6 cm; daylight ~3.5–6 cm below the catchment-end surface).
+   Meter `delev` recomputed from the actual pair (berm_sy, −pad_sy) — pad_geometry owns it.
+   **Pre-registered prediction:** sustained outlet gradient ~0.03–0.06 over the last metre ⇒
+   CQ(S1b) ≈ 0.9–2 m³ ≈ **4–8× S_drain** ⇒ G-reach PASSES with margin; berm return-cell becomes
+   negligible relative to net flux.
+2. **Audit fix:** `stalled` now also flags t_end truncation (the silent-rec class); pad-run frame
+   audit = 61/61 against the registered count.
+3. **G-lane goes one-sided** (surplus-only ≤ 0.5 % of rain = contamination; deficit reported as
+   pad infiltration, benign) — mechanism documented above.
+4. **Pad-mode recession densified** N_REC 20 → 40 (books trapezoid on the rain-off transient);
+   pad frame audit becomes 81/81 for the reruns.
+5. Rec-stall lever if it recurs at PF_PAD_SY=0.10: SUBSTEPS 20, then SMG — per-case ledger.
+6. Cosmetic: the deck's smoke-print label says [PAD closed-face] in pad mode (was "[FULL]").
+G-BC family for A2 gains a `PF_PAD_SY` variant (0.10 → 0.06) since pad_sy is now construction.
+

@@ -153,3 +153,18 @@ def test_analyze_run_merges_partition_overland_and_metadata():
     assert bool(s["feature_on"]) is True
     assert bool(s["nogw"]) is False
     assert s["trench_w"] == pytest.approx(0.30)
+
+
+def test_analyze_run_flags_truncated_recession():
+    # the A0 iteration-1 silent-rec class: storm completes, rec phase dt-collapses after its t=0
+    # dump ("ParFlow ran successfully") -> times end at ~storm_dur while t_end promises recession
+    press = np.full((3, 2, 2, 1), -1.0)
+    theta = np.full((3, 2, 2, 1), 0.1)
+    base = dict(times=np.array([0.0, 0.5, 1.0]), press=press, theta=theta,
+                dx=1.0, dy=1.0, dz=1.0, rate=0.5, storm_dur=1.0, t_end=1.5,
+                slope_y=1.0, n_man=86400.0, feature_on=False, trench_w=np.nan,
+                setback_cells=0, nogw=True)
+    assert fa.analyze_run(base)["stalled"] is True
+    full = dict(base, times=np.array([0.0, 0.5, 1.0, 1.25, 1.5]),
+                press=np.full((5, 2, 2, 1), -1.0), theta=np.full((5, 2, 2, 1), 0.1))
+    assert fa.analyze_run(full)["stalled"] is False

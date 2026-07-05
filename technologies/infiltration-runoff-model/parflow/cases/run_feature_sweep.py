@@ -86,7 +86,9 @@ def tag_for(env, grid):
     if env.get("PF_OUTLET_PAD", "") == "1":
         pl = float(env.get("PF_PAD_LEN", "0.6"))
         bs = float(env.get("PF_BERM_SY", "0.05"))
+        ps = float(env.get("PF_PAD_SY", "0.02"))
         padsuf = ("_pad" + ("" if pl == 0.6 else f"_pl{pl:g}") + ("" if bs == 0.05 else f"_bs{bs:g}")
+                  + ("" if ps == 0.02 else f"_ps{ps:g}")
                   + ("" if env.get("PF_GAP_SIDE", "left") == "left" else "_gapr"))
     sd = float(env.get("PF_STORM_DUR", "0.30"))
     sdsuf = "" if sd == 0.30 else f"_sd{sd:g}"

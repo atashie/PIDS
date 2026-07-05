@@ -41,7 +41,7 @@ def _check_multiple(value, quantum, what):
 
 def build(nx, dy, l=3.0, xc=None, sx=0.05, sy=0.02, w_catch_total=4.0,
           pad_on=False, pad_len=0.6, div_len=0.2, berm_len=0.2, berm_sy=0.05,
-          gap_w=0.5, gap_side="left"):
+          pad_sy=0.02, gap_w=0.5, gap_side="left"):
     """Construction table: strips, ParFlow slope boxes, lane masks, metering-plane constants.
 
     ``w_catch_total`` is the v1 domain length (4.0 m); in pad mode the V catchment is shortened by
@@ -80,16 +80,19 @@ def build(nx, dy, l=3.0, xc=None, sx=0.05, sy=0.02, w_catch_total=4.0,
     slope_x_boxes = [("catch_left", 0.0, xc, 0.0, y_catch, -sx),
                      ("catch_right", xc, l, 0.0, y_catch, +sx),
                      ("div_main", mx0, mx1, y_catch, y_div, div_sx)]
+    # the pad has its OWN grade (iteration 2, doc §11): the trench daylights at a downhill bank --
+    # pad_sy > sy gives the outlet head room below the catchment-end surface (the iter-1 pinning fix)
     slope_y_boxes = [("div_main", mx0, mx1, y_catch, y_div, 0.0),
-                     ("berm_main", mx0, mx1, y_div, y_berm, +berm_sy)]
+                     ("berm_main", mx0, mx1, y_div, y_berm, +berm_sy),
+                     ("pad_all", 0.0, l, y_berm, w_total, -pad_sy)]
 
     # metering plane: the y-face between the (last) berm row and the first pad row -- everything
     # crossing it can only daylight on the pad. Piecewise-planar terrain => the elevation step
     # between the two cell CENTERS is the half-cell integral of each side's local slope.
     j_berm_last = int(round(y_berm / dy)) - 1
     meter_jpair = (j_berm_last, j_berm_last + 1)
-    meter_sy_pair = (+berm_sy, -sy)
-    meter_delev = 0.5 * dy * (+berm_sy) + 0.5 * dy * (-sy)
+    meter_sy_pair = (+berm_sy, -pad_sy)
+    meter_delev = 0.5 * dy * (+berm_sy) + 0.5 * dy * (-pad_sy)
 
     return dict(pad_on=True, w_total=w_total, ny_total=int(round(w_total / dy)), strips=strips,
                 slope_x_boxes=slope_x_boxes, slope_y_boxes=slope_y_boxes,

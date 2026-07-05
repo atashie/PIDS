@@ -99,6 +99,22 @@ def test_meter_face_between_berm_and_pad():
     assert g["meter_delev"] == pytest.approx(0.5 * DY * 0.05 + 0.5 * DY * (-0.02))
 
 
+def test_pad_sy_knob_iteration2():
+    # spike iteration 2 (doc §11): the pad daylights at a DOWNHILL bank -- its own slope knob
+    g = pg.build(nx=NX, dy=DY, pad_on=True, pad_sy=0.10)
+    by = {b[0]: b for b in g["slope_y_boxes"]}
+    assert by["pad_all"] == ("pad_all", 0.0, 3.0, 4.2, 4.8, pytest.approx(-0.10))
+    assert g["meter_sy_pair"][1] == pytest.approx(-0.10)
+    assert g["meter_delev"] == pytest.approx(0.5 * DY * 0.05 + 0.5 * DY * (-0.10))
+
+
+def test_pad_sy_default_matches_catchment_slope():
+    g = pg.build(nx=NX, dy=DY, pad_on=True)
+    by = {b[0]: b for b in g["slope_y_boxes"]}
+    assert by["pad_all"][5] == pytest.approx(-0.02)      # default: same grade as before (iter-1)
+    assert g["meter_delev"] == pytest.approx(0.5 * DY * 0.05 + 0.5 * DY * (-0.02))
+
+
 def test_misaligned_strips_raise():
     with pytest.raises(ValueError):
         pg.build(nx=NX, dy=0.15, pad_on=True)          # 0.2 m strips don't tile at dy=0.15
