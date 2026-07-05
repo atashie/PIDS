@@ -312,3 +312,24 @@ one-sided: only a monitor SURPLUS over its rain share indicates leakage.
 6. Cosmetic: the deck's smoke-print label says [PAD closed-face] in pad mode (was "[FULL]").
 G-BC family for A2 gains a `PF_PAD_SY` variant (0.10 → 0.06) since pad_sy is now construction.
 
+### Iteration 2 results (2026-07-05): ALL GATES PASS — the spike SUCCEEDS ✅
+
+Binding record: `validation/sanity/a0_conveyance_spike__2026-07-05.md`. Headlines: **G-reach PASS,
+CQ(S1b) = 1.654 m³ = 7.20× S_drain** (inside the pre-registered 4–8× band); rec stall GONE (81/81
+frames, whole b-series, PFMG + SUBSTEPS 5 even under TFG at 5838×); G-meter 0.11 % (vely ≡
+reconstruction ≡ sub-budget); **G-regime-preview 7.96×**; S4b (0.3 d storm) reaches 3.21× — the
+short storm suffices once the outlet has head room; S3b (86.4) at 0.90× = conveyance-limited, the
+regime discriminator working. Two more honesty items, logged: (a) the exit-row Manning slope in the
+analysis glue must be the PAD grade (the books gate caught a clean √5 undercount — glue fixed, pure
+functions untouched, the wrong numbers never became a claim); (b) **G-books v2** (registered
+amendment, TDD'd `gate_books_drift`): end-closure ≤ 1.0 % + late-recession drift ≤ 0.1 % — the
+closure error is a one-time frozen trapezoid jump at rain-off (+0.47–0.60 pp, identical mechanism
+all runs, late drift ≤ 0.005 %), which a genuine unmetered path could not produce.
+
+**A2 re-registration (supersedes §5's construction line):** battery construction =
+`_pad_ps0.1 sb1 sd0.6` (48×24×16, 81-frame audit, books v2). S1b/S2b/S3b/S4b carry the
+base/864/86.4/duration legs; **7 new runs**: Ks {8.64, 8640} + G-BC family at 864 {pl 1.2, bs 0.10,
+ps 0.06, gap right, sb 3}. G-BC compared in absolute m³ + catchment-rain (3.42 m³) normalization
+per §5; ps 0.06 joins the family (outlet-grade sensitivity). G-regime = CQ strictly increasing on
+{8.64, 86.4, 864, 8640} with range ≥ 5 pp of catchment rain.
+

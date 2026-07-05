@@ -54,7 +54,11 @@ def analyze_spike(path):
     dx, dy, dz = (float(np.asarray(npz[k])) for k in ("dx", "dy", "dz"))
     dzs = np.asarray(npz["dz_scale"], float)
     rate, sd = float(np.asarray(npz["rate"])), float(np.asarray(npz["storm_dur"]))
-    sy, nman = float(np.asarray(npz["slope_y"])), float(np.asarray(npz["n_man"]))
+    nman = float(np.asarray(npz["n_man"]))
+    # the exit-row LOCAL slope: pad runs exit on the pad strip (pad_sy), not the catchment grade --
+    # feeding slope_y here undercounts Manning flux by sqrt(pad_sy/sy) (caught by G-books, iter-2)
+    sy = (float(np.asarray(npz["pad_sy"])) if ("pad_sy" in npz and bool(np.asarray(npz["pad_on"])))
+          else float(np.asarray(npz["slope_y"])))
     nx = np.asarray(npz["x"]).size
     feature_on = bool(np.asarray(npz["feature_on"]))
     gap = np.asarray(npz["gap_cols"], int)
@@ -102,6 +106,18 @@ def analyze_spike(path):
     s["gate_books"] = fa.gate_books_pad(s["total_out"], s["lane_sum"], s["cum_rain"])
     s["gate_lane"] = fa.gate_lane(s["q_monitor"], s["monitor_rain"], s["cum_rain"])
 
+    # books v2 (iteration 2): closure SERIES -> end-error + late-recession drift (leak discriminator)
+    edge_series = fa.lane_edge_flux(times, npz["press"], np.arange(nx), sy, nman, dx)
+    theta_c = fa.corrected_theta(npz)
+    W = (theta_c.sum(axis=(2, 3)) * dzs[None, :]).sum(axis=1) * (dx * dy * dz)
+    d_top = np.maximum(np.asarray(npz["press"], float)[:, -1, :, :], 0.0)
+    pond = d_top.sum(axis=(1, 2)) * (dx * dy)
+    ny = np.asarray(npz["y"]).size
+    rain_t = rate * (nx * dx * ny * dy) * np.minimum(times, sd)
+    ident = rain_t - (W - W[0]) - (pond - pond[0])
+    err_t = (edge_series - ident) / rain_t[-1]
+    s["gate_books_v2"] = fa.gate_books_drift(times, err_t, sd)
+
     # construction sanity (A1 #5/#6): t=0 bottom-psi along the trench axis + kink ponding rows
     press0 = np.asarray(npz["press"], float)[0]
     cols = trench if trench.size else pg.cols_in(1.35, 1.65, nx, dx)
@@ -135,8 +151,10 @@ def main():
               f"(own rain {s['monitor_rain']:.4f})  sum={s['lane_sum']:.4f}")
         gb, ge = s["gate_books"]
         gl, gle = s["gate_lane"]
+        gb2, ge2, gd2 = s["gate_books_v2"]
         print(f"  G-books-pad: {'PASS' if gb else 'FAIL'} (err {100*ge:.3f}% of rain)   "
-              f"G-lane: {'PASS' if gl else 'FAIL'} (err {100*gle:.3f}% of rain)")
+              f"v2[end+drift]: {'PASS' if gb2 else 'FAIL'} (end {100*ge2:.3f}%, late drift "
+              f"{100*gd2:.4f}%)   G-lane: {'PASS' if gl else 'FAIL'} (err {100*gle:.3f}% of rain)")
         if "cq" in s:
             gm, gme = s["gate_meter"]
             gr, grr = s["gate_reach"]

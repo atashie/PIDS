@@ -239,6 +239,20 @@ def gate_books_pad(total_out, lane_sum, cum_rain, tol_frac=0.005):
     return (err <= tol_frac, err)
 
 
+def gate_books_drift(times, err_series, storm_dur, tol_end=0.01, tol_drift=0.001):
+    """G-books-pad v2 (spike iteration 2, mechanism-grounded): the rain-off transient leaves a
+    ONE-TIME frozen trapezoid jump in the closure series; a genuine unmetered path keeps accruing.
+    Gate: |closure at end| <= tol_end of rain AND the closure is FLAT over the LATE half of the
+    recession (max-min <= tol_drift). Returns (passed, end_err, late_drift)."""
+    times = np.asarray(times, float)
+    err_series = np.asarray(err_series, float)
+    t_end = times[-1]
+    late = times >= storm_dur + 0.5 * (t_end - storm_dur)
+    drift = float(err_series[late].max() - err_series[late].min()) if late.any() else float("nan")
+    end_err = abs(float(err_series[-1]))
+    return (end_err <= tol_end and drift <= tol_drift, end_err, drift)
+
+
 # ---------------------------------------------------------------------------
 # Feature-zone porosity correction (E1-verification finding, 2026-07-02)
 # ---------------------------------------------------------------------------

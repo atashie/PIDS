@@ -220,3 +220,26 @@ def test_gate_books_pad():
     assert ok and err == pytest.approx(0.012 / 4.32)
     bad, _ = fa.gate_books_pad(total_out=3.00, lane_sum=3.05, cum_rain=4.32)
     assert not bad
+
+
+def test_gate_books_drift_flat_after_rainoff_jump_passes():
+    # iteration-2 amendment: the rain-off trapezoid artifact is a ONE-TIME frozen jump; a real
+    # path leak keeps accruing. Gate = |end| <= 1% AND flat over the late recession.
+    times = np.concatenate([np.linspace(0, 0.6, 41), np.linspace(0.615, 0.9, 20)])
+    err = np.where(times <= 0.6, 0.0005, 0.0097)          # jump at rain-off, then frozen
+    ok, end_err, drift = fa.gate_books_drift(times, err, storm_dur=0.6)
+    assert ok and end_err == pytest.approx(0.0097) and drift == pytest.approx(0.0)
+
+
+def test_gate_books_drift_accruing_leak_fails():
+    times = np.concatenate([np.linspace(0, 0.6, 41), np.linspace(0.615, 0.9, 20)])
+    err = np.where(times <= 0.6, 0.0, (times - 0.6) * 0.02)   # keeps growing in recession
+    ok, _end, drift = fa.gate_books_drift(times, err, storm_dur=0.6)
+    assert not ok and drift > 0.001
+
+
+def test_gate_books_drift_large_end_fails():
+    times = np.concatenate([np.linspace(0, 0.6, 41), np.linspace(0.615, 0.9, 20)])
+    err = np.full(times.size, 0.015)                      # flat but 1.5% > 1%
+    ok, end_err, _ = fa.gate_books_drift(times, err, storm_dur=0.6)
+    assert not ok and end_err == pytest.approx(0.015)
