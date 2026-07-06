@@ -118,3 +118,16 @@ dispositioned; the registrations live in the A0 doc §12 (A3) and §6/§7 amendm
 the A3 addendum (4 runs) registered as the artifact-exclusion completion — if A3 fails to converge
 or shows kink-driven discontinuities, the outlet-response-surface claim (not the regime/reach/
 negative-control results) reopens.
+
+## 6. A3 artifact-exclusion results (2026-07-06) — ALL PASS; Phase A CLOSED
+
+| run | grid | CQ [m³] | books v2 | gate |
+|---|---|---|---|---|
+| r96a ps0.10 | 96×48×16 | 2.503 | PASS 0.31 % | — (refinement reference; eff width 0.3125 m, S_drain 0.293 scales with width exactly) |
+| r96b ps0.06 | 96×48×16 | 1.404 | PASS 0.24 % | **G-conv PASS: ratio 0.561 vs coarse 0.548 (drift 0.013 ≪ ±0.10)** |
+| crest bs0.025 | 48×24×16 | 1.964 | PASS 0.16 % | **G-crest PASS: axis {1.964, 1.654, 1.033} monotone, no discontinuity** |
+| drop pl1.2+ps0.05 | 48×27×16 | 2.038 | PASS 0.59 % | **physics band (1.65–3.1); artifact prediction (~1.55) rejected** |
+
+The outlet-design response surface is grid-converged physics, not a slope/kink artifact. The Codex
+caveat is discharged. **T-R2 (conveyance) validation COMPLETE; Phase A CLOSED (Arik decision +
+upheld review + artifact exclusion). Phase B proceeds.**

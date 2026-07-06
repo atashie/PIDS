@@ -81,7 +81,15 @@ A2_MATRIX = [
     _spec("a2_bs0.10", {**_PS, "PF_BERM_SY": "0.10"}, PADGRID),      # G-BC: berm crest x2
     _spec("a2_ps0.06", {**_PS, "PF_PAD_SY": "0.06"}, PADGRID),       # G-BC: outlet grade
     _spec("a2_gapr", {**_PS, "PF_GAP_SIDE": "right"}, PADGRID),      # G-BC: spillway side mirror
-    _spec("a2_sb3", {**_PS, "PF_TRENCH_SETBACK": "3"}, PADGRID),     # mechanism composite (~8% S_drain)
+    _spec("a2_sb3", {**_PS, "PF_TRENCH_SETBACK": "3"}, PADGRID),     # outlet-amputation negative control
+]
+
+# ---- A3 artifact-exclusion addendum (A0 doc §12; Codex reclassification-review discharge) -------
+A3_MATRIX = [
+    _spec("a3_r96a", {**_PS, "PF_SUBSTEPS": "20"}, (96, 48, 16)),            # refinement ref (ps0.1)
+    _spec("a3_r96b", {**_PS, "PF_PAD_SY": "0.06", "PF_SUBSTEPS": "20"}, (96, 48, 16)),  # refinement grade
+    _spec("a3_crest", {**_PS, "PF_BERM_SY": "0.025"}, PADGRID),              # crest-softening control
+    _spec("a3_drop", {**_PS, "PF_PAD_LEN": "1.2", "PF_PAD_SY": "0.05"}, (48, 27, 16)),  # same-total-drop
 ]
 
 
@@ -281,9 +289,13 @@ def main():
     ap.add_argument("--run", action="store_true")
     ap.add_argument("--analyze", action="store_true")
     ap.add_argument("--a2", action="store_true", help="run the A2 conveyance battery instead of the v1 matrix")
+    ap.add_argument("--a3", action="store_true", help="run the A3 artifact-exclusion addendum")
     a = ap.parse_args()
     if a.a2:
         do_run(A2_MATRIX, label="A2")
+        return
+    if a.a3:
+        do_run(A3_MATRIX, label="A3")
         return
     if not (a.run or a.analyze):
         a.run = a.analyze = True

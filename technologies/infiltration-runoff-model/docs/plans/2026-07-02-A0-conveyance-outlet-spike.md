@@ -419,3 +419,19 @@ is cherry-picking by construction.
 reopens (NOT the regime/reachability/negative-control results, which stand on their own gates) —
 escalate to Arik with the refinement evidence.
 
+### A3 results (2026-07-06) — ALL PASS; the artifact interpretation is EXCLUDED ✅
+
+All four runs 81/81 frames, books v2 ≤ 0.59 %, meters agree (96-grid pair at the registered
+SUBSTEPS-20 lever). **G-conv PASS:** 96-grid grade-response ratio **0.561** vs the 48-grid 0.548
+(drift 0.013 ≪ ±0.10) — the outlet-grade response is grid-converged. **G-crest PASS:** crest axis
+{0.025, 0.05, 0.10} → CQ {1.964, 1.654, 1.033} m³, smoothly monotone (softer kink ⇒ more delivery,
+continuing the trend; no discontinuity). **A3-drop:** CQ = **2.038** — inside the registered
+physics band (1.65–3.1: same 6 cm total drop + doubled daylight ⇒ modest gain over the 1.654
+reference), far from the local-exit-slope artifact prediction (~1.55 would have required delivery
+to track the HALVED exit grade). Honest nuance: absolute CQ at 96-grid (2.50) exceeds the coarse
+1.65 partly because the snapped trench is physically WIDER there (eff 0.3125 vs 0.25 m; its
+measured S_drain scales with width exactly, 0.293/0.230 = 1.275 ≈ 1.25) — absolute delivery is NOT
+declared grid-converged; the registered observable (the response ratio) is. **The Codex caveat is
+discharged: conveyance validation stands COMPLETE (regime + reachability + metering + negative
+control + artifact exclusion). Phase A CLOSED → Phase B.**
+
