@@ -115,6 +115,21 @@ def test_pad_sy_default_matches_catchment_slope():
     assert g["meter_delev"] == pytest.approx(0.5 * DY * 0.05 + 0.5 * DY * (-0.02))
 
 
+def test_fine_grid_dy01_tiles():
+    # A3 refinement rung (doc §12): 96x48 => dy=0.1; every strip = 2 rows; meter face at the
+    # berm/pad boundary rows (41, 42); gap = 16 columns
+    g = pg.build(nx=96, dy=0.1, pad_on=True, pad_sy=0.10)
+    assert g["ny_total"] == 48
+    assert g["meter_jpair"] == (41, 42)
+    assert g["meter_delev"] == pytest.approx(0.5 * 0.1 * 0.05 + 0.5 * 0.1 * (-0.10))
+    assert list(g["gap_cols"]) == list(range(0, 16))
+    y = 0.0
+    for _, y0, y1 in g["strips"]:
+        assert y0 == pytest.approx(y)
+        y = y1
+    assert y == pytest.approx(4.8)
+
+
 def test_misaligned_strips_raise():
     with pytest.raises(ValueError):
         pg.build(nx=NX, dy=0.15, pad_on=True)          # 0.2 m strips don't tile at dy=0.15

@@ -85,3 +85,36 @@ the arbitrary-choice artifact gate [PASS] + the outlet-design response surface [
 immediately after this decision; findings dispositioned below/§5); then Phase B. Standing
 consequence for all future conveyance claims: **every conveyance number is quoted FOR a stated
 outlet design** (outlet geometry is a design variable, never an implicit default).
+
+## 5. Codex adversarial pass on the reclassification (2026-07-05) — UPHELD WITH CAVEATS
+
+10 findings (Subject 1 = the reasoning; Subject 2 = Phase-B readiness, READY WITH FIXES). All
+dispositioned; the registrations live in the A0 doc §12 (A3) and §6/§7 amendments:
+
+- **#1/#2/#3 (major, ACCEPTED → A3 addendum):** the grade-proportionality attribution supports
+  outlet-capacity physics but cannot alone exclude a slope-tied numerical artifact (a metric/edge
+  artifact could scale with grade too), and sb3 only proves outlet EXISTENCE matters, not that
+  outlet-GEOMETRY sensitivity is physical. Registered discriminators (A0 doc §12): a 96-grid
+  refinement pair (does the ps0.06/ps0.10 response RATIO converge?), a berm-crest-softening control
+  (bs0.025 → 3-point crest axis, no discontinuity), and a drop-distribution run (pl1.2+ps0.05 =
+  same 6 cm total drop as the reference via a longer, gentler pad — physics tracks total drop +
+  daylight; a local-exit-slope artifact tracks the halved grade; both predictions registered).
+- **#4 (major, ACCEPTED with scope):** the legitimately-ARBITRARY choice set is enumerated and
+  closed: gap side (done, 0.00 pp), solver SUBSTEPS (done in-battery), dump cadence (sampling
+  self-check), grid resolution (→ A3). Meter-plane row / trench translation / domain width are
+  physically meaningful, not arbitrary — varying them tests different physics, not artifacts.
+- **#5 (minor, ACCEPTED):** anti-cherry-picking rider on the standing rule: downstream comparisons
+  must PRE-DECLARE the outlet design or report the band across the registered outlet family.
+- **#6 (minor, ACCEPTED):** status language stays explicit that G-BC FAILED AS ORIGINALLY
+  REGISTERED and validation rests on the accepted split (this section is that statement).
+- **#7–#10 (Subject 2, ACCEPTED):** B0/B1 amendments registered in the A0 doc §6/§7: per-RUN
+  θ-measured S_drain (never inherited across soils/cases); numeric gates for WT-rise and two-storm
+  (incl. storm-2 Δvol ≤ 0.15× storm-1 and the antecedent frame at exactly t=0.50); a global
+  overfill audit for the long-storm closed-box cases (baseline domain-mean saturation ≥ 0.98 or
+  >90 % surface ponded ⇒ "box-limited", excluded from classifier conclusions); two-storm output
+  times registered on phase boundaries (4 × 20 frames).
+
+**Consequence for the validation status:** conveyance stands VALIDATED per Arik's decision, with
+the A3 addendum (4 runs) registered as the artifact-exclusion completion — if A3 fails to converge
+or shows kink-driven discontinuities, the outlet-response-surface claim (not the regime/reach/
+negative-control results) reopens.

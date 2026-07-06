@@ -189,6 +189,17 @@ a rung stalls). Classifier passes iff: pairwise |Δfrac| ≤ 1 pp across rungs A
 by storm end AND |Δfrac·rain − S_drain,measured| ≤ 15 % of S_drain. Pass ⇒ the case may run the B2
 matrix at mild contrast (Ks=8.64). Fail ⇒ NOT storage-regime ⇒ route to Phase-A-style treatment.
 
+**Amendments (Codex Phase-B review 2026-07-05, findings #7/#9; registered before runs):**
+(a) **S_drain is measured PER RUN from that run's own θ fields** (`max_t Σ(θ_t−θ_0)·V` over the
+vessel) — never inherited across soils, storms, or rungs; the benefit test compares each feature
+run's Δvol against ITS OWN S_drain (loam's retention gives a different drainable volume than clay's
+— that difference is physics the classifier must see, not average away). The rung-agreement check
+compares Δfrac across rungs as before. (b) **Global overfill audit on every B0/B1 long-storm run:**
+if the BASELINE's domain-mean saturation ≥ 0.98 at storm end OR > 90 % of the surface is ponded,
+the case is classified **"box-limited"** — reported as such and excluded from classifier/boundary
+conclusions (the loam/long-gentle case's 1.8 m³ of rain approaches the closed box's remaining pore
+volume; this is a foreseen confound, not a surprise to be discovered).
+
 ## 7. B1 pre-registration — design rule + five failure boundaries (predictions fixed now)
 
 Rule under test: **Δvol ≡ |Δfrac|·rain ≈ S_drain,measured** (per-storm benefit = drainable feature
@@ -204,10 +215,26 @@ volume), boundaries where it must break:
 4. **WT-rise storage loss** (0.5 m/d × 1.2 d, closed base): the rising water table consumes drainable
    volume mid-event; predict Δvol ≈ S_drain evaluated at fill time, NOT at t=0 (θ-measured
    reconciliation required).
-5. **Recession carryover** (two-storm: 0.30 storm + 0.20 gap + 0.30 storm, t_end=1.10, 41+ frames
-   audit adjusted): closed-base clay cannot drain the vessel between storms ⇒ **predict storm-2
+5. **Recession carryover** (two-storm: 0.30 storm + 0.20 gap + 0.30 storm + 0.30 recession,
+   t_end=1.10): closed-base clay cannot drain the vessel between storms ⇒ **predict storm-2
    Δvol ≈ 0** (the one-shot property of closed-base storage). Antecedent audit = vessel mean S at
    storm-2 onset.
+
+**Numeric gates + output-time registration (Codex Phase-B review 2026-07-05, findings #8/#10;
+registered before runs):**
+- **Windowed benefit:** Δvol_i per storm window i = (frac_base,i − frac_feat,i)·rain_i, computed
+  from a rain-SCHEDULE-aware partition (cum rain integrates the actual schedule; storage deltas
+  taken at window boundaries). The deck saves the schedule; the partition function takes it (TDD).
+- **Two-storm (boundary v):** PASS the prediction iff storm-2 Δvol ≤ 0.15 × storm-1 Δvol AND the
+  antecedent premise held (vessel mean S ≥ 0.90 at storm-2 onset). If the premise fails (vessel
+  somehow drained), report WHY instead of claiming the boundary. Storm-1 consistency: |Δvol_1 −
+  S_drain,1| ≤ 15 % (the B0-style rule). **Output times:** 4 phases × 20 frames each (81 frames
+  incl. t=0); phase boundaries land exactly on dump boundaries (dumps 0.015/0.010/0.015/0.015 d);
+  the antecedent audit reads the exact t=0.50 frame.
+- **WT-rise (boundary iv):** fill time t_f = first t with vessel storage-rise ≥ 0.95 of its max.
+  PASS iff Δvol < S_drain(t=0 antecedent) by > 5 % (directional) AND |Δvol − S_drain measured at
+  t_f| ≤ 20 % (the reconciliation — drainable volume is what the WT had left at fill time).
+- Overfill audit (§6 amendment b) applies to both long-storm boundaries.
 
 B2's matrix (soils × storms × widths) runs only where B0 licenses mild contrast, AFTER A0 reports
 (roadmap #9); B3 retention-shape axis unchanged.
@@ -358,4 +385,37 @@ attribution: the sensitivity is the outlet-capacity control itself (CQ ∝ outle
 every variant 3.9–12×). Proposed disposition (§4 of the record): split G-BC into arbitrary-choice
 invariance (PASS) + the outlet-design response surface (physics, reported); declare T-R2 validated;
 proceed to Phase B on sign-off.
+
+**★ DECISION + REVIEW (2026-07-05): Arik ACCEPTED option 1** (record §4); the Codex adversarial
+pass on the reasoning returned **UPHELD WITH CAVEATS** (record §5) → the caveat is discharged by
+the **A3 artifact-exclusion addendum, §12 below** (4 runs, registered before Phase B).
+
+## 12. A3 — artifact-exclusion addendum (registered 2026-07-05, per the Codex reclassification
+review findings #1–#4; runs BEFORE the Phase-B batteries)
+
+Four runs that discriminate outlet-capacity PHYSICS from a slope/kink-tied numerical artifact —
+the caveat on which "UPHELD WITH CAVEATS" rests:
+
+1. **A3-r96a** = the ks864 reference construction at 96×48×16 (dy=0.1; strips tile at 2 rows each).
+2. **A3-r96b** = same at PF_PAD_SY=0.06.
+   **Gate G-conv:** the outlet-grade response RATIO CQ(ps0.06)/CQ(ps0.10) at 96-grid within ±0.10
+   of the 48-grid value (0.548). Physics converges; a grid-kink artifact drifts with resolution.
+   (Absolute CQ differs with eff_width 0.3125 vs 0.25 — the RATIO is the registered observable.)
+3. **A3-crest** = bs0.025 at 48-grid (half the reference crest → 3-point crest axis with bs0.05,
+   bs0.10). **Gate G-crest:** monotone, no discontinuity; the softened kink must not produce a
+   qualitative change (registered expectation: CQ(bs0.025) ≥ CQ(bs0.05) = 1.654, continuing the
+   observed trend; magnitude NOT pre-committed).
+4. **A3-drop** = pl1.2 + ps0.05 at 48-grid: SAME 6 cm total outlet drop as the reference, delivered
+   by a pad twice as long at half the grade. **Registered competing predictions:** physics (CQ
+   tracks total drop + daylight length) ⇒ CQ between ~1.65 and ~3.1 (reference to pl1.2@ps0.10);
+   a local-exit-slope artifact ⇒ CQ ≈ ½ × pl1.2@ps0.10 ≈ 1.55. The overlap at the low end is
+   acknowledged; this run is judged TOGETHER with G-conv/G-crest, not alone.
+
+**Standing-rule rider (finding #5):** downstream conveyance comparisons must PRE-DECLARE the outlet
+design or report the band across the registered outlet family — quoting a single favorable point
+is cherry-picking by construction.
+
+**If A3 fails** (ratio drift > ±0.10, or a crest discontinuity): the outlet-response-surface claim
+reopens (NOT the regime/reachability/negative-control results, which stand on their own gates) —
+escalate to Arik with the refinement evidence.
 

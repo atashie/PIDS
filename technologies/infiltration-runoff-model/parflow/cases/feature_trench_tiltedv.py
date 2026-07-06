@@ -77,12 +77,15 @@ BERM_SY = float(os.environ.get("PF_BERM_SY", "0.05"))
 PAD_SY = float(os.environ.get("PF_PAD_SY", "0.02"))         # iteration 2: downhill-bank daylight grade
 GAP_SIDE = os.environ.get("PF_GAP_SIDE", "left").strip()
 STORM_DUR = float(os.environ.get("PF_STORM_DUR", "0.30"))   # forcing knob (tagged when non-default)
-GEO = pad_geometry.build(nx=NX, dy=0.2, l=L, sx=0.05, sy=0.02, pad_on=PAD_ON,
+# pad-mode dy derives from the grid: w_total = 4.2 + pad_len (catchment 3.8 + diversion 0.2 +
+# berm 0.2 + pad). Strips must tile exactly at this dy — pad_geometry raises loudly otherwise
+# (e.g. NY=36 -> dy=0.133: rejected; the A3 refinement rung NY=48 -> dy=0.1: 2 rows per strip).
+_dy_pad = ((4.2 + PAD_LEN) / NY) if PAD_ON else 0.2
+GEO = pad_geometry.build(nx=NX, dy=_dy_pad, l=L, sx=0.05, sy=0.02, pad_on=PAD_ON,
                          pad_len=PAD_LEN, berm_sy=BERM_SY, pad_sy=PAD_SY, gap_side=GAP_SIDE)
 if PAD_ON:
-    # the registered conveyance grid family is DY=0.2 (coarse); PF_NY must match the construction
     if NY != GEO["ny_total"]:
-        raise SystemExit(f"PF_OUTLET_PAD=1 needs PF_NY={GEO['ny_total']} (w_total={GEO['w_total']} at DY=0.2), got {NY}")
+        raise SystemExit(f"PF_OUTLET_PAD=1: PF_NY={NY} inconsistent with w_total={GEO['w_total']}")
     W = GEO["w_total"]
 DX, DY, DZ = L / NX, W / NY, H / NZ
 XC = L / 2.0                                  # central convergence (channel) line
