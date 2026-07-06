@@ -342,3 +342,20 @@ storage-only magnitude. Metering note: at sb3 the meter plane's downstream cells
 two-point reconstruction must use k_b = matrix Ks there (the ParFlow-native `vely` meter is
 unaffected and stays primary).
 
+### A2 results (2026-07-05) — battery COMPLETE; escalation per kill criterion (ii)
+
+Binding record: `validation/sanity/a2_conveyance_battery__2026-07-05.md`. **G-metered-outlet PASS
+(all 11 valid runs, 81/81, books v2 ≤ 0.98 %/0.007 % drift); G-reachability PASS 7.20×; G-regime
+PASS** (CQ 0.038→0.208→1.654→3.087 m³ strictly increasing, 81× range; 8640 intercepts 89 % of the
+catchment stream); **sb3 negative control AS REGISTERED** (CQ 0.01× S_drain; ΔQ_gap ≈ S_drain — the
+E1 storage rule re-emerges when the outlet is amputated); **gapr mirror = 0.00 pp** (and, run at
+SUBSTEPS 20 vs the ref's 5, doubles as an in-battery answer-invariance control for the stall lever
+— gapr had a stall pocket at ss5, flagged by the new audit, rerun per the registered lever).
+**G-BC as registered FAILS on the outlet variants** (pl1.2 +42.3, bs0.10 −18.2, ps0.06 −21.9 pp vs
+the 1 pp tolerance) → kill criterion (ii) formally triggers → **escalated to Arik** with the
+attribution: the sensitivity is the outlet-capacity control itself (CQ ∝ outlet grade ≈ 0.55 vs
+0.6; daylight-length sublinear; +1 cm crest −38 %; no sign flips; regime + ordering preserved in
+every variant 3.9–12×). Proposed disposition (§4 of the record): split G-BC into arbitrary-choice
+invariance (PASS) + the outlet-design response surface (physics, reported); declare T-R2 validated;
+proceed to Phase B on sign-off.
+
