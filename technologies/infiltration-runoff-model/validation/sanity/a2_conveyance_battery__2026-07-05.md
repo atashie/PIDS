@@ -78,3 +78,10 @@ complete. Proposed disposition for sign-off (subject to a Codex pass on the refr
 2. Declare the conveyance archetype VALIDATED (T-R2): regime reachable, metered, Ks-discriminating,
    outlet-necessity negative control clean.
 3. Proceed to Phase B (B0 classifier first, per the roadmap; PF_RAIN_RATE plumbing already TDD'd).
+
+**★ DECISION (Arik, 2026-07-05): Option 1 ACCEPTED** — reclassification adopted (G-BC split into
+the arbitrary-choice artifact gate [PASS] + the outlet-design response surface [reported physics]);
+**conveyance declared VALIDATED**, subject to the Codex adversarial pass on this reasoning (run
+immediately after this decision; findings dispositioned below/§5); then Phase B. Standing
+consequence for all future conveyance claims: **every conveyance number is quoted FOR a stated
+outlet design** (outlet geometry is a design variable, never an implicit default).
