@@ -7,6 +7,9 @@ along an ungraded pipe if one end is open to drainage and the other end is recei
 
 **Registration + iteration log:** `docs/plans/2026-07-07-free-outlet-shallow-trench-spike.md`
 (expectations + gates registered pre-run; two in-flight amendments logged pre-evaluation).
+**Visual review page:** `validation/sanity/viz/fo_viz__2026-07-07.html` (gitignored; regenerate
+with `parflow/cases/make_fo_viz.py`) — all 5 runs, water-budget time series + synchronized
+top-down / mid-hillslope / toe-row animations.
 Construction: the plain 3.0 × 4.0 m convergent tilted-V at 2 % down-valley grade,
 terrain-following grid, trench 0.30 m wide × 0.30 m deep (grid-effective 0.25 × 0.3125 m)
 along the full valley line, fill Ks 864 m/d, θ-measured drainable storage **S_drain = 0.116 m³**
