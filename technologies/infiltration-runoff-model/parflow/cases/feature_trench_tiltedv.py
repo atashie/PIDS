@@ -134,10 +134,14 @@ FEATURE = dict(theta_r=0.045, theta_s=0.43, alpha=14.5, n=2.68, Ks=FEAT_KS)
 
 # v1 banked default VERBATIM (0.5 m/d x 0.30 d / t_end 0.50); non-default PF_STORM_DUR (the A0
 # forcing knob) gets the REGISTERED 0.30 d recession (spike doc §2); PF_RAIN_RATE = the B0
-# classifier's intensity knob (short-intense / long-gentle storms; tagged _rr when non-default)
+# classifier's intensity knob (short-intense / long-gentle storms; tagged _rr when non-default);
+# PF_TWO_STORM=1 = the registered B1 sequence (0.30 storm + 0.20 gap + 0.30 storm + 0.30 rec)
 RAIN_RATE = float(os.environ.get("PF_RAIN_RATE", "0.5"))
+TWO_STORM = os.environ.get("PF_TWO_STORM", "").strip() == "1"
+if TWO_STORM and STORM_DUR != 0.30:
+    raise SystemExit("PF_TWO_STORM=1 fixes the registered sequence; do not also set PF_STORM_DUR")
 STORM = dict(rate=RAIN_RATE, storm_dur=STORM_DUR,
-             t_end=(0.50 if STORM_DUR == 0.30 else STORM_DUR + 0.30))
+             t_end=(1.10 if TWO_STORM else (0.50 if STORM_DUR == 0.30 else STORM_DUR + 0.30)))
 
 N_STORM_FRAMES = 40 if PAD_ON else 20   # pad mode storm-densified (A1 #8)
 N_REC_FRAMES = 40 if PAD_ON else 20     # + rec-densified (iter-2 #4: books trapezoid) -> 81-frame audit
@@ -462,7 +466,10 @@ def run_scenario(soil_name, out_root):
                   + ("" if BERM_SY == 0.05 else f"_bs{BERM_SY:g}")
                   + ("" if PAD_SY == 0.02 else f"_ps{PAD_SY:g}")
                   + ("" if GAP_SIDE == "left" else "_gapr"))
-    sdsuf = "" if STORM_DUR == 0.30 else f"_sd{STORM_DUR:g}"   # A0: forcing duration tagged
+    if TWO_STORM:                                              # B1 (v): the registered sequence
+        sdsuf = "_2storm"
+    else:
+        sdsuf = "" if STORM_DUR == 0.30 else f"_sd{STORM_DUR:g}"   # A0: forcing duration tagged
     rrsuf = "" if RAIN_RATE == 0.5 else f"_rr{RAIN_RATE:g}"    # B0: rain intensity tagged
     if FEATURE_ON:
         sb = f"_sb{SETBACK}" if SETBACK else ""
@@ -475,45 +482,58 @@ def run_scenario(soil_name, out_root):
     out_dir = os.path.join(out_root, tag)
     mkdir(out_dir)
 
-    # ---- phase 1: storm (constant rain) -------------------------------------
-    dump_s = storm_dur / N_STORM_FRAMES
-    dt_s = dump_s / SUBSTEPS
-    r = Run(f"{tag}_storm", __file__)
-    configure_static(r, soil, FEATURE, FEATURE_ON)
-    r.ICPressure.Type = "HydroStaticPatch"
-    r.ICPressure.GeomNames = "domain"
-    r.Geom.domain.ICPressure.RefGeom = "domain"
-    r.Geom.domain.ICPressure.RefPatch = "z_lower"     # water table at z = Z_WT (psi = Z_WT - z)
-    r.Geom.domain.ICPressure.Value = Z_WT
-    r.Patch.z_upper.BCPressure.alltime.Value = -rate  # negative = into the domain
-    _set_timing(r, dt_s, dump_s, storm_dur)
-    r.run(working_directory=out_dir)
-    t_s, p_s, th_s, os_s, v_s, vmode_s, vmiss_s = _read_series(out_dir, f"{tag}_storm", dump_s, por)
-    storm_final = os.path.basename(_final_press(out_dir, f"{tag}_storm"))
+    # ---- PHASE LOOP (Phase-B re-registration §4): each phase = one ParFlow run chained by a
+    # PFBFile restart. Default = [storm, recession] with the SAME names/dumps/keys as the
+    # pre-refactor two-block code (regression-gated against a banked tag). PF_TWO_STORM=1 = the
+    # registered storm-gap-storm-recession sequence (dumps land phase boundaries exactly).
+    if TWO_STORM:
+        phases = [("s1", rate, 0.30, 20), ("gap", 0.0, 0.20, 20),
+                  ("s2", rate, 0.30, 20), ("rec", 0.0, 0.30, 40)]
+    else:
+        phases = [("storm", rate, storm_dur, N_STORM_FRAMES), ("rec", 0.0, rec_dur, N_REC_FRAMES)]
 
-    # ---- phase 2: recession (rain off, restart from storm's final pressure) --
-    dump_r = rec_dur / N_REC_FRAMES
-    dt_r = dump_r / SUBSTEPS
-    r = Run(f"{tag}_rec", __file__)
-    configure_static(r, soil, FEATURE, FEATURE_ON)
-    r.ICPressure.Type = "PFBFile"
-    r.ICPressure.GeomNames = "domain"
-    r.Geom.domain.ICPressure.RefGeom = "domain"
-    r.Geom.domain.ICPressure.RefPatch = "z_upper"
-    r.Geom.domain.ICPressure.FileName = storm_final   # in out_dir (the run cwd); carries the pond
-    r.Patch.z_upper.BCPressure.alltime.Value = 0.0    # recession: no rain
-    _set_timing(r, dt_r, dump_r, rec_dur)
-    r.run(working_directory=out_dir)
-    t_r, p_r, th_r, os_r, v_r, vmode_r, vmiss_r = _read_series(out_dir, f"{tag}_rec", dump_r, por)
+    t_off, prev_final, sched = 0.0, None, []
+    all_t, all_p, all_th, all_os, all_v = [], [], [], [], []
+    vely_mode, vely_missing = ("absent" if PAD_ON else "off"), 0
+    for pname, prate, dur, nfr in phases:
+        dump = dur / nfr
+        dt = dump / SUBSTEPS
+        r = Run(f"{tag}_{pname}", __file__)
+        configure_static(r, soil, FEATURE, FEATURE_ON)
+        r.ICPressure.GeomNames = "domain"
+        r.Geom.domain.ICPressure.RefGeom = "domain"
+        if prev_final is None:
+            r.ICPressure.Type = "HydroStaticPatch"
+            r.Geom.domain.ICPressure.RefPatch = "z_lower"   # water table at z = Z_WT (psi = Z_WT - z)
+            r.Geom.domain.ICPressure.Value = Z_WT
+        else:
+            r.ICPressure.Type = "PFBFile"
+            r.Geom.domain.ICPressure.RefPatch = "z_upper"
+            r.Geom.domain.ICPressure.FileName = prev_final  # in out_dir (the run cwd); carries the pond
+        r.Patch.z_upper.BCPressure.alltime.Value = -prate   # negative = into the domain; 0 = dry phase
+        _set_timing(r, dt, dump, dur)
+        r.run(working_directory=out_dir)
+        t_p, p_p, th_p, os_p, v_p, vm_p, vs_p = _read_series(out_dir, f"{tag}_{pname}", dump, por)
+        prev_final = os.path.basename(_final_press(out_dir, f"{tag}_{pname}"))
+        if prate > 0:
+            sched.append((t_off, t_off + dur, prate))
+        k = 0 if not all_t else 1                            # drop each later phase's shared t=0 frame
+        all_t.append(t_off + t_p[k:])
+        all_p.append(p_p[k:])
+        all_th.append(th_p[k:])
+        all_os.append(os_p[k:])
+        if PAD_ON:
+            all_v.append(v_p[k:])
+            vely_mode = vm_p if vm_p != "absent" else vely_mode
+            vely_missing += vs_p
+        t_off += dur
 
-    # ---- concatenate (drop phase-2 t=0, the shared boundary frame) ----------
-    times = np.concatenate([t_s, storm_dur + t_r[1:]])
-    press = np.concatenate([p_s, p_r[1:]], axis=0)
-    theta = np.concatenate([th_s, th_r[1:]], axis=0)
-    osum = np.concatenate([os_s, os_r[1:]], axis=0)
-    vely_plane = (np.concatenate([v_s, v_r[1:]], axis=0) if PAD_ON else np.zeros((0, NZ, NX)))
-    vely_mode = vmode_s if PAD_ON else "off"
-    vely_missing = (vmiss_s + vmiss_r) if PAD_ON else 0
+    times = np.concatenate(all_t)
+    press = np.concatenate(all_p, axis=0)
+    theta = np.concatenate(all_th, axis=0)
+    osum = np.concatenate(all_os, axis=0)
+    vely_plane = np.concatenate(all_v, axis=0) if PAD_ON else np.zeros((0, NZ, NX))
+    rain_schedule = np.array(sched, float)
 
     xc = (np.arange(NX) + 0.5) * DX
     yc = (np.arange(NY) + 0.5) * DY
@@ -545,7 +565,8 @@ def run_scenario(soil_name, out_root):
              meter_sy_pair=(np.array(GEO["meter_sy_pair"], float) if PAD_ON
                             else np.array([np.nan, np.nan])),
              meter_delev=(GEO["meter_delev"] if PAD_ON else np.nan),
-             vely_plane=vely_plane, vely_mode=vely_mode, vely_missing=vely_missing)
+             vely_plane=vely_plane, vely_mode=vely_mode, vely_missing=vely_missing,
+             rain_schedule=rain_schedule, two_storm=TWO_STORM)
 
     # ---- physical-sanity readout (the AUTHORITATIVE analysis is feature_analysis.py; this is a smoke print) ----
     # ParFlow's mass-consistent OverlandFlow surface store is max(psi_top, 0) (B4 / README S5c).
@@ -556,7 +577,9 @@ def run_scenario(soil_name, out_root):
     pond = d_map.sum(axis=(1, 2)) * cell_area           # surface store volume [m^3]
     W_soil = (theta.sum(axis=(2, 3)) * dzs[None, :]).sum(axis=1) * (DX * DY * DZ)  # dz-weighted [m^3]
     top_area = (NX * DX) * (NY * DY)
-    cum_rain = rate * top_area * np.minimum(times, storm_dur)
+    cum_rain = np.zeros_like(times)                     # schedule-aware (two-storm safe; print-only)
+    for _t0, _t1, _rr in rain_schedule:
+        cum_rain += _rr * top_area * np.clip(times - _t0, 0.0, _t1 - _t0)
     # NOTE: this is the DEFINING IDENTITY (total_out := rain - dSoil - dPond), NOT an independent check
     # (Codex #5). The independent partition checks (edge-flux closure, setback sensitivity) live in the analysis.
     total_out = cum_rain - (W_soil - W_soil[0]) - (pond - pond[0])
