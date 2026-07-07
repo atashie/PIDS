@@ -225,7 +225,9 @@ stalled audits armed. Tag: `_toe{v:g}` (mirrored + test-pinned).
 - **fo8 baseline+drop: books 0.91 %**, edge 3.456 ≈ the no-drop baseline (the drop row itself
   changes the catchment exit little).
 - **fo7 (THE ungraded-pipe test) STALLED at ss5 mid-storm** (41/81 frames; audit caught it) —
-  while already conveying 1.37 m³ mound-driven before the stall. ss20 rerun per the ladder;
-  the stalled npz set aside.
+  ss20 rerun per the ladder (stalled npz set aside). **ss20: CLEAN (81/81, books 0.26 %) —
+  G-fo-pipe PASS at CQ_toe/S_drain = 12.64 (1.450 m³): mound-driven flow along a ZERO-grade
+  channel to the open end. Arik's pipe hypothesis CONFIRMED** — no terrain grade needed at all
+  when one end is open to drainage and the channel receives influx along its length.
 - The demoted Darcy recon prints garbage percentages in the toe configuration (expected — the
   elevation step dominates; diagnostic column only, vely is the meter).

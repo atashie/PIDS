@@ -36,7 +36,9 @@ along the full valley line, fill Ks 864 m/d, θ-measured drainable storage **S_d
    narrowed per Codex review; no claim about top-patch or other uses): in the dead-flat run,
    where it was the only conceivable exit, it exported exactly nothing (the books close at
    0.22 % with zero outflow — all rain sits in storage and pond).
-3. **The ungraded-pipe hypothesis remains UNTESTED, not refuted.** The dead-flat run (fo2)
+3. **The ungraded-pipe hypothesis remains UNTESTED, not refuted** *(superseded same-day: §5's
+   outfall toe drop supplies the real open end, and the hypothesis is CONFIRMED at 12.6 ×
+   storage on a dead-flat channel).* The dead-flat run (fo2)
    delivered ~0 — but with the boundary inert and no terrain fall, that configuration has NO
    open end at all, so it cannot speak to "one end open to drainage." A genuine test needs a
    real outlet element at the toe (a locally lowered toe step — a one-row daylight drop — or a
@@ -107,8 +109,27 @@ asked for the raw evidence behind the three load-bearing inferences. All three c
 (clay matrix), one trench length/width/depth, one storm (0.5 × 0.6 d), one grid. "2 % suffices"
 is demonstrated HERE; grade/length/soil/storm scaling is unearned until swept.
 
-## 5. Open items
+## 5. Follow-up, same day (Arik-commissioned): the OUTFALL TOE DROP — true free drainage
 
-- The genuine ungraded-pipe test (real toe outlet element) — Arik's call whether to build it.
+Registration: plan doc §7. Implementation: `PF_TOE_DROP=0.35` lowers the last row's terrain by
+more than the trench depth — under the terrain-following grid the upstream vessel's whole
+cross-section stands above the dropped row's ground: the geometric "pipe end over empty space"
+(the BC route being closed — record §1.2). Four runs, all books-clean, one ladder rerun:
+
+| run | config | outcome |
+|---|---|---|
+| fo6 | free drainage, 2 % grade | **CQ_toe 2.834 m³ = 5.5 × natural-daylight = 24.8 × storage** (books 0.11 %). Drain-down gate **FAIL as registered** (vessel ends at 74 % vs ≤ 30 %): the saturated clay matrix keeps re-feeding the vessel through its walls during the 0.3 d recession — the mis-calibration is the gate's no-re-supply assumption, not the outfall (reported, not reinterpreted; longer recession = the discriminating follow-up) |
+| fo7 | free drainage, DEAD-FLAT valley (sy 0) | ss5 stall → **ss20 CLEAN: G-fo-pipe PASS, CQ_toe/S_drain = 12.64 (1.450 m³)** — mound-driven flow along a zero-grade channel to the open end. **The ungraded-pipe hypothesis is CONFIRMED** (this supersedes §1.3's "untested": with a real open end it is now tested and true) |
+| fo8 | baseline + drop | books 0.91 %; catchment exit ≈ the no-drop baseline |
+| fo9 | trench stops ONE ROW short of the outfall | **CQ 0.0063 = 0.002 × fo6 → control PASS** (one row of clay kills delivery ~500×) |
+
+**What this adds to §1:** the free end is not just possible without the 10 % bank — it is the
+strongest outlet tested (open toe ≫ natural daylight ≫ blocked), delivery needs NO terrain
+grade at all when the end is open, and connectivity is binary (fo9). The demoted Darcy recon
+prints meaningless percentages in the toe configuration (the elevation step dominates) —
+diagnostic column only, vely is the meter, per §4. Fencing unchanged (§4): one geometry, one
+soil, one storm.
+
+## 6. Open items
 - The lateral-SeepageFace inertness is worth a note upstream (ParFlow issue/doc check) — not
   load-bearing for us now that natural daylighting is proven, but it cost an iteration.
