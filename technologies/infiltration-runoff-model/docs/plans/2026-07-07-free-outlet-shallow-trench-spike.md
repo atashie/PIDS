@@ -209,3 +209,23 @@ WT) — a small t=0 disequilibrium the fo8 baseline controls; kinematic overland
 + the TFG elevation step = solver-stiffness risk → ladder armed (ss20 → SMG), fallback = spread
 the drop over the last TWO rows (registered amendment path, not silent). Books v2 + overfill +
 stalled audits armed. Tag: `_toe{v:g}` (mirrored + test-pinned).
+
+**Results (2026-07-07, first pass):**
+- **fo6: CQ_toe = 2.834 m³ = 5.5 × the natural-daylight run (0.515) = 24.8 × storage — the
+  open end transforms delivery** (books 0.11 %; CQ gate PASS). **The drain-down gate FAILS as
+  registered (vessel ends at 74 % of max vs ≤ 30 %), with a clean attribution:** the
+  registered gate assumed drainage into empty space with no re-supply, but the SATURATED clay
+  matrix keeps re-feeding the vessel through its walls during the 0.3 d recession (the
+  matrix-desorption drain pathway) — the vessel drains and refills simultaneously. The
+  signature is present directionally (74 % < fo1's staying full); the ≤ 30 % number was
+  mis-calibrated for a saturated-matrix host. Reported as FAIL, not reinterpreted; a longer
+  recession would discriminate (candidate follow-up).
+- **fo9 control: PASS decisively** — the trench stopping ONE ROW short of the outfall: CQ
+  0.0063 = 0.002 × fo6 (gate ≤ 0.1×).
+- **fo8 baseline+drop: books 0.91 %**, edge 3.456 ≈ the no-drop baseline (the drop row itself
+  changes the catchment exit little).
+- **fo7 (THE ungraded-pipe test) STALLED at ss5 mid-storm** (41/81 frames; audit caught it) —
+  while already conveying 1.37 m³ mound-driven before the stall. ss20 rerun per the ladder;
+  the stalled npz set aside.
+- The demoted Darcy recon prints garbage percentages in the toe configuration (expected — the
+  elevation step dominates; diagnostic column only, vely is the meter).
