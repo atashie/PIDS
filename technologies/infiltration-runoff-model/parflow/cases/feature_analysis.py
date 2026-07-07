@@ -126,6 +126,33 @@ def windowed_partition(times, press, theta, dx, dy, dz, rain_schedule, windows, 
     return out
 
 
+def windowed_cum(times, cum_series, windows):
+    """Per-window DIFFERENCES of a cumulative volume series (meter-plane CQ, a lane's cumulative
+    edge flux) -- the B1' delivery-attribution observable (Codex #3/#8): a storm's delivery =
+    cum(t1) - cum(t0) over its registered attribution window. Boundaries MUST land on saved
+    frames (raises ValueError; no silent interpolation), same rule as windowed_partition."""
+    times = np.asarray(times, float)
+    cum_series = np.asarray(cum_series, float)
+    out = []
+    for t0, t1 in windows:
+        i0 = np.flatnonzero(np.abs(times - t0) < 1e-9)
+        i1 = np.flatnonzero(np.abs(times - t1) < 1e-9)
+        if i0.size == 0 or i1.size == 0:
+            raise ValueError(f"window boundary ({t0}, {t1}) not on a saved frame")
+        out.append(float(cum_series[int(i1[0])] - cum_series[int(i0[0])]))
+    return out
+
+
+def fill_time(times, series, frac=0.95):
+    """B1' (iv) operational fill time: the FIRST saved frame where ``series`` (the vessel-storage
+    rise from vessel_drainable_storage) reaches ``frac`` of its maximum. Frame-quantized by
+    construction -- no interpolation, consistent with the windowed machinery."""
+    times = np.asarray(times, float)
+    series = np.asarray(series, float)
+    hit = np.flatnonzero(series >= frac * series.max())
+    return float(times[int(hit[0])])
+
+
 def difference_of_runs(full, nogw):
     """Overland/GW split by difference of runs (DIAGNOSTIC only -- see the design doc rev. 2 caveat).
     overland ~= total_out(NOGW, overland-only); gw ~= total_out(FULL) - total_out(NOGW)."""

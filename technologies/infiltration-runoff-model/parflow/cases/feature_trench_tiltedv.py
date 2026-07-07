@@ -487,8 +487,10 @@ def run_scenario(soil_name, out_root):
     # pre-refactor two-block code (regression-gated against a banked tag). PF_TWO_STORM=1 = the
     # registered storm-gap-storm-recession sequence (dumps land phase boundaries exactly).
     if TWO_STORM:
+        # rec dumps every 0.010 d (30 frames) so the storm-2 ATTRIBUTION boundary t=1.0 lands on a
+        # saved frame (Codex Phase-B #3: equal-length delivery windows (0,0.5)/(0.5,1.0))
         phases = [("s1", rate, 0.30, 20), ("gap", 0.0, 0.20, 20),
-                  ("s2", rate, 0.30, 20), ("rec", 0.0, 0.30, 40)]
+                  ("s2", rate, 0.30, 20), ("rec", 0.0, 0.30, 30)]
     else:
         phases = [("storm", rate, storm_dur, N_STORM_FRAMES), ("rec", 0.0, rec_dur, N_REC_FRAMES)]
 

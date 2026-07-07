@@ -185,6 +185,26 @@ def test_windowed_partition_per_storm_budgets():
                               rain_schedule=sched, windows=[(0.0, 0.31)])   # off-frame boundary
 
 
+def test_windowed_cum_storm_attribution():
+    # B1' (v) delivery attribution (Codex #3/#8): per-window DIFFERENCES of a cumulative series
+    # (meter-plane CQ or a lane's cumulative edge flux), boundaries on saved frames only
+    times = np.array([0.0, 0.3, 0.5, 0.8, 1.0, 1.1])
+    cq = np.array([0.0, 0.4, 0.7, 1.1, 1.4, 1.45])   # keeps accruing through gap + recession
+    d = fa.windowed_cum(times, cq, [(0.0, 0.5), (0.5, 1.0)])
+    assert d[0] == pytest.approx(0.7)    # storm 1 + its gap drain-down
+    assert d[1] == pytest.approx(0.7)    # storm 2 + an equal-length drain-down
+    with pytest.raises(ValueError):
+        fa.windowed_cum(times, cq, [(0.0, 0.45)])    # off-frame boundary: no silent interpolation
+
+
+def test_fill_time_first_frame_at_fraction_of_max():
+    # B1' (iv): t_fill = the first saved frame where the vessel-storage rise reaches 95% of its max
+    times = np.array([0.0, 0.1, 0.2, 0.3, 0.4])
+    series = np.array([0.0, 0.10, 0.21, 0.22, 0.21])   # max 0.22 -> 95% = 0.209 -> first hit t=0.2
+    assert fa.fill_time(times, series) == pytest.approx(0.2)
+    assert fa.fill_time(times, series, frac=0.4) == pytest.approx(0.1)   # 40% = 0.088 -> t=0.1
+
+
 def test_analyze_run_uses_saved_rain_schedule():
     # a two-storm npz carries its schedule; cum_rain must integrate it, not rate*min(t, storm_dur)
     press = np.full((5, 1, 2, 1), -1.0)
