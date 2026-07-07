@@ -1,0 +1,75 @@
+# FO spike — BINDING RECORD (2026-07-07): shallow trench + free outlet at the hillslope toe
+
+**What was asked (Arik):** (1) make the PIDS channel 0.3 m deep instead of full-column; (2) let
+water flow freely out of the channel at the bottom of the hillslope; (3) test whether that
+removes the pad construction's unrealistic 10 % outlet grade — "water can flow laterally even
+along an ungraded pipe if one end is open to drainage and the other end is receiving influx."
+
+**Registration + iteration log:** `docs/plans/2026-07-07-free-outlet-shallow-trench-spike.md`
+(expectations + gates registered pre-run; two in-flight amendments logged pre-evaluation).
+Construction: the plain 3.0 × 4.0 m convergent tilted-V at 2 % down-valley grade,
+terrain-following grid, trench 0.30 m wide × 0.30 m deep (grid-effective 0.25 × 0.3125 m)
+along the full valley line, fill Ks 864 m/d, θ-measured drainable storage **S_drain = 0.116 m³**
+(the shallow vessel sits entirely above the water table).
+
+## 1. Verdict, in plain language
+
+1. **Yes — the 10 % grade requirement is GONE.** On an ordinary 2 % hillslope, the shallow
+   trench delivered **0.515 m³ through its toe = 4.46 × its own storage** (gate ≥ 2×). The
+   water flows along the gravel axis as saturated Darcy flow and simply RESURFACES where the
+   trench meets the land surface at the toe — a natural daylight outlet, like a french drain
+   outletting at grade. The pad's steep bank was a property of THAT outlet design (a buried
+   daylight bank must sit below the vessel's water level), not of PIDS conveyance physics.
+2. **No boundary-condition trickery is needed — or possible.** The closed-face twin (fo4) is
+   IDENTICAL to the open-face run (fo1) to every printed digit: the toe exfiltration carries
+   the entire delivery either way. And the "free-flow" SeepageFace boundary we registered turns
+   out to be INERT on a lateral face in ParFlow 3.15: in the dead-flat run, where it was the
+   only conceivable exit, it exported exactly nothing (the books close at 0.22 % with zero
+   outflow — all rain sits in storage and pond).
+3. **The ungraded-pipe hypothesis remains UNTESTED, not refuted.** The dead-flat run (fo2)
+   delivered ~0 — but with the boundary inert and no terrain fall, that configuration has NO
+   open end at all, so it cannot speak to "one end open to drainage." A genuine test needs a
+   real outlet element at the toe (a locally lowered toe step — a one-row daylight drop — or a
+   head-dependent sink). Registered as the natural follow-up if wanted.
+4. **Delivery numbers in this construction come from the solver's own face fluxes only.** The
+   two-point Darcy reconstruction — validated on the pad (≤ 0.6 %) — is unusable here: the
+   axial pressure drop is ~1 mm while the fill conducts 864 m/d, so millimeter-level choices in
+   the elevation term swing the reconstructed flux from +1.0 to −2.7 m³ (probe in the log).
+   The pad's meter face had a large head drop; this one does not. vely is the meter.
+
+## 2. Results (gates as registered/amended)
+
+| run | config | outcome |
+|---|---|---|
+| fo1 | shallow, open face, 2 % | **CQ_toe 0.515 m³ = 4.46 × S_drain → G-fo-reach PASS**; t_fill 0.045 d; books 0.38 % |
+| fo2 | fo1, dead-flat valley | CQ ≈ 0; zero export via the BC ⇒ **BC inert; G-fo-pipe NOT EVALUABLE** (no open end existed) |
+| fo3 | baseline, open face | edge outflow 3.455 m³; books 0.96 %; no trench meter |
+| fo4 | fo1, face CLOSED | **≡ fo1 (ratio 1.000)** — the BC is immaterial; natural toe daylight carries it |
+| fo5 | fo1 at Ks 86.4 | ss5 STALL (low-K-fill class) → ss20 rerun; outcome below |
+
+**fo5 (regime rung): CLEAN at ss20 (81/81, books 0.49 %) — CQ_toe 0.0623 m³, ratio
+CQ(86.4)/CQ(864) = 0.121 ≤ 0.5 → G-fo-regime PASS.** A 10× less conductive fill delivers ~8×
+less through the toe: the delivery scales with the fill's conductivity — the conveyance-regime
+signature, reproduced on the natural-daylight construction.
+
+Context numbers: fo1's toe delivery resurfaces and rejoins the overland books (trench-column
+edge lane 2.98 m³ of the 3.34 m³ total edge outflow); the soil column saturates by storm end
+(consumed 0.97–1.00 — the D1 behavior, expected on this clay hillslope).
+
+## 3. What this changes
+
+- **Construction guidance:** PIDS conveyance needs only (a) a resolved trench that reaches the
+  surface at its downhill end and (b) terrain-following topography. No engineered pad, berm,
+  spillway, or steep bank — the A2/A3 pad results stand as the validated METERED-outfall
+  design, and this spike adds the simpler natural-daylight design with the conveyance verdict
+  unchanged in kind.
+- **Depth matters less than expected:** the 0.3 m trench (1/3 the volume, ~1/3 the cross-
+  section of the full-column pad trench) still moves 4.5× its storage in one reference storm.
+- **Solver note:** the low-K fill rung stalls at default substeps in this construction too —
+  same class as the Phase-B loam hole; the ladder applies.
+
+## 4. Open items
+
+- The genuine ungraded-pipe test (real toe outlet element) — Arik's call whether to build it.
+- The lateral-SeepageFace inertness is worth a note upstream (ParFlow issue/doc check) — not
+  load-bearing for us now that natural daylighting is proven, but it cost an iteration.
