@@ -254,11 +254,12 @@ def gate_sampling(times, rate, tol_frac=0.03):
     return (err <= tol_frac, err)
 
 
-def lane_pad_rain(times, rate, storm_dur, ncols, dx, pad_len):
+def lane_pad_rain(times, rate, storm_dur, ncols, dx, pad_len, rain_schedule=None):
     """A lane's OWN rain [m^3]: pad rows only (diversion/berm-row rain is routed to the gap lane
-    by construction), storm-capped. The monitor-gate expectation and the G-meter subtraction."""
-    times = np.asarray(times, float)
-    return rate * (ncols * dx * pad_len) * np.minimum(times, storm_dur)
+    by construction), storm-capped. The monitor-gate expectation and the G-meter subtraction.
+    ``rain_schedule`` (B1' two-storm) integrates the actual sequence -- same rule as
+    cum_rain_series, over the lane's area."""
+    return cum_rain_series(times, ncols * dx * pad_len, rate, storm_dur, rain_schedule)
 
 
 def vessel_drainable_storage(theta, mask, layer_vol):

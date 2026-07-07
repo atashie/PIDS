@@ -73,9 +73,16 @@ def analyze_spike(path):
     s["q_monitor"] = float(fa.lane_edge_flux(times, npz["press"], monitor, sy, nman, dx)[-1])
     s["lane_sum"] = s["q_gap"] + s["q_trenchlane"] + s["q_monitor"]
 
+    # storm schedule (two-storm npzs): lane rain + books rain must integrate the ACTUAL sequence;
+    # sd_eff = the LAST rain-off time (books v2's late-drift window must start after all rain)
+    sched = None
+    if "rain_schedule" in npz and np.asarray(npz["rain_schedule"]).size:
+        sched = np.asarray(npz["rain_schedule"], float)
+    sd_eff = sd if sched is None else float(max(t1 for t0, t1, r in sched if r > 0))
+
     # lane rain shares (pad rows own their columns; diversion/berm rain routes to the gap)
-    s["monitor_rain"] = float(fa.lane_pad_rain(times, rate, sd, monitor.size, dx, pad_len)[-1])
-    s["trenchlane_rain"] = float(fa.lane_pad_rain(times, rate, sd, trench.size, dx, pad_len)[-1])
+    s["monitor_rain"] = float(fa.lane_pad_rain(times, rate, sd, monitor.size, dx, pad_len, sched)[-1])
+    s["trenchlane_rain"] = float(fa.lane_pad_rain(times, rate, sd, trench.size, dx, pad_len, sched)[-1])
 
     if feature_on:
         mask, pad_mask, layer_vol = vessel_masks(npz)
@@ -118,10 +125,10 @@ def analyze_spike(path):
     d_top = np.maximum(np.asarray(npz["press"], float)[:, -1, :, :], 0.0)
     pond = d_top.sum(axis=(1, 2)) * (dx * dy)
     ny = np.asarray(npz["y"]).size
-    rain_t = rate * (nx * dx * ny * dy) * np.minimum(times, sd)
+    rain_t = fa.cum_rain_series(times, nx * dx * ny * dy, rate, sd, sched)
     ident = rain_t - (W - W[0]) - (pond - pond[0])
     err_t = (edge_series - ident) / rain_t[-1]
-    s["gate_books_v2"] = fa.gate_books_drift(times, err_t, sd)
+    s["gate_books_v2"] = fa.gate_books_drift(times, err_t, sd_eff)
 
     # construction sanity (A1 #5/#6): t=0 bottom-psi along the trench axis + kink ponding rows
     press0 = np.asarray(npz["press"], float)[0]

@@ -205,6 +205,19 @@ def test_fill_time_first_frame_at_fraction_of_max():
     assert fa.fill_time(times, series, frac=0.4) == pytest.approx(0.1)   # 40% = 0.088 -> t=0.1
 
 
+def test_lane_pad_rain_schedule_aware():
+    # two-storm npzs must feed the lane gates BOTH storms' rain (else the one-sided monitor gate
+    # sees a phantom surplus); default single-storm path unchanged
+    times = np.array([0.0, 0.3, 0.5, 0.8, 1.1])
+    sched = [(0.0, 0.3, 0.5), (0.5, 0.8, 0.5)]
+    r = fa.lane_pad_rain(times, 0.5, 0.3, ncols=4, dx=0.0625, pad_len=0.6, rain_schedule=sched)
+    lane_area = 4 * 0.0625 * 0.6
+    assert r[-1] == pytest.approx(2 * 0.5 * lane_area * 0.3)     # both storms
+    assert r[1] == pytest.approx(0.5 * lane_area * 0.3)          # after storm 1 only
+    r1 = fa.lane_pad_rain(times, 0.5, 0.3, ncols=4, dx=0.0625, pad_len=0.6)   # default unchanged
+    assert r1[-1] == pytest.approx(0.5 * lane_area * 0.3)
+
+
 def test_analyze_run_uses_saved_rain_schedule():
     # a two-storm npz carries its schedule; cum_rain must integrate it, not rate*min(t, storm_dur)
     press = np.full((5, 1, 2, 1), -1.0)

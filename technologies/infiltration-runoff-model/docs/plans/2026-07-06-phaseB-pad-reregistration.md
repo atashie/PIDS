@@ -183,4 +183,36 @@ numbers, not taken on faith):
 
 Code changes from this review: `feature_analysis.windowed_cum` + `feature_analysis.fill_time`
 (TDD, RED→GREEN), deck two-storm recession 40→30 frames. Suite 82 passed. The default-path
-regression gate is unaffected (two-storm only).
+regression gate is unaffected (two-storm only). Follow-up glue hardening (pre-battery):
+`lane_pad_rain` schedule-aware (TDD) + `analyze_spike` feeds the actual storm schedule to lane
+rain, books rain, and the books-drift window (anchored on the LAST rain-off) — banked A2 table
+reproduced identically after the change (regression-checked).
+
+## 7. In-battery deviations + findings (logged as they happened, 2026-07-06/07)
+
+- **D1 — the pad overfill tripwire FIRED on the banked clay baseline (real physics, registered
+  finding):** at the reference storm the clay SUBSURFACE saturates completely (ΔW = 0.2179 m³ =
+  the entire initial drainable air, to 4 d.p.; domain mean saturation → 1.0000 at rain-off) even
+  though the SURFACE exit works perfectly (books close ≤ 1 %, run valid — unlike the closed box,
+  where the same signature invalidated the classifier). Meaning: on this construction, in clay,
+  every reference storm is supply-abundant for the soil column; soil competition cannot express
+  in clay (that is what the loam case probes). Per the registered gate (c), the clay storage
+  LICENSE is formally blocked pending Arik's disposition, even though the identity gates (a)+(b)
+  pass on the trench's own terms. The report now prints `consumed` (ΔW / initial air) — the
+  substantive signature — because the audit's absolute mean-S ≥ 0.98 threshold is
+  retention-fragile on clay (initial mean-S is already 0.967).
+- **D2 — loam legs stall at default solver settings:** `bp0_loam_base` + `bp0_loam_amp8.64`
+  dt-collapsed mid-storm at SUBSTEPS 5 (51/50 frames; the stalled audit caught both; the loam
+  profile fills its 0.78 m³ of air within ~0.15 d and rain-on-saturated-loam is a stiffness
+  pocket). `bp0_loam_amp864` and `bp1_loam_feat` completed CLEAN at the same settings (books
+  ≤ 0.31 %) — the stall is case-dependent, not soil-universal. REGISTERED RERUN (the standing
+  ladder, gapr precedent): stalled npzs set aside as `STALLED_ss5_*`, legs rerun at SUBSTEPS 20;
+  escalate to SMG only if still stalled; answer-invariance is carried by the in-battery pair
+  (loam_amp864 clean at ss5 gives the cross-check scale).
+- **D3 — books v2 relative-end criterion is denominator-fragile at small storms:** the
+  rain-capped BASELINE shows end-closure 3.00 % of its own rain — but its rain is only 0.432 m³,
+  so the absolute miss (0.013 m³) sits inside the documented one-dump frozen-trapezoid band
+  (0.001–0.042 m³ across the banked pad runs), and the LEAK discriminator (late drift 0.001 %,
+  flat) passes. Disposition: record-level attribution (no gate-code change mid-battery); the
+  binding books evidence at small storms = the drift discriminator + the absolute-jump
+  attribution, both to be shown in the record.

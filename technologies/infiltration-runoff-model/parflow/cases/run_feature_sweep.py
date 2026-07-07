@@ -144,6 +144,16 @@ BPRIME_MATRIX = [
 ]
 
 
+# D2 reruns (re-registration doc §7): the loam legs that dt-collapsed at SUBSTEPS 5. Same tags
+# (SUBSTEPS is a solver knob, untagged); the stalled npzs are set aside as STALLED_ss5_* first.
+BPRIME_SS20 = [
+    _spec("bp0_loam_base_ss20", {**_PBB, "PF_SCENARIOS": "loam", "PF_STORM_DUR": "0.6",
+                                 "PF_SUBSTEPS": "20"}, PADGRID),
+    _spec("bp0_loam_amp8.64_ss20", {**_PBF3, "PF_SCENARIOS": "loam", "PF_FEAT_KS": "8.64",
+                                    "PF_STORM_DUR": "0.6", "PF_SUBSTEPS": "20"}, PADGRID),
+]
+
+
 def tag_for(env, grid):
     """Replicate the deck's output tag exactly (soil=clay default)."""
     nx, ny, nz = grid
@@ -346,9 +356,13 @@ def main():
     ap.add_argument("--a3", action="store_true", help="run the A3 artifact-exclusion addendum")
     ap.add_argument("--b0", action="store_true", help="run the B0 storage-dominance classifier battery")
     ap.add_argument("--bprime", action="store_true", help="run the B0'/B1' pad batteries (15 runs)")
+    ap.add_argument("--bprime-ss20", action="store_true", help="rerun the D2-stalled loam legs at SUBSTEPS 20")
     a = ap.parse_args()
     if a.bprime:
         do_run(BPRIME_MATRIX, label="B'")
+        return
+    if a.bprime_ss20:
+        do_run(BPRIME_SS20, label="B'-ss20")
         return
     if a.a2:
         do_run(A2_MATRIX, label="A2")
