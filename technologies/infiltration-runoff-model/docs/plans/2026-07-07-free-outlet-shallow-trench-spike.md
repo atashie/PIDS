@@ -176,3 +176,36 @@ the standing sequence; analytic Jac + tol 1e-6 + PFMG defaults.
   8. (minor) generality fence → added to record §4 (one geometry/soil/length/storm/grid).
   9. (minor) plan/npz key naming stale → fixed above (`fo_mode`/`fo_closed`).
   10. (minor) README stronger than the evidence → softened + pointed at the bundle.
+
+## 7. Arik follow-up (2026-07-07, commissioned): TRUE free drainage at the channel end — the
+## outfall TOE DROP ("imagine empty space beyond the trench end")
+
+**Intent (Arik, verbatim gist):** the PIDS feature should drain FREELY where it intersects the
+hillslope boundary — as if the channel end opens into empty space. This is the configuration
+most natural installations will use. **Implementation decision:** the boundary-condition route
+is closed (the lateral SeepageFace is inert, §6 iter 2 + record §4), so the free end is built
+GEOMETRICALLY: **`PF_TOE_DROP` [m] lowers the terrain of the LAST ROW by more than the trench
+depth (default 0.35 m vs the 0.30 m trench)**. Under the terrain-following grid the trench's
+last-row segment drops with its ground, so the upstream vessel's ENTIRE cross-section sits
+above the dropped row's surface — water crossing the last interior face daylights onto ground
+below the whole vessel and leaves overland down the steep drop row. That IS the cut-bank /
+pipe-over-a-drop picture. (The pad validated the same mechanism at 0.06 m of drop; this is the
+minimal one-row version sized to clear the full trench depth.)
+
+Registered runs (4, clay, grid 48×20×16):
+
+| run | config | storm | purpose + registered gate |
+|---|---|---|---|
+| fo6 | fo1 + toe drop 0.35 | 0.5 × 0.6 d | free drainage on the graded hillslope: CQ ≥ fo1's 0.515 m³ (lower exit head ⇒ more drive; expected band 0.8–2.5) AND the **drain-down signature**: vessel storage at t_end ≤ 0.3 × its max (the vessel EMPTIES through the outfall after rain stops — fo1's stayed full) |
+| fo7 | toe drop + DEAD-FLAT valley (sy 0) | 0.5 × 0.3 d | **THE ungraded-pipe test, now evaluable** (a real open end exists): G-fo-pipe = CQ ≥ 2 × own S_drain, mound-driven axial flow |
+| fo8 | baseline (no trench) + toe drop | 0.5 × 0.6 d | books + matrix-drainage context at the drop |
+| fo9 | fo6 with setback 1 (trench stops one row short of the drop) | 0.5 × 0.6 d | negative control: unconnected outfall ⇒ CQ ≤ 0.1 × fo6 |
+
+Mechanics + risks, registered: the toe row gets its own slope geometry (value −TOE_DROP/dy =
+−1.75 at dy 0.2 — steep); the EDGE Manning books must use the TOE slope (the pad exit-row
+lesson; npz saves `edge_sy`); the meter stays the last INTERIOR face (now = the outfall face:
+flow INTO the dropped row); the toe row's initial condition sits 0.35 m lower (terrain-parallel
+WT) — a small t=0 disequilibrium the fo8 baseline controls; kinematic overland on a 175 % slope
++ the TFG elevation step = solver-stiffness risk → ladder armed (ss20 → SMG), fallback = spread
+the drop over the last TWO rows (registered amendment path, not silent). Books v2 + overfill +
+stalled audits armed. Tag: `_toe{v:g}` (mirrored + test-pinned).
