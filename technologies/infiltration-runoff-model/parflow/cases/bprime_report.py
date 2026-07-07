@@ -44,9 +44,10 @@ RUNS = {
     "bp1_wt_base": "trench_clay_base_pad_ps0.1_sd1.2_g48x24x16.npz",
     "bp1_2s_open": "trench_clay_feat_w0.3_sb1_pad_ps0.1_2storm_g48x24x16.npz",
     "bp1_2s_amp": "trench_clay_feat_w0.3_sb3_pad_ps0.1_2storm_g48x24x16.npz",
-    # D4: the two-storm baseline needed the SMG rung (ss20 stalled); mixed-preconditioner
-    # difference is anchored by the E2 answer-invariance precedent + the single-storm S2b scale
-    "bp1_2s_base": "trench_clay_base_pad_ps0.1_2storm_pcSMG_g48x24x16.npz",
+    # D4: the two-storm baseline lost storm 2 at ss20 AND SMG (descending-residual class) ->
+    # the documented tol-1e-5 rung (doc §7); if this one is stalled too, (v) falls back to the
+    # registered vessel-gain observable
+    "bp1_2s_base": "trench_clay_base_pad_ps0.1_2storm_tol1e-5_g48x24x16.npz",
 }
 
 TWO_STORM_WINDOWS = [(0.0, 0.5), (0.5, 1.0)]   # registered equal-length attribution (doc §3.5)
@@ -223,34 +224,45 @@ def main():
               f"{'AS PREDICTED' if ratio < 0.95 else 'NOT SEEN (vessel fills from arrested runoff alone)'}")
 
     # ---- B1' (v) two-storm regeneration ----
-    if all(k in S for k in ("bp1_2s_open", "bp1_2s_amp", "bp1_2s_base")):
-        xo, xa, xb = X["bp1_2s_open"], X["bp1_2s_amp"], X["bp1_2s_base"]
+    if all(k in S for k in ("bp1_2s_open", "bp1_2s_amp")):
+        xo, xa = X["bp1_2s_open"], X["bp1_2s_amp"]
         cqw = fa.windowed_cum(xo["times"], xo["cq_series"], TWO_STORM_WINDOWS)
         ratio = cqw[1] / cqw[0]
         s_open = xo["mean_s_at"](0.50)
         s_amp = xa["mean_s_at"](0.50)
-        gw_b = fa.windowed_cum(xb["times"], xb["gap_series"], TWO_STORM_WINDOWS)
-        gw_a = fa.windowed_cum(xa["times"], xa["gap_series"], TWO_STORM_WINDOWS)
-        dq1, dq2 = gw_b[0] - gw_a[0], gw_b[1] - gw_a[1]
         print(f"\n== B1'(v) two-storm regeneration (0.30 + 0.20 gap + 0.30 + 0.30 rec) ==\n"
               f"  OPEN delivery: storm1(0-0.5)={cqw[0]:.4f}  storm2(0.5-1.0)={cqw[1]:.4f}  "
               f"ratio={ratio:.3f} (gate |ratio-1|<=0.20)  -> {'PASS' if abs(ratio - 1) <= 0.20 else 'FAIL'}\n"
               f"  antecedent (t=0.50): open vessel S={s_open:.3f} (predict <0.6: {s_open < 0.6})  "
               f"amp S={s_amp:.3f} (expect >=0.9)")
-        if s_amp >= 0.9:
-            ok = dq2 <= 0.15 * dq1
-            print(f"  AMP one-shot: dQ_gap storm1={dq1:.4f}  storm2={dq2:.4f}  "
-                  f"(gate storm2 <= 0.15 x storm1)  -> {'PASS' if ok else 'FAIL'}")
+        i50 = _frame(xa["times"], 0.50)
+        vmax_s1 = float(np.asarray(xa["V"])[:i50 + 1].max())
+        if "bp1_2s_base" in S:
+            xb = X["bp1_2s_base"]
+            gw_b = fa.windowed_cum(xb["times"], xb["gap_series"], TWO_STORM_WINDOWS)
+            gw_a = fa.windowed_cum(xa["times"], xa["gap_series"], TWO_STORM_WINDOWS)
+            dq1, dq2 = gw_b[0] - gw_a[0], gw_b[1] - gw_a[1]
+            if s_amp >= 0.9:
+                ok = dq2 <= 0.15 * dq1
+                print(f"  AMP one-shot: dQ_gap storm1={dq1:.4f}  storm2={dq2:.4f}  "
+                      f"(gate storm2 <= 0.15 x storm1)  -> {'PASS' if ok else 'FAIL'}")
+            else:
+                regained = vmax_s1 - float(np.asarray(xa["V"])[i50])
+                err = abs(dq2 - regained) / max(regained, 1e-12)
+                print(f"  AMP drained below 0.9 (seepage finding) -> fallback gate: storm2 dQ_gap={dq2:.4f} "
+                      f"vs regained capacity {regained:.4f}  err={100*err:.1f}% (<=25%)  "
+                      f"-> {'PASS' if err <= 0.25 else 'FAIL'}")
         else:
-            i50 = _frame(xa["times"], 0.50)
-            vmax_s1 = float(np.asarray(xa["V"])[:i50 + 1].max())
-            regained = vmax_s1 - float(np.asarray(xa["V"])[i50])
-            err = abs(dq2 - regained) / max(regained, 1e-12)
-            print(f"  AMP drained below 0.9 (seepage finding) -> fallback gate: storm2 dQ_gap={dq2:.4f} "
-                  f"vs regained capacity {regained:.4f}  err={100*err:.1f}% (<=25%)  "
-                  f"-> {'PASS' if err <= 0.25 else 'FAIL'}")
+            # registered VESSEL-GAIN fallback (doc §7 D4: no in-envelope two-storm baseline)
+            gain_s2 = xa["V_max"] - float(np.asarray(xa["V"])[i50])
+            r = gain_s2 / vmax_s1
+            print(f"  AMP one-shot (VESSEL-GAIN fallback; baseline outside the solver envelope): "
+                  f"gain s1={vmax_s1:.4f}  s2={gain_s2:.4f}  ratio={r:.3f} (gate <= 0.15)  "
+                  f"-> {'PASS' if r <= 0.15 else 'FAIL'}")
         # per-window books audit (registered: audit-only, never a delivery number)
         for k in ("bp1_2s_open", "bp1_2s_amp", "bp1_2s_base"):
+            if k not in S:
+                continue
             npz = Z[k]
             wp = fa.windowed_partition(npz["times"], npz["press"], fa.corrected_theta(npz),
                                        fa._f(npz, "dx"), fa._f(npz, "dy"), fa._f(npz, "dz"),

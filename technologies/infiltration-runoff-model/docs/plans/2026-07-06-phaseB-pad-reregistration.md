@@ -229,7 +229,19 @@ reproduced identically after the change (regression-checked).
   (ss20 retained, `_pcSMG` tag). Observation for the record: on identical storms the
   feature-bearing twins (`bp1_wt_open`, `bp1_wt_amp`, `bp1_2s_open`, `bp1_2s_amp`) all completed
   at lower or equal lever settings — the trench relieves the surface-saturation shock the bare
-  clay baseline hits. Stalled npzs set aside per the standing convention.
+  clay baseline hits. Stalled npzs set aside per the standing convention. **Follow-up (2s_base):
+  the SMG rung ALSO loses storm 2** — and it exposed a HOLE in the stalled audit: the storm-2
+  phase died with ZERO frames while the recession restarted on the planned clock, so the run
+  reached t_end and the audit passed; only the books gate (48.8 %) caught it, and the (v)
+  amputated one-shot "PASS" computed against that baseline was VACUOUS → RETRACTED. Fixes,
+  registered: (1) the stalled audit now also requires every storm-schedule phase boundary to
+  land on a saved frame (TDD'd; the 71-frame npz now flags); (2) the storm-2 KINSOL signature
+  is a DESCENDING residual (1.26e-5) at the 200-iteration cap — the documented v1 tol-1e-5
+  class (w=0.15 precedent), NOT the loam hard wall → third rung = PF_TOL 1e-5 (ss20, PFMG;
+  tagged `_tol1e-5`); (3) IF the tol rung also fails, the (v) amputated one-shot gate moves to
+  the VESSEL-side observable (registered fallback, same physical claim, no baseline needed):
+  storm-2 vessel-storage gain ≤ 0.15 × storm-1 gain — already measured at V_gain(s2) = 0.0035
+  vs V_gain(s1) = 0.2098 = **1.7 %** (one-shot confirmed on the vessel).
 - **R1 — B0′ loam storage identity FAILS on both rungs, rung-CONSISTENTLY (a boundary finding,
   not an artifact):** identity error 22.7 % (Ks 86.4) / 23.4 % (864) with rung agreement 0.04 pp
   — the loam trench gains its full air volume (V_max ≈ 0.21 m³) but arrests only ~0.16 m³ of

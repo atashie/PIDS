@@ -427,5 +427,12 @@ def analyze_run(npz):
     sd = _f(npz, "storm_dur")
     t_end = _f(npz, "t_end") if "t_end" in npz else sd
     storm_reached = float(t[t < sd + 1e-9].max()) if bool((t < sd + 1e-9).any()) else 0.0
-    summary["stalled"] = bool(storm_reached < 0.95 * sd) or bool(float(t.max()) < 0.95 * t_end)
+    stalled = bool(storm_reached < 0.95 * sd) or bool(float(t.max()) < 0.95 * t_end)
+    # (c) a MIDDLE phase dt-collapsed to zero frames while the next phase restarted on the planned
+    # clock (the 2s_base hole: t reaches t_end, checks (a)+(b) pass, but 0.3 d of sim is missing).
+    # Rule: every schedule phase boundary must land on a saved frame.
+    if sched is not None:
+        bounds = {float(b) for row in np.asarray(sched, float) for b in row[:2]}
+        stalled = stalled or any(not np.any(np.abs(t - b) < 1e-9) for b in bounds)
+    summary["stalled"] = stalled
     return summary

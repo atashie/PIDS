@@ -218,6 +218,26 @@ def test_lane_pad_rain_schedule_aware():
     assert r1[-1] == pytest.approx(0.5 * lane_area * 0.3)
 
 
+def test_stalled_flags_missing_phase_boundary_frame():
+    # the 2s_base hole: a MIDDLE phase dt-collapses to zero frames while the next phase restarts
+    # on the planned clock -> t reaches t_end and the old checks pass. Rule: every schedule phase
+    # boundary must be a saved frame.
+    press = np.full((4, 1, 2, 1), -1.0)
+    theta = np.full((4, 1, 2, 1), 0.2)
+    base = dict(press=press, theta=theta, dx=1.0, dy=1.0, dz=1.0, rate=0.5, storm_dur=0.3,
+                t_end=1.1, slope_y=1.0, n_man=86400.0, feature_on=False, trench_w=np.nan,
+                setback_cells=0, nogw=True,
+                rain_schedule=np.array([[0.0, 0.3, 0.5], [0.5, 0.8, 0.5]]))
+    # storm-2's end boundary t=0.8 missing from the frames -> stalled
+    bad = dict(base, times=np.array([0.0, 0.3, 0.5, 1.1]))
+    assert fa.analyze_run(bad)["stalled"] is True
+    # all boundaries present -> clean
+    good = dict(base, times=np.array([0.0, 0.3, 0.5, 0.8, 1.1]))
+    good["press"] = np.full((5, 1, 2, 1), -1.0)
+    good["theta"] = np.full((5, 1, 2, 1), 0.2)
+    assert fa.analyze_run(good)["stalled"] is False
+
+
 def test_analyze_run_uses_saved_rain_schedule():
     # a two-storm npz carries its schedule; cum_rain must integrate it, not rate*min(t, storm_dur)
     press = np.full((5, 1, 2, 1), -1.0)
