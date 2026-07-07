@@ -445,8 +445,11 @@ def _read_series(out_dir, run_name, dump, por):
                 V = np.asarray(read_pfb(vf))
                 if PAD_ON:
                     ja, jb = GEO["meter_jpair"]
-                else:                                  # FO: meter AT the seepage boundary face
-                    ja, jb = NY - 1, (NY if V.shape[1] == NY + 1 else NY - 1)
+                else:
+                    # FO: meter at the LAST INTERIOR face (rows NY-2 -> NY-1). ParFlow leaves
+                    # DOMAIN-BOUNDARY planes zero in vely output (spike doc §6 iter 1) -- the
+                    # toe delivery is read one face in, where the solver flux exists.
+                    ja, jb = NY - 2, NY - 1
                 if V.shape[1] == NY + 1:
                     vmode = "faces"
                     vely.append(V[:, jb, :].copy())    # face jb (pad: between ja,jb; fo: boundary)

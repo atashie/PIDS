@@ -1,0 +1,157 @@
+#!/usr/bin/env python3
+"""FO spike — registered evaluation (docs/plans/2026-07-07-free-outlet-shallow-trench-spike.md §4).
+
+Shallow (0.3 m) trench + free outlet at the hillslope toe, plain tilted-V + TFG. AMENDED per
+doc §6 iter 1: ParFlow's vely leaves boundary planes zero, and the actual outlet is NATURAL TOE
+EXFILTRATION (the delivered water resurfaces at the toe and rejoins overland flow). Metering:
+delivery CQ = vely at the LAST INTERIOR face (rows 18->19, trench cols; PRIMARY) cross-checked
+by the TDD'd Darcy-plane reconstruction at the same face (G-meter analog <= 10%). Books:
+identity (rain - dW - dPond) vs the overland edge ALONE -- a books FAIL is the tripwire for any
+material (invisible-to-vely) seepage-BC outflow.
+
+Run host-side: python fo_report.py [--root .../summaries]
+"""
+import argparse
+import os
+
+import numpy as np
+
+import feature_analysis as fa
+
+RUNS = {
+    "fo1": "trench_clay_feat_w0.3_td0.3_fo_sd0.6_g48x20x16.npz",
+    "fo2": "trench_clay_feat_w0.3_td0.3_fo_sy0_g48x20x16.npz",
+    "fo3": "trench_clay_base_fo_sd0.6_g48x20x16.npz",
+    "fo4": "trench_clay_feat_w0.3_td0.3_foc_sd0.6_g48x20x16.npz",
+    "fo5": "trench_clay_feat_w0.3_ks86.4_td0.3_fo_sd0.6_g48x20x16.npz",
+}
+
+
+def _vessel_mask(npz):
+    """Vessel mask + per-layer volumes (uniform z; shallow feat_box via center-in-box)."""
+    fb = np.asarray(npz["feat_box"], float)
+    x, y, z = (np.asarray(npz[k], float) for k in ("x", "y", "z"))
+    mask = np.zeros((z.size, y.size, x.size), bool)
+    ix = np.flatnonzero((x >= fb[0] - 1e-12) & (x <= fb[1] + 1e-12))
+    iy = np.flatnonzero((y >= fb[2] - 1e-12) & (y <= fb[3] + 1e-12))
+    iz = np.flatnonzero((z >= fb[4] - 1e-12) & (z <= fb[5] + 1e-12))
+    mask[np.ix_(iz, iy, ix)] = True
+    dzs = np.asarray(npz["dz_scale"], float)
+    layer_vol = fa._f(npz, "dx") * fa._f(npz, "dy") * fa._f(npz, "dz") * dzs
+    return mask, layer_vol
+
+
+def analyze_fo(path):
+    npz = fa.load(path)
+    s = fa.analyze_run(npz)
+    times = np.asarray(npz["times"], float)
+    dx, dy, dz = (fa._f(npz, k) for k in ("dx", "dy", "dz"))
+    dzs = np.asarray(npz["dz_scale"], float)
+    sy = fa._f(npz, "slope_y")
+    nman = fa._f(npz, "n_man")
+    nx, ny = np.asarray(npz["x"]).size, np.asarray(npz["y"]).size
+    trench = np.asarray(npz["trench_cols"], int)
+
+    # overland exit over the downhill EDGE (v1 machinery; sy=0 -> structurally zero) + the
+    # trench-column lane share (where the toe exfiltration re-enters the overland books)
+    s["q_edge"] = (float(fa.overland_edge_flux(times, npz["press"], sy, nman, dx)[-1])
+                   if sy > 0 else 0.0)
+    s["q_edge_trenchlane"] = (float(fa.lane_edge_flux(times, npz["press"], trench, sy, nman, dx)[-1])
+                              if sy > 0 and trench.size else 0.0)
+
+    # delivery CQ at the last INTERIOR face (rows 18->19): vely PRIMARY + Darcy recon cross-check
+    vmode = str(np.asarray(npz["vely_mode"]))
+    s["vely_mode"] = vmode
+    ny_ = np.asarray(npz["y"]).size
+    if trench.size:
+        kf = fa._f(npz, "feat_Ks")
+        s["cq_recon"] = float(fa.darcy_plane_flux_y(times, npz["press"], (ny_ - 2, ny_ - 1),
+                                                    trench, kf, kf, dx, dy, dz, dzs,
+                                                    delev=-sy * dy)[-1])
+        if vmode in ("faces", "cells") and np.asarray(npz["vely_plane"]).size:
+            vp = np.asarray(npz["vely_plane"], float)[:, :, trench]
+            s["cq_pf"] = float(fa.plane_flux_from_vely(times, vp, dx, dz, dzs)[-1])
+        else:
+            s["cq_pf"] = float("nan")
+        s["cq"] = s["cq_pf"] if np.isfinite(s["cq_pf"]) and abs(s["cq_pf"]) > 0 else s["cq_recon"]
+        denom = max(abs(s["cq"]), 1e-12)
+        s["meter_err"] = (abs(s["cq_pf"] - s["cq_recon"]) / denom
+                          if np.isfinite(s["cq_pf"]) else float("nan"))
+
+    if bool(np.asarray(npz["feature_on"])):
+        mask, lv = _vessel_mask(npz)
+        V, s["s_drain"] = fa.vessel_drainable_storage(npz["theta"], mask, lv)
+        s["t_fill"] = fa.fill_time(times, V)
+
+    # books v2: identity vs (edge + face), schedule-aware
+    sched = (np.asarray(npz["rain_schedule"], float)
+             if "rain_schedule" in npz and np.asarray(npz["rain_schedule"]).size else None)
+    rate, sd = fa._f(npz, "rate"), fa._f(npz, "storm_dur")
+    sd_eff = sd if sched is None else float(max(t1 for t0, t1, r in sched if r > 0))
+    th = fa.corrected_theta(npz)
+    W = (th.sum(axis=(2, 3)) * dzs[None, :]).sum(axis=1) * (dx * dy * dz)
+    pond = np.maximum(np.asarray(npz["press"], float)[:, -1, :, :], 0.0).sum(axis=(1, 2)) * (dx * dy)
+    rain_t = fa.cum_rain_series(times, nx * dx * ny * dy, rate, sd, sched)
+    edge_t = (fa.overland_edge_flux(times, npz["press"], sy, nman, dx) if sy > 0
+              else np.zeros_like(times))
+    ident = rain_t - (W - W[0]) - (pond - pond[0])
+    err_t = (edge_t - ident) / rain_t[-1]
+    s["gate_books_v2"] = fa.gate_books_drift(times, err_t, sd_eff)
+
+    # overfill context (fo2's registered risk): domain drainable-air consumption at rain-off
+    i = int(np.argmin(np.abs(times - min(sd_eff, times[-1]))))
+    por = fa._f(npz, "porosity")
+    vol = dx * dy * dz * dzs[:, None, None]
+    air0 = float(((por - th[0]) * vol).sum())
+    s["consumed"] = float(((th[i] - th[0]) * vol).sum()) / air0 if air0 > 0 else float("inf")
+    return s
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--root", default="/root/parflow-runs/trench_v1/summaries")
+    a = ap.parse_args()
+    S = {}
+    for k, fn in RUNS.items():
+        p = os.path.join(a.root, fn)
+        if os.path.exists(p):
+            S[k] = analyze_fo(p)
+        else:
+            print(f"[pending] {k}: {fn}")
+
+    print(f"\n{'run':>4s} {'frames':>6s} {'stall':>5s} {'CQ_toe[m3]':>10s} {'meter%':>6s} "
+          f"{'q_edge':>7s} {'toe-lane':>8s} {'S_drain':>7s} {'t_fill':>6s} "
+          f"{'booksV2 end/drift%':>19s} {'consumed':>8s}")
+    for k, s in S.items():
+        gb2, ge2, gd2 = s["gate_books_v2"]
+        me = s.get("meter_err", float("nan"))
+        print(f"{k:>4s} {s['n_frames']:>6d} {str(s['stalled']):>5s} {s.get('cq', float('nan')):>10.4f} "
+              f"{100*me:>6.1f} {s['q_edge']:>7.3f} {s['q_edge_trenchlane']:>8.4f} "
+              f"{s.get('s_drain', float('nan')):>7.4f} {s.get('t_fill', float('nan')):>6.3f} "
+              f"{('PASS' if gb2 else 'FAIL') + f' {100*ge2:.2f}/{100*gd2:.3f}':>19s} "
+              f"{s['consumed']:>8.2f}")
+
+    S = {k: v for k, v in S.items() if not v["stalled"]}
+    print()
+    if "fo1" in S:
+        r = S["fo1"]["cq"] / S["fo1"]["s_drain"]
+        print(f"G-fo-reach: fo1 CQ_toe/S_drain = {r:.2f} (gate >= 2)  -> "
+              f"{'PASS — conveyance at CATCHMENT grade (no 10% bank needed)' if r >= 2 else 'FAIL'}")
+    if "fo2" in S:
+        r2 = S["fo2"]["cq"] / S["fo2"]["s_drain"]
+        print(f"G-fo-pipe:  fo2 (ungraded valley) CQ_toe/S_drain = {r2:.2f} (gate >= 2)  -> "
+              f"{'PASS — mound-driven flow to the open end' if r2 >= 2 else 'FAIL'}")
+    if "fo4" in S and "fo1" in S:
+        rc = S["fo4"]["cq"] / S["fo1"]["cq"]
+        print(f"fo4 closed-face twin: CQ_toe = {S['fo4']['cq']:.4f} = {rc:.3f}x fo1 — "
+              f"{'the seepage BC is IMMATERIAL (natural toe daylight carries it)' if rc >= 0.9 else 'the BC matters'}")
+    if "fo5" in S and "fo1" in S:
+        rk = S["fo5"]["cq"] / S["fo1"]["cq"]
+        print(f"G-fo-regime: CQ(86.4)/CQ(864) = {rk:.3f} (gate <= 0.5)  -> "
+              f"{'PASS' if rk <= 0.5 else 'FAIL'}")
+    if "fo3" in S:
+        print(f"fo3 baseline: q_edge = {S['fo3']['q_edge']:.3f} m3 (arrest context; no trench meter)")
+
+
+if __name__ == "__main__":
+    main()

@@ -105,3 +105,25 @@ face slice in fo mode. Solver ladder (ss20 → SMG) pre-armed NOT in advance but
 the standing sequence; analytic Jac + tol 1e-6 + PFMG defaults.
 
 ## 6. Iteration log (appended as it happens)
+
+- **Iter 1 (fo1 smoke, 2026-07-07): SeepageFace ACCEPTED by ParFlow 3.15 on the lateral face;
+  the run completes 81/81 in ~2 min — but the registered face meter reads ZERO, and the
+  diagnosis reframes the whole outlet question.** Facts (`_fo_diag.py`): (a) ParFlow's vely
+  output leaves DOMAIN-BOUNDARY planes identically zero — the registered boundary-face meter is
+  structurally blind, regardless of the BC; (b) the books close on the overland edge ALONE
+  (0.38 %), so face outflow really is ≈ 0; (c) BUT the interior axial Darcy flux through the
+  trench one face in from the toe (rows 18→19) is **1.02 m³ — the trench conveys ~8.8× its
+  drainable storage at the 2 % catchment grade**; (d) trench pressure is ~+0.25 m along the
+  whole axis and the toe rows pond ~2.2 mm vs ~0.3 mm elsewhere. Mechanism: the delivered water
+  EXFILTRATES UPWARD at the toe (the shallow trench's top is the land surface; +0.25 m of head
+  easily pushes water out through its own gravel) and rejoins overland flow — **the trench
+  daylights NATURALLY on the TFG hillslope; the seepage BC contributed ≈ nothing.**
+  REGISTERED AMENDMENTS (pre-battery-evaluation): (1) the delivery meter moves to the LAST
+  INTERIOR face (rows 18→19): primary = ParFlow-native vely at that plane (deck fix: fo mode
+  saves plane NY−1, not the zero boundary plane; all 5 runs regenerated), cross-check = the
+  TDD'd Darcy-plane reconstruction at the same face (A0-validated pair, G-meter analog ≤ 10 %);
+  (2) delivery attribution: the toe exfiltration re-enters the overland books — reported via
+  the trench-column edge-lane share; (3) fo4 (closed-face twin) now measures whether the
+  seepage BC matters AT ALL — if fo4 ≈ fo1, the free-outlet BC is unnecessary and the finding
+  strengthens: ANY terrain-following hillslope gives the shallow trench a natural daylight toe.
+  Gates unchanged in meaning; the reach/pipe/control/regime ratios now read the interior-toe CQ.
