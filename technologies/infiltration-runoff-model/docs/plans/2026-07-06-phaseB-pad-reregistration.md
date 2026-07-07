@@ -213,7 +213,44 @@ reproduced identically after the change (regression-checked).
   set aside as `STALLED_ss20_*`) → SMG rung launched (PF_PRECOND=SMG, ss20 retained; tagged
   `_pcSMG` per the standing tag rule; the E2 precedent — SMG opened the PFMG-conditional walls
   answer-invariantly — plus the clean PFMG loam pair anchor the cross-check). If SMG also stalls:
-  envelope finding, reported.
+  envelope finding, reported. **SMG outcome: ALSO STALLS (51 frames; KINSOL_KRYLOV_FAILURE,
+  residual plateau 5.04e-5 to 12 digits — a hard consistency wall ≫ even the documented tol-1e-5
+  lever's range) → ENVELOPE FINDING: loam catchment + amputated LOW-K (8.64) fill on the pad at
+  the reference storm is outside the solver envelope at every registered lever.** REGISTERED
+  AMENDMENT (pre-run): the loam mild rung moves 8.64 → 86.4 (still mild contrast, ~170× vs loam;
+  ss20 pre-armed given loam's stall rate); if the identity holds on {86.4, 864}, the loam license
+  is granted WITH SCOPE Ks ≥ 86.4 (B2 loam storage sweeps may not use 8.64 — it is solver-dead
+  here); if 86.4 also stalls, the loam license = NOT EVALUABLE.
+- **D4 — two BASELINE stalls in the battery tail (both caught by the stalled audit); the
+  matching FEATURE runs completed clean:** (a) `bp1_wt_base` (clay, 1.2 d storm) dt-collapsed
+  before runoff onset at default SUBSTEPS 5 (41 frames, zero spillway flow) → ss20 rerun
+  (first rung for this leg); (b) `bp1_2s_base` (two-storm) died mid-sequence at 75/91 frames
+  DESPITE the pre-armed ss20 — the pre-registered wet-antecedent storm-2 risk (#9) → SMG rung
+  (ss20 retained, `_pcSMG` tag). Observation for the record: on identical storms the
+  feature-bearing twins (`bp1_wt_open`, `bp1_wt_amp`, `bp1_2s_open`, `bp1_2s_amp`) all completed
+  at lower or equal lever settings — the trench relieves the surface-saturation shock the bare
+  clay baseline hits. Stalled npzs set aside per the standing convention.
+- **R1 — B0′ loam storage identity FAILS on both rungs, rung-CONSISTENTLY (a boundary finding,
+  not an artifact):** identity error 22.7 % (Ks 86.4) / 23.4 % (864) with rung agreement 0.04 pp
+  — the loam trench gains its full air volume (V_max ≈ 0.21 m³) but arrests only ~0.16 m³ of
+  spillway runoff. The ~25 % shortfall is soil-supplied fill (the permeable loam matrix wicks
+  into the high-K vessel laterally / from the rising water table), the same mechanism the
+  WT-rise boundary predicts for clay at long storms. Consequence: "benefit = trench air volume"
+  is a CLAY-VALID rule; in permeable soils the benefit accounting must split surface-captured
+  vs soil-borrowed water. Loam mild-contrast license = NOT GRANTED as registered (and the
+  finding matters more than the license).
+- **R2 — two-storm headline (open outlet): the closed-box one-shot rule is decisively INVERTED,
+  but the registered ±20 % gate FAILS in the OPPOSITE direction and the drain-down mechanism is
+  REFUTED:** storm-1 window delivers 0.7454 m³, storm-2 window 0.9112 m³ — ratio 1.223 (storm 2
+  delivers 22 % MORE; the registered band was ±20 %, so FAIL as registered — reported, not
+  reinterpreted). The antecedent audit also refutes the registered mechanism: the vessel does
+  NOT drain in the gap (S(0.50) = 0.987 vs the predicted < 0.6; V drops only 0.230→0.224).
+  Diagnosis: the open trench is a continuous CONDUIT, not a bucket — during the gap the
+  saturated clay matrix keeps re-feeding it (the matrix-desorption drain pathway), so delivery
+  never stops; storm 2 out-delivers storm 1 because its wet-antecedent supply starts instantly
+  while storm 1 paid the runoff-onset + fill delay (~0.1 d of plateau ≈ the 0.17 m³ gap).
+  The amputated twin's antecedent audit behaves AS REGISTERED (S(0.50) = 0.992 ≥ 0.9 → the
+  one-shot branch applies; its windowed arrest awaits the D4 baseline rerun).
 - **D3 — books v2 relative-end criterion is denominator-fragile at small storms:** the
   rain-capped BASELINE shows end-closure 3.00 % of its own rain — but its rain is only 0.432 m³,
   so the absolute miss (0.013 m³) sits inside the documented one-dump frozen-trapezoid band

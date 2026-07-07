@@ -28,7 +28,10 @@ RUNS = {
     # B0'
     "bp0_clay_amp8.64": "trench_clay_feat_w0.3_sb3_ks8.64_pad_ps0.1_sd0.6_g48x24x16.npz",
     "bp0_loam_base": "trench_loam_base_pad_ps0.1_sd0.6_g48x24x16.npz",
-    "bp0_loam_amp8.64": "trench_loam_feat_w0.3_sb3_ks8.64_pad_ps0.1_sd0.6_g48x24x16.npz",
+    # amp8.64 = the ENVELOPE HOLE (doc §7 D2): stalls at ss5/ss20/SMG; the SMG npz is kept as the
+    # stalled-row evidence; the loam mild rung is the registered 86.4 amendment
+    "bp0_loam_amp8.64": "trench_loam_feat_w0.3_sb3_ks8.64_pad_ps0.1_sd0.6_pcSMG_g48x24x16.npz",
+    "bp0_loam_amp86.4": "trench_loam_feat_w0.3_sb3_ks86.4_pad_ps0.1_sd0.6_g48x24x16.npz",
     "bp0_loam_amp864": "trench_loam_feat_w0.3_sb3_pad_ps0.1_sd0.6_g48x24x16.npz",
     # B1'
     "bp1_cap_feat": "trench_clay_feat_w0.3_sb1_pad_ps0.1_sd0.06_g48x24x16.npz",
@@ -41,7 +44,9 @@ RUNS = {
     "bp1_wt_base": "trench_clay_base_pad_ps0.1_sd1.2_g48x24x16.npz",
     "bp1_2s_open": "trench_clay_feat_w0.3_sb1_pad_ps0.1_2storm_g48x24x16.npz",
     "bp1_2s_amp": "trench_clay_feat_w0.3_sb3_pad_ps0.1_2storm_g48x24x16.npz",
-    "bp1_2s_base": "trench_clay_base_pad_ps0.1_2storm_g48x24x16.npz",
+    # D4: the two-storm baseline needed the SMG rung (ss20 stalled); mixed-preconditioner
+    # difference is anchored by the E2 answer-invariance precedent + the single-storm S2b scale
+    "bp1_2s_base": "trench_clay_base_pad_ps0.1_2storm_pcSMG_g48x24x16.npz",
 }
 
 TWO_STORM_WINDOWS = [(0.0, 0.5), (0.5, 1.0)]   # registered equal-length attribution (doc §3.5)
@@ -138,8 +143,9 @@ def main():
 
     # ---- B0' storage-identity classifier (Δvol := ΔQ_gap, per amended §2) ----
     print("\n== B0' storage identity (amputated legs; Δvol := ΔQ_gap = Q_gap,base - Q_gap,amp) ==")
+    # loam mild rung = 86.4 (registered amendment, doc §7 D2: 8.64 is a solver-envelope hole)
     for soil, base_k, rungs in (("clay", "clay_base", {8.64: "bp0_clay_amp8.64", 864.0: "clay_amp864"}),
-                                ("loam", "bp0_loam_base", {8.64: "bp0_loam_amp8.64", 864.0: "bp0_loam_amp864"})):
+                                ("loam", "bp0_loam_base", {86.4: "bp0_loam_amp86.4", 864.0: "bp0_loam_amp864"})):
         if base_k not in S or any(v not in S for v in rungs.values()):
             print(f"  [{soil}] pending")
             continue
@@ -160,7 +166,8 @@ def main():
             ok_all &= ok
             print(f"  [{soil}] ks={ks:6g}: dQ_gap={dq:+.4f} m3  V_max={vmax:.4f}  "
                   f"identity err={100*err:.1f}% (<=15%)  -> {'PASS' if ok else 'FAIL'}")
-        rung_pp = abs(dqs[8.64] - dqs[864.0]) / catch_rain * 100.0
+        lo, hi = sorted(dqs)
+        rung_pp = abs(dqs[lo] - dqs[hi]) / catch_rain * 100.0
         ok_rung = rung_pp <= 1.0
         verdict = ok_all and ok_rung and not lim
         print(f"  [{soil}] rung agreement: {rung_pp:.2f} pp of catchment rain (<=1)  "

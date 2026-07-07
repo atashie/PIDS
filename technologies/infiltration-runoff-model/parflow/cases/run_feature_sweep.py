@@ -155,6 +155,17 @@ BPRIME_SS20 = [
     _spec("bp0_loam_amp8.64_smg", {**_PBF3, "PF_SCENARIOS": "loam", "PF_FEAT_KS": "8.64",
                                    "PF_STORM_DUR": "0.6", "PF_SUBSTEPS": "20",
                                    "PF_PRECOND": "SMG"}, PADGRID),
+    # SMG stalls too (residual plateau 5e-5 = envelope hole) -> registered amendment: the loam
+    # mild rung moves to 86.4 (doc §7 D2); license scope becomes Ks >= 86.4 if it holds
+    _spec("bp0_loam_amp86.4", {**_PBF3, "PF_SCENARIOS": "loam", "PF_FEAT_KS": "86.4",
+                               "PF_STORM_DUR": "0.6", "PF_SUBSTEPS": "20"}, PADGRID),
+]
+
+# D4 baseline reruns (doc §7): separate list so it can launch while --bprime-ss20 is in flight
+BPRIME_RERUN2 = [
+    _spec("bp1_wt_base_ss20", {**_PBB, "PF_STORM_DUR": "1.2", "PF_SUBSTEPS": "20"}, PADGRID),
+    _spec("bp1_2s_base_smg", {**_PBB, "PF_TWO_STORM": "1", "PF_SUBSTEPS": "20",
+                              "PF_PRECOND": "SMG"}, PADGRID),
 ]
 
 
@@ -361,12 +372,16 @@ def main():
     ap.add_argument("--b0", action="store_true", help="run the B0 storage-dominance classifier battery")
     ap.add_argument("--bprime", action="store_true", help="run the B0'/B1' pad batteries (15 runs)")
     ap.add_argument("--bprime-ss20", action="store_true", help="rerun the D2-stalled loam legs at SUBSTEPS 20")
+    ap.add_argument("--bprime-rerun2", action="store_true", help="D4 baseline reruns (wt_base ss20; 2s_base SMG)")
     a = ap.parse_args()
     if a.bprime:
         do_run(BPRIME_MATRIX, label="B'")
         return
     if a.bprime_ss20:
         do_run(BPRIME_SS20, label="B'-ss20")
+        return
+    if a.bprime_rerun2:
+        do_run(BPRIME_RERUN2, label="B'-rerun2")
         return
     if a.a2:
         do_run(A2_MATRIX, label="A2")
