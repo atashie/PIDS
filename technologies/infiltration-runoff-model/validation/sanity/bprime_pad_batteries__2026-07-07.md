@@ -6,7 +6,11 @@ where it should, and where does it break — across soils, storm intensities, st
 back-to-back storms? Registration: `docs/plans/2026-07-06-phaseB-pad-reregistration.md`
 (Codex-reviewed NOT READY → 10 findings dispositioned pre-run, §6; in-battery deviations §7).
 18 evidence runs (15 registered + solver-ladder reruns), evaluated by `bprime_report.py` over
-the TDD'd `feature_analysis` functions (85 tests green).
+the TDD'd `feature_analysis` functions (85 tests green). **Visual review page (Arik request):**
+`validation/sanity/viz/bprime_viz__2026-07-07.html` (gitignored; regenerate with
+`parflow/cases/make_bprime_viz.py`) — per-run water-component time series + synchronized
+play/scrub animations (top-down ponding & routing; vertical cross-slope slices at mid-hillslope
+y = 1.9 m and at the hillslope bottom y = 3.7 m), 12 runs.
 
 ## 1. Verdict, in plain language
 
