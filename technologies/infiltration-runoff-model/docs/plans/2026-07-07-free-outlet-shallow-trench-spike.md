@@ -1,0 +1,107 @@
+# FO spike — shallow trench + free-flow outlet at the hillslope toe (Arik changes, 2026-07-07)
+
+**Status:** registered BEFORE implementation/runs (standing rule 1).
+**Arik's three changes (verbatim intent):** (1) the PIDS channel is 0.3 m deep, not full-column;
+(2) water can flow freely OUT of the conveyance channel at the bottom of the hillslope (a real
+drainage outlet, not a wall); (3) test whether that removes the need for the unrealistic 10 %
+outlet grade — "water can flow laterally even along an ungraded pipe if one end of that pipe is
+open to drainage and the other end is receiving influx."
+
+**Framing (A2 standing rule):** this does NOT retract the pad results — the pad is one outlet
+DESIGN; this spike registers a second, more realistic one (an open toe). Conveyance numbers are
+always quoted FOR a declared outlet design. If the free outlet works at catchment grade, it
+becomes the preferred Phase-B/C construction (Arik's call on adoption).
+
+## 1. Construction
+
+The plain v1 convergent tilted-V hillslope (3.0 × 4.0 × 1.0 m, 48×20×16, dy 0.2) — no pad, no
+berm, no diversion — with:
+
+- **Terrain-following grid ON** (D1: a real bed gradient needs TFG; the v1 flat box has none).
+  Slopes: cross-slope ±0.05 into the channel line; down-valley slope `PF_SLOPE_Y` (default 0.02).
+- **Shallow trench:** `PF_TRENCH_DEPTH=0.3` → the gravel prism occupies z ∈ [0.7, 1.0] (surface
+  down 0.3 m). Grid quantization (center-in-box, dz 0.0625): 5 layers = 0.3125 m effective
+  depth × 4 columns = 0.25 m effective width × 4.0 m length. The trench sits ENTIRELY above the
+  water table (z_wt 0.35) → its whole pore volume is drainable air ≈ 0.25 × 0.3125 × 4.0 × 0.43
+  ≈ **0.134 m³ nominal S_drain** (θ-measured per run, as always). Setback 0: the trench touches
+  the downhill face.
+- **Free outlet = `PF_FREE_OUTLET=1`: the downhill subsurface face (y_upper) becomes a ParFlow
+  `SeepageFace` BC** — outflow at atmospheric pressure wherever the face is saturated; no-flow
+  where it is not. This is the physically honest "pipe end open to drainage": it can only REMOVE
+  water, so the documented DirEquil constant-head artifact (which could inject or fix heads) is
+  structurally excluded. ⚠ RISK, registered: SeepageFace is normally used on the TOP patch;
+  support on a LATERAL patch in ParFlow 3.15 is unverified — the first smoke run decides. If the
+  container rejects it, STOP and escalate the BC design to Arik (fallbacks all have artifact
+  histories; none is adopted silently).
+- The face BC is whole-face (ParFlow patches are whole box faces), so the clay MATRIX below the
+  water table can also seep at the toe. Registered control: the baseline (no-trench) run
+  measures that matrix-only leakage; clay's Ks (0.005 m/d) bounds it near ~1e-3 m³ per storm —
+  if it exceeds 5 % of the trench run's delivery, the attribution is contaminated and we stop.
+- Overland: the catchment's own runoff still exits over the downhill EDGE (kinematic outflow at
+  y = W, edge slope = the 2 % down-valley grade — v1 machinery). Surface and subsurface exits
+  are DIFFERENT PLANES, so catchment runoff vs trench delivery separate by construction (no
+  berm/lane bookkeeping needed).
+
+## 2. Metering + books
+
+- **Delivery (CQ):** ParFlow-native `vely` at the DOMAIN BOUNDARY face (PrintVelocities on, as
+  in pad mode; the seepage outflow is the y-face Darcy flux at the last plane), integrated over
+  the trench columns; the whole-face integral additionally captures matrix seepage (fo3 control
+  separates them).
+- **Books (registered gate):** rain − ΔW_soil − Δpond = overland-edge outflow + face outflow,
+  end-closure ≤ 1 % of rain + the flat-late-drift leak discriminator (books v2). The identity
+  residual doubles as the independent cross-check on the vely meter (G-meter analog ≤ 10 %).
+- S_drain, vessel saturation, fill time: the existing TDD'd helpers on the shallow feat_box.
+
+## 3. Registered runs (5) + storm choices
+
+| run | config | storm | purpose |
+|---|---|---|---|
+| fo1 | shallow trench, free outlet, sy 0.02, Ks 864 | 0.5 × 0.6 d | **THE target**: conveyance at catchment grade |
+| fo2 | fo1 but `PF_SLOPE_Y=0` (dead-flat down-valley) | 0.5 × 0.3 d | Arik's pipe hypothesis: mound-driven axial flow, zero grade |
+| fo3 | baseline (no trench), free outlet, sy 0.02 | 0.5 × 0.6 d | matrix-face leakage control + arrest baseline |
+| fo4 | shallow trench, CLOSED face (no free outlet), sy 0.02 | 0.5 × 0.6 d | negative control: no outlet → storage-only re-emerges |
+| fo5 | fo1 at Ks 86.4 | 0.5 × 0.6 d | conveyance-regime discrimination rung |
+
+fo2 runs the SHORTER storm because with a dead-flat valley axis the surface water has NO
+overland exit (the edge slope is zero) — everything must store or pass through the trench; at
+0.6 d the box would overfill (0.3 d rain 1.8 m³ vs ~2 m³ of sinks). Overfill audit armed; if it
+still fires, that is a finding, not a failure.
+
+## 4. Registered expectations + gates
+
+Physical model: saturated Darcy conveyance along the gravel axis, capacity ≈ Ks_eff × A_eff ×
+gradient, A_eff = 0.078 m². At Ks 864: terrain gradient alone (0.02) gives ≈ 1.4 m³/d; upstream
+mounding (up to the trench's 0.31 m depth over 4 m ≈ 0.08) can raise the drive several-fold, and
+the system self-regulates at min(supply, capacity).
+
+- **G-fo-reach (the question Arik asked):** fo1 CQ ≥ 2 × its own θ-measured S_drain (≈ 0.27 m³).
+  Expected band ≈ 0.8–2.5 m³ over 0.9 d. PASS ⇒ **the conveyance regime does NOT need the 10 %
+  outlet grade — an open toe at catchment grade suffices** (the pad's steep bank was a property
+  of THAT outlet design, not of PIDS conveyance).
+- **G-fo-pipe (the ungraded hypothesis):** fo2 CQ ≥ 2 × its own S_drain despite zero valley
+  grade — mound-driven flow to the open end. The fo1-vs-fo2 ORDERING is NOT registered
+  (genuinely uncertain: terrain drive vs a stronger mound).
+- **G-fo-control:** fo4 (closed face) CQ ≤ 0.1 × fo1's, and its gap... its arrest ≈ its own
+  S_drain ± 20 % (the storage identity re-emerges without an outlet — the sb3 analog).
+- **G-fo-leak:** fo3 whole-face outflow ≤ 5 % of fo1 CQ (clay matrix seepage negligible).
+- **G-fo-regime:** fo5 CQ < fo1 CQ with ratio ≤ 0.5 (capacity ∝ Ks when conveyance-limited;
+  a weaker inequality than the pad ladder because supply-limiting may bind first).
+- Books v2 + overfill audit + stalled audit (incl. the new phase-boundary check) armed on all.
+
+**Falsification reading:** if fo1 FAILS G-fo-reach, the free outlet at catchment grade does NOT
+resolve the conveyance question and the pad's steep-bank requirement reflects real physics of
+daylight outlets (report as such). If SeepageFace misbehaves (injection, books blowout), stop +
+escalate.
+
+## 5. Deck/driver work (TDD; defaults byte-identical)
+
+New knobs, all opt-in, default paths untouched: `PF_FREE_OUTLET=1` (SeepageFace y_upper + TFG +
+PrintVelocities + densified frames; incompatible with PF_OUTLET_PAD — guard), `PF_SLOPE_Y`
+(default 0.02; tagged `_sy{v}` when non-default), and TAGGING for the existing `PF_TRENCH_DEPTH`
+(`_td{v}` when non-default — currently untagged = collision risk). Tags mirrored in
+`run_feature_sweep.tag_for` + pinned tests. npz gains `free_outlet`; vely_plane = the boundary
+face slice in fo mode. Solver ladder (ss20 → SMG) pre-armed NOT in advance but on stall, per
+the standing sequence; analytic Jac + tol 1e-6 + PFMG defaults.
+
+## 6. Iteration log (appended as it happens)
