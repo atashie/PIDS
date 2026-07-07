@@ -164,9 +164,9 @@ BPRIME_SS20 = [
 # D4 baseline reruns (doc §7): separate list so it can launch while --bprime-ss20 is in flight
 BPRIME_RERUN2 = [
     _spec("bp1_wt_base_ss20", {**_PBB, "PF_STORM_DUR": "1.2", "PF_SUBSTEPS": "20"}, PADGRID),
-    _spec("bp1_2s_base_smg", {**_PBB, "PF_TWO_STORM": "1", "PF_SUBSTEPS": "20",
-                              "PF_PRECOND": "SMG"}, PADGRID),
-    # SMG loses storm 2 as well, but with a DESCENDING residual at the iteration cap -> the
+    # (bp1_2s_base_smg REMOVED from the list: it FAILED (storm-2 lost) and its npz is set aside
+    # as STALLED_smg_* -- keeping the spec here makes the exists-check re-run it forever)
+    # SMG loses storm 2 with a DESCENDING residual at the iteration cap -> the
     # documented v1 tol-1e-5 class (doc §7 D4); PFMG + ss20 + relaxed tol, tagged _tol1e-5
     _spec("bp1_2s_base_tol", {**_PBB, "PF_TWO_STORM": "1", "PF_SUBSTEPS": "20",
                               "PF_TOL": "1e-5"}, PADGRID),
