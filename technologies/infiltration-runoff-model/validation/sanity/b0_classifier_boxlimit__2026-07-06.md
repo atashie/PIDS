@@ -29,11 +29,15 @@ fraction is therefore geometry-determined (1 − air/rain, plus pond dynamics), 
   shows the signature: rung spread 0.00 pp across a 1000× fill-permeability range — but that is
   the box speaking, not the soil. Benefit shortfall (Δvol 0.146 vs the trench's own 0.200 m³
   storage, −27 %) is the box-fill contamination the Codex #9 audit was registered to catch. It did.
-- **The clay short-intense case is solver-invalid on top:** once the box is saturated and rain
-  keeps arriving, the closed system is near-incompressible forcing (only Ss = 1e-6 absorbs it) —
-  the storm phase dt-collapsed at t = 0.0675; the recession phase restarted from that state and
-  mislabeled its time axis (its frames assume the storm completed). The stalled flag caught it
-  (storm_reached 0.0675 < 0.95 × 0.15); the numbers were never accepted.
+- **The clay short-intense case is solver-invalid on top** — with a corrected mechanism note
+  (2026-07-06, second look): the storm phase dt-collapsed at t = 0.0675, at about the moment the
+  box filled — but E1's banked baseline COMPLETED at the same full saturation with rain continuing
+  (at 0.5 m/d), so full-box + rain is NOT structurally fatal (pond + overland runoff carry it).
+  The differentiator is the DOUBLED intensity (1.0 m/d) on the saturated state — a solver stiffness
+  pocket of the known class, not a physical singularity. The recession phase restarted from the
+  truncated state and mislabeled its time axis (its frames assume the storm completed). The stalled
+  flag caught it (storm_reached 0.0675 < 0.95 × 0.15); the numbers were never accepted. Intense
+  rain cases anywhere in Phase B carry a pre-registered solver ledger (SUBSTEPS 20 → SMG).
 - **E1's banked headline (−41.1 pp per meter of width) STANDS, with an interpretive addendum:**
   the delta is the trench's own air volume (the coarse fill drains far below the water table's
   retention, so the trench adds ~0.19–0.23 m³ of air the matrix lacks), captured once per storm —
@@ -66,3 +70,9 @@ fraction is therefore geometry-determined (1 − air/rain, plus pond dynamics), 
 **Recommendation: (C)** — one validated construction, both regimes accessible (amputated-outlet
 control = the storage leg), no known artifact surfaces, same run costs. Roadmap §Phase B would be
 re-registered accordingly (Codex design pass before the re-registered battery, per standing rule).
+
+**★ DECISION (Arik, 2026-07-06): "proceed with C"** — Phase B re-registered on the pad
+construction: `docs/plans/2026-07-06-phaseB-pad-reregistration.md` (B0′ storage-identity legs via
+amputated outlets + mild-contrast licensing restricted to storage quantities; B1′ five boundaries
+translated to capture/delivery observables, incl. the two-storm REGENERATION prediction — the
+outlet drains the vessel between storms, inverting the closed-box one-shot rule).
