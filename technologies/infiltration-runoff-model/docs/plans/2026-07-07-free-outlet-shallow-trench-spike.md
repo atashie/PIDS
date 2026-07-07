@@ -127,3 +127,28 @@ the standing sequence; analytic Jac + tol 1e-6 + PFMG defaults.
   seepage BC matters AT ALL — if fo4 ≈ fo1, the free-outlet BC is unnecessary and the finding
   strengthens: ANY terrain-following hillslope gives the shallow trench a natural daylight toe.
   Gates unchanged in meaning; the reach/pipe/control/regime ratios now read the interior-toe CQ.
+
+- **Iter 2 (full battery, 2026-07-07): the spike's core question is ANSWERED — and both meters
+  and the BC needed attribution.**
+  - **G-fo-reach PASS: CQ_toe = 0.515 m³ = 4.46 × S_drain (0.116) at the plain 2 % catchment
+    grade.** The 10 % bank is NOT required for lateral conveyance — it was a property of the
+    PAD outlet design (a daylight bank needs to sit below the vessel head), not of PIDS
+    conveyance physics. The shallow trench conveys along its axis and resurfaces at its toe.
+  - **fo4 ≡ fo1 to every printed digit (ratio 1.000): the lateral SeepageFace is IMMATERIAL** —
+    natural toe exfiltration carries the entire delivery whether the face is open or closed.
+  - **fo2 (dead-flat valley) exported NOTHING through the face even as the only possible exit
+    (books close at 0.22 % with zero edge outflow: all rain in storage+pond) ⇒ the lateral
+    SeepageFace in ParFlow 3.15 is INERT, full stop.** Consequence: G-fo-pipe is NOT EVALUABLE
+    as built — the ungraded run had no working drain, so Arik's pipe hypothesis is UNTESTED
+    (not refuted). A genuine test needs a real outlet element at the toe (e.g., a locally
+    lowered toe row = a small daylight step, or a head-dependent sink).
+  - **Meter attribution (the 98 % vely-vs-recon gap):** the Darcy-plane reconstruction is
+    FRAGILE in this regime — the axial pressure drop is ~1 mm while Ks is 864 m/d, so the
+    reconstructed flux swings from +1.0 to −2.7 m³ across millimeter-level elevation-term
+    conventions (probe in the log). The pad's meter face had a large head drop, which is why
+    the same reconstruction validated there (≤ 0.6 %). REGISTERED: in the fo construction the
+    solver-native vely IS the meter; the reconstruction is demoted (unusable at high-Ks /
+    near-equilibrium axial flow). CQ numbers quoted from vely only.
+  - fo5 (Ks 86.4) stalled at ss5 (the low-K-fill class again) → ss20 rerun per the ladder.
+  - fo1/fo4 books close at 0.38 % (edge alone), fo3 baseline 0.96 % — no invisible outflow
+    anywhere (consistent with the inert BC).
