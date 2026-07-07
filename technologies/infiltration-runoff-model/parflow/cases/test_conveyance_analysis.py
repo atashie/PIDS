@@ -243,3 +243,40 @@ def test_gate_books_drift_large_end_fails():
     err = np.full(times.size, 0.015)                      # flat but 1.5% > 1%
     ok, end_err, _ = fa.gate_books_drift(times, err, storm_dur=0.6)
     assert not ok and end_err == pytest.approx(0.015)
+
+
+# ---------------------------------------------------------------------------
+# B0 storage-dominance classifier gates (A0 doc §6 + amendments)
+# ---------------------------------------------------------------------------
+def test_vessel_mean_saturation():
+    theta_t = np.full((2, 2, 2), 0.30)
+    mask = np.zeros((2, 2, 2), bool)
+    mask[:, 0, 0] = True
+    theta_t[:, 0, 0] = 0.43 * 0.98                        # vessel nearly saturated
+    s = fa.vessel_mean_saturation(theta_t, mask, porosity=0.43)
+    assert s == pytest.approx(0.98)
+
+
+def test_gate_classifier_all_three_conditions():
+    ok = fa.gate_classifier(fracs={0.864: 0.700, 8.64: 0.704, 864: 0.698},
+                            mean_s_end=0.97, dvol=0.22, s_drain=0.23)
+    assert ok["passed"] and ok["rung_spread_pp"] == pytest.approx(0.6)
+    # rung disagreement > 1 pp fails
+    bad = fa.gate_classifier(fracs={0.864: 0.70, 8.64: 0.72, 864: 0.698},
+                             mean_s_end=0.97, dvol=0.22, s_drain=0.23)
+    assert not bad["passed"]
+    # unsaturated vessel fails
+    uns = fa.gate_classifier(fracs={0.864: 0.700, 8.64: 0.704, 864: 0.698},
+                             mean_s_end=0.80, dvol=0.22, s_drain=0.23)
+    assert not uns["passed"]
+    # benefit far from the run's own S_drain fails (per-RUN rule, Codex #7)
+    ben = fa.gate_classifier(fracs={0.864: 0.700, 8.64: 0.704, 864: 0.698},
+                             mean_s_end=0.97, dvol=0.15, s_drain=0.23)
+    assert not ben["passed"]
+
+
+def test_gate_box_limited():
+    # overfill audit (Codex #9): baseline domain-mean saturation or ponded-area triggers
+    assert fa.gate_box_limited(base_mean_s_end=0.985, pond_area_frac=0.2)[0]
+    assert fa.gate_box_limited(base_mean_s_end=0.90, pond_area_frac=0.95)[0]
+    assert not fa.gate_box_limited(base_mean_s_end=0.90, pond_area_frac=0.5)[0]

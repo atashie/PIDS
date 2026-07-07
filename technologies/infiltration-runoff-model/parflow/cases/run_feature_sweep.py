@@ -92,6 +92,20 @@ A3_MATRIX = [
     _spec("a3_drop", {**_PS, "PF_PAD_LEN": "1.2", "PF_PAD_SY": "0.05"}, (48, 27, 16)),  # same-total-drop
 ]
 
+# ---- B0 storage-dominance classifier (A0 doc §6 + amendments; v1 FLAT-BOX closed-base deck) -----
+_CI = {"PF_NOGW": "1", "PF_RAIN_RATE": "1.0", "PF_STORM_DUR": "0.15"}          # clay short-intense
+_LG = {"PF_NOGW": "1", "PF_SCENARIOS": "loam", "PF_RAIN_RATE": "0.125", "PF_STORM_DUR": "1.2"}
+B0_MATRIX = [
+    _spec("b0_ci_base", {**_CI, "PF_FEATURE": "0"}),
+    _spec("b0_ci_ks0.864", {**_CI, "PF_TRENCH_W": "0.30", "PF_FEAT_KS": "0.864"}),
+    _spec("b0_ci_ks8.64", {**_CI, "PF_TRENCH_W": "0.30", "PF_FEAT_KS": "8.64"}),
+    _spec("b0_ci_ks864", {**_CI, "PF_TRENCH_W": "0.30", "PF_FEAT_KS": "864"}),
+    _spec("b0_lg_base", {**_LG, "PF_FEATURE": "0"}),
+    _spec("b0_lg_ks0.864", {**_LG, "PF_TRENCH_W": "0.30", "PF_FEAT_KS": "0.864"}),
+    _spec("b0_lg_ks8.64", {**_LG, "PF_TRENCH_W": "0.30", "PF_FEAT_KS": "8.64"}),
+    _spec("b0_lg_ks864", {**_LG, "PF_TRENCH_W": "0.30", "PF_FEAT_KS": "864"}),
+]
+
 
 def tag_for(env, grid):
     """Replicate the deck's output tag exactly (soil=clay default)."""
@@ -114,8 +128,11 @@ def tag_for(env, grid):
         padsuf = ("_pad" + ("" if pl == 0.6 else f"_pl{pl:g}") + ("" if bs == 0.05 else f"_bs{bs:g}")
                   + ("" if ps == 0.02 else f"_ps{ps:g}")
                   + ("" if env.get("PF_GAP_SIDE", "left") == "left" else "_gapr"))
-    sd = float(env.get("PF_STORM_DUR", "0.30"))
-    sdsuf = "" if sd == 0.30 else f"_sd{sd:g}"
+    if env.get("PF_TWO_STORM", "") == "1":       # B1 (v): the registered two-storm sequence
+        sdsuf = "_2storm"
+    else:
+        sd = float(env.get("PF_STORM_DUR", "0.30"))
+        sdsuf = "" if sd == 0.30 else f"_sd{sd:g}"
     rr = float(env.get("PF_RAIN_RATE", "0.5"))
     rrsuf = "" if rr == 0.5 else f"_rr{rr:g}"    # B0: non-default rain rate tagged
     soil = env.get("PF_SCENARIOS", "clay").strip() or "clay"   # B0: loam cases
@@ -290,12 +307,16 @@ def main():
     ap.add_argument("--analyze", action="store_true")
     ap.add_argument("--a2", action="store_true", help="run the A2 conveyance battery instead of the v1 matrix")
     ap.add_argument("--a3", action="store_true", help="run the A3 artifact-exclusion addendum")
+    ap.add_argument("--b0", action="store_true", help="run the B0 storage-dominance classifier battery")
     a = ap.parse_args()
     if a.a2:
         do_run(A2_MATRIX, label="A2")
         return
     if a.a3:
         do_run(A3_MATRIX, label="A3")
+        return
+    if a.b0:
+        do_run(B0_MATRIX, label="B0")
         return
     if not (a.run or a.analyze):
         a.run = a.analyze = True

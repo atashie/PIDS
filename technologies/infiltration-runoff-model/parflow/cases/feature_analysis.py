@@ -61,28 +61,69 @@ def overland_edge_flux(times, press, slope_y, n_man_si, dx):
 # ---------------------------------------------------------------------------
 # Partition (lumped, robust) + difference-of-runs cross-check + deltas
 # ---------------------------------------------------------------------------
-def partition(times, press, theta, dx, dy, dz, rate, storm_dur, dz_scale=None):
+def cum_rain_series(times, top_area, rate, storm_dur, rain_schedule=None):
+    """Cumulative rain volume [m^3] vs time. Default = one storm (rate x storm_dur from t=0);
+    ``rain_schedule`` = [(t0, t1, rate), ...] integrates an arbitrary storm sequence (B1's
+    two-storm boundary; the deck saves the schedule it actually ran)."""
+    times = np.asarray(times, float)
+    if rain_schedule is None:
+        return rate * top_area * np.minimum(times, storm_dur)
+    cum = np.zeros_like(times)
+    for t0, t1, r in np.asarray(rain_schedule, float):
+        cum += r * top_area * np.clip(times - t0, 0.0, t1 - t0)
+    return cum
+
+
+def _storage_series(press, theta, dx, dy, dz, dz_scale):
+    nz = press.shape[1]
+    dzs = np.ones(nz) if dz_scale is None else np.asarray(dz_scale, float)
+    W_soil = (theta.sum(axis=(2, 3)) * dzs[None, :]).sum(axis=1) * (dx * dy * dz)
+    pond = np.maximum(press[:, -1, :, :], 0.0).sum(axis=(1, 2)) * (dx * dy)
+    return W_soil, pond
+
+
+def partition(times, press, theta, dx, dy, dz, rate, storm_dur, dz_scale=None, rain_schedule=None):
     """Lumped water-budget partition from a run's fields. total_out is the DEFINING IDENTITY
     (rain - dSoil - dPond), robust but not an independent check (see gate_edgeflux for that).
     ``dz_scale`` (per-z-layer multiplier, k=0 bottom) weights the W_soil volume integral for
-    variable-dz (near-surface) grids; None -> uniform."""
+    variable-dz (near-surface) grids; None -> uniform. ``rain_schedule`` -> cum_rain_series."""
     times = np.asarray(times, float)
     press = np.asarray(press, float)
     theta = np.asarray(theta, float)
-    cell_area = dx * dy
-    nz, ny, nx = press.shape[1], press.shape[2], press.shape[3]
-    dzs = np.ones(nz) if dz_scale is None else np.asarray(dz_scale, float)
-    W_soil = (theta.sum(axis=(2, 3)) * dzs[None, :]).sum(axis=1) * (dx * dy * dz)   # dz-weighted volume
-    d_top = np.maximum(press[:, -1, :, :], 0.0)
-    pond = d_top.sum(axis=(1, 2)) * cell_area
-    top_area = (nx * dx) * (ny * dy)
-    cum_rain = rate * top_area * np.minimum(times, storm_dur)
+    nx, ny = press.shape[3], press.shape[2]
+    W_soil, pond = _storage_series(press, theta, dx, dy, dz, dz_scale)
+    cum_rain = cum_rain_series(times, (nx * dx) * (ny * dy), rate, storm_dur, rain_schedule)
     soil_storage_change = float(W_soil[-1] - W_soil[0])
     pond_change = float(pond[-1] - pond[0])
     total_out = float(cum_rain[-1] - soil_storage_change - pond_change)
     frac = total_out / cum_rain[-1] if cum_rain[-1] > 0 else float("nan")
     return dict(cum_rain=float(cum_rain[-1]), soil_storage_change=soil_storage_change,
                 pond_change=pond_change, total_out=total_out, frac=frac)
+
+
+def windowed_partition(times, press, theta, dx, dy, dz, rain_schedule, windows, dz_scale=None):
+    """Per-window budgets [(rain, total_out, dW, dPond) dicts] for the B1 storm-2-benefit gate.
+    Window boundaries MUST land on saved frames (registered: dumps land on phase boundaries) --
+    raises ValueError otherwise, no silent interpolation."""
+    times = np.asarray(times, float)
+    press = np.asarray(press, float)
+    theta = np.asarray(theta, float)
+    nx, ny = press.shape[3], press.shape[2]
+    W_soil, pond = _storage_series(press, theta, dx, dy, dz, dz_scale)
+    cum = cum_rain_series(times, (nx * dx) * (ny * dy), 0.0, 0.0, rain_schedule)
+    out = []
+    for t0, t1 in windows:
+        i0 = np.flatnonzero(np.abs(times - t0) < 1e-9)
+        i1 = np.flatnonzero(np.abs(times - t1) < 1e-9)
+        if i0.size == 0 or i1.size == 0:
+            raise ValueError(f"window boundary ({t0}, {t1}) not on a saved frame")
+        i0, i1 = int(i0[0]), int(i1[0])
+        rain_w = float(cum[i1] - cum[i0])
+        dW = float(W_soil[i1] - W_soil[i0])
+        dP = float(pond[i1] - pond[i0])
+        out.append(dict(rain=rain_w, soil_storage_change=dW, pond_change=dP,
+                        total_out=rain_w - dW - dP))
+    return out
 
 
 def difference_of_runs(full, nogw):
@@ -254,6 +295,37 @@ def gate_books_drift(times, err_series, storm_dur, tol_end=0.01, tol_drift=0.001
 
 
 # ---------------------------------------------------------------------------
+# B0 storage-dominance classifier (A0 doc §6 + the Codex Phase-B amendments)
+# ---------------------------------------------------------------------------
+def vessel_mean_saturation(theta_t, mask, porosity):
+    """Mean saturation of the vessel cells at one frame: mean(theta/porosity) over ``mask``."""
+    theta_t = np.asarray(theta_t, float)
+    return float(theta_t[np.asarray(mask, bool)].mean() / porosity)
+
+
+def gate_classifier(fracs, mean_s_end, dvol, s_drain,
+                    tol_pp=1.0, sat_min=0.95, benefit_tol=0.15):
+    """B0 classifier: a case is STORAGE-REGIME iff (a) runoff fraction agrees across the Ks rungs
+    (pairwise <= tol_pp), (b) the fill saturates by storm end, (c) the measured benefit matches the
+    run's OWN theta-measured drainable storage within benefit_tol (per-RUN rule -- never a value
+    inherited from another soil/case). Pass => the B2 matrix may run this case at mild contrast."""
+    vals = list(fracs.values())
+    spread_pp = (max(vals) - min(vals)) * 100.0
+    saturated = mean_s_end >= sat_min
+    benefit_err = abs(dvol - s_drain) / s_drain if s_drain > 0 else float("inf")
+    passed = (spread_pp <= tol_pp) and saturated and (benefit_err <= benefit_tol)
+    return dict(passed=passed, rung_spread_pp=spread_pp, saturated=saturated,
+                benefit_err_frac=benefit_err)
+
+
+def gate_box_limited(base_mean_s_end, pond_area_frac, sat_lim=0.98, pond_lim=0.90):
+    """Overfill audit (Codex #9): the closed box itself ran out of room -- the case is
+    'box-limited' and must not feed classifier/boundary conclusions. Checked on the BASELINE."""
+    limited = (base_mean_s_end >= sat_lim) or (pond_area_frac > pond_lim)
+    return (limited, dict(base_mean_s_end=base_mean_s_end, pond_area_frac=pond_area_frac))
+
+
+# ---------------------------------------------------------------------------
 # Feature-zone porosity correction (E1-verification finding, 2026-07-02)
 # ---------------------------------------------------------------------------
 FEAT_POROSITY_LEGACY = 0.43   # every v1 run used the coarse-sand fill (deck FEATURE dict theta_s)
@@ -302,10 +374,14 @@ def load(path):
 
 def analyze_run(npz):
     """Full per-run summary: lumped partition + the direct overland edge-flux + carried metadata."""
+    sched = None
+    if "rain_schedule" in npz and np.asarray(npz["rain_schedule"]).size:
+        sched = np.asarray(npz["rain_schedule"], float)
     p = partition(times=npz["times"], press=npz["press"], theta=corrected_theta(npz),
                   dx=_f(npz, "dx"), dy=_f(npz, "dy"), dz=_f(npz, "dz"),
                   rate=_f(npz, "rate"), storm_dur=_f(npz, "storm_dur"),
-                  dz_scale=(npz.get("dz_scale") if hasattr(npz, "get") else None))
+                  dz_scale=(npz.get("dz_scale") if hasattr(npz, "get") else None),
+                  rain_schedule=sched)
     oe = overland_edge_flux(times=npz["times"], press=npz["press"],
                             slope_y=_f(npz, "slope_y"), n_man_si=_f(npz, "n_man"), dx=_f(npz, "dx"))
     summary = dict(p)

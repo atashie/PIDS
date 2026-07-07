@@ -106,3 +106,11 @@ def test_rain_rate_suffix_and_soil_prefix():
 def test_rain_rate_default_is_unsuffixed():
     env = {"PF_TRENCH_W": "0.30", "PF_NOGW": "1", "PF_RAIN_RATE": "0.5"}
     assert rs.tag_for(env, G) == "clay_feat_w0.3_nogw_g48x20x16"
+
+
+def test_two_storm_suffix():
+    # B1 boundary (v): the registered sequence (0.30 storm + 0.20 gap + 0.30 storm + 0.30 rec)
+    env = {"PF_TRENCH_W": "0.30", "PF_NOGW": "1", "PF_TWO_STORM": "1"}
+    assert rs.tag_for(env, G) == "clay_feat_w0.3_nogw_2storm_g48x20x16"
+    envb = {"PF_FEATURE": "0", "PF_NOGW": "1", "PF_TWO_STORM": "1"}
+    assert rs.tag_for(envb, G) == "clay_base_nogw_2storm_g48x20x16"

@@ -200,6 +200,18 @@ the case is classified **"box-limited"** — reported as such and excluded from 
 conclusions (the loam/long-gentle case's 1.8 m³ of rain approaches the closed box's remaining pore
 volume; this is a foreseen confound, not a surprise to be discovered).
 
+**★ B0 RESULT (2026-07-06): BOTH cases BOX-LIMITED — B0 is UNANSWERABLE in the closed unit cell;
+Phase B escalated to Arik.** The overfill audit fired on both cases, and the measurement behind it
+generalizes: the box holds only 0.1816 m³ (clay) / 0.6490 m³ (loam) of drainable air vs 1.8 m³ of
+rain — **every closed-base baseline in the program (including E1's banked one) saturates the box
+mid-storm** (ΔW = the initial air space to 4 decimals; domain saturation 1.0000). Clay/short-intense
+is additionally SOLVER-INVALID (saturated-closed-box singularity: storm phase dt-collapsed at
+t = 0.0675, stalled audit caught it; the rec restart mislabels its time axis). E1's headline stands
+as the registered storage identity (the delta IS the trench's air volume) with an interpretive
+addendum. B1's boundaries (ii)–(v) inherit the wall. Binding record + the domain-decision options
+(deepen box / reopen GW face / move Phase B to the pad construction / hybrid):
+`validation/sanity/b0_classifier_boxlimit__2026-07-06.md`.
+
 ## 7. B1 pre-registration — design rule + five failure boundaries (predictions fixed now)
 
 Rule under test: **Δvol ≡ |Δfrac|·rain ≈ S_drain,measured** (per-storm benefit = drainable feature

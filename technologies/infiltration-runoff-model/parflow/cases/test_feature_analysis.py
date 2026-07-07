@@ -155,6 +155,50 @@ def test_analyze_run_merges_partition_overland_and_metadata():
     assert s["trench_w"] == pytest.approx(0.30)
 
 
+def test_partition_with_rain_schedule_two_storms():
+    # B1 boundary (v): cum rain must integrate the actual storm schedule, not rate*min(t, storm_dur)
+    times = np.array([0.0, 0.3, 0.5, 0.8, 1.1])
+    press = np.full((5, 1, 2, 1), -1.0)          # dry surface: no pond
+    theta = np.full((5, 1, 2, 1), 0.2)           # constant storage
+    sched = [(0.0, 0.3, 0.5), (0.5, 0.8, 0.5)]   # storm, gap, storm, recession
+    p = fa.partition(times, press, theta, dx=1.0, dy=1.0, dz=1.0, rate=0.5, storm_dur=0.3,
+                     rain_schedule=sched)
+    area = 2.0
+    assert p["cum_rain"] == pytest.approx(2 * (0.5 * area * 0.3))
+    assert p["total_out"] == pytest.approx(p["cum_rain"])    # nothing stored or ponded
+
+
+def test_windowed_partition_per_storm_budgets():
+    # per-window budgets for the storm-2-benefit gate; boundaries must land on saved frames
+    times = np.array([0.0, 0.3, 0.5, 0.8, 1.1])
+    press = np.full((5, 1, 1, 1), -1.0)
+    theta = np.array([0.2, 0.3, 0.3, 0.3, 0.3]).reshape(5, 1, 1, 1)   # soaks 0.1 m3 in storm 1 only
+    sched = [(0.0, 0.3, 0.5), (0.5, 0.8, 0.5)]
+    wins = fa.windowed_partition(times, press, theta, dx=1.0, dy=1.0, dz=1.0,
+                                 rain_schedule=sched, windows=[(0.0, 0.3), (0.5, 0.8)])
+    assert wins[0]["rain"] == pytest.approx(0.15)
+    assert wins[0]["total_out"] == pytest.approx(0.05)       # 0.15 rain - 0.10 soaked
+    assert wins[1]["rain"] == pytest.approx(0.15)
+    assert wins[1]["total_out"] == pytest.approx(0.15)       # storage full: all runs off
+    with pytest.raises(ValueError):
+        fa.windowed_partition(times, press, theta, dx=1.0, dy=1.0, dz=1.0,
+                              rain_schedule=sched, windows=[(0.0, 0.31)])   # off-frame boundary
+
+
+def test_analyze_run_uses_saved_rain_schedule():
+    # a two-storm npz carries its schedule; cum_rain must integrate it, not rate*min(t, storm_dur)
+    press = np.full((5, 1, 2, 1), -1.0)
+    theta = np.full((5, 1, 2, 1), 0.2)
+    npz = dict(times=np.array([0.0, 0.3, 0.5, 0.8, 1.1]), press=press, theta=theta,
+               dx=1.0, dy=1.0, dz=1.0, rate=0.5, storm_dur=0.3, t_end=1.1,
+               slope_y=1.0, n_man=86400.0, feature_on=False, trench_w=np.nan,
+               setback_cells=0, nogw=True,
+               rain_schedule=np.array([[0.0, 0.3, 0.5], [0.5, 0.8, 0.5]]))
+    s = fa.analyze_run(npz)
+    assert s["cum_rain"] == pytest.approx(2 * 0.5 * 2.0 * 0.3)   # both storms, area=2
+    assert s["stalled"] is False
+
+
 def test_analyze_run_flags_truncated_recession():
     # the A0 iteration-1 silent-rec class: storm completes, rec phase dt-collapses after its t=0
     # dump ("ParFlow ran successfully") -> times end at ~storm_dur while t_end promises recession
