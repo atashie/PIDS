@@ -237,6 +237,13 @@ def main():
               f"amp S={s_amp:.3f} (expect >=0.9)")
         i50 = _frame(xa["times"], 0.50)
         vmax_s1 = float(np.asarray(xa["V"])[:i50 + 1].max())
+        # the lane-arrest branch needs a MASS-SOUND baseline: the tol-1e-5 base completes but
+        # fails books v2 (9.4% closure; its gap flux is depressed below the amputated run's,
+        # yielding negative arrests) -> books-rejected bases fall through to the vessel fallback
+        if "bp1_2s_base" in S and not S["bp1_2s_base"]["gate_books_v2"][0]:
+            print(f"  (two-storm baseline REJECTED by books v2: end closure "
+                  f"{100*S['bp1_2s_base']['gate_books_v2'][1]:.2f}% -> vessel-gain fallback)")
+            del S["bp1_2s_base"]
         if "bp1_2s_base" in S:
             xb = X["bp1_2s_base"]
             gw_b = fa.windowed_cum(xb["times"], xb["gap_series"], TWO_STORM_WINDOWS)

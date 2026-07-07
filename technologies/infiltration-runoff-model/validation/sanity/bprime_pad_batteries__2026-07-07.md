@@ -117,7 +117,18 @@ its outcome updates this section either way. Note the pattern: every FEATURE-bea
 completed at equal or lower lever settings than its bare baseline — the trench itself
 regularizes the problem by relieving the surface-saturation shock.
 
-**Tol-rung outcome:** _pending at the time of writing — filled in below._
+**Tol-rung outcome: COMPLETES BUT REJECTED BY THE BOOKS GATE.** At PF_TOL 1e-5 the run reaches
+all 91 frames and passes the (hardened) stalled audit — but its water balance is degraded: end
+closure 9.41 % of rain (0.41 m³, an order beyond the attributed rain-off-trapezoid class), and
+its spillway total (3.297 m³) comes out BELOW the amputated twin's (3.481 m³) — physically
+backwards, producing negative "arrests". The relaxed tolerance bought completion at the cost of
+mass integrity; the registered books gate rejects the run as comparison evidence (the report
+enforces this automatically). Cross-check: its LUMPED runoff fraction (0.9499) matches the
+single-storm baseline (0.9501) — the identity-based number is fine while the lane metering
+degrades, which is exactly why the books gate exists. **Final disposition: the bare-clay
+two-storm baseline is OUTSIDE the acceptable envelope at every lever (ss20 stall / SMG stall /
+tol mass-degraded); the (v) amputated one-shot verdict rests on the pre-registered VESSEL-GAIN
+fallback: storm-2 vessel gain = 1.7 % of storm-1's (gate ≤ 15 %) → PASS.**
 
 ## 5. Solver ledger (every stall caught, attributed, escalated or fenced)
 
@@ -126,7 +137,7 @@ regularizes the problem by relieving the surface-saturation shock.
 | bp0_loam_base | STALL | **CLEAN** | — | — | thin-margin loam fill |
 | bp0_loam_amp8.64 | STALL | STALL | STALL (plateau 5.0e-5, 12 digits) | not indicated (plateau ≫ 1e-5) | **ENVELOPE HOLE** → mild rung amended to 86.4 (clean at ss20) |
 | bp1_wt_base | STALL | **CLEAN** (books 0.09 %) | — | — | long-storm pond onset |
-| bp1_2s_base | (pre-armed) | STALL 75/91 | STALL 71/91 (storm-2 zero frames) | descending-residual class → run | wet-antecedent restart |
+| bp1_2s_base | (pre-armed) | STALL 75/91 | STALL 71/91 (storm-2 zero frames) | completes 91/91 but BOOKS-REJECTED (9.4 % closure, depressed gap flux) | wet-antecedent restart → FENCED (vessel-gain fallback carries (v)) |
 
 Answer-invariance anchors: the loam amp pair 86.4/864 (0.04 pp apart across a 10× Ks step, both
 clean); A2's gap-mirror ss20 ≡ ss5 control; the E2 SMG precedent. All stalled npzs set aside as
