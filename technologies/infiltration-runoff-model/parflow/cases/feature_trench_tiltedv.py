@@ -452,7 +452,9 @@ def _read_series(out_dir, run_name, dump, por):
                     ja, jb = NY - 2, NY - 1
                 if V.shape[1] == NY + 1:
                     vmode = "faces"
-                    vely.append(V[:, jb, :].copy())    # face jb (pad: between ja,jb; fo: boundary)
+                    # face jb = between cells jb-1 and jb (both modes read an INTERIOR face;
+                    # boundary planes 0 and NY are zero in ParFlow's vely -- raw-PFB-verified)
+                    vely.append(V[:, jb, :].copy())
                 else:
                     vmode = "cells"
                     vely.append(0.5 * (V[:, ja, :] + V[:, jb, :]))

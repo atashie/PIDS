@@ -139,8 +139,11 @@ def main():
               f"{'PASS — conveyance at CATCHMENT grade (no 10% bank needed)' if r >= 2 else 'FAIL'}")
     if "fo2" in S:
         r2 = S["fo2"]["cq"] / S["fo2"]["s_drain"]
-        print(f"G-fo-pipe:  fo2 (ungraded valley) CQ_toe/S_drain = {r2:.2f} (gate >= 2)  -> "
-              f"{'PASS — mound-driven flow to the open end' if r2 >= 2 else 'FAIL'}")
+        # Codex #6: with the lateral SeepageFace inert and zero valley grade, fo2 has NO open
+        # end -- the ungraded-pipe gate cannot bind (record: UNTESTED, not refuted)
+        verdict = ("PASS — mound-driven flow to the open end" if r2 >= 2 else
+                   "NOT EVALUABLE (no working outlet existed: inert lateral BC + zero-grade edge)")
+        print(f"G-fo-pipe:  fo2 (ungraded valley) CQ_toe/S_drain = {r2:.2f} (gate >= 2)  -> {verdict}")
     if "fo4" in S and "fo1" in S:
         rc = S["fo4"]["cq"] / S["fo1"]["cq"]
         print(f"fo4 closed-face twin: CQ_toe = {S['fo4']['cq']:.4f} = {rc:.3f}x fo1 — "

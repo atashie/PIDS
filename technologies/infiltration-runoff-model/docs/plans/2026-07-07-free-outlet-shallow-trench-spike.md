@@ -100,8 +100,9 @@ New knobs, all opt-in, default paths untouched: `PF_FREE_OUTLET=1` (SeepageFace 
 PrintVelocities + densified frames; incompatible with PF_OUTLET_PAD — guard), `PF_SLOPE_Y`
 (default 0.02; tagged `_sy{v}` when non-default), and TAGGING for the existing `PF_TRENCH_DEPTH`
 (`_td{v}` when non-default — currently untagged = collision risk). Tags mirrored in
-`run_feature_sweep.tag_for` + pinned tests. npz gains `free_outlet`; vely_plane = the boundary
-face slice in fo mode. Solver ladder (ss20 → SMG) pre-armed NOT in advance but on stall, per
+`run_feature_sweep.tag_for` + pinned tests. npz gains `fo_mode` + `fo_closed` (construction +
+face state; naming corrected per Codex #9); vely_plane = the LAST-INTERIOR-face slice in fo
+mode (amended, §6 iter 1). Solver ladder (ss20 → SMG) pre-armed NOT in advance but on stall, per
 the standing sequence; analytic Jac + tol 1e-6 + PFMG defaults.
 
 ## 6. Iteration log (appended as it happens)
@@ -152,3 +153,26 @@ the standing sequence; analytic Jac + tol 1e-6 + PFMG defaults.
   - fo5 (Ks 86.4) stalled at ss5 (the low-K-fill class again) → ss20 rerun per the ladder.
   - fo1/fo4 books close at 0.38 % (edge alone), fo3 baseline 0.96 % — no invisible outflow
     anywhere (consistent with the inert BC).
+
+- **Iter 3 (Codex adversarial review, 2026-07-07): verdict UPHELD WITH CAVEATS (10 findings);
+  every caveat dispositioned with committed evidence** (the verification bundle is record §4;
+  each item below verified before acceptance, per receiving-review discipline):
+  1. (major) CQ not independently closed → RESOLVED: the raw-PFB axial-flux profile is the
+     local (segment-wise) conservation account (intake limb + exfiltration limb, from the
+     solver's own fluxes); the lane cross-check is committed and honestly labeled
+     non-discriminating.
+  2. (major) "resurfaces at the toe" over-specific → CONFIRMED by the profile: exfiltration is
+     distributed over ~the last meter → record §1.1 reworded ("over the lower reach").
+  3. (major) plane indexing not airtight + a stale "fo: boundary" comment → RESOLVED: planes 0
+     and 20 proven identically zero (record §4); the deck comment fixed.
+  4. (major) BC-change evidence not committed → RESOLVED: the two pfidb `y_upper` lines
+     (SeepageFace vs FluxConst) quoted in record §4.
+  5. (major) "inert in ParFlow 3.15, full stop" too broad → ACCEPTED: scope narrowed to "as
+     configured here — lateral y-face patch, TFG box, our 3.15 container" (record §1.2 +
+     README).
+  6. (minor) fo_report printed a bare FAIL for the non-evaluable pipe gate → fixed (prints NOT
+     EVALUABLE with the reason).
+  7. (major) vely as a single observable → same resolution as #1 (the profile).
+  8. (minor) generality fence → added to record §4 (one geometry/soil/length/storm/grid).
+  9. (minor) plan/npz key naming stale → fixed above (`fo_mode`/`fo_closed`).
+  10. (minor) README stronger than the evidence → softened + pointed at the bundle.
