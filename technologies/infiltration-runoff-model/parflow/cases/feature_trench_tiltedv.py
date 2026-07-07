@@ -77,6 +77,18 @@ BERM_SY = float(os.environ.get("PF_BERM_SY", "0.05"))
 PAD_SY = float(os.environ.get("PF_PAD_SY", "0.02"))         # iteration 2: downhill-bank daylight grade
 GAP_SIDE = os.environ.get("PF_GAP_SIDE", "left").strip()
 STORM_DUR = float(os.environ.get("PF_STORM_DUR", "0.30"))   # forcing knob (tagged when non-default)
+
+# --- FO spike (docs/plans/2026-07-07-free-outlet-shallow-trench-spike.md): the v1 tilted-V +
+# TFG + a SeepageFace FREE OUTLET on the downhill subsurface face (the trench's open toe).
+# PF_FO_CLOSED=1 = the same construction with the face closed (the spike's negative control).
+FREE_OUTLET = os.environ.get("PF_FREE_OUTLET", "").strip() == "1"
+FO_CLOSED = os.environ.get("PF_FO_CLOSED", "").strip() == "1"
+if FREE_OUTLET and PAD_ON:
+    raise SystemExit("PF_FREE_OUTLET=1 is its own construction; do not combine with PF_OUTLET_PAD")
+if FO_CLOSED and not FREE_OUTLET:
+    raise SystemExit("PF_FO_CLOSED=1 modifies the FO construction; set PF_FREE_OUTLET=1 too")
+if FREE_OUTLET and os.environ.get("PF_NOGW", "").strip() == "1":
+    raise SystemExit("PF_FREE_OUTLET defines the y=W face itself; do not also set PF_NOGW")
 # pad-mode dy derives from the grid: w_total = 4.2 + pad_len (catchment 3.8 + diversion 0.2 +
 # berm 0.2 + pad). Strips must tile exactly at this dy — pad_geometry raises loudly otherwise
 # (e.g. NY=36 -> dy=0.133: rejected; the A3 refinement rung NY=48 -> dy=0.1: 2 rows per strip).
@@ -90,7 +102,8 @@ if PAD_ON:
 DX, DY, DZ = L / NX, W / NY, H / NZ
 XC = L / 2.0                                  # central convergence (channel) line
 SX = 0.05                                     # cross-slope toward the channel
-SY = 0.02                                     # gentle down-valley slope toward the y=W outlet
+# down-valley grade toward y=W; FO-spike knob (PF_SLOPE_Y=0 = the ungraded-pipe test, tagged _sy0)
+SY = float(os.environ.get("PF_SLOPE_Y", "0.02"))
 Z_WT = 0.35                                   # antecedent hydrostatic water table elevation (m)
 H_EXT = 0.20                                  # down-valley external head the lateral GHB drains toward (m)
 N_SI = 0.05
@@ -143,8 +156,8 @@ if TWO_STORM and STORM_DUR != 0.30:
 STORM = dict(rate=RAIN_RATE, storm_dur=STORM_DUR,
              t_end=(1.10 if TWO_STORM else (0.50 if STORM_DUR == 0.30 else STORM_DUR + 0.30)))
 
-N_STORM_FRAMES = 40 if PAD_ON else 20   # pad mode storm-densified (A1 #8)
-N_REC_FRAMES = 40 if PAD_ON else 20     # + rec-densified (iter-2 #4: books trapezoid) -> 81-frame audit
+N_STORM_FRAMES = 40 if (PAD_ON or FREE_OUTLET) else 20   # metered modes storm-densified (A1 #8)
+N_REC_FRAMES = 40 if (PAD_ON or FREE_OUTLET) else 20     # + rec-densified (iter-2 #4: books trapezoid)
 SUBSTEPS = int(os.environ.get("PF_SUBSTEPS", "5"))    # internal Growth substeps/dump; raise -> smaller dt (thin-cell CFL)
 
 
@@ -307,7 +320,14 @@ def configure_static(r, soil, feature, feature_on):
     # PF_NOGW=1 -> no-flow wall = the OVERLAND-only control (analysis validates the edge-flux against it).
     # PAD mode: ALWAYS closed (the DirEquil face was the BC artifact the pad construction replaces;
     # the only exits are the two metered overland lanes at the pad edge row).
-    if PAD_ON or os.environ.get("PF_NOGW", "").strip() == "1":
+    if FREE_OUTLET and not FO_CLOSED:
+        # FO spike: free-flow toe outlet = SEEPAGE FACE (outflow at atmospheric pressure where
+        # the face is saturated, no-flow where it is not). Outflow-ONLY by construction -- the
+        # injection/fixed-head pathologies of the retired DirEquil face are structurally excluded.
+        r.Patch.y_upper.BCPressure.Type = "SeepageFace"
+        r.Patch.y_upper.BCPressure.Cycle = "constant"
+        r.Patch.y_upper.BCPressure.alltime.Value = 0.0
+    elif PAD_ON or FO_CLOSED or os.environ.get("PF_NOGW", "").strip() == "1":
         r.Patch.y_upper.BCPressure.Type = "FluxConst"
         r.Patch.y_upper.BCPressure.Cycle = "constant"
         r.Patch.y_upper.BCPressure.alltime.Value = 0.0
@@ -355,12 +375,12 @@ def configure_static(r, soil, feature, feature_on):
     # robust nonlinear/overland solver block -- VERBATIM from feature_probe_tiltedv.py, INCLUDING the
     # ANALYTIC Jacobian + ResidualTol=1e-6 (W0b: both required or clay+feature stalls). PF_JAC=0 / PF_TOL override.
     r.Solver = "Richards"
-    if PAD_ON:
+    if PAD_ON or FREE_OUTLET:
         # design decision D1 (spike doc §1): the conveyance archetype needs a REAL bed gradient
         # along the trench axis -- the flat-box idiom has none in a closed domain
         r.Solver.TerrainFollowingGrid = True
         # A1 #4: dump ParFlow's OWN face fluxes -- the PRIMARY CQ_plane meter (vely at the
-        # berm->pad metering face; the two-point reconstruction is demoted to cross-check)
+        # berm->pad metering face; FO mode: at the seepage BOUNDARY face)
         r.Solver.PrintVelocities = True
     r.Solver.MaxIter = 25000
     r.Solver.Nonlinear.MaxIter = 200
@@ -407,8 +427,9 @@ def _read_series(out_dir, run_name, dump, por):
     staggered (NZ,NY+1,NX) -> face index jb; cell-centered fallback -> two-row average (recorded)."""
     files = sorted(glob.glob(os.path.join(out_dir, f"{run_name}.out.press.*.pfb")),
                    key=lambda p: int(os.path.basename(p).split(".")[-2]))
+    vely_on = PAD_ON or FREE_OUTLET
     times, press, theta, osum, vely, vmiss = [], [], [], [], [], 0
-    vmode = "off" if not PAD_ON else "absent"
+    vmode = "off" if not vely_on else "absent"
     for pf in files:
         i = int(os.path.basename(pf).split(".")[-2])
         P = np.asarray(read_pfb(pf))                                  # (NZ, NY, NX)
@@ -418,14 +439,17 @@ def _read_series(out_dir, run_name, dump, por):
         theta.append(por * S)
         of = os.path.join(out_dir, f"{run_name}.out.overlandsum.{i:05d}.pfb")
         osum.append(np.asarray(read_pfb(of)) if os.path.exists(of) else np.zeros((1, NY, NX)))
-        if PAD_ON:
+        if vely_on:
             vf = os.path.join(out_dir, f"{run_name}.out.vely.{i:05d}.pfb")
             if os.path.exists(vf):
                 V = np.asarray(read_pfb(vf))
-                ja, jb = GEO["meter_jpair"]
+                if PAD_ON:
+                    ja, jb = GEO["meter_jpair"]
+                else:                                  # FO: meter AT the seepage boundary face
+                    ja, jb = NY - 1, (NY if V.shape[1] == NY + 1 else NY - 1)
                 if V.shape[1] == NY + 1:
                     vmode = "faces"
-                    vely.append(V[:, jb, :].copy())    # face jb = between cells ja and jb
+                    vely.append(V[:, jb, :].copy())    # face jb (pad: between ja,jb; fo: boundary)
                 else:
                     vmode = "cells"
                     vely.append(0.5 * (V[:, ja, :] + V[:, jb, :]))
@@ -433,7 +457,7 @@ def _read_series(out_dir, run_name, dump, por):
                 vmiss += 1
                 vely.append(np.zeros((NZ, NX)))        # t=0 hydrostatic start: ~zero-flow; counted
     return (np.array(times, float), np.array(press, float), np.array(theta, float),
-            np.array(osum, float), np.array(vely, float) if PAD_ON else None, vmode, vmiss)
+            np.array(osum, float), np.array(vely, float) if vely_on else None, vmode, vmiss)
 
 
 def run_scenario(soil_name, out_root):
@@ -466,6 +490,10 @@ def run_scenario(soil_name, out_root):
                   + ("" if BERM_SY == 0.05 else f"_bs{BERM_SY:g}")
                   + ("" if PAD_SY == 0.02 else f"_ps{PAD_SY:g}")
                   + ("" if GAP_SIDE == "left" else "_gapr"))
+    fosuf = ""                                              # FO spike: free toe outlet / closed twin
+    if FREE_OUTLET:
+        fosuf = "_foc" if FO_CLOSED else "_fo"
+    sysuf = "" if SY == 0.02 else f"_sy{SY:g}"              # FO spike: non-default valley grade tagged
     if TWO_STORM:                                              # B1 (v): the registered sequence
         sdsuf = "_2storm"
     else:
@@ -474,11 +502,12 @@ def run_scenario(soil_name, out_root):
     if FEATURE_ON:
         sb = f"_sb{SETBACK}" if SETBACK else ""
         kssuf = "" if FEAT_KS == 864.0 else f"_ks{FEAT_KS:g}"  # E1: non-default fill Ks tagged
-        tag = (f"{soil_name}_feat_w{TRENCH_W:g}{sb}{kssuf}{'_nogw' if nogw else ''}"
-               f"{padsuf}{sdsuf}{rrsuf}{tolsuf}{zsuf}{pcsuf}{etasuf}{gridsuf}")
+        tdsuf = "" if TRENCH_DEPTH == H else f"_td{TRENCH_DEPTH:g}"  # FO: shallow trench tagged
+        tag = (f"{soil_name}_feat_w{TRENCH_W:g}{sb}{kssuf}{tdsuf}{'_nogw' if nogw else ''}"
+               f"{padsuf}{fosuf}{sysuf}{sdsuf}{rrsuf}{tolsuf}{zsuf}{pcsuf}{etasuf}{gridsuf}")
     else:
         tag = (f"{soil_name}_base{'_nogw' if nogw else ''}"
-               f"{padsuf}{sdsuf}{rrsuf}{tolsuf}{zsuf}{pcsuf}{etasuf}{gridsuf}")
+               f"{padsuf}{fosuf}{sysuf}{sdsuf}{rrsuf}{tolsuf}{zsuf}{pcsuf}{etasuf}{gridsuf}")
     out_dir = os.path.join(out_root, tag)
     mkdir(out_dir)
 
@@ -496,7 +525,7 @@ def run_scenario(soil_name, out_root):
 
     t_off, prev_final, sched = 0.0, None, []
     all_t, all_p, all_th, all_os, all_v = [], [], [], [], []
-    vely_mode, vely_missing = ("absent" if PAD_ON else "off"), 0
+    vely_mode, vely_missing = ("absent" if (PAD_ON or FREE_OUTLET) else "off"), 0
     for pname, prate, dur, nfr in phases:
         dump = dur / nfr
         dt = dump / SUBSTEPS
@@ -524,7 +553,7 @@ def run_scenario(soil_name, out_root):
         all_p.append(p_p[k:])
         all_th.append(th_p[k:])
         all_os.append(os_p[k:])
-        if PAD_ON:
+        if PAD_ON or FREE_OUTLET:
             all_v.append(v_p[k:])
             vely_mode = vm_p if vm_p != "absent" else vely_mode
             vely_missing += vs_p
@@ -534,7 +563,7 @@ def run_scenario(soil_name, out_root):
     press = np.concatenate(all_p, axis=0)
     theta = np.concatenate(all_th, axis=0)
     osum = np.concatenate(all_os, axis=0)
-    vely_plane = np.concatenate(all_v, axis=0) if PAD_ON else np.zeros((0, NZ, NX))
+    vely_plane = np.concatenate(all_v, axis=0) if (PAD_ON or FREE_OUTLET) else np.zeros((0, NZ, NX))
     rain_schedule = np.array(sched, float)
 
     xc = (np.arange(NX) + 0.5) * DX
@@ -557,8 +586,9 @@ def run_scenario(soil_name, out_root):
              eff_width=(pad_geometry.eff_width(FX0, FX1, NX, DX) if FEATURE_ON else np.nan),
              trench_cols=(pad_geometry.cols_in(FX0, FX1, NX, DX) if FEATURE_ON
                           else np.array([], int)),
-             pad_on=PAD_ON, tfg=PAD_ON, pad_len=PAD_LEN, berm_sy=BERM_SY, pad_sy=PAD_SY,
-             gap_side=GAP_SIDE,
+             pad_on=PAD_ON, tfg=(PAD_ON or FREE_OUTLET), pad_len=PAD_LEN, berm_sy=BERM_SY,
+             pad_sy=PAD_SY, gap_side=GAP_SIDE,
+             fo_mode=FREE_OUTLET, fo_closed=FO_CLOSED,   # FO spike: construction + face state
              gap_cols=(GEO["gap_cols"] if PAD_ON else np.array([], int)),
              strips_names=np.array([s[0] for s in GEO["strips"]]),
              strips_y0=np.array([s[1] for s in GEO["strips"]], float),

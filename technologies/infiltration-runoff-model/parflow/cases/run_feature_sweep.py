@@ -144,6 +144,18 @@ BPRIME_MATRIX = [
 ]
 
 
+# ---- FO spike (docs/plans/2026-07-07-free-outlet-shallow-trench-spike.md §3) -------------------
+# Shallow (0.3 m) trench + SeepageFace free outlet at the hillslope toe, v1 domain + TFG.
+FOGRID = (48, 20, 16)
+_FO = {"PF_FREE_OUTLET": "1", "PF_TRENCH_W": "0.30", "PF_TRENCH_DEPTH": "0.3"}
+FO_MATRIX = [
+    _spec("fo1", {**_FO, "PF_STORM_DUR": "0.6"}, FOGRID),                        # the target
+    _spec("fo2", {**_FO, "PF_SLOPE_Y": "0"}, FOGRID),                            # ungraded pipe (sd 0.3)
+    _spec("fo3", {"PF_FREE_OUTLET": "1", "PF_FEATURE": "0", "PF_STORM_DUR": "0.6"}, FOGRID),
+    _spec("fo4", {**_FO, "PF_FO_CLOSED": "1", "PF_STORM_DUR": "0.6"}, FOGRID),   # negative control
+    _spec("fo5", {**_FO, "PF_FEAT_KS": "86.4", "PF_STORM_DUR": "0.6"}, FOGRID),  # regime rung
+]
+
 # D2 reruns (re-registration doc §7): the loam legs that dt-collapsed at SUBSTEPS 5. Same tags
 # (SUBSTEPS is a solver knob, untagged); the stalled npzs are set aside as STALLED_ss5_* first.
 BPRIME_SS20 = [
@@ -194,6 +206,12 @@ def tag_for(env, grid):
         padsuf = ("_pad" + ("" if pl == 0.6 else f"_pl{pl:g}") + ("" if bs == 0.05 else f"_bs{bs:g}")
                   + ("" if ps == 0.02 else f"_ps{ps:g}")
                   + ("" if env.get("PF_GAP_SIDE", "left") == "left" else "_gapr"))
+    # FO spike construction (2026-07-07 doc §1): free toe outlet (_fo) or its closed-face twin (_foc)
+    fosuf = ""
+    if env.get("PF_FREE_OUTLET", "") == "1":
+        fosuf = "_foc" if env.get("PF_FO_CLOSED", "") == "1" else "_fo"
+    sy = float(env.get("PF_SLOPE_Y", "0.02"))
+    sysuf = "" if sy == 0.02 else f"_sy{sy:g}"   # down-valley grade (fo2's ungraded leg)
     if env.get("PF_TWO_STORM", "") == "1":       # B1 (v): the registered two-storm sequence
         sdsuf = "_2storm"
     else:
@@ -210,9 +228,12 @@ def tag_for(env, grid):
         sbs = f"_sb{sb}" if sb else ""
         ks = float(env.get("PF_FEAT_KS", "864"))
         kssuf = "" if ks == 864.0 else f"_ks{ks:g}"  # E1: non-default fill Ks tagged (collision guard)
-        return (f"{soil}_feat_w{w:g}{sbs}{kssuf}{'_nogw' if nogw else ''}{padsuf}{sdsuf}{rrsuf}"
-                f"{tolsuf}{zsuf}{pcsuf}{etasuf}{gridsuf}")
-    return f"{soil}_base{'_nogw' if nogw else ''}{padsuf}{sdsuf}{rrsuf}{tolsuf}{zsuf}{pcsuf}{etasuf}{gridsuf}"
+        td = float(env.get("PF_TRENCH_DEPTH", "1.0"))
+        tdsuf = "" if td == 1.0 else f"_td{td:g}"    # FO spike: shallow trench tagged
+        return (f"{soil}_feat_w{w:g}{sbs}{kssuf}{tdsuf}{'_nogw' if nogw else ''}{padsuf}{fosuf}"
+                f"{sysuf}{sdsuf}{rrsuf}{tolsuf}{zsuf}{pcsuf}{etasuf}{gridsuf}")
+    return (f"{soil}_base{'_nogw' if nogw else ''}{padsuf}{fosuf}{sysuf}{sdsuf}{rrsuf}"
+            f"{tolsuf}{zsuf}{pcsuf}{etasuf}{gridsuf}")
 
 
 def npz_path(env, grid):
@@ -377,6 +398,7 @@ def main():
     ap.add_argument("--bprime", action="store_true", help="run the B0'/B1' pad batteries (15 runs)")
     ap.add_argument("--bprime-ss20", action="store_true", help="rerun the D2-stalled loam legs at SUBSTEPS 20")
     ap.add_argument("--bprime-rerun2", action="store_true", help="D4 baseline reruns (wt_base ss20; 2s_base SMG)")
+    ap.add_argument("--fo", action="store_true", help="run the FO spike (shallow trench + free toe outlet, 5 runs)")
     a = ap.parse_args()
     if a.bprime:
         do_run(BPRIME_MATRIX, label="B'")
@@ -386,6 +408,9 @@ def main():
         return
     if a.bprime_rerun2:
         do_run(BPRIME_RERUN2, label="B'-rerun2")
+        return
+    if a.fo:
+        do_run(FO_MATRIX, label="FO")
         return
     if a.a2:
         do_run(A2_MATRIX, label="A2")

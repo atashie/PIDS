@@ -116,6 +116,29 @@ def test_two_storm_suffix():
     assert rs.tag_for(envb, G) == "clay_base_nogw_2storm_g48x20x16"
 
 
+# ---- FO spike (2026-07-07 registration: shallow trench + free-flow toe outlet) -----------------
+def test_fo_spike_registered_tags():
+    expect = {
+        "fo1": "clay_feat_w0.3_td0.3_fo_sd0.6_g48x20x16",
+        "fo2": "clay_feat_w0.3_td0.3_fo_sy0_g48x20x16",          # sd 0.3 default; dead-flat valley
+        "fo3": "clay_base_fo_sd0.6_g48x20x16",
+        "fo4": "clay_feat_w0.3_td0.3_foc_sd0.6_g48x20x16",       # same construction, face CLOSED
+        "fo5": "clay_feat_w0.3_ks86.4_td0.3_fo_sd0.6_g48x20x16",
+    }
+    specs = {s["label"]: s for s in rs.FO_MATRIX}
+    assert set(specs) == set(expect)
+    for label, tag in expect.items():
+        assert rs.tag_for(specs[label]["env"], specs[label]["grid"]) == tag, label
+
+
+def test_trench_depth_suffix_default_unchanged():
+    # full-depth default stays untagged (banked-tag compatibility); non-default depth is tagged
+    env = {"PF_TRENCH_W": "0.30", "PF_NOGW": "1"}
+    assert rs.tag_for(env, G) == "clay_feat_w0.3_nogw_g48x20x16"
+    envd = {"PF_TRENCH_W": "0.30", "PF_NOGW": "1", "PF_TRENCH_DEPTH": "0.3"}
+    assert rs.tag_for(envd, G) == "clay_feat_w0.3_td0.3_nogw_g48x20x16"
+
+
 # ---- B0'/B1' pad batteries (Phase-B re-registration doc, post-Codex; 15 runs) ------------------
 def test_bprime_matrices_registered_tags():
     # every spec's tag must match the re-registration EXACTLY (labels -> deck npz names)
