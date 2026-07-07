@@ -208,7 +208,12 @@ reproduced identically after the change (regression-checked).
   ≤ 0.31 %) — the stall is case-dependent, not soil-universal. REGISTERED RERUN (the standing
   ladder, gapr precedent): stalled npzs set aside as `STALLED_ss5_*`, legs rerun at SUBSTEPS 20;
   escalate to SMG only if still stalled; answer-invariance is carried by the in-battery pair
-  (loam_amp864 clean at ss5 gives the cross-check scale).
+  (loam_amp864 clean at ss5 gives the cross-check scale). **Rerun outcome:** `bp0_loam_base`
+  CLEAN at ss20 (81 frames, books 0.59 %); `bp0_loam_amp8.64` STILL STALLS at ss20 (50 frames,
+  set aside as `STALLED_ss20_*`) → SMG rung launched (PF_PRECOND=SMG, ss20 retained; tagged
+  `_pcSMG` per the standing tag rule; the E2 precedent — SMG opened the PFMG-conditional walls
+  answer-invariantly — plus the clean PFMG loam pair anchor the cross-check). If SMG also stalls:
+  envelope finding, reported.
 - **D3 — books v2 relative-end criterion is denominator-fragile at small storms:** the
   rain-capped BASELINE shows end-closure 3.00 % of its own rain — but its rain is only 0.432 m³,
   so the absolute miss (0.013 m³) sits inside the documented one-dump frozen-trapezoid band

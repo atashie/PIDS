@@ -151,6 +151,10 @@ BPRIME_SS20 = [
                                  "PF_SUBSTEPS": "20"}, PADGRID),
     _spec("bp0_loam_amp8.64_ss20", {**_PBF3, "PF_SCENARIOS": "loam", "PF_FEAT_KS": "8.64",
                                     "PF_STORM_DUR": "0.6", "PF_SUBSTEPS": "20"}, PADGRID),
+    # amp8.64 STILL stalls at ss20 -> the SMG rung (tagged _pcSMG; ss20 retained; E2 precedent)
+    _spec("bp0_loam_amp8.64_smg", {**_PBF3, "PF_SCENARIOS": "loam", "PF_FEAT_KS": "8.64",
+                                   "PF_STORM_DUR": "0.6", "PF_SUBSTEPS": "20",
+                                   "PF_PRECOND": "SMG"}, PADGRID),
 ]
 
 
