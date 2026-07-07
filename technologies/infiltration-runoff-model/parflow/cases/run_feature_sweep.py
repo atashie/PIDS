@@ -107,6 +107,43 @@ B0_MATRIX = [
 ]
 
 
+# ---- B0'/B1' pad batteries (Phase-B re-registration 2026-07-06, post-Codex; 15 runs) -----------
+# Construction fixed at the declared outlet design (_pad_ps0.1); feature legs sb1 (open outlet)
+# or sb3 (amputated = storage leg); reference storm 0.5 x 0.6 unless the boundary says otherwise.
+# Burst + two-storm legs PRE-ARM SUBSTEPS 20 (the validated answer-invariant stall lever -- gapr
+# in-battery control; B0-ci lesson: intense rain / wet-antecedent states = stiffness pockets).
+_PB = {"PF_OUTLET_PAD": "1", "PF_PAD_SY": "0.10"}
+_PBF1 = {**_PB, "PF_TRENCH_W": "0.30", "PF_TRENCH_SETBACK": "1"}   # feature, open outlet
+_PBF3 = {**_PB, "PF_TRENCH_W": "0.30", "PF_TRENCH_SETBACK": "3"}   # feature, amputated
+_PBB = {**_PB, "PF_FEATURE": "0"}                                   # baseline (no trench)
+BPRIME_MATRIX = [
+    # B0' storage-identity classifier (amputated legs; mild-contrast license for storage only)
+    _spec("bp0_clay_amp8.64", {**_PBF3, "PF_FEAT_KS": "8.64", "PF_STORM_DUR": "0.6"}, PADGRID),
+    _spec("bp0_loam_base", {**_PBB, "PF_SCENARIOS": "loam", "PF_STORM_DUR": "0.6"}, PADGRID),
+    _spec("bp0_loam_amp8.64", {**_PBF3, "PF_SCENARIOS": "loam", "PF_FEAT_KS": "8.64",
+                               "PF_STORM_DUR": "0.6"}, PADGRID),
+    _spec("bp0_loam_amp864", {**_PBF3, "PF_SCENARIOS": "loam", "PF_STORM_DUR": "0.6"}, PADGRID),
+    # B1' (i) rain-capped: storm shorter than the fill time
+    _spec("bp1_cap_feat", {**_PBF1, "PF_STORM_DUR": "0.06"}, PADGRID),
+    _spec("bp1_cap_base", {**_PBB, "PF_STORM_DUR": "0.06"}, PADGRID),
+    # B1' (ii) soil competition: loam catchment, open outlet (base shared with bp0_loam_base)
+    _spec("bp1_loam_feat", {**_PBF1, "PF_SCENARIOS": "loam", "PF_STORM_DUR": "0.6"}, PADGRID),
+    # B1' (iii) intake-limited burst (same 0.15 m depth as (i), 4x the rate)
+    _spec("bp1_burst_feat", {**_PBF1, "PF_RAIN_RATE": "2.0", "PF_STORM_DUR": "0.075",
+                             "PF_SUBSTEPS": "20"}, PADGRID),
+    _spec("bp1_burst_base", {**_PBB, "PF_RAIN_RATE": "2.0", "PF_STORM_DUR": "0.075",
+                             "PF_SUBSTEPS": "20"}, PADGRID),
+    # B1' (iv) WT-rise / antecedent consumption (long storm)
+    _spec("bp1_wt_open", {**_PBF1, "PF_STORM_DUR": "1.2"}, PADGRID),
+    _spec("bp1_wt_amp", {**_PBF3, "PF_STORM_DUR": "1.2"}, PADGRID),
+    _spec("bp1_wt_base", {**_PBB, "PF_STORM_DUR": "1.2"}, PADGRID),
+    # B1' (v) two-storm regeneration (PF_STORM_DUR unset -- the deck guard enforces the sequence)
+    _spec("bp1_2s_open", {**_PBF1, "PF_TWO_STORM": "1", "PF_SUBSTEPS": "20"}, PADGRID),
+    _spec("bp1_2s_amp", {**_PBF3, "PF_TWO_STORM": "1", "PF_SUBSTEPS": "20"}, PADGRID),
+    _spec("bp1_2s_base", {**_PBB, "PF_TWO_STORM": "1", "PF_SUBSTEPS": "20"}, PADGRID),
+]
+
+
 def tag_for(env, grid):
     """Replicate the deck's output tag exactly (soil=clay default)."""
     nx, ny, nz = grid
@@ -308,7 +345,11 @@ def main():
     ap.add_argument("--a2", action="store_true", help="run the A2 conveyance battery instead of the v1 matrix")
     ap.add_argument("--a3", action="store_true", help="run the A3 artifact-exclusion addendum")
     ap.add_argument("--b0", action="store_true", help="run the B0 storage-dominance classifier battery")
+    ap.add_argument("--bprime", action="store_true", help="run the B0'/B1' pad batteries (15 runs)")
     a = ap.parse_args()
+    if a.bprime:
+        do_run(BPRIME_MATRIX, label="B'")
+        return
     if a.a2:
         do_run(A2_MATRIX, label="A2")
         return

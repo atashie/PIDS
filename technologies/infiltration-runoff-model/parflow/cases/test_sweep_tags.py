@@ -114,3 +114,41 @@ def test_two_storm_suffix():
     assert rs.tag_for(env, G) == "clay_feat_w0.3_nogw_2storm_g48x20x16"
     envb = {"PF_FEATURE": "0", "PF_NOGW": "1", "PF_TWO_STORM": "1"}
     assert rs.tag_for(envb, G) == "clay_base_nogw_2storm_g48x20x16"
+
+
+# ---- B0'/B1' pad batteries (Phase-B re-registration doc, post-Codex; 15 runs) ------------------
+def test_bprime_matrices_registered_tags():
+    # every spec's tag must match the re-registration EXACTLY (labels -> deck npz names)
+    expect = {
+        # B0' storage-identity legs (amputated = sb3; pad ps0.1; reference 0.5 x 0.6 storm)
+        "bp0_clay_amp8.64": "clay_feat_w0.3_sb3_ks8.64_pad_ps0.1_sd0.6_g48x24x16",
+        "bp0_loam_base": "loam_base_pad_ps0.1_sd0.6_g48x24x16",
+        "bp0_loam_amp8.64": "loam_feat_w0.3_sb3_ks8.64_pad_ps0.1_sd0.6_g48x24x16",
+        "bp0_loam_amp864": "loam_feat_w0.3_sb3_pad_ps0.1_sd0.6_g48x24x16",
+        # B1' (i) rain-capped 0.5 x 0.06
+        "bp1_cap_feat": "clay_feat_w0.3_sb1_pad_ps0.1_sd0.06_g48x24x16",
+        "bp1_cap_base": "clay_base_pad_ps0.1_sd0.06_g48x24x16",
+        # B1' (ii) loam competition, open outlet
+        "bp1_loam_feat": "loam_feat_w0.3_sb1_pad_ps0.1_sd0.6_g48x24x16",
+        # B1' (iii) intake-limited burst 2.0 x 0.075
+        "bp1_burst_feat": "clay_feat_w0.3_sb1_pad_ps0.1_sd0.075_rr2_g48x24x16",
+        "bp1_burst_base": "clay_base_pad_ps0.1_sd0.075_rr2_g48x24x16",
+        # B1' (iv) WT-rise 0.5 x 1.2
+        "bp1_wt_open": "clay_feat_w0.3_sb1_pad_ps0.1_sd1.2_g48x24x16",
+        "bp1_wt_amp": "clay_feat_w0.3_sb3_pad_ps0.1_sd1.2_g48x24x16",
+        "bp1_wt_base": "clay_base_pad_ps0.1_sd1.2_g48x24x16",
+        # B1' (v) two-storm regeneration (PF_STORM_DUR must stay unset -- deck guard)
+        "bp1_2s_open": "clay_feat_w0.3_sb1_pad_ps0.1_2storm_g48x24x16",
+        "bp1_2s_amp": "clay_feat_w0.3_sb3_pad_ps0.1_2storm_g48x24x16",
+        "bp1_2s_base": "clay_base_pad_ps0.1_2storm_g48x24x16",
+    }
+    specs = {s["label"]: s for s in rs.BPRIME_MATRIX}
+    assert set(specs) == set(expect)
+    for label, tag in expect.items():
+        assert rs.tag_for(specs[label]["env"], specs[label]["grid"]) == tag, label
+    # two-storm legs must NOT set PF_STORM_DUR (the deck refuses the combination)
+    for label in ("bp1_2s_open", "bp1_2s_amp", "bp1_2s_base"):
+        assert "PF_STORM_DUR" not in specs[label]["env"]
+    # the stall-prone legs (burst + wet-antecedent storm 2) pre-arm the validated SUBSTEPS-20 lever
+    for label in ("bp1_burst_feat", "bp1_burst_base", "bp1_2s_open", "bp1_2s_amp", "bp1_2s_base"):
+        assert specs[label]["env"].get("PF_SUBSTEPS") == "20", label
