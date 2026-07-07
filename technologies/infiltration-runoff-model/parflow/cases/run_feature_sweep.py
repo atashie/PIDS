@@ -156,6 +156,16 @@ FO_MATRIX = [
     _spec("fo5", {**_FO, "PF_FEAT_KS": "86.4", "PF_STORM_DUR": "0.6"}, FOGRID),  # regime rung
 ]
 
+# ---- FO toe-drop follow-up (spike doc §7, Arik-commissioned): the outfall drop --------------
+_FOT = {**_FO, "PF_TOE_DROP": "0.35"}
+FO_TOE_MATRIX = [
+    _spec("fo6", {**_FOT, "PF_STORM_DUR": "0.6"}, FOGRID),                       # free drainage, graded
+    _spec("fo7", {**_FOT, "PF_SLOPE_Y": "0"}, FOGRID),                           # THE ungraded-pipe test
+    _spec("fo8", {"PF_FREE_OUTLET": "1", "PF_TOE_DROP": "0.35", "PF_FEATURE": "0",
+                  "PF_STORM_DUR": "0.6"}, FOGRID),                               # baseline + drop
+    _spec("fo9", {**_FOT, "PF_TRENCH_SETBACK": "1", "PF_STORM_DUR": "0.6"}, FOGRID),  # unconnected
+]
+
 # D2 reruns (re-registration doc §7): the loam legs that dt-collapsed at SUBSTEPS 5. Same tags
 # (SUBSTEPS is a solver knob, untagged); the stalled npzs are set aside as STALLED_ss5_* first.
 BPRIME_SS20 = [
@@ -212,6 +222,8 @@ def tag_for(env, grid):
         fosuf = "_foc" if env.get("PF_FO_CLOSED", "") == "1" else "_fo"
     sy = float(env.get("PF_SLOPE_Y", "0.02"))
     sysuf = "" if sy == 0.02 else f"_sy{sy:g}"   # down-valley grade (fo2's ungraded leg)
+    toe = float(env.get("PF_TOE_DROP", "0"))
+    toesuf = "" if toe == 0 else f"_toe{toe:g}"  # FO §7: outfall toe drop [m]
     if env.get("PF_TWO_STORM", "") == "1":       # B1 (v): the registered two-storm sequence
         sdsuf = "_2storm"
     else:
@@ -231,8 +243,8 @@ def tag_for(env, grid):
         td = float(env.get("PF_TRENCH_DEPTH", "1.0"))
         tdsuf = "" if td == 1.0 else f"_td{td:g}"    # FO spike: shallow trench tagged
         return (f"{soil}_feat_w{w:g}{sbs}{kssuf}{tdsuf}{'_nogw' if nogw else ''}{padsuf}{fosuf}"
-                f"{sysuf}{sdsuf}{rrsuf}{tolsuf}{zsuf}{pcsuf}{etasuf}{gridsuf}")
-    return (f"{soil}_base{'_nogw' if nogw else ''}{padsuf}{fosuf}{sysuf}{sdsuf}{rrsuf}"
+                f"{sysuf}{toesuf}{sdsuf}{rrsuf}{tolsuf}{zsuf}{pcsuf}{etasuf}{gridsuf}")
+    return (f"{soil}_base{'_nogw' if nogw else ''}{padsuf}{fosuf}{sysuf}{toesuf}{sdsuf}{rrsuf}"
             f"{tolsuf}{zsuf}{pcsuf}{etasuf}{gridsuf}")
 
 
@@ -399,6 +411,7 @@ def main():
     ap.add_argument("--bprime-ss20", action="store_true", help="rerun the D2-stalled loam legs at SUBSTEPS 20")
     ap.add_argument("--bprime-rerun2", action="store_true", help="D4 baseline reruns (wt_base ss20; 2s_base SMG)")
     ap.add_argument("--fo", action="store_true", help="run the FO spike (shallow trench + free toe outlet, 5 runs)")
+    ap.add_argument("--fo-toe", action="store_true", help="run the FO toe-drop follow-up (outfall drop, 4 runs)")
     a = ap.parse_args()
     if a.bprime:
         do_run(BPRIME_MATRIX, label="B'")
@@ -411,6 +424,9 @@ def main():
         return
     if a.fo:
         do_run(FO_MATRIX, label="FO")
+        return
+    if a.fo_toe:
+        do_run(FO_TOE_MATRIX, label="FO-toe")
         return
     if a.a2:
         do_run(A2_MATRIX, label="A2")

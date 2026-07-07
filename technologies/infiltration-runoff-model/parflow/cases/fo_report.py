@@ -24,6 +24,11 @@ RUNS = {
     "fo3": "trench_clay_base_fo_sd0.6_g48x20x16.npz",
     "fo4": "trench_clay_feat_w0.3_td0.3_foc_sd0.6_g48x20x16.npz",
     "fo5": "trench_clay_feat_w0.3_ks86.4_td0.3_fo_sd0.6_g48x20x16.npz",
+    # FO §7: the outfall toe drop (true free drainage at the channel end)
+    "fo6": "trench_clay_feat_w0.3_td0.3_fo_toe0.35_sd0.6_g48x20x16.npz",
+    "fo7": "trench_clay_feat_w0.3_td0.3_fo_sy0_toe0.35_g48x20x16.npz",
+    "fo8": "trench_clay_base_fo_toe0.35_sd0.6_g48x20x16.npz",
+    "fo9": "trench_clay_feat_w0.3_sb1_td0.3_fo_toe0.35_sd0.6_g48x20x16.npz",
 }
 
 
@@ -48,16 +53,20 @@ def analyze_fo(path):
     dx, dy, dz = (fa._f(npz, k) for k in ("dx", "dy", "dz"))
     dzs = np.asarray(npz["dz_scale"], float)
     sy = fa._f(npz, "slope_y")
+    # the EDGE row's LOCAL Manning slope (toe-drop runs exit on the steep outfall row -- the
+    # pad exit-row lesson); older npzs lack edge_sy -> fall back to the uniform grade
+    edge_sy = fa._f(npz, "edge_sy") if "edge_sy" in npz else sy
+    toe = fa._f(npz, "toe_drop") if "toe_drop" in npz else 0.0
     nman = fa._f(npz, "n_man")
     nx, ny = np.asarray(npz["x"]).size, np.asarray(npz["y"]).size
     trench = np.asarray(npz["trench_cols"], int)
 
-    # overland exit over the downhill EDGE (v1 machinery; sy=0 -> structurally zero) + the
+    # overland exit over the downhill EDGE (edge_sy=0 -> structurally zero) + the
     # trench-column lane share (where the toe exfiltration re-enters the overland books)
-    s["q_edge"] = (float(fa.overland_edge_flux(times, npz["press"], sy, nman, dx)[-1])
-                   if sy > 0 else 0.0)
-    s["q_edge_trenchlane"] = (float(fa.lane_edge_flux(times, npz["press"], trench, sy, nman, dx)[-1])
-                              if sy > 0 and trench.size else 0.0)
+    s["q_edge"] = (float(fa.overland_edge_flux(times, npz["press"], edge_sy, nman, dx)[-1])
+                   if edge_sy > 0 else 0.0)
+    s["q_edge_trenchlane"] = (float(fa.lane_edge_flux(times, npz["press"], trench, edge_sy, nman, dx)[-1])
+                              if edge_sy > 0 and trench.size else 0.0)
 
     # delivery CQ at the last INTERIOR face (rows 18->19): vely PRIMARY + Darcy recon cross-check
     vmode = str(np.asarray(npz["vely_mode"]))
@@ -65,9 +74,13 @@ def analyze_fo(path):
     ny_ = np.asarray(npz["y"]).size
     if trench.size:
         kf = fa._f(npz, "feat_Ks")
+        # center-to-center elevation step across the meter face: half of each row's fall
+        # (uniform: sy*dy; toe runs: 0.5*(sy*dy + TOE_DROP)). Recon is DEMOTED (Codex C4) --
+        # printed as a diagnostic %, never the meter.
+        delev = -(0.5 * (sy * dy + toe) if toe > 0 else sy * dy)
         s["cq_recon"] = float(fa.darcy_plane_flux_y(times, npz["press"], (ny_ - 2, ny_ - 1),
                                                     trench, kf, kf, dx, dy, dz, dzs,
-                                                    delev=-sy * dy)[-1])
+                                                    delev=delev)[-1])
         if vmode in ("faces", "cells") and np.asarray(npz["vely_plane"]).size:
             vp = np.asarray(npz["vely_plane"], float)[:, :, trench]
             s["cq_pf"] = float(fa.plane_flux_from_vely(times, vp, dx, dz, dzs)[-1])
@@ -82,6 +95,7 @@ def analyze_fo(path):
         mask, lv = _vessel_mask(npz)
         V, s["s_drain"] = fa.vessel_drainable_storage(npz["theta"], mask, lv)
         s["t_fill"] = fa.fill_time(times, V)
+        s["v_end_frac"] = float(V[-1]) / max(s["s_drain"], 1e-12)   # FO §7 drain-down signature
 
     # books v2: identity vs (edge + face), schedule-aware
     sched = (np.asarray(npz["rain_schedule"], float)
@@ -92,7 +106,7 @@ def analyze_fo(path):
     W = (th.sum(axis=(2, 3)) * dzs[None, :]).sum(axis=1) * (dx * dy * dz)
     pond = np.maximum(np.asarray(npz["press"], float)[:, -1, :, :], 0.0).sum(axis=(1, 2)) * (dx * dy)
     rain_t = fa.cum_rain_series(times, nx * dx * ny * dy, rate, sd, sched)
-    edge_t = (fa.overland_edge_flux(times, npz["press"], sy, nman, dx) if sy > 0
+    edge_t = (fa.overland_edge_flux(times, npz["press"], edge_sy, nman, dx) if edge_sy > 0
               else np.zeros_like(times))
     ident = rain_t - (W - W[0]) - (pond - pond[0])
     err_t = (edge_t - ident) / rain_t[-1]
@@ -154,6 +168,27 @@ def main():
               f"{'PASS' if rk <= 0.5 else 'FAIL'}")
     if "fo3" in S:
         print(f"fo3 baseline: q_edge = {S['fo3']['q_edge']:.3f} m3 (arrest context; no trench meter)")
+
+    # ---- FO §7: the outfall toe drop (true free drainage at the channel end) ----
+    if "fo6" in S:
+        s6 = S["fo6"]
+        ok_cq = s6["cq"] >= (S["fo1"]["cq"] if "fo1" in S else 0.515)
+        ok_dd = s6["v_end_frac"] <= 0.3
+        print(f"\nG-toe-free (fo6): CQ_toe = {s6['cq']:.4f} m3 (gate >= fo1 0.515: "
+              f"{'PASS' if ok_cq else 'FAIL'})   drain-down: vessel ends at "
+              f"{100*s6['v_end_frac']:.0f}% of its max (gate <= 30%: {'PASS' if ok_dd else 'FAIL'} "
+              f"— fo1 stayed full)")
+    if "fo7" in S:
+        r7 = S["fo7"]["cq"] / S["fo7"]["s_drain"]
+        print(f"G-fo-pipe (fo7, NOW EVALUABLE — a real open end exists): CQ_toe/S_drain = "
+              f"{r7:.2f} (gate >= 2)  -> "
+              f"{'PASS — mound-driven flow along a ZERO-grade channel to the open end' if r7 >= 2 else 'FAIL'}")
+    if "fo9" in S and "fo6" in S:
+        r9 = S["fo9"]["cq"] / S["fo6"]["cq"]
+        print(f"G-toe-control (fo9, trench stops one row short): CQ = {S['fo9']['cq']:.4f} = "
+              f"{r9:.3f}x fo6 (gate <= 0.1x)  -> {'PASS' if r9 <= 0.1 else 'FAIL'}")
+    if "fo8" in S:
+        print(f"fo8 baseline+drop: q_edge = {S['fo8']['q_edge']:.3f} m3, books context")
 
 
 if __name__ == "__main__":

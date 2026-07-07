@@ -131,6 +131,20 @@ def test_fo_spike_registered_tags():
         assert rs.tag_for(specs[label]["env"], specs[label]["grid"]) == tag, label
 
 
+def test_fo_toe_drop_registered_tags():
+    # FO follow-up (spike doc §7): the outfall toe drop -- true free drainage at the channel end
+    expect = {
+        "fo6": "clay_feat_w0.3_td0.3_fo_toe0.35_sd0.6_g48x20x16",
+        "fo7": "clay_feat_w0.3_td0.3_fo_sy0_toe0.35_g48x20x16",     # THE ungraded-pipe test
+        "fo8": "clay_base_fo_toe0.35_sd0.6_g48x20x16",
+        "fo9": "clay_feat_w0.3_sb1_td0.3_fo_toe0.35_sd0.6_g48x20x16",  # unconnected control
+    }
+    specs = {s["label"]: s for s in rs.FO_TOE_MATRIX}
+    assert set(specs) == set(expect)
+    for label, tag in expect.items():
+        assert rs.tag_for(specs[label]["env"], specs[label]["grid"]) == tag, label
+
+
 def test_trench_depth_suffix_default_unchanged():
     # full-depth default stays untagged (banked-tag compatibility); non-default depth is tagged
     env = {"PF_TRENCH_W": "0.30", "PF_NOGW": "1"}
