@@ -93,8 +93,11 @@ if FREE_OUTLET and os.environ.get("PF_NOGW", "").strip() == "1":
 # than the trench depth, so the vessel daylights onto ground BELOW its whole cross-section (the
 # geometric "pipe end over empty space"; the BC route is closed -- lateral SeepageFace is inert)
 TOE_DROP = float(os.environ.get("PF_TOE_DROP", "0"))
+TOE_ROWS = int(os.environ.get("PF_TOE_ROWS", "1"))   # spread the TOTAL drop over the last N rows
 if TOE_DROP > 0 and not FREE_OUTLET:
     raise SystemExit("PF_TOE_DROP belongs to the FO construction; set PF_FREE_OUTLET=1 too")
+if TOE_ROWS < 1:
+    raise SystemExit("PF_TOE_ROWS must be >= 1")
 # pad-mode dy derives from the grid: w_total = 4.2 + pad_len (catchment 3.8 + diversion 0.2 +
 # berm 0.2 + pad). Strips must tile exactly at this dy — pad_geometry raises loudly otherwise
 # (e.g. NY=36 -> dy=0.133: rejected; the A3 refinement rung NY=48 -> dy=0.1: 2 rows per strip).
@@ -249,7 +252,7 @@ def configure_static(r, soil, feature, feature_on):
             r.GeomInput.toe_input.GeomName = "toe"
             r.Geom.toe.Lower.X = 0.0
             r.Geom.toe.Upper.X = L
-            r.Geom.toe.Lower.Y = W - DY
+            r.Geom.toe.Lower.Y = W - TOE_ROWS * DY    # last N rows carry the total drop
             r.Geom.toe.Upper.Y = W
             r.Geom.toe.Lower.Z = 0.0
             r.Geom.toe.Upper.Z = H
@@ -383,7 +386,7 @@ def configure_static(r, soil, feature, feature_on):
             # last-row column, exposing the upstream trench cross-section above the toe ground
             r.TopoSlopesY.GeomNames = "domain toe"
             r.TopoSlopesY.Geom.domain.Value = -SY
-            r.TopoSlopesY.Geom.toe.Value = -(TOE_DROP / DY)
+            r.TopoSlopesY.Geom.toe.Value = -(TOE_DROP / (TOE_ROWS * DY))   # per-row fall
         else:
             r.TopoSlopesY.GeomNames = "domain"
             r.TopoSlopesY.Geom.domain.Value = -SY    # routes toward +y (the outlet at y=W)
@@ -523,7 +526,8 @@ def run_scenario(soil_name, out_root):
     if FREE_OUTLET:
         fosuf = "_foc" if FO_CLOSED else "_fo"
     sysuf = "" if SY == 0.02 else f"_sy{SY:g}"              # FO spike: non-default valley grade tagged
-    toesuf = "" if TOE_DROP == 0 else f"_toe{TOE_DROP:g}"   # FO §7: outfall toe drop tagged
+    toesuf = ("" if TOE_DROP == 0
+              else f"_toe{TOE_DROP:g}" + ("" if TOE_ROWS == 1 else f"_tr{TOE_ROWS}"))  # FO §7
     if TWO_STORM:                                              # B1 (v): the registered sequence
         sdsuf = "_2storm"
     else:
@@ -621,7 +625,8 @@ def run_scenario(soil_name, out_root):
              fo_mode=FREE_OUTLET, fo_closed=FO_CLOSED,   # FO spike: construction + face state
              # FO §7: the outfall drop + the EDGE row's LOCAL Manning slope (the pad exit-row
              # lesson: books must use the slope the water actually exits on)
-             toe_drop=TOE_DROP, edge_sy=(TOE_DROP / DY if TOE_DROP > 0 else SY),
+             toe_drop=TOE_DROP, toe_rows=TOE_ROWS,
+             edge_sy=(TOE_DROP / (TOE_ROWS * DY) if TOE_DROP > 0 else SY),
              gap_cols=(GEO["gap_cols"] if PAD_ON else np.array([], int)),
              strips_names=np.array([s[0] for s in GEO["strips"]]),
              strips_y0=np.array([s[1] for s in GEO["strips"]], float),

@@ -138,6 +138,7 @@ def test_fo_toe_drop_registered_tags():
         "fo7": "clay_feat_w0.3_td0.3_fo_sy0_toe0.35_g48x20x16",     # THE ungraded-pipe test
         "fo8": "clay_base_fo_toe0.35_sd0.6_g48x20x16",
         "fo9": "clay_feat_w0.3_sb1_td0.3_fo_toe0.35_sd0.6_g48x20x16",  # unconnected control
+        "fo6b": "clay_feat_w0.3_td0.3_fo_toe0.35_tr2_sd0.6_g48x20x16",  # 2-row drop sensitivity
     }
     specs = {s["label"]: s for s in rs.FO_TOE_MATRIX}
     assert set(specs) == set(expect)

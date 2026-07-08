@@ -97,7 +97,10 @@ def analyze_fo(path):
         s["t_fill"] = fa.fill_time(times, V)
         s["v_end_frac"] = float(V[-1]) / max(s["s_drain"], 1e-12)   # FO §7 drain-down signature
 
-    # books v2: identity vs (edge + face), schedule-aware
+    # books v2: identity (rain - dW - dPond) vs the OVERLAND EDGE ALONE, schedule-aware. The
+    # trench delivery is an INTERNAL transfer that re-enters the same edge (it resurfaces at the
+    # toe / leaves down the drop), so it is NOT added here -- a books FAIL is the tripwire for an
+    # UNMETERED path (e.g. a live seepage-BC outflow), which is exactly the discriminator we want.
     sched = (np.asarray(npz["rain_schedule"], float)
              if "rain_schedule" in npz and np.asarray(npz["rain_schedule"]).size else None)
     rate, sd = fa._f(npz, "rate"), fa._f(npz, "storm_dur")

@@ -164,6 +164,9 @@ FO_TOE_MATRIX = [
     _spec("fo8", {"PF_FREE_OUTLET": "1", "PF_TOE_DROP": "0.35", "PF_FEATURE": "0",
                   "PF_STORM_DUR": "0.6"}, FOGRID),                               # baseline + drop
     _spec("fo9", {**_FOT, "PF_TRENCH_SETBACK": "1", "PF_STORM_DUR": "0.6"}, FOGRID),  # unconnected
+    # Codex-review corroboration: the SAME total drop spread over 2 rows (gentler 0.875 step) --
+    # if CQ_toe matches fo6, the face metering + mechanism are robust to the step profile
+    _spec("fo6b", {**_FOT, "PF_TOE_ROWS": "2", "PF_STORM_DUR": "0.6", "PF_SUBSTEPS": "20"}, FOGRID),
 ]
 
 # D2 reruns (re-registration doc §7): the loam legs that dt-collapsed at SUBSTEPS 5. Same tags
@@ -223,7 +226,8 @@ def tag_for(env, grid):
     sy = float(env.get("PF_SLOPE_Y", "0.02"))
     sysuf = "" if sy == 0.02 else f"_sy{sy:g}"   # down-valley grade (fo2's ungraded leg)
     toe = float(env.get("PF_TOE_DROP", "0"))
-    toesuf = "" if toe == 0 else f"_toe{toe:g}"  # FO §7: outfall toe drop [m]
+    trows = int(env.get("PF_TOE_ROWS", "1"))
+    toesuf = "" if toe == 0 else f"_toe{toe:g}" + ("" if trows == 1 else f"_tr{trows}")  # FO §7
     if env.get("PF_TWO_STORM", "") == "1":       # B1 (v): the registered two-storm sequence
         sdsuf = "_2storm"
     else:
