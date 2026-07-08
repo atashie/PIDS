@@ -89,7 +89,7 @@ every registered comparison holds.**
   drift) is flat at 0.0025 %/0.0012 % — the documented one-time rain-off frozen-trapezoid jump,
   larger here because the burst's high edge rate makes a bigger single-dump jump (the Phase-B D3
   class). Benign; the binding books evidence is the flat drift.
-- **loam·long STALLED at ss20** (46/81 frames, books 49.75 % — the phase-boundary/stall audit
-  caught it; the long gentle storm on permeable loam is the stiffness class). SMG rung launched
-  (answer-invariant precond, E2 precedent; stalled npz set aside as `STALLED_ss20_*`; report
-  remaps loam_long to the `_pcSMG` tag). Outcome below.
+- **loam·long STALLED at ss20** (46/81 frames, books 49.75 %) → **SMG rung CLEAN** (81/81,
+  books 0.17 %): CQ 5.511 = 48.3 × storage = 2.22 × its reference — regime + duration PASS.
+  The one cell needing the second solver rung. **Every cell now complete; all gates PASS.**
+  Binding record: `validation/sanity/fo_soil_storm_battery__2026-07-08.md`.
