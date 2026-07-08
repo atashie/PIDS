@@ -221,7 +221,7 @@ def analyze_rc(path):
     """Coupled-recharge summary: R = soil-moisture gain excluding the channel+drywell fill;
     backup = surface pond + overland edge; books + stall + saturation context."""
     npz = fa.load(path)
-    s = fa.analyze_fo(path)                      # q_edge (overland, backup), books, stall, consumed
+    s = analyze_fo(path)                         # q_edge (overland, backup), books, stall, consumed
     t = np.asarray(npz["times"], float)
     dzs = np.asarray(npz["dz_scale"], float)
     dx, dy, dz = (fa._f(npz, k) for k in ("dx", "dy", "dz"))
