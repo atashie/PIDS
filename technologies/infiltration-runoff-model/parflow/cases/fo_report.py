@@ -201,13 +201,101 @@ def report_ss(root):
                   f"{r['cq']:.3f} -> {'PASS' if lo['cq'] > r['cq'] else 'FAIL'}")
 
 
+RC_RUNS = {
+    "clay_dry_ref":  "trench_clay_feat_w0.3_td0.3_well0.25_nogw_ic-150_sd0.6_h3_g48x20x48.npz",
+    "clay_dry_long": "trench_clay_feat_w0.3_td0.3_well0.25_nogw_ic-150_sd1.2_h3_g48x20x48.npz",
+    "clay_wet_ref":  "trench_clay_feat_w0.3_td0.3_well0.25_nogw_ic-3.3_sd0.6_h3_g48x20x48.npz",
+    "clay_wet_long": "trench_clay_feat_w0.3_td0.3_well0.25_nogw_ic-3.3_sd1.2_h3_g48x20x48.npz",
+    "loam_dry_ref":  "trench_loam_feat_w0.3_td0.3_well0.25_nogw_ic-150_sd0.6_h3_g48x20x48.npz",
+    "loam_dry_long": "trench_loam_feat_w0.3_td0.3_well0.25_nogw_ic-150_sd1.2_h3_g48x20x48.npz",
+    "loam_wet_ref":  "trench_loam_feat_w0.3_td0.3_well0.25_nogw_ic-3.3_sd0.6_h3_g48x20x48.npz",
+    "loam_wet_long": "trench_loam_feat_w0.3_td0.3_well0.25_nogw_ic-3.3_sd1.2_h3_g48x20x48.npz",
+    "clay_dry_ctl":  "trench_clay_feat_w0.3_td0.3_fo_toe0.35_ic-150_sd0.6_h3_g48x20x48.npz",
+    "clay_wet_ctl":  "trench_clay_feat_w0.3_td0.3_fo_toe0.35_ic-3.3_sd0.6_h3_g48x20x48.npz",
+    "loam_dry_ctl":  "trench_loam_feat_w0.3_td0.3_fo_toe0.35_ic-150_sd0.6_h3_g48x20x48.npz",
+    "loam_wet_ctl":  "trench_loam_feat_w0.3_td0.3_fo_toe0.35_ic-3.3_sd0.6_h3_g48x20x48.npz",
+}
+
+
+def analyze_rc(path):
+    """Coupled-recharge summary: R = soil-moisture gain excluding the channel+drywell fill;
+    backup = surface pond + overland edge; books + stall + saturation context."""
+    npz = fa.load(path)
+    s = fa.analyze_fo(path)                      # q_edge (overland, backup), books, stall, consumed
+    t = np.asarray(npz["times"], float)
+    dzs = np.asarray(npz["dz_scale"], float)
+    dx, dy, dz = (fa._f(npz, k) for k in ("dx", "dy", "dz"))
+    x, y, z = (np.asarray(npz[k], float) for k in ("x", "y", "z"))
+    layer_vol = dx * dy * dz * dzs
+    boxes = [np.asarray(npz["feat_box"], float)]
+    if "well_box" in npz and bool(np.asarray(npz.get("well_on", False))):
+        boxes.append(np.asarray(npz["well_box"], float))
+    th = fa.corrected_theta(npz)
+    _, s["recharge"] = fa.soil_recharge(th, x, y, z, layer_vol, boxes)
+    s["pond_end"] = float(np.maximum(np.asarray(npz["press"], float)[-1, -1, :, :], 0.0).sum() * dx * dy)
+    s["overflow"] = s["pond_end"] + s["q_edge"]      # the "soil cannot accept it" signal
+    return s
+
+
+def report_rc(root):
+    """Coupled capture-and-recharge (doc 2026-07-08): dry vs wet recharge + capture-vs-drain."""
+    S = {}
+    for k, fn in RC_RUNS.items():
+        p = os.path.join(root, fn)
+        if os.path.exists(p):
+            S[k] = analyze_rc(p)
+        else:
+            print(f"[pending] {k}: {fn}")
+    print(f"\n{'cell':>13s} {'frames':>6s} {'stall':>5s} {'recharge':>8s} {'overflow':>8s} "
+          f"{'q_edge':>7s} {'pond_end':>8s} {'booksV2%':>9s}")
+    for k, s in S.items():
+        gb2, ge2, gd2 = s["gate_books_v2"]
+        print(f"{k:>13s} {s['n_frames']:>6d} {str(s['stalled']):>5s} {s['recharge']:>8.4f} "
+              f"{s['overflow']:>8.4f} {s['q_edge']:>7.3f} {s['pond_end']:>8.4f} "
+              f"{('P' if gb2 else 'F')+f' {100*ge2:.2f}':>9s}")
+
+    S = {k: v for k, v in S.items() if not v["stalled"]}
+    print("\n-- G-recharge-dry-wet (PRIMARY: R_dry > R_wet per soil, coupled) --")
+    for soil in ("clay", "loam"):
+        for storm in ("ref", "long"):
+            d, w = f"{soil}_dry_{storm}", f"{soil}_wet_{storm}"
+            if d in S and w in S:
+                ok = S[d]["recharge"] > S[w]["recharge"]
+                print(f"   {soil} {storm}: R_dry {S[d]['recharge']:.4f} vs R_wet {S[w]['recharge']:.4f}"
+                      f"  -> {'PASS' if ok else 'FAIL'}")
+    print("\n-- G-backup (wet overflow > dry overflow) --")
+    for soil in ("clay", "loam"):
+        d, w = f"{soil}_dry_ref", f"{soil}_wet_ref"
+        if d in S and w in S:
+            ok = S[w]["overflow"] > S[d]["overflow"]
+            print(f"   {soil}: overflow wet {S[w]['overflow']:.4f} vs dry {S[d]['overflow']:.4f}"
+                  f"  -> {'PASS' if ok else 'FAIL'}")
+    print("\n-- G-capture-vs-drain (coupled recharge > control off-site loss, per soil x wetness) --")
+    for soil in ("clay", "loam"):
+        for wet in ("dry", "wet"):
+            cpl, ctl = f"{soil}_{wet}_ref", f"{soil}_{wet}_ctl"
+            if cpl in S and ctl in S:
+                # control off-site loss = its overland edge (drains off-site); its recharge for context
+                drain = S[ctl]["q_edge"]
+                print(f"   {soil} {wet}: coupled R {S[cpl]['recharge']:.4f} vs control off-site "
+                      f"{drain:.4f}  -> {'PASS' if S[cpl]['recharge'] > drain else 'FAIL'}")
+    print("\n-- G-soil (clay vs loam recharge, dry ref) --")
+    if "clay_dry_ref" in S and "loam_dry_ref" in S:
+        print(f"   R clay {S['clay_dry_ref']['recharge']:.4f} vs loam {S['loam_dry_ref']['recharge']:.4f}"
+              f"  ({'clay accepts less' if S['clay_dry_ref']['recharge'] < S['loam_dry_ref']['recharge'] else 'comparable'})")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", default="/root/parflow-runs/trench_v1/summaries")
     ap.add_argument("--ss", action="store_true", help="the free-drainage soil/storm battery")
+    ap.add_argument("--rc", action="store_true", help="the coupled capture-and-recharge phase")
     a = ap.parse_args()
     if a.ss:
         report_ss(a.root)
+        return
+    if a.rc:
+        report_rc(a.root)
         return
     S = {}
     for k, fn in RUNS.items():

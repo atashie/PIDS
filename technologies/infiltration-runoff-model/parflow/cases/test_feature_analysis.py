@@ -238,6 +238,26 @@ def test_stalled_flags_missing_phase_boundary_frame():
     assert fa.analyze_run(good)["stalled"] is False
 
 
+def test_soil_recharge_excludes_feature_boxes():
+    # coupled-recharge metric: soil-moisture GAIN from t=0, over cells NOT in the feature/well boxes
+    x = np.array([0.5, 1.5, 2.5]); y = np.array([0.5, 1.5]); z = np.array([0.5, 1.5])
+    # theta rises by 0.1 everywhere between the two frames
+    theta = np.zeros((2, 2, 2, 3))
+    theta[0] = 0.2
+    theta[1] = 0.3
+    layer_vol = np.array([1.0, 1.0])           # per-z cell volume (nz,)
+    # exclude the box covering x in [1,2], all y, all z (the middle column = 2 cells x 2 z x 2 y = 4 cells... here x-col 1)
+    feat = np.array([1.0, 2.0, 0.0, 2.0, 0.0, 2.0])
+    series, total = fa.soil_recharge(theta, x, y, z, layer_vol, [feat])
+    # soil cells = x-cols 0 and 2 (2 cols x 2 y x 2 z = 8 cells), each gains 0.1 * vol 1.0 = 0.1
+    assert total == pytest.approx(8 * 0.1)
+    assert series[0] == pytest.approx(0.0)
+    # excluding TWO boxes (feat + a second) removes more cells
+    well = np.array([2.0, 3.0, 0.0, 2.0, 0.0, 2.0])   # x-col 2
+    _, total2 = fa.soil_recharge(theta, x, y, z, layer_vol, [feat, well])
+    assert total2 == pytest.approx(4 * 0.1)           # only x-col 0 remains (4 cells)
+
+
 def test_analyze_run_uses_saved_rain_schedule():
     # a two-storm npz carries its schedule; cum_rain must integrate it, not rate*min(t, storm_dur)
     press = np.full((5, 1, 2, 1), -1.0)

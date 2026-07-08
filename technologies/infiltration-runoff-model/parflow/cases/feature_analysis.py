@@ -274,6 +274,27 @@ def vessel_drainable_storage(theta, mask, layer_vol):
     return series, float(series.max())
 
 
+def soil_recharge(theta, x, y, z, layer_vol, boxes):
+    """Coupled-recharge metric: soil-moisture GAIN [m^3] from t=0, integrated over SOIL cells only
+    (cells NOT inside any of ``boxes`` = the channel + drywell fill). ``boxes`` = list of
+    [x0,x1,y0,y1,z0,z1]; membership by center-in-box (matching ParFlow's geometry assignment).
+    Returns (series over frames, total = series[-1]). ``layer_vol`` (nz,) = per-z cell volume."""
+    theta = np.asarray(theta, float)
+    x, y, z = (np.asarray(a, float) for a in (x, y, z))
+    soil = np.ones((z.size, y.size, x.size), bool)
+    for b in boxes:
+        if not np.all(np.isfinite(b)):
+            continue
+        ix = (x >= b[0] - 1e-12) & (x <= b[1] + 1e-12)
+        iy = (y >= b[2] - 1e-12) & (y <= b[3] + 1e-12)
+        iz = (z >= b[4] - 1e-12) & (z <= b[5] + 1e-12)
+        soil &= ~(iz[:, None, None] & iy[None, :, None] & ix[None, None, :])
+    vol = np.broadcast_to(np.asarray(layer_vol, float)[:, None, None], soil.shape)
+    dtheta = theta - theta[0]
+    series = np.array([(dtheta[t] * vol)[soil].sum() for t in range(theta.shape[0])])
+    return series, float(series[-1])
+
+
 def gate_lane(q_monitor, monitor_rain, cum_rain, tol_frac=0.005):
     """G-lane, ONE-SIDED (spike iteration 2): only a monitor SURPLUS over its rain share indicates
     lane contamination; a deficit is pad-clay infiltration (real physics, benign -- S2/S4 showed a
