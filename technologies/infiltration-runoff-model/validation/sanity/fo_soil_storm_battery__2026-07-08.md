@@ -80,6 +80,11 @@ capacity to stay ahead of the storm:
 fo6/fo8 (clay ref/base) ran at their banked ss5; all new runs pre-armed ss20 (validated
 answer-invariant). Stalled npz set aside as `STALLED_ss20_*`.
 
+**Solver answer-invariance anchor (for the loam·long SMG number):** clay·long ran clean at BOTH
+ss20 and SMG → CQ 5.8667 vs 5.8684 = **0.030 % apart**. The PFMG(ss20)-vs-SMG preconditioner is
+answer-invariant on a completing case here, so banking loam·long's SMG number as its physical
+value is validated by a direct twin, not just the E2 precedent (Codex Q5).
+
 ## 5. Fencing
 
 One geometry (3×4 m, 48×20×16), one grid, one trench length/width/depth, one fill Ks (864), two
