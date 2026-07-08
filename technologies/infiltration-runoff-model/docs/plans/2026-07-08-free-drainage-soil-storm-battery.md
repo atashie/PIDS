@@ -64,7 +64,18 @@ reported). If burst ≥ ref (no intensity cap), the free toe has effectively unb
 these scales (also a real result). Every stall = solver ledger (ss20 pre-armed → SMG → envelope
 finding, reported not hidden); every deviation logged in §3.
 
-## 3. Iteration log (appended as it happens)
+## 3b. Sand extension (Arik 2026-07-08) — the registered NULL prediction
+
+Extend to a third, coarse soil (**sand**, Carsel-Parrish: θr 0.045, θs 0.43, α 14.5, n 2.68,
+**Ks 7.128 m/d** — the fill's grain shape at realistic sand conductivity). Runs: sand ×
+{ref, burst, long} + sand baseline (4 new). **Arik's pre-stated expectation: a NULL result —
+the feature has no impact.** Registered mechanism + falsifiable prediction: sand's infiltration
+capacity (Ks 7.13 m/d) is 14× the reference rain (0.5) and 3.5× the burst (2.0), so **no water
+ponds and nothing routes overland to the trench line** — the trench cannot saturate, so it
+cannot convey. **Predict G-ss-regime NOT REACHED in every sand cell (CQ < 2× storage, in
+practice CQ ≈ 0);** the baseline runoff ≈ 0 (rain ≈ soil storage gain). **Falsification:** if any
+sand cell reaches the regime, the null is wrong and the mechanism (surface supply) is
+incomplete — reported. Same construction, ss20 pre-armed, all audits armed.
 
 **First pass (2026-07-08): the conveyance regime GENERALIZES across both soils and all storms;
 every registered comparison holds.**

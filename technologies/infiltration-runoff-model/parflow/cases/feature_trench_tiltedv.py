@@ -150,7 +150,8 @@ FZ0, FZ1 = max(H - TRENCH_DEPTH, 0.0), H                      # z from (H-depth)
 # --- soils (SI m/day) -- VERBATIM from feature_probe_tiltedv.py -------------------------------
 CLAY = dict(theta_r=0.098, theta_s=0.459, alpha=1.50, n=1.25, Ks=0.148)
 LOAM = dict(theta_r=0.078, theta_s=0.43, alpha=3.6, n=1.56, Ks=0.25)
-SOILS = {"clay": CLAY, "loam": LOAM}
+SAND = dict(theta_r=0.045, theta_s=0.43, alpha=14.5, n=2.68, Ks=7.128)  # Carsel-Parrish sand
+SOILS = {"clay": CLAY, "loam": LOAM, "sand": SAND}
 # the trench fill = COARSE SAND shape (deck's SAND vG shape), Ks overridable via PF_FEAT_KS
 FEATURE = dict(theta_r=0.045, theta_s=0.43, alpha=14.5, n=2.68, Ks=FEAT_KS)
 

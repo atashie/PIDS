@@ -189,6 +189,13 @@ FO_SS_MATRIX = [
     # solver answer-invariance anchors (Codex Q5/Q7): clay_long ss20-vs-SMG twin (0.030%) and
     # clay_ref ss5-vs-ss20 (0.13%) -- documented in the record; specs kept for reproducibility
     _spec("ss_clay_long_smg", {**_SSF, "PF_STORM_DUR": "1.2", "PF_PRECOND": "SMG"}, FOGRID),
+    # sand extension (Arik 2026-07-08): the registered NULL (sand infiltrates everything; no
+    # surface supply reaches the trench -> no conveyance). 3 storms + baseline.
+    _spec("ss_sand_ref", {**_SSF, "PF_SCENARIOS": "sand", "PF_STORM_DUR": "0.6"}, FOGRID),
+    _spec("ss_sand_burst", {**_SSF, "PF_SCENARIOS": "sand", "PF_RAIN_RATE": "2.0",
+                            "PF_STORM_DUR": "0.15"}, FOGRID),
+    _spec("ss_sand_long", {**_SSF, "PF_SCENARIOS": "sand", "PF_STORM_DUR": "1.2"}, FOGRID),
+    _spec("ss_sand_base", {**_SSB, "PF_SCENARIOS": "sand", "PF_STORM_DUR": "0.6"}, FOGRID),
 ]
 
 # D2 reruns (re-registration doc §7): the loam legs that dt-collapsed at SUBSTEPS 5. Same tags

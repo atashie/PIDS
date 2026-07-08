@@ -43,6 +43,11 @@ SS_RUNS = {
     "loam_long":  "trench_loam_feat_w0.3_td0.3_fo_toe0.35_sd1.2_pcSMG_g48x20x16.npz",
     "clay_base":  "trench_clay_base_fo_toe0.35_sd0.6_g48x20x16.npz",                   # fo8
     "loam_base":  "trench_loam_base_fo_toe0.35_sd0.6_g48x20x16.npz",
+    # sand extension (registered null)
+    "sand_ref":   "trench_sand_feat_w0.3_td0.3_fo_toe0.35_sd0.6_g48x20x16.npz",
+    "sand_burst": "trench_sand_feat_w0.3_td0.3_fo_toe0.35_sd0.15_rr2_g48x20x16.npz",
+    "sand_long":  "trench_sand_feat_w0.3_td0.3_fo_toe0.35_sd1.2_g48x20x16.npz",
+    "sand_base":  "trench_sand_base_fo_toe0.35_sd0.6_g48x20x16.npz",
 }
 
 
@@ -165,10 +170,17 @@ def report_ss(root):
 
     S = {k: v for k, v in S.items() if not v["stalled"]}
     print("\n-- G-ss-regime (CQ >= 2x own S_drain): the conveyance-regime generalization --")
-    for k in ("clay_ref", "clay_burst", "clay_long", "loam_ref", "loam_burst", "loam_long"):
+    for k in ("clay_ref", "clay_burst", "clay_long", "loam_ref", "loam_burst", "loam_long",
+              "sand_ref", "sand_burst", "sand_long"):
         if k in S:
             r = S[k]["cq"] / S[k]["s_drain"]
-            print(f"   {k:>11s}: {r:>6.2f}x  -> {'REACHED' if r >= 2 else 'NOT reached'}")
+            tag = "REACHED" if r >= 2 else "NOT reached"
+            note = " (registered NULL)" if k.startswith("sand") else ""
+            print(f"   {k:>11s}: {r:>6.2f}x  -> {tag}{note}")
+    if "sand_base" in S:
+        print(f"\n-- sand NULL context: baseline toe edge {S['sand_base']['q_edge']:.4f} m3 "
+              f"(vs clay {S.get('clay_base', {}).get('q_edge', float('nan')):.3f}); "
+              f"~0 => rain infiltrates, no surface supply to the trench")
     if "loam_ref" in S and "clay_ref" in S:
         print(f"\n-- G-ss-competition (loam < clay at ref): CQ loam {S['loam_ref']['cq']:.3f} vs "
               f"clay {S['clay_ref']['cq']:.3f} -> {'PASS' if S['loam_ref']['cq'] < S['clay_ref']['cq'] else 'FAIL'}")

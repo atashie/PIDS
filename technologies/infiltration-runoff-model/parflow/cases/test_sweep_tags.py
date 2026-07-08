@@ -158,6 +158,11 @@ def test_fo_soil_storm_registered_tags():
         # SMG rung (banked loam_long cell) + answer-invariance anchor specs (Codex review)
         "ss_loam_long_smg": "loam_feat_w0.3_td0.3_fo_toe0.35_sd1.2_pcSMG_g48x20x16",
         "ss_clay_long_smg": "clay_feat_w0.3_td0.3_fo_toe0.35_sd1.2_pcSMG_g48x20x16",
+        # sand extension (Arik 2026-07-08, registered null)
+        "ss_sand_ref":   "sand_feat_w0.3_td0.3_fo_toe0.35_sd0.6_g48x20x16",
+        "ss_sand_burst": "sand_feat_w0.3_td0.3_fo_toe0.35_sd0.15_rr2_g48x20x16",
+        "ss_sand_long":  "sand_feat_w0.3_td0.3_fo_toe0.35_sd1.2_g48x20x16",
+        "ss_sand_base":  "sand_base_fo_toe0.35_sd0.6_g48x20x16",
     }
     specs = {s["label"]: s for s in rs.FO_SS_MATRIX}
     assert set(specs) == set(expect)
