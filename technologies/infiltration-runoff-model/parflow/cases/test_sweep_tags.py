@@ -146,6 +146,25 @@ def test_fo_toe_drop_registered_tags():
         assert rs.tag_for(specs[label]["env"], specs[label]["grid"]) == tag, label
 
 
+def test_fo_soil_storm_registered_tags():
+    # free-drainage soil/storm battery (doc 2026-07-08): 2 soils x 3 storms + a loam baseline
+    expect = {
+        "ss_clay_burst": "clay_feat_w0.3_td0.3_fo_toe0.35_sd0.15_rr2_g48x20x16",
+        "ss_clay_long":  "clay_feat_w0.3_td0.3_fo_toe0.35_sd1.2_g48x20x16",
+        "ss_loam_ref":   "loam_feat_w0.3_td0.3_fo_toe0.35_sd0.6_g48x20x16",
+        "ss_loam_burst": "loam_feat_w0.3_td0.3_fo_toe0.35_sd0.15_rr2_g48x20x16",
+        "ss_loam_long":  "loam_feat_w0.3_td0.3_fo_toe0.35_sd1.2_g48x20x16",
+        "ss_loam_base":  "loam_base_fo_toe0.35_sd0.6_g48x20x16",
+    }
+    specs = {s["label"]: s for s in rs.FO_SS_MATRIX}
+    assert set(specs) == set(expect)
+    for label, tag in expect.items():
+        assert rs.tag_for(specs[label]["env"], specs[label]["grid"]) == tag, label
+    # every new run pre-arms the validated ss20 lever
+    for s in rs.FO_SS_MATRIX:
+        assert s["env"].get("PF_SUBSTEPS") == "20", s["label"]
+
+
 def test_trench_depth_suffix_default_unchanged():
     # full-depth default stays untagged (banked-tag compatibility); non-default depth is tagged
     env = {"PF_TRENCH_W": "0.30", "PF_NOGW": "1"}

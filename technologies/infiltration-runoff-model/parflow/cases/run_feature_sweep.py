@@ -169,6 +169,21 @@ FO_TOE_MATRIX = [
     _spec("fo6b", {**_FOT, "PF_TOE_ROWS": "2", "PF_STORM_DUR": "0.6", "PF_SUBSTEPS": "20"}, FOGRID),
 ]
 
+# ---- Free-drainage soil/storm battery (doc 2026-07-08): 2 soils x 3 storms + competition base -
+# Construction = fo6 free-drainage outfall (toe drop 0.35); ss20 pre-armed on all (stall-prone
+# loam + intense storms; answer-invariant). clay/ref (fo6) + clay/base (fo8) reused from FO-toe.
+_SSF = {**_FOT, "PF_SUBSTEPS": "20"}                       # feature, free-drainage, ss20
+_SSB = {"PF_FREE_OUTLET": "1", "PF_TOE_DROP": "0.35", "PF_FEATURE": "0", "PF_SUBSTEPS": "20"}
+FO_SS_MATRIX = [
+    _spec("ss_clay_burst", {**_SSF, "PF_RAIN_RATE": "2.0", "PF_STORM_DUR": "0.15"}, FOGRID),
+    _spec("ss_clay_long", {**_SSF, "PF_STORM_DUR": "1.2"}, FOGRID),
+    _spec("ss_loam_ref", {**_SSF, "PF_SCENARIOS": "loam", "PF_STORM_DUR": "0.6"}, FOGRID),
+    _spec("ss_loam_burst", {**_SSF, "PF_SCENARIOS": "loam", "PF_RAIN_RATE": "2.0",
+                            "PF_STORM_DUR": "0.15"}, FOGRID),
+    _spec("ss_loam_long", {**_SSF, "PF_SCENARIOS": "loam", "PF_STORM_DUR": "1.2"}, FOGRID),
+    _spec("ss_loam_base", {**_SSB, "PF_SCENARIOS": "loam", "PF_STORM_DUR": "0.6"}, FOGRID),
+]
+
 # D2 reruns (re-registration doc §7): the loam legs that dt-collapsed at SUBSTEPS 5. Same tags
 # (SUBSTEPS is a solver knob, untagged); the stalled npzs are set aside as STALLED_ss5_* first.
 BPRIME_SS20 = [
@@ -416,6 +431,7 @@ def main():
     ap.add_argument("--bprime-rerun2", action="store_true", help="D4 baseline reruns (wt_base ss20; 2s_base SMG)")
     ap.add_argument("--fo", action="store_true", help="run the FO spike (shallow trench + free toe outlet, 5 runs)")
     ap.add_argument("--fo-toe", action="store_true", help="run the FO toe-drop follow-up (outfall drop, 4 runs)")
+    ap.add_argument("--fo-ss", action="store_true", help="run the free-drainage soil/storm battery (6 runs)")
     a = ap.parse_args()
     if a.bprime:
         do_run(BPRIME_MATRIX, label="B'")
@@ -431,6 +447,9 @@ def main():
         return
     if a.fo_toe:
         do_run(FO_TOE_MATRIX, label="FO-toe")
+        return
+    if a.fo_ss:
+        do_run(FO_SS_MATRIX, label="FO-SS")
         return
     if a.a2:
         do_run(A2_MATRIX, label="A2")

@@ -29,6 +29,19 @@ RUNS = {
     "fo7": "trench_clay_feat_w0.3_td0.3_fo_sy0_toe0.35_g48x20x16.npz",
     "fo8": "trench_clay_base_fo_toe0.35_sd0.6_g48x20x16.npz",
     "fo9": "trench_clay_feat_w0.3_sb1_td0.3_fo_toe0.35_sd0.6_g48x20x16.npz",
+    "fo6b": "trench_clay_feat_w0.3_td0.3_fo_toe0.35_tr2_sd0.6_g48x20x16.npz",
+}
+
+# Free-drainage soil/storm battery (doc 2026-07-08): 2 soils x 3 storms + competition baselines
+SS_RUNS = {
+    "clay_ref":   "trench_clay_feat_w0.3_td0.3_fo_toe0.35_sd0.6_g48x20x16.npz",       # fo6
+    "clay_burst": "trench_clay_feat_w0.3_td0.3_fo_toe0.35_sd0.15_rr2_g48x20x16.npz",
+    "clay_long":  "trench_clay_feat_w0.3_td0.3_fo_toe0.35_sd1.2_g48x20x16.npz",
+    "loam_ref":   "trench_loam_feat_w0.3_td0.3_fo_toe0.35_sd0.6_g48x20x16.npz",
+    "loam_burst": "trench_loam_feat_w0.3_td0.3_fo_toe0.35_sd0.15_rr2_g48x20x16.npz",
+    "loam_long":  "trench_loam_feat_w0.3_td0.3_fo_toe0.35_sd1.2_g48x20x16.npz",
+    "clay_base":  "trench_clay_base_fo_toe0.35_sd0.6_g48x20x16.npz",                   # fo8
+    "loam_base":  "trench_loam_base_fo_toe0.35_sd0.6_g48x20x16.npz",
 }
 
 
@@ -96,6 +109,11 @@ def analyze_fo(path):
         V, s["s_drain"] = fa.vessel_drainable_storage(npz["theta"], mask, lv)
         s["t_fill"] = fa.fill_time(times, V)
         s["v_end_frac"] = float(V[-1]) / max(s["s_drain"], 1e-12)   # FO §7 drain-down signature
+        # storm-end vessel saturation (the intensity-gate attribution: did the burst fill it?)
+        sd0 = fa._f(npz, "storm_dur")
+        i_se = int(np.argmin(np.abs(times - min(sd0, times[-1]))))
+        th_i = fa.corrected_theta(npz)[i_se]
+        s["vessel_s_end"] = fa.vessel_mean_saturation(th_i, mask, fa._f(npz, "feat_porosity"))
 
     # books v2: identity (rain - dW - dPond) vs the OVERLAND EDGE ALONE, schedule-aware. The
     # trench delivery is an INTERNAL transfer that re-enters the same edge (it resurfaces at the
@@ -124,10 +142,60 @@ def analyze_fo(path):
     return s
 
 
+def report_ss(root):
+    """Free-drainage soil/storm battery (doc 2026-07-08) evaluation."""
+    S = {}
+    for k, fn in SS_RUNS.items():
+        p = os.path.join(root, fn)
+        if os.path.exists(p):
+            S[k] = analyze_fo(p)
+        else:
+            print(f"[pending] {k}: {fn}")
+    print(f"\n{'cell':>11s} {'frames':>6s} {'stall':>5s} {'CQ_toe':>7s} {'S_drain':>7s} "
+          f"{'CQ/Sdr':>6s} {'t_fill':>6s} {'vS_end':>6s} {'q_edge':>7s} {'booksV2%':>9s}")
+    for k, s in S.items():
+        gb2, ge2, gd2 = s["gate_books_v2"]
+        sd = s.get("s_drain", float("nan"))
+        cq = s.get("cq", float("nan"))
+        print(f"{k:>11s} {s['n_frames']:>6d} {str(s['stalled']):>5s} {cq:>7.4f} {sd:>7.4f} "
+              f"{(cq/sd if sd==sd and sd>0 else float('nan')):>6.2f} "
+              f"{s.get('t_fill', float('nan')):>6.3f} {s.get('vessel_s_end', float('nan')):>6.3f} "
+              f"{s['q_edge']:>7.3f} {('P' if gb2 else 'F')+f' {100*ge2:.2f}':>9s}")
+
+    S = {k: v for k, v in S.items() if not v["stalled"]}
+    print("\n-- G-ss-regime (CQ >= 2x own S_drain): the conveyance-regime generalization --")
+    for k in ("clay_ref", "clay_burst", "clay_long", "loam_ref", "loam_burst", "loam_long"):
+        if k in S:
+            r = S[k]["cq"] / S[k]["s_drain"]
+            print(f"   {k:>11s}: {r:>6.2f}x  -> {'REACHED' if r >= 2 else 'NOT reached'}")
+    if "loam_ref" in S and "clay_ref" in S:
+        print(f"\n-- G-ss-competition (loam < clay at ref): CQ loam {S['loam_ref']['cq']:.3f} vs "
+              f"clay {S['clay_ref']['cq']:.3f} -> {'PASS' if S['loam_ref']['cq'] < S['clay_ref']['cq'] else 'FAIL'}")
+        if "loam_base" in S and "clay_base" in S:
+            print(f"   supply proxy (baseline toe edge): loam {S['loam_base']['q_edge']:.3f} vs "
+                  f"clay {S['clay_base']['q_edge']:.3f} -> "
+                  f"{'PASS' if S['loam_base']['q_edge'] < S['clay_base']['q_edge'] else 'FAIL'}")
+    for soil in ("clay", "loam"):
+        if f"{soil}_burst" in S and f"{soil}_ref" in S:
+            b, r = S[f"{soil}_burst"], S[f"{soil}_ref"]
+            print(f"\n-- G-ss-intensity {soil} (burst < ref, same depth): CQ {b['cq']:.3f} vs "
+                  f"{r['cq']:.3f} -> {'PASS' if b['cq'] < r['cq'] else 'FAIL'}  "
+                  f"[burst vessel_s_end {b.get('vessel_s_end', float('nan')):.2f}, "
+                  f"t_fill {b.get('t_fill', float('nan')):.3f}]")
+        if f"{soil}_long" in S and f"{soil}_ref" in S:
+            lo, r = S[f"{soil}_long"], S[f"{soil}_ref"]
+            print(f"-- G-ss-duration {soil} (long > ref, 2x volume): CQ {lo['cq']:.3f} vs "
+                  f"{r['cq']:.3f} -> {'PASS' if lo['cq'] > r['cq'] else 'FAIL'}")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", default="/root/parflow-runs/trench_v1/summaries")
+    ap.add_argument("--ss", action="store_true", help="the free-drainage soil/storm battery")
     a = ap.parse_args()
+    if a.ss:
+        report_ss(a.root)
+        return
     S = {}
     for k, fn in RUNS.items():
         p = os.path.join(a.root, fn)
