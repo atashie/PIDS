@@ -198,6 +198,29 @@ FO_SS_MATRIX = [
     _spec("ss_sand_base", {**_SSB, "PF_SCENARIOS": "sand", "PF_STORM_DUR": "0.6"}, FOGRID),
 ]
 
+# ---- Coupled capture-and-recharge phase (doc 2026-07-08): channel -> vertical drywell -> -------
+# recharge into dry/wet soil. Deep column (H 3m, NZ 48), closed subsurface, ss20 pre-armed (stiff).
+RCGRID = (48, 20, 48)
+_RC = {"PF_TRENCH_W": "0.30", "PF_TRENCH_DEPTH": "0.3", "PF_WELL_W": "0.25", "PF_NOGW": "1",
+       "PF_DOMAIN_H": "3.0", "PF_SUBSTEPS": "20"}                       # coupled channel+drywell
+_RCC = {"PF_TRENCH_W": "0.30", "PF_TRENCH_DEPTH": "0.3", "PF_FREE_OUTLET": "1", "PF_TOE_DROP": "0.35",
+        "PF_DOMAIN_H": "3.0", "PF_SUBSTEPS": "20"}                      # free-outlet channel control
+_DRY, _WET = "-150", "-3.3"
+RC_MATRIX = [
+    _spec("rc_clay_dry_ref", {**_RC, "PF_IC_PSI": _DRY, "PF_STORM_DUR": "0.6"}, RCGRID),
+    _spec("rc_clay_dry_long", {**_RC, "PF_IC_PSI": _DRY, "PF_STORM_DUR": "1.2"}, RCGRID),
+    _spec("rc_clay_wet_ref", {**_RC, "PF_IC_PSI": _WET, "PF_STORM_DUR": "0.6"}, RCGRID),
+    _spec("rc_clay_wet_long", {**_RC, "PF_IC_PSI": _WET, "PF_STORM_DUR": "1.2"}, RCGRID),
+    _spec("rc_loam_dry_ref", {**_RC, "PF_SCENARIOS": "loam", "PF_IC_PSI": _DRY, "PF_STORM_DUR": "0.6"}, RCGRID),
+    _spec("rc_loam_dry_long", {**_RC, "PF_SCENARIOS": "loam", "PF_IC_PSI": _DRY, "PF_STORM_DUR": "1.2"}, RCGRID),
+    _spec("rc_loam_wet_ref", {**_RC, "PF_SCENARIOS": "loam", "PF_IC_PSI": _WET, "PF_STORM_DUR": "0.6"}, RCGRID),
+    _spec("rc_loam_wet_long", {**_RC, "PF_SCENARIOS": "loam", "PF_IC_PSI": _WET, "PF_STORM_DUR": "1.2"}, RCGRID),
+    _spec("rc_clay_dry_ctl", {**_RCC, "PF_IC_PSI": _DRY, "PF_STORM_DUR": "0.6"}, RCGRID),
+    _spec("rc_clay_wet_ctl", {**_RCC, "PF_IC_PSI": _WET, "PF_STORM_DUR": "0.6"}, RCGRID),
+    _spec("rc_loam_dry_ctl", {**_RCC, "PF_SCENARIOS": "loam", "PF_IC_PSI": _DRY, "PF_STORM_DUR": "0.6"}, RCGRID),
+    _spec("rc_loam_wet_ctl", {**_RCC, "PF_SCENARIOS": "loam", "PF_IC_PSI": _WET, "PF_STORM_DUR": "0.6"}, RCGRID),
+]
+
 # D2 reruns (re-registration doc §7): the loam legs that dt-collapsed at SUBSTEPS 5. Same tags
 # (SUBSTEPS is a solver knob, untagged); the stalled npzs are set aside as STALLED_ss5_* first.
 BPRIME_SS20 = [
@@ -257,6 +280,10 @@ def tag_for(env, grid):
     toe = float(env.get("PF_TOE_DROP", "0"))
     trows = int(env.get("PF_TOE_ROWS", "1"))
     toesuf = "" if toe == 0 else f"_toe{toe:g}" + ("" if trows == 1 else f"_tr{trows}")  # FO §7
+    # coupled recharge phase (doc 2026-07-08): drywell, uniform-psi IC, deep column
+    wellsuf = "" if float(env.get("PF_WELL_W", "0")) == 0 else f"_well{float(env['PF_WELL_W']):g}"
+    icsuf = "" if "PF_IC_PSI" not in env else f"_ic{float(env['PF_IC_PSI']):g}"
+    hsuf = "" if float(env.get("PF_DOMAIN_H", "1.0")) == 1.0 else f"_h{float(env['PF_DOMAIN_H']):g}"
     if env.get("PF_TWO_STORM", "") == "1":       # B1 (v): the registered two-storm sequence
         sdsuf = "_2storm"
     else:
@@ -275,10 +302,10 @@ def tag_for(env, grid):
         kssuf = "" if ks == 864.0 else f"_ks{ks:g}"  # E1: non-default fill Ks tagged (collision guard)
         td = float(env.get("PF_TRENCH_DEPTH", "1.0"))
         tdsuf = "" if td == 1.0 else f"_td{td:g}"    # FO spike: shallow trench tagged
-        return (f"{soil}_feat_w{w:g}{sbs}{kssuf}{tdsuf}{'_nogw' if nogw else ''}{padsuf}{fosuf}"
-                f"{sysuf}{toesuf}{sdsuf}{rrsuf}{tolsuf}{zsuf}{pcsuf}{etasuf}{gridsuf}")
-    return (f"{soil}_base{'_nogw' if nogw else ''}{padsuf}{fosuf}{sysuf}{toesuf}{sdsuf}{rrsuf}"
-            f"{tolsuf}{zsuf}{pcsuf}{etasuf}{gridsuf}")
+        return (f"{soil}_feat_w{w:g}{sbs}{kssuf}{tdsuf}{wellsuf}{'_nogw' if nogw else ''}{padsuf}{fosuf}"
+                f"{sysuf}{toesuf}{icsuf}{sdsuf}{rrsuf}{tolsuf}{zsuf}{pcsuf}{etasuf}{hsuf}{gridsuf}")
+    return (f"{soil}_base{'_nogw' if nogw else ''}{padsuf}{fosuf}{sysuf}{toesuf}{icsuf}{sdsuf}{rrsuf}"
+            f"{tolsuf}{zsuf}{pcsuf}{etasuf}{hsuf}{gridsuf}")
 
 
 def npz_path(env, grid):
@@ -446,6 +473,7 @@ def main():
     ap.add_argument("--fo", action="store_true", help="run the FO spike (shallow trench + free toe outlet, 5 runs)")
     ap.add_argument("--fo-toe", action="store_true", help="run the FO toe-drop follow-up (outfall drop, 4 runs)")
     ap.add_argument("--fo-ss", action="store_true", help="run the free-drainage soil/storm battery (6 runs)")
+    ap.add_argument("--rc", action="store_true", help="run the coupled capture-and-recharge phase (12 runs)")
     a = ap.parse_args()
     if a.bprime:
         do_run(BPRIME_MATRIX, label="B'")
@@ -464,6 +492,9 @@ def main():
         return
     if a.fo_ss:
         do_run(FO_SS_MATRIX, label="FO-SS")
+        return
+    if a.rc:
+        do_run(RC_MATRIX, label="RC")
         return
     if a.a2:
         do_run(A2_MATRIX, label="A2")

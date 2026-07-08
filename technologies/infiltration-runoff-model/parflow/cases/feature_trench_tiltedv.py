@@ -62,7 +62,10 @@ except ImportError:
     from parflow import read_pfb
 
 # --- domain: MODEST convergent-V box; grid COARSE (= feature_probe_tiltedv.py) ----------------
-L, W, H = 3.0, 4.0, 1.0
+# H (column depth) is a knob for the coupled-recharge phase (default 1.0 = all validated runs;
+# 3.0 for recharge so the drywell has depth + the dry profile is not box-limited -- Arik caveat)
+L, W = 3.0, 4.0
+H = float(os.environ.get("PF_DOMAIN_H", "1.0"))
 NX = int(os.environ.get("PF_NX", "48"))       # cross-slope (channel) direction; even -> channel on a face
 NY = int(os.environ.get("PF_NY", "20"))       # down-valley (outlet) direction
 NZ = int(os.environ.get("PF_NZ", "16"))
@@ -98,6 +101,14 @@ if TOE_DROP > 0 and not FREE_OUTLET:
     raise SystemExit("PF_TOE_DROP belongs to the FO construction; set PF_FREE_OUTLET=1 too")
 if TOE_ROWS < 1:
     raise SystemExit("PF_TOE_ROWS must be >= 1")
+
+# coupled-recharge phase (doc 2026-07-08): a VERTICAL DRYWELL at the channel toe -- a high-K prism
+# (same fill as the channel) from the channel bottom DOWN to the base, receiving channel water and
+# recharging the deep soil. Connected to the channel (both high-K, touching at z = H - trench_depth).
+WELL_W = float(os.environ.get("PF_WELL_W", "0"))     # drywell footprint in x [m]; 0 = off
+# uniform matric-potential IC (dry = wilting / wet = field capacity); no water table when set
+IC_PSI = os.environ.get("PF_IC_PSI", "")
+IC_PSI = float(IC_PSI) if IC_PSI.strip() != "" else None
 # pad-mode dy derives from the grid: w_total = 4.2 + pad_len (catchment 3.8 + diversion 0.2 +
 # berm 0.2 + pad). Strips must tile exactly at this dy — pad_geometry raises loudly otherwise
 # (e.g. NY=36 -> dy=0.133: rejected; the A3 refinement rung NY=48 -> dy=0.1: 2 rows per strip).
@@ -146,6 +157,12 @@ def dz_scale_list():
 FX0, FX1 = XC - TRENCH_W / 2.0, XC + TRENCH_W / 2.0            # x straddles the channel line XC
 FY0, FY1 = 0.0, W - SETBACK * DY                              # continuous down-valley; SETBACK cells short of y=W
 FZ0, FZ1 = max(H - TRENCH_DEPTH, 0.0), H                      # z from (H-depth) to the surface
+
+# vertical drywell (coupled-recharge phase): high-K prism under the channel toe, base -> channel bottom
+WELL_ON = WELL_W > 0 and FEATURE_ON
+WX0, WX1 = XC - WELL_W / 2.0, XC + WELL_W / 2.0               # x straddles XC (under the channel)
+WY0, WY1 = W - DY, W                                          # the toe row (channel's downhill end)
+WZ0, WZ1 = 0.0, FZ0                                           # base up to the channel bottom (connects)
 
 # --- soils (SI m/day) -- VERBATIM from feature_probe_tiltedv.py -------------------------------
 CLAY = dict(theta_r=0.098, theta_s=0.459, alpha=1.50, n=1.25, Ks=0.148)
@@ -200,7 +217,7 @@ def configure_static(r, soil, feature, feature_on):
 
     # geoms: full domain (matrix) + slope geoms [+ the trench Box]. v1: left/right half-planes (the
     # V cross-slopes). PAD mode: the pad_geometry strip boxes (catch_left/right, div_main, berm_main).
-    feat_geom = " feature_input" if feature_on else ""
+    feat_geom = (" feature_input" if feature_on else "") + (" well_input" if WELL_ON else "")
     if PAD_ON:
         _slope_boxes = {b[0]: b for b in GEO["slope_x_boxes"] + GEO["slope_y_boxes"]}
         r.GeomInput.Names = ("domain_input "
@@ -267,15 +284,27 @@ def configure_static(r, soil, feature, feature_on):
         r.Geom.feature.Upper.X = FX1
         r.Geom.feature.Upper.Y = FY1
         r.Geom.feature.Upper.Z = FZ1
+    if WELL_ON:
+        r.GeomInput.well_input.InputType = "Box"
+        r.GeomInput.well_input.GeomName = "well"
+        r.Geom.well.Lower.X = WX0
+        r.Geom.well.Lower.Y = WY0
+        r.Geom.well.Lower.Z = WZ0
+        r.Geom.well.Upper.X = WX1
+        r.Geom.well.Upper.Y = WY1
+        r.Geom.well.Upper.Z = WZ1
 
-    # permeability: matrix on "domain" [overridden by "feature" -- order matters -> feature last]
-    zone = " feature" if feature_on else ""
+    # permeability: matrix on "domain" [overridden by "feature"/"well" -- order: high-K zones last]
+    zone = (" feature" if feature_on else "") + (" well" if WELL_ON else "")
     r.Geom.Perm.Names = "domain" + zone
     r.Geom.domain.Perm.Type = "Constant"
     r.Geom.domain.Perm.Value = soil["Ks"]      # rho=mu=g=1 -> K == Perm
     if feature_on:
         r.Geom.feature.Perm.Type = "Constant"
         r.Geom.feature.Perm.Value = feature["Ks"]
+    if WELL_ON:
+        r.Geom.well.Perm.Type = "Constant"
+        r.Geom.well.Perm.Value = feature["Ks"]      # drywell = same fill as the channel
     r.Perm.TensorType = "TensorByGeom"
     r.Geom.Perm.TensorByGeom.Names = "domain"
     r.Geom.domain.Perm.TensorValX = 1.0
@@ -302,6 +331,9 @@ def configure_static(r, soil, feature, feature_on):
     if feature_on:
         r.Geom.feature.Porosity.Type = "Constant"
         r.Geom.feature.Porosity.Value = feature["theta_s"]
+    if WELL_ON:
+        r.Geom.well.Porosity.Type = "Constant"
+        r.Geom.well.Porosity.Value = feature["theta_s"]
     r.Domain.GeomName = "domain"
 
     # relative permeability + saturation: matrix [+ feature] van-Genuchten
@@ -312,6 +344,9 @@ def configure_static(r, soil, feature, feature_on):
     if feature_on:
         r.Geom.feature.RelPerm.Alpha = feature["alpha"]
         r.Geom.feature.RelPerm.N = feature["n"]
+    if WELL_ON:
+        r.Geom.well.RelPerm.Alpha = feature["alpha"]
+        r.Geom.well.RelPerm.N = feature["n"]
     r.Phase.Saturation.Type = "VanGenuchten"
     r.Phase.Saturation.GeomNames = "domain" + zone
     r.Geom.domain.Saturation.Alpha = soil["alpha"]
@@ -323,6 +358,11 @@ def configure_static(r, soil, feature, feature_on):
         r.Geom.feature.Saturation.N = feature["n"]
         r.Geom.feature.Saturation.SRes = feature["theta_r"] / feature["theta_s"]
         r.Geom.feature.Saturation.SSat = 1.0
+    if WELL_ON:
+        r.Geom.well.Saturation.Alpha = feature["alpha"]
+        r.Geom.well.Saturation.N = feature["n"]
+        r.Geom.well.Saturation.SRes = feature["theta_r"] / feature["theta_s"]
+        r.Geom.well.Saturation.SSat = 1.0
 
     r.Wells.Names = ""
 
@@ -508,6 +548,11 @@ def run_scenario(soil_name, out_root):
         iyf = np.flatnonzero((ycents >= FY0 - 1e-12) & (ycents <= FY1 + 1e-12))
         izf = np.flatnonzero((zcents >= FZ0 - 1e-12) & (zcents <= FZ1 + 1e-12))
         por[np.ix_(izf, iyf, ixf)] = FEATURE["theta_s"]
+        if WELL_ON:
+            ixw = np.flatnonzero((xcents >= WX0 - 1e-12) & (xcents <= WX1 + 1e-12))
+            iyw = np.flatnonzero((ycents >= WY0 - 1e-12) & (ycents <= WY1 + 1e-12))
+            izw = np.flatnonzero((zcents >= WZ0 - 1e-12) & (zcents <= WZ1 + 1e-12))
+            por[np.ix_(izw, iyw, ixw)] = FEATURE["theta_s"]
     rate, storm_dur, t_end = STORM["rate"], STORM["storm_dur"], STORM["t_end"]
     rec_dur = t_end - storm_dur
 
@@ -529,6 +574,9 @@ def run_scenario(soil_name, out_root):
     sysuf = "" if SY == 0.02 else f"_sy{SY:g}"              # FO spike: non-default valley grade tagged
     toesuf = ("" if TOE_DROP == 0
               else f"_toe{TOE_DROP:g}" + ("" if TOE_ROWS == 1 else f"_tr{TOE_ROWS}"))  # FO §7
+    wellsuf = "" if not WELL_ON else f"_well{WELL_W:g}"      # coupled-recharge: drywell tagged
+    icsuf = "" if IC_PSI is None else f"_ic{IC_PSI:g}"       # uniform-psi IC (dry/wet) tagged
+    hsuf = "" if H == 1.0 else f"_h{H:g}"                    # deep column tagged
     if TWO_STORM:                                              # B1 (v): the registered sequence
         sdsuf = "_2storm"
     else:
@@ -538,11 +586,13 @@ def run_scenario(soil_name, out_root):
         sb = f"_sb{SETBACK}" if SETBACK else ""
         kssuf = "" if FEAT_KS == 864.0 else f"_ks{FEAT_KS:g}"  # E1: non-default fill Ks tagged
         tdsuf = "" if TRENCH_DEPTH == H else f"_td{TRENCH_DEPTH:g}"  # FO: shallow trench tagged
-        tag = (f"{soil_name}_feat_w{TRENCH_W:g}{sb}{kssuf}{tdsuf}{'_nogw' if nogw else ''}"
-               f"{padsuf}{fosuf}{sysuf}{toesuf}{sdsuf}{rrsuf}{tolsuf}{zsuf}{pcsuf}{etasuf}{gridsuf}")
+        tag = (f"{soil_name}_feat_w{TRENCH_W:g}{sb}{kssuf}{tdsuf}{wellsuf}{'_nogw' if nogw else ''}"
+               f"{padsuf}{fosuf}{sysuf}{toesuf}{icsuf}{sdsuf}{rrsuf}{tolsuf}{zsuf}{pcsuf}{etasuf}"
+               f"{hsuf}{gridsuf}")
     else:
         tag = (f"{soil_name}_base{'_nogw' if nogw else ''}"
-               f"{padsuf}{fosuf}{sysuf}{toesuf}{sdsuf}{rrsuf}{tolsuf}{zsuf}{pcsuf}{etasuf}{gridsuf}")
+               f"{padsuf}{fosuf}{sysuf}{toesuf}{icsuf}{sdsuf}{rrsuf}{tolsuf}{zsuf}{pcsuf}{etasuf}"
+               f"{hsuf}{gridsuf}")
     out_dir = os.path.join(out_root, tag)
     mkdir(out_dir)
 
@@ -568,7 +618,12 @@ def run_scenario(soil_name, out_root):
         configure_static(r, soil, FEATURE, FEATURE_ON)
         r.ICPressure.GeomNames = "domain"
         r.Geom.domain.ICPressure.RefGeom = "domain"
-        if prev_final is None:
+        if prev_final is None and IC_PSI is not None:
+            # coupled-recharge phase: UNIFORM matric potential (dry = wilting / wet = field
+            # capacity); no water table -- a uniformly-unsaturated deep column to recharge into
+            r.ICPressure.Type = "Constant"
+            r.Geom.domain.ICPressure.Value = IC_PSI
+        elif prev_final is None:
             r.ICPressure.Type = "HydroStaticPatch"
             r.Geom.domain.ICPressure.RefPatch = "z_lower"   # water table at z = Z_WT (psi = Z_WT - z)
             r.Geom.domain.ICPressure.Value = Z_WT
@@ -605,6 +660,7 @@ def run_scenario(soil_name, out_root):
     yc = (np.arange(NY) + 0.5) * DY
     zc = (np.arange(NZ) + 0.5) * DZ
     feat_box = np.array([FX0, FX1, FY0, FY1, FZ0, FZ1]) if FEATURE_ON else np.array([np.nan] * 6)
+    well_box = np.array([WX0, WX1, WY0, WY1, WZ0, WZ1]) if WELL_ON else np.array([np.nan] * 6)
     summary = os.path.join(SUMMARY_DIR, f"trench_{tag}.npz")
     np.savez(summary, x=xc, y=yc, z=zc, times=times, press=press, theta=theta,
              overlandsum=osum, porosity=theta_s, dx=DX, dy=DY, dz=DZ, L=L, W=W, H=H,
@@ -624,6 +680,8 @@ def run_scenario(soil_name, out_root):
              pad_on=PAD_ON, tfg=(PAD_ON or FREE_OUTLET), pad_len=PAD_LEN, berm_sy=BERM_SY,
              pad_sy=PAD_SY, gap_side=GAP_SIDE,
              fo_mode=FREE_OUTLET, fo_closed=FO_CLOSED,   # FO spike: construction + face state
+             well_on=WELL_ON, well_box=well_box,         # coupled-recharge: drywell geometry
+             ic_psi=(IC_PSI if IC_PSI is not None else np.nan), domain_h=H,
              # FO §7: the outfall drop + the EDGE row's LOCAL Manning slope (the pad exit-row
              # lesson: books must use the slope the water actually exits on)
              toe_drop=TOE_DROP, toe_rows=TOE_ROWS,

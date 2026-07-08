@@ -173,6 +173,33 @@ def test_fo_soil_storm_registered_tags():
         assert s["env"].get("PF_SUBSTEPS") == "20", s["label"]
 
 
+def test_coupled_recharge_registered_tags():
+    # coupled capture-and-recharge phase (doc 2026-07-08): channel + vertical drywell, deep column,
+    # uniform-psi dry/wet IC; 8 coupled + 4 free-outlet controls
+    G3 = (48, 20, 48)
+    expect = {
+        "rc_clay_dry_ref":  "clay_feat_w0.3_td0.3_well0.25_nogw_ic-150_sd0.6_h3_g48x20x48",
+        "rc_clay_dry_long": "clay_feat_w0.3_td0.3_well0.25_nogw_ic-150_sd1.2_h3_g48x20x48",
+        "rc_clay_wet_ref":  "clay_feat_w0.3_td0.3_well0.25_nogw_ic-3.3_sd0.6_h3_g48x20x48",
+        "rc_clay_wet_long": "clay_feat_w0.3_td0.3_well0.25_nogw_ic-3.3_sd1.2_h3_g48x20x48",
+        "rc_loam_dry_ref":  "loam_feat_w0.3_td0.3_well0.25_nogw_ic-150_sd0.6_h3_g48x20x48",
+        "rc_loam_dry_long": "loam_feat_w0.3_td0.3_well0.25_nogw_ic-150_sd1.2_h3_g48x20x48",
+        "rc_loam_wet_ref":  "loam_feat_w0.3_td0.3_well0.25_nogw_ic-3.3_sd0.6_h3_g48x20x48",
+        "rc_loam_wet_long": "loam_feat_w0.3_td0.3_well0.25_nogw_ic-3.3_sd1.2_h3_g48x20x48",
+        # free-outlet channel controls (no well; drains off-site instead of recharging)
+        "rc_clay_dry_ctl":  "clay_feat_w0.3_td0.3_fo_toe0.35_ic-150_sd0.6_h3_g48x20x48",
+        "rc_clay_wet_ctl":  "clay_feat_w0.3_td0.3_fo_toe0.35_ic-3.3_sd0.6_h3_g48x20x48",
+        "rc_loam_dry_ctl":  "loam_feat_w0.3_td0.3_fo_toe0.35_ic-150_sd0.6_h3_g48x20x48",
+        "rc_loam_wet_ctl":  "loam_feat_w0.3_td0.3_fo_toe0.35_ic-3.3_sd0.6_h3_g48x20x48",
+    }
+    specs = {s["label"]: s for s in rs.RC_MATRIX}
+    assert set(specs) == set(expect)
+    for label, tag in expect.items():
+        assert rs.tag_for(specs[label]["env"], specs[label]["grid"]) == tag, label
+    for s in rs.RC_MATRIX:
+        assert s["env"].get("PF_SUBSTEPS") == "20", s["label"]   # stiff -> ss20 pre-armed
+
+
 def test_trench_depth_suffix_default_unchanged():
     # full-depth default stays untagged (banked-tag compatibility); non-default depth is tagged
     env = {"PF_TRENCH_W": "0.30", "PF_NOGW": "1"}
