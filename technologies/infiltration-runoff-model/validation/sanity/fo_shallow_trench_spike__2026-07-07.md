@@ -118,7 +118,7 @@ cross-section stands above the dropped row's ground: the geometric "pipe end ove
 
 | run | config | outcome |
 |---|---|---|
-| fo6 | free drainage, 2 % grade | **CQ_toe 2.834 m³ = 5.5 × natural-daylight = 24.8 × storage** (books 0.11 %). Drain-down gate **FAIL as registered** (vessel ends at 74 % vs ≤ 30 %): the gate assumed drainage into empty space with no re-supply, but a saturated-matrix host holds the vessel up (matrix re-feed and/or persistent-upstream-mound re-equilibration — §5.1 does not separate them). Reported, not reinterpreted; longer recession = the discriminating follow-up |
+| fo6 | free drainage, 2 % grade | **CQ_toe 2.834 m³ (ss5; re-run at ss20 during the FO-SS review = 2.838, 0.13 % — SUBSTEPS-invariant; the summary npz now holds the ss20 realization) = 5.5 × natural-daylight = 24.8 × storage** (books 0.11 %). Drain-down gate **FAIL as registered** (vessel ends at 74 % vs ≤ 30 %): the gate assumed drainage into empty space with no re-supply, but a saturated-matrix host holds the vessel up (matrix re-feed and/or persistent-upstream-mound re-equilibration — §5.1 does not separate them). Reported, not reinterpreted; longer recession = the discriminating follow-up |
 | fo7 | free drainage, DEAD-FLAT valley (sy 0) | ss5 stall → **ss20 CLEAN: G-fo-pipe PASS, CQ_toe/S_drain = 12.64 (1.450 m³)** — mound-driven flow along a zero-grade channel to the open end. **The ungraded-pipe hypothesis is CONFIRMED** (this supersedes §1.3's "untested": with a real open end it is now tested and true) |
 | fo8 | baseline + drop | books 0.91 %; catchment exit ≈ the no-drop baseline |
 | fo9 | trench stops ONE ROW short of the outfall | **CQ 0.0063 = 0.002 × fo6 → control PASS** (one row of clay kills delivery ~500×) |

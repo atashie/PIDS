@@ -182,6 +182,13 @@ FO_SS_MATRIX = [
                             "PF_STORM_DUR": "0.15"}, FOGRID),
     _spec("ss_loam_long", {**_SSF, "PF_SCENARIOS": "loam", "PF_STORM_DUR": "1.2"}, FOGRID),
     _spec("ss_loam_base", {**_SSB, "PF_SCENARIOS": "loam", "PF_STORM_DUR": "0.6"}, FOGRID),
+    # loam_long stalls at ss20 -> the SMG rung is the BANKED cell (the ss20 spec above is the
+    # stall-of-record; this reproduces the evaluated npz). Codex review finding 5: reproducibility.
+    _spec("ss_loam_long_smg", {**_SSF, "PF_SCENARIOS": "loam", "PF_STORM_DUR": "1.2",
+                               "PF_PRECOND": "SMG"}, FOGRID),
+    # solver answer-invariance anchors (Codex Q5/Q7): clay_long ss20-vs-SMG twin (0.030%) and
+    # clay_ref ss5-vs-ss20 (0.13%) -- documented in the record; specs kept for reproducibility
+    _spec("ss_clay_long_smg", {**_SSF, "PF_STORM_DUR": "1.2", "PF_PRECOND": "SMG"}, FOGRID),
 ]
 
 # D2 reruns (re-registration doc §7): the loam legs that dt-collapsed at SUBSTEPS 5. Same tags

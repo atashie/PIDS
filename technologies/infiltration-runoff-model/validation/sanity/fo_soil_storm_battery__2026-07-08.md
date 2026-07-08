@@ -13,32 +13,41 @@ reused; loam·long needed the SMG solver rung.
 
 ## 1. Verdict, in plain language
 
-**Conveyance generalizes.** In every soil and every storm the trench delivered many times its own
-storage to the outfall — 21× to 51× — so the "delivery dwarfs storage" behavior is not a
-clay-or-reference-storm peculiarity; it is the general character of a connected free-draining
-trench on this construction. The three registered stress tests all behaved exactly as the physics
-predicted, and the effects are modest, because the open toe gives the trench enough conveyance
-capacity to stay ahead of the storm:
+**Conveyance generalizes** (narrowed per Codex review, §7). In every soil and every storm the
+trench delivered many times its own drainable storage to the outfall — 21× to 51× — while the
+outlet-BLOCKED controls from the FO spike deliver ≪ storage (fo9 0.002×, closed-face fo4
+≡ storage-only). So the gate discriminates a CONVEYING trench from a storage bucket, and the
+conveying character is not a clay-or-reference-storm peculiarity. **Precise claim:** cumulative
+delivery is a large multiple of trench storage across all tested cells, and the
+competition/intensity/duration RESPONSES are as predicted — NOT a blanket "conveyance dominates
+under all conditions" (a cell could in principle pass the 2× bar while supply-starved; none here
+is, but the bar alone does not prove commercial strength). The three stress-test responses,
+with the open toe keeping conveyance ahead of the storm:
 
 1. **More permeable soil ⇒ slightly less delivery** (soil competition). Loam soaks up more of the
    storm before it reaches the trench, so the trench receives less supply — loam delivered 2.48 m³
    vs clay's 2.83 (−12 %), and the same ordering shows in the no-trench baselines (the catchment
    stream reaching the toe is smaller in loam). The trench still worked strongly (22× storage).
-2. **A cloudburst delivers slightly LESS than a gentle storm of the same total volume** (an
-   intensity/throughput cap). The 4×-intensity burst fills the trench almost instantly (within
-   ~15 minutes vs ~1.4 hours) and saturates it, so the excess rate sheets straight overland — the
-   trench conveys at its rate, and a burst outruns it. But only by ≤ 5 % (clay 2.69 vs 2.83; loam
-   2.46 vs 2.48): the free-draining toe gives enough capacity that even a 4× burst is nearly fully
-   intercepted.
-3. **A storm of twice the volume delivers about twice as much** (delivery persistence). The long
-   clay storm delivered 5.87 m³ ≈ 2.07 × the reference — once the vessel fills, it conveys at its
-   plateau rate for the whole storm.
+2. **A cloudburst delivers slightly less total, via a modest CAPTURE cap — clearest in clay,
+   marginal in loam** (refined per Codex review, §7). Same total rain depth (0.30 m): the burst
+   delivers −5.4 % in clay (2.685 vs 2.838) and −0.8 % in loam (2.464 vs 2.483). The mechanism is
+   NOT "less time to convey" — the equal-window check (§3) shows the burst FRONT-LOADS, delivering
+   MORE than the reference at the same elapsed time (0.45 d). Rather, at equal total rain the burst
+   captures slightly less: during the intense burst, part of the flow sheets past the trench as
+   direct overland before it can be taken in (the trench fills in ~15 min and saturates,
+   vessel_s_end 1.00). So the free toe's capture rate is high enough that a 4× burst is nearly
+   fully intercepted — the cap is real but small in clay and essentially neutral in loam.
+3. **A storm of twice the volume delivers slightly MORE than twice as much** (delivery
+   persistence). Long/ref = 2.07× (clay), 2.22× (loam) — above 2× because the reference storm pays
+   a fill-transient that the long storm has already paid, so its extra 0.6 d is all at plateau
+   (loam's higher multiple reflects its longer fill time eating a bigger fraction of the shorter
+   reference).
 
 ## 2. The gate table (evaluator output; STALLED excluded)
 
 ```
        cell frames stall  CQ_toe S_drain CQ/Sdr t_fill vS_end  q_edge  booksV2%
-   clay_ref     81 False  2.8341  0.1141  24.85  0.060  0.989   3.363    P 0.11
+   clay_ref     81 False  2.8378  0.1141  24.88  0.060  0.989   3.369    P 0.26   [ss20]
  clay_burst     81 False  2.6850  0.1156  23.23  0.011  1.000   3.421    §3 (drift flat)
   clay_long     81 False  5.8667  0.1141  51.43  0.060  0.989   6.949    P 0.14
    loam_ref     81 False  2.4828  0.1141  21.77  0.150  0.989   2.946    P 0.03
@@ -47,17 +56,25 @@ capacity to stay ahead of the storm:
    clay_base     81 False    (n/a: no trench)                    3.456    P 0.91
    loam_base     81 False    (n/a: no trench)                    2.983    P 0.61
 ```
-(loam·long ran at the SMG solver rung; ss20 stalled — §4.)
+(clay·ref shown at ss20 = 2.8378, the Codex-review spot-run; the banked fo6 ss5 was 2.8341,
+0.13 % apart — §4. loam·long ran at the SMG solver rung; ss20 stalled — §4.)
 
 ## 3. Registered gates, one by one
 
 - **G-ss-regime (PRIMARY): REACHED in ALL SIX cells** — CQ/S_drain: clay {24.9, 23.2, 51.4},
   loam {21.8, 21.3, 48.3}. The conveyance regime is soil- and storm-general on this construction.
-- **G-ss-competition: PASS** — loam·ref CQ 2.483 < clay·ref 2.834; supply proxy (baseline
-  toe-edge outflow) loam 2.983 < clay 3.456. Registered ordering confirmed; magnitude −12 %.
-- **G-ss-intensity: PASS both soils** — burst < ref at the same depth (clay 2.685 < 2.834; loam
-  2.464 < 2.483). Attribution as registered: burst t_fill 0.011–0.019 d and vessel_s_end 1.00 —
-  it fills and saturates before the storm ends, so the surplus rate sheets overland. Effect ≤ 5 %.
+- **G-ss-competition: PASS** — loam·ref CQ 2.483 < clay·ref 2.838; supply proxy (baseline
+  toe-edge outflow, a CATCHMENT-STREAM proxy) loam 2.983 < clay 3.456. Registered ordering
+  confirmed; magnitude −12 %. Mechanism = consistent interpretation (§7 #2), not independently
+  proven — the delivered water rejoins the same edge, so the edge is not a trench-supply meter.
+- **G-ss-intensity: PASS both soils, mechanism REFINED (Codex §7).** Burst total < ref at the same
+  depth (clay 2.685 < 2.838, −5.4 %; loam 2.464 < 2.483, −0.8 %). The registered "throughput cap"
+  attribution was underdetermined by the raw totals (the burst runs a shorter window), so the
+  EQUAL-WINDOW check settles it: at t = 0.45 d (the burst's full extent) the burst has delivered
+  MORE than the ref (clay 2.685 vs 2.019; loam 2.464 vs 1.646) — it front-loads, it is not
+  time-starved. The lower burst TOTAL at equal rain is therefore a genuine capture cap (some flow
+  sheets past during the intense burst), clear in clay and marginal in loam. CQ is asymptotic by
+  each run's end (< 0.01 % growth in the last 10 %), so the totals are complete.
 - **G-ss-duration: PASS both soils** — long > ref at 2× volume: clay 5.867 = 2.07 × ref, loam
   5.511 = 2.22 × ref (plateau persistence; loam's higher multiple reflects its longer fill time
   eating a smaller fraction of the long storm).
@@ -95,5 +112,39 @@ that the magnitudes extrapolate to other grades, lengths, or a wider soil span (
 ## 6. Open items
 
 - Sand (or a third, coarser soil) would widen the soil span — the natural next extension.
-- The intensity cap is ≤ 5 % at 4× rate here; a much larger burst (or a longer/narrower trench)
-  would locate where the toe-limited conveyance capacity actually binds.
+- The capture cap is ≤ 5 % at 4× rate here; a much larger burst (or a longer/narrower trench)
+  would locate where the toe-limited capture rate actually binds.
+
+## 7. Codex adversarial review (2026-07-08): UPHELD WITH CAVEATS — all 7 findings dispositioned
+
+Each verified before disposition (receiving-review discipline); no claim was overturned, three
+were narrowed and one (intensity) had its mechanism corrected to a stronger argument.
+
+1. **(major) C1 overstates what the 2× gate proves.** ACCEPTED — §1 headline narrowed to "large
+   delivery multiples of storage + the blocked-outlet controls deliver ≪ storage (fo9 0.002×)",
+   not blanket conveyance-dominance. The gate discriminates conveying-vs-storage; it is not a
+   commercial-strength proof.
+2. **(major) C2's competition mechanism isn't proven by the baseline edge.** NARROWED — the
+   baseline toe-edge (loam < clay) is a proxy for the CATCHMENT-STREAM magnitude, and the trench
+   CQ is directly lower in loam; "less supply to the trench" is the consistent interpretation, not
+   an independently-proven mechanism (the delivered water rejoins the same edge, so the edge is not
+   a trench-supply meter — §1 reworded).
+3. **(major) C3 throughput-cap underdetermined (window confound).** RESOLVED + corrected — the
+   equal-window CQ (record §3) shows the burst FRONT-LOADS (more delivery at equal elapsed time),
+   so the lower total is not "less time"; it is a genuine capture cap at equal total rain. Clear in
+   clay (−5.4 %), marginal in loam (−0.8 %). Wording refined throughout.
+4. **(minor) C4 "≈ 2×" hides that > 2× is expected.** ACCEPTED — reworded to "slightly more than
+   2×" with the fill-transient reasoning.
+5. **(major) loam·long SMG not reproducible from the matrix.** FIXED — `ss_loam_long_smg` (+ the
+   `ss_clay_long_smg` invariance-anchor spec) added to `FO_SS_MATRIX`; the clay·long ss20-vs-SMG
+   twin (0.030 %, §4) is the committed invariance anchor.
+6. **(major) burst books are a real gate FAIL being waived.** ADDRESSED — the delivery CQ comes
+   from the SUBSURFACE `vely_plane` via `plane_flux_from_vely`, which never touches the overland
+   edge; the 1.7 % miss is a one-dump rain-off trapezoid in the EDGE reconstruction and cannot
+   propagate to CQ (structural decoupling, not interpretation). The loam intensity margin (0.019)
+   is small but EXACT (deterministic vely integral), and is honestly downgraded to "marginal" in
+   §1/§3. A denser-output burst rerun is unnecessary given the decoupling; noted as available.
+7. **(minor) mixed ss5/ss20 comparison undisclosed.** CLOSED with evidence — a clay·ref ss20
+   spot-run (same tag, overwriting the fo6 ss5 file) gives CQ 2.8378 vs the banked ss5 2.8341 =
+   **0.13 %**, directly confirming SUBSTEPS invariance on the reference cell (the battery's
+   clay·ref is now the ss20 realization; the FO-toe fo6 findings are unchanged at 0.13 %).

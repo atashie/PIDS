@@ -155,12 +155,15 @@ def test_fo_soil_storm_registered_tags():
         "ss_loam_burst": "loam_feat_w0.3_td0.3_fo_toe0.35_sd0.15_rr2_g48x20x16",
         "ss_loam_long":  "loam_feat_w0.3_td0.3_fo_toe0.35_sd1.2_g48x20x16",
         "ss_loam_base":  "loam_base_fo_toe0.35_sd0.6_g48x20x16",
+        # SMG rung (banked loam_long cell) + answer-invariance anchor specs (Codex review)
+        "ss_loam_long_smg": "loam_feat_w0.3_td0.3_fo_toe0.35_sd1.2_pcSMG_g48x20x16",
+        "ss_clay_long_smg": "clay_feat_w0.3_td0.3_fo_toe0.35_sd1.2_pcSMG_g48x20x16",
     }
     specs = {s["label"]: s for s in rs.FO_SS_MATRIX}
     assert set(specs) == set(expect)
     for label, tag in expect.items():
         assert rs.tag_for(specs[label]["env"], specs[label]["grid"]) == tag, label
-    # every new run pre-arms the validated ss20 lever
+    # every run pre-arms the validated ss20 lever
     for s in rs.FO_SS_MATRIX:
         assert s["env"].get("PF_SUBSTEPS") == "20", s["label"]
 
