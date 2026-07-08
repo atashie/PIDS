@@ -23,69 +23,87 @@ exchange, and it is what separates the two feature roles:
 **Wilting point** (ψ ≈ −150 m ≈ −1.5 MPa): very dry, strong suction — the soil aggressively pulls
 water from any feature. **Field capacity** (ψ ≈ −3.3 m ≈ −33 kPa): moist, weak suction.
 
-## 2. Hypotheses (the registered predictions, to be finalized on sign-off)
+## 2. Hypotheses (coupled capture-and-recharge system; finalized on sign-off)
 
-| feature × soil-wetness | prediction |
+| soil-wetness | prediction for the coupled channel→drywell system |
 |---|---|
-| conveyance channel · WET | HIGH outlet delivery, LOW wall-loss (weak gradient) — the validated regime |
-| conveyance channel · DRY | REDUCED delivery + HIGH wall-loss — the thirsty matrix intercepts conveyed water |
-| infiltration tunnel · DRY | HIGH recharge into soil (strong gradient soaks water from the tunnel) |
-| infiltration tunnel · WET | LOW recharge (weak gradient; the matrix can accept little) |
+| DRY (wilting) | HIGH recharge — the channel captures runoff, the drywell pushes it into the thirsty deep soil (strong gradient); little backs up |
+| WET (field capacity) | LOW recharge + BACKUP — the near-saturated soil cannot accept much, so the drywell fills, the channel backs up, and water overflows to the surface / runs off |
 
-**The headline the phase tests:** the dry/wet axis FLIPS which feature is effective — dry soil
-favors infiltration tunnels (recharge), wet soil favors conveyance channels (delivery). A feature
-choice is soil-moisture-contingent.
+**The headline the phase tests:** whether the capture-and-recharge system's effectiveness is
+soil-moisture-contingent — it recharges strongly into dry soil and stalls/overflows in wet soil.
+Secondary: does the coupled system recharge MORE than the channel alone would deliver off-site
+(i.e., does routing to a drywell beat a free outlet for keeping water on the land)? And is clay
+too tight to accept meaningful recharge even when dry (a soil-dependence finding)?
 
-## 3. Proposed realization (minimal new code; reuses the validated construction)
+## 3. Realization — the COUPLED capture-and-recharge system (Arik decisions 2026-07-08)
 
-**Recommended (Option A — minimal):** both feature types are the SAME high-K trench, toggled by
-its outlet, on the SAME tilted-V hillslope; only the initial condition changes.
+**Arik chose (1) a VERTICAL infiltration shaft / drywell (matches "tunnels vertical") and
+(2) a COUPLED system (channel feeds tunnels).** So the phase tests a real installation pattern:
+a conveyance channel intercepts convergent runoff and routes it into vertical drywells that
+recharge the soil profile, under dry vs wet antecedent conditions.
 
-- **Conveyance channel** = the free-drainage toe-drop trench (validated FO construction).
-- **Infiltration tunnel** = the SAME trench with a CLOSED outlet (no toe drop / no free drain) —
-  captured water cannot leave except into the soil = infiltration mode (the `fo4`-closed /
-  amputated analog, already built).
-- **Dry / Wet** = a new UNIFORM matric-potential IC: `PF_IC_PSI=-150` (wilting) or `-3.3`
-  (field capacity), replacing the hydrostatic water table for the first phase (no water table;
-  fully unsaturated uniform column). One small deck change (see §4).
+**Geometry (on the validated tilted-V hillslope):**
+- **Channel** = the horizontal high-K trench along the valley line (0.30 m wide × 0.30 m deep,
+  Ks 864), as validated — but instead of daylighting to a free outlet, its downhill end connects
+  to a drywell.
+- **Drywell** = a VERTICAL high-K prism (Ks 864) at the channel's downhill end, penetrating from
+  the channel bottom DOWN through the soil column to the base — a full-depth vertical shaft
+  (footprint ≈ 0.25 m × one row). It receives the channel's water and pushes it down/out into the
+  surrounding soil (recharge). Physically connected to the channel (both high-K, touching) so
+  channel→drywell flow is resolved Darcy.
+- **No free outlet** — the point is to recharge, not to drain off-site; water leaves the features
+  only by exchange into the soil (or, if the soil is full, backs up and overflows to the surface).
+- **Dry / Wet** = a UNIFORM matric-potential IC (`PF_IC_PSI`): dry = wilting point (−150 m),
+  wet = field capacity (−3.3 m); no water table (fully unsaturated uniform column). This is ALSO
+  the capability that would let us test the true field-scale sand null later (deep-unsaturated,
+  no WT — the §6b domain-limit follow-up).
 
-**Metrics** (feature-specific):
-- Channel: outlet delivery CQ (the validated `vely` meter) + wall-loss = the soil-storage gain
-  in a collar around the trench (θ-measured).
-- Tunnel: recharge R = the soil-storage gain (the water moved from the tunnel into the matrix),
-  θ-measured; delivery ≈ 0 by construction (closed outlet).
+**Metrics:**
+- **Recharge R** (the headline) = soil-storage gain θ-integrated over the soil, EXCLUDING the
+  channel + drywell fill volumes = water the system moved into the ground.
+- **Channel→drywell junction flux** (`vely` at the interface) = how much the channel delivers to
+  the shaft.
+- **Backup / overflow** = surface ponding + any overland loss = the "soil can't accept it" signal
+  (expected in wet soil).
 
-**Primary soil:** CLAY is the venture-relevant host (features matter where the soil resists);
-loam is the natural second (a matrix that can actually accept tunnel recharge — clay may barely
-take water, which is itself a finding). Sand is excluded (the §3b null).
+**Soils:** CLAY + LOAM (the venture hosts; loam is where recharge can actually express — clay may
+barely accept water, itself a finding). Sand excluded (§6b).
 
-## 4. Deck work required (small; TDD; defaults untouched)
+## 4. Deck work required (larger than a spike; TDD; defaults untouched)
 
-- **`PF_IC_PSI` [m]** — uniform matric-potential IC. When set, the first phase uses
-  `ICPressure.Type = "Constant"`, `Value = PF_IC_PSI` (no water table) instead of
-  `HydroStaticPatch`. Tag `_ic{v}` (e.g. `_icwp` / `_icfc` aliases for the two standard values).
-- A **recharge/collar metric** in the analysis (soil-storage gain in a mask around the feature,
-  minus the feature's own fill) — new `feature_analysis` helper, TDD'd.
-- Everything else (geometry, outlet toggle, solver ladder, books/overfill/stall audits) already
-  exists. Dry high-suction ICs + high-K features may be stiff → solver ladder pre-armed.
+1. **`PF_IC_PSI` [m]** — uniform matric-potential IC (no water table). When set, phase 1 uses
+   `ICPressure.Type = "Constant"`, `Value = PF_IC_PSI` instead of `HydroStaticPatch`. Tag
+   `_ic{v}`. (Small.)
+2. **Vertical drywell geometry** — a NEW high-K feature region: a vertical prism at the channel's
+   downhill end (footprint `PF_WELL_W` × one row, full z below the channel bottom). New GeomInput
+   box + porosity/Ks assignment; the channel + drywell are one connected high-K network. Tag
+   `_well{w}`. (Moderate — a second feature box; the biggest piece.)
+3. **Recharge metric** — a `feature_analysis` helper: soil-storage gain θ-integrated over the
+   soil EXCLUDING the channel + drywell fill cells; plus the channel→drywell junction `vely`
+   flux; plus the backup/overflow (surface pond + overland). TDD'd. (Moderate.)
+4. Solver: dry high-suction IC + high-K vertical shaft is a sharp wetting front → STIFF; the
+   ladder (ss20 → SMG) is pre-armed, and a very-negative ψ IC may need the tol lever too.
 
-## 5. Open decisions (need Arik before registration)
+## 5. Remaining geometry specifics (my proposed defaults — confirm or adjust)
 
-1. **Infiltration-tunnel realization:** Option A (closed-outlet trench — minimal, reuses
-   everything, = the one-way degenerate case) vs Option B (a DISTINCT geometry — a buried
-   horizontal tube that does not reach the surface, or a vertical shaft per the "tunnels
-   vertical" note). A is my recommendation to start; B is a later refinement if A is too
-   trench-like. **Which?**
-2. **Separate or coupled:** test the two features INDEPENDENTLY (a 2×2: type × wetness), or as a
-   COUPLED SYSTEM (a conveyance channel feeding infiltration tunnels — a real installation
-   pattern)? I recommend the 2×2 first (clean attribution), then a coupled demo. **Which?**
-3. **ψ values:** standard wilting −150 m / field capacity −3.3 m (matric-potential convention),
-   or per-soil-retention-curve values (the ψ that gives each soil its θ_fc / θ_wp)? I recommend
-   the standard fixed ψ (comparable across soils). **Agree?**
-4. **Soils:** clay only, or clay + loam (my recommendation — loam is where tunnel recharge can
-   actually express)? **Which?**
+- **Drywell depth:** full column below the channel (channel bottom 0.70 m → base 0.0), a
+  full-depth shaft. *Default: yes.*
+- **Drywell footprint:** ≈ 0.25 m across (4 x-cells) × one y-row at the channel toe. *Default:
+  0.25 m × 0.2 m.*
+- **Number of drywells:** ONE at the channel toe to start (clean attribution); a multi-well
+  variant later. *Default: 1.*
+- **Storms:** the reference 0.5 × 0.6 d + a LONG 0.5 × 1.2 d (recharge accumulates over a longer
+  storm — the more revealing case). *Default: both.*
+- **ψ values:** standard wilting −150 m / field capacity −3.3 m (comparable across soils).
+  *Default: these.*
+- **Matrix:** clay + loam. *Default: both.*
+- **Run list (draft):** {clay, loam} × {dry, wet} × {ref, long} = 8 coupled runs + a
+  free-outlet-channel control per soil/wetness (does routing to a drywell beat draining off-site?)
+  → ~12 runs.
 
 ## 6. Next step
 
-On Arik sign-off of §5, this becomes a registered plan (expectations + numeric gates + run list),
-TDD the `PF_IC_PSI` knob + recharge metric, run, evaluate, Codex-review — the standing loop.
+On Arik sign-off of §5, this becomes the registered plan (numeric gates + final run list), then
+the standing loop: TDD (`PF_IC_PSI` + drywell geometry + recharge metric) → run → evaluate →
+Codex review. **Status: awaiting Arik go / geometry adjustments.**
