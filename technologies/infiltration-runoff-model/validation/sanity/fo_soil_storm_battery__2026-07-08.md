@@ -115,6 +115,38 @@ that the magnitudes extrapolate to other grades, lengths, or a wider soil span (
 - The capture cap is ≤ 5 % at 4× rate here; a much larger burst (or a longer/narrower trench)
   would locate where the toe-limited capture rate actually binds.
 
+## 6b. Sand extension (Arik 2026-07-08): the registered NULL is REFUTED — with an important caveat
+
+Arik predicted sand would give a null (no feature impact: sand infiltrates everything). **The
+prediction is REFUTED as registered, but the mechanism reveals a domain limitation, not a
+physics disagreement.** Results (sand, free-drainage toe drop):
+
+| cell | CQ_toe | CQ/S_drain | t_fill | baseline edge |
+|---|---|---|---|---|
+| sand·ref | 1.261 | 11.12× | 0.42 d | 1.406 (vs clay 3.456) |
+| sand·burst | 1.297 | 11.22× | 0.10 d | — |
+| sand·long | 3.99 | 35.16× | 0.42 d | — |
+
+- **Regime REACHED in every sand cell** (11–35× storage) — NOT a null. Sand delivery is
+  materially LOWER than clay (1.26 vs 2.84, −56 %), so the feature IS weaker in sand
+  (Arik's intuition is directionally right), but the trench still conveys strongly.
+- **Why not null: saturation-excess, not infiltration-excess.** Sand's Ks (7.13 m/d) far exceeds
+  the rain (0.5), so nothing ponds by infiltration-excess — BUT the domain's shallow water table
+  (0.35 m in a 1 m column) means the sand profile FILLS during the storm (domain mean saturation
+  0.535 → 1.000; every layer saturates) and then rejects rain as saturation-excess runoff (1.41 m³
+  of the 3.6 m³ rain leaves overland). The trench intercepts and conveys that. Sand's longer fill
+  time (0.42 d vs clay 0.06 d) is the −56 % delivery signal: it soaks up more before it spills.
+- **The FIELD-SCALE null Arik expected (deep water table → sand infiltrates all → no runoff → no
+  feature effect) is NOT testable in this unit cell** — it is masked by the shallow-WT
+  saturation-excess, the SAME domain-depth limitation as the Phase-B B0 box-limit finding
+  ([[pids-phasea-conveyance-progress]] / B0 record). To see the true sand null, the domain needs
+  a deeper column / lower water table (a registered follow-up if wanted).
+
+**Net:** conveyance generalizes to sand IN THIS DOMAIN (regime reached, delivery −56 %), but the
+"sand = null" hypothesis is neither confirmed nor cleanly refuted — it is domain-limited, and the
+honest statement is "sand still conveys here because the shallow water table forces runoff; a
+field-scale deep-WT sand test is the way to isolate the null."
+
 ## 7. Codex adversarial review (2026-07-08): UPHELD WITH CAVEATS — all 7 findings dispositioned
 
 Each verified before disposition (receiving-review discipline); no claim was overturned, three

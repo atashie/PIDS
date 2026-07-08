@@ -77,6 +77,14 @@ practice CQ ≈ 0);** the baseline runoff ≈ 0 (rain ≈ soil storage gain). **
 sand cell reaches the regime, the null is wrong and the mechanism (surface supply) is
 incomplete — reported. Same construction, ss20 pre-armed, all audits armed.
 
+**RESULT (2026-07-08): NULL REFUTED, mechanism = a domain limitation (record §6b).** All 3 sand
+cells REACHED the regime (11–35× storage; CQ 1.26 ref, −56 % vs clay) — sand is weaker but still
+conveys. Reason: the shallow water table (0.35 m) makes the sand profile SATURATE during the
+storm (mean S 0.535→1.000) and reject rain as SATURATION-excess (baseline 1.41 m³ runoff), which
+the trench intercepts. The infiltration-excess null Arik expected needs a deep water table — not
+testable in this unit cell (same B0 box-limit). Honest verdict: conveyance generalizes to sand
+IN THIS DOMAIN; the field-scale sand null is domain-masked, a deeper-column follow-up.
+
 **First pass (2026-07-08): the conveyance regime GENERALIZES across both soils and all storms;
 every registered comparison holds.**
 
