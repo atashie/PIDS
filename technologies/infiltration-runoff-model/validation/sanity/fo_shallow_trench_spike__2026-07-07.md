@@ -118,7 +118,7 @@ cross-section stands above the dropped row's ground: the geometric "pipe end ove
 
 | run | config | outcome |
 |---|---|---|
-| fo6 | free drainage, 2 % grade | **CQ_toe 2.834 m³ = 5.5 × natural-daylight = 24.8 × storage** (books 0.11 %). Drain-down gate **FAIL as registered** (vessel ends at 74 % vs ≤ 30 %): the saturated clay matrix keeps re-feeding the vessel through its walls during the 0.3 d recession — the mis-calibration is the gate's no-re-supply assumption, not the outfall (reported, not reinterpreted; longer recession = the discriminating follow-up) |
+| fo6 | free drainage, 2 % grade | **CQ_toe 2.834 m³ = 5.5 × natural-daylight = 24.8 × storage** (books 0.11 %). Drain-down gate **FAIL as registered** (vessel ends at 74 % vs ≤ 30 %): the gate assumed drainage into empty space with no re-supply, but a saturated-matrix host holds the vessel up (matrix re-feed and/or persistent-upstream-mound re-equilibration — §5.1 does not separate them). Reported, not reinterpreted; longer recession = the discriminating follow-up |
 | fo7 | free drainage, DEAD-FLAT valley (sy 0) | ss5 stall → **ss20 CLEAN: G-fo-pipe PASS, CQ_toe/S_drain = 12.64 (1.450 m³)** — mound-driven flow along a zero-grade channel to the open end. **The ungraded-pipe hypothesis is CONFIRMED** (this supersedes §1.3's "untested": with a real open end it is now tested and true) |
 | fo8 | baseline + drop | books 0.91 %; catchment exit ≈ the no-drop baseline |
 | fo9 | trench stops ONE ROW short of the outfall | **CQ 0.0063 = 0.002 × fo6 → control PASS** (one row of clay kills delivery ~500×) |
@@ -129,6 +129,32 @@ grade at all when the end is open, and connectivity is binary (fo9). The demoted
 prints meaningless percentages in the toe configuration (the elevation step dominates) —
 diagnostic column only, vely is the meter, per §4. Fencing unchanged (§4): one geometry, one
 soil, one storm.
+
+### 5.1 Toe-drop verification bundle (Codex review 2026-07-08, UPHELD WITH CAVEATS — committed evidence)
+
+- **Axial conveyance is real, not a near-toe hop (Codex Q3).** The raw solver-flux profile along
+  the trench GROWS monotonically toward the open end: **fo7** (dead-flat) 0.59 → 1.49 → 2.38 →
+  3.28 → 4.17 → 5.07 → 5.64 m³/d; **fo6** (2 %) 0.24 → 0.92 → 1.78 → 2.67 → 3.57 → 4.48 → 5.07.
+  The toe face carries 5.64 (fo7) / 5.07 (fo6) while the LAST 0.6 m segment adds only ~0.57–0.59
+  ⇒ **~90 % (fo7) / 88 % (fo6) of the toe delivery was conveyed from upstream** — long-range
+  mound-driven pipe flow, exactly the ungraded-pipe mechanism.
+- **The toe-face meter is locally conservative (Codex Q2).** fo6 row-19 budget over the storm:
+  metered influx through the 18→19 face 2.780 m³ = row-19 vessel storage change 0.006 + row-19
+  surface pond change 0.000 + down-drop overland export 2.774 (≥ 0). The metered flux passes
+  through and leaves; it does not accumulate or vanish — an independent local check, not circular
+  with the global books. The fo9 near-zero (0.002 ×) at the same face type is the false-positive
+  anchor.
+- **Metering is robust to the step profile (Codex Q2/Q5).** fo6b spreads the SAME 0.35 m total
+  drop over TWO rows (gentler 0.875 slope vs the single-row 1.75) → **CQ_toe 2.753 m³ vs fo6's
+  2.834 = within 2.9 %.** Halving the outfall slope barely moves delivery, so the result is not
+  an artifact of the specific steep step; the face meter and the conveyance are geometry-robust.
+- **Headline is Manning-independent (Codex Q5).** CQ_toe is the SUBSURFACE vely flux; the steep
+  edge Manning (175 %) enters only the cross-check + lane attribution, never the delivery number.
+- **Drain-down attribution narrowed (Codex Q4).** fo6's vessel falls 100 % → 75 % in the first
+  0.1 d of recession then PLATEAUS at 74 %. Two mechanisms are consistent with that plateau —
+  matrix re-feed through the walls, and re-equilibration with a persistent upstream mound — and
+  the evidence does not separate them; a longer recession is the registered discriminator (§6).
+  The gate FAIL stands as reported.
 
 ## 6. Open items
 - The lateral-SeepageFace inertness is worth a note upstream (ParFlow issue/doc check) — not

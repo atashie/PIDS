@@ -231,3 +231,31 @@ stalled audits armed. Tag: `_toe{v:g}` (mirrored + test-pinned).
   when one end is open to drainage and the channel receives influx along its length.
 - The demoted Darcy recon prints garbage percentages in the toe configuration (expected — the
   elevation step dominates; diagnostic column only, vely is the meter).
+
+**Codex adversarial review of the toe-drop findings (2026-07-08): UPHELD WITH CAVEATS (7
+findings); its top action — an fo7 axial profile + a two-row-drop sensitivity — supplied.**
+Each verified before disposition:
+1. (minor Q1) fo6 84 % interception aggressive but not impossible + a stale books COMMENT
+   ("edge + face") → comment fixed to state the edge-only, unmetered-path-tripwire design.
+2. (major Q2) toe-face vely not independently validated under the 0.35 m step → RESOLVED with
+   TWO committed checks (record §5.1): (a) the fo6 toe-row LOCAL budget closes — influx 2.780 =
+   row-19 storage 0.006 + pond 0 + down-drop overland export 2.774 (the metered flux passes
+   through, doesn't accumulate/vanish); (b) fo6b = the SAME total drop over TWO rows (gentler
+   0.875 step): CQ 2.753 vs fo6 2.834 = within 2.9 %, so the meter/mechanism are not
+   step-profile artifacts.
+3. (major Q3) fo7 = connected export, not proven axial conveyance → RESOLVED: the fo7 axial-flux
+   PROFILE grows monotonically 0.59→5.64 m³/d; the toe face carries 5.64 while the last segment
+   adds only 0.57 ⇒ **90 % of toe delivery was CONVEYED from upstream** (fo6: 88 %). This is
+   long-range mound-driven conveyance; the stronger wording now has its evidence.
+4. (major Q4) drain-down FAIL attribution under-supported (re-feed vs persistent-mound
+   re-equilibration) → NARROWED: the vessel drains 100 %→75 % in the first 0.1 d then PLATEAUS
+   at 74 % — both candidate mechanisms (matrix re-feed; upstream-mound re-equilibration) hold
+   the vessel up and are consistent with the plateau; the record no longer asserts one, and
+   registers the longer-recession discriminator as the follow-up.
+5. (major Q5) books don't validate the 175 % Manning-row → SCOPED: the headline CQ_toe is the
+   SUBSURFACE vely flux, INDEPENDENT of the edge Manning (which only enters the cross-check +
+   lane attribution); fo6b's gentler step is the registered corroboration.
+6. (minor Q6) full-width toe side effects + the doc mismatch → comment fixed; fo8 (baseline +
+   drop) is the registered control for the non-trench IC/routing effects (edge ≈ no-drop).
+7. (minor Q7) supersession overstates the mechanism → now backed by the §3 profile; §1.3
+   annotation retained.
