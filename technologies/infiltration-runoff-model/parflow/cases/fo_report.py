@@ -39,7 +39,8 @@ SS_RUNS = {
     "clay_long":  "trench_clay_feat_w0.3_td0.3_fo_toe0.35_sd1.2_g48x20x16.npz",
     "loam_ref":   "trench_loam_feat_w0.3_td0.3_fo_toe0.35_sd0.6_g48x20x16.npz",
     "loam_burst": "trench_loam_feat_w0.3_td0.3_fo_toe0.35_sd0.15_rr2_g48x20x16.npz",
-    "loam_long":  "trench_loam_feat_w0.3_td0.3_fo_toe0.35_sd1.2_g48x20x16.npz",
+    # loam_long stalled at ss20 -> SMG ladder rung (answer-invariant precond; E2 precedent)
+    "loam_long":  "trench_loam_feat_w0.3_td0.3_fo_toe0.35_sd1.2_pcSMG_g48x20x16.npz",
     "clay_base":  "trench_clay_base_fo_toe0.35_sd0.6_g48x20x16.npz",                   # fo8
     "loam_base":  "trench_loam_base_fo_toe0.35_sd0.6_g48x20x16.npz",
 }

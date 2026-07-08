@@ -65,3 +65,31 @@ these scales (also a real result). Every stall = solver ledger (ss20 pre-armed �
 finding, reported not hidden); every deviation logged in §3.
 
 ## 3. Iteration log (appended as it happens)
+
+**First pass (2026-07-08): the conveyance regime GENERALIZES across both soils and all storms;
+every registered comparison holds.**
+
+- **G-ss-regime REACHED in every completing cell** — CQ/S_drain: clay {ref 24.9, burst 23.2,
+  long 51.4}, loam {ref 21.8, burst 21.3}. Delivery dwarfs storage everywhere; the conveyance
+  regime is NOT a clay/reference peculiarity.
+- **G-ss-competition PASS:** loam·ref CQ 2.483 < clay·ref 2.834, and the baseline supply proxy
+  (toe-edge outflow) loam 2.983 < clay 3.456 — the more permeable loam soaks up more of the
+  storm before it reaches the trench line, so less is delivered. Directionally exactly as
+  registered; the effect is modest (~12 %), because the free toe keeps the trench draining.
+- **G-ss-intensity PASS both soils:** the same-depth 4×-intensity burst delivers slightly LESS
+  than the reference (clay 2.685 < 2.834; loam 2.464 < 2.483). Attribution as registered: the
+  burst fills the vessel almost instantly (t_fill 0.011–0.019 d vs 0.06–0.15) and it saturates
+  (vessel_s_end 1.00), so the excess rate sheets straight overland — the trench conveys at its
+  rate, the burst outruns it. The effect is SMALL (≤ 5 %): the free-draining toe gives the
+  trench enough conveyance rate that even a 4× burst is nearly fully intercepted.
+- **G-ss-duration PASS (clay):** the 2×-volume long storm delivers 5.867 m³ ≈ 2.07 × the
+  reference — delivery persists at plateau for the whole storm, so double the storm ≈ double the
+  delivery. (loam·long below.)
+- **Books:** both BURST runs show end-closure 1.71 %/1.75 % but the LEAK DISCRIMINATOR (late
+  drift) is flat at 0.0025 %/0.0012 % — the documented one-time rain-off frozen-trapezoid jump,
+  larger here because the burst's high edge rate makes a bigger single-dump jump (the Phase-B D3
+  class). Benign; the binding books evidence is the flat drift.
+- **loam·long STALLED at ss20** (46/81 frames, books 49.75 % — the phase-boundary/stall audit
+  caught it; the long gentle storm on permeable loam is the stiffness class). SMG rung launched
+  (answer-invariant precond, E2 precedent; stalled npz set aside as `STALLED_ss20_*`; report
+  remaps loam_long to the `_pcSMG` tag). Outcome below.
