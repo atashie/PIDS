@@ -40,7 +40,7 @@ longitudinal (channel→drywell→plume) and cross (lateral spread) sections.
 ```
          cell frames stall recharge overflow  q_edge pond_end  booksV2%
  clay_dry_ref     41 False   2.7702   0.8047   0.805   0.0000    P 0.54
-clay_dry_long   (SMG rung — §4)
+clay_dry_long     41 False   4.6180   2.5446   2.545   0.0000    P 0.15  [SMG]
  clay_wet_ref     41 False   2.2541   1.3214   1.321   0.0000    P 0.68
 clay_wet_long     41 False   3.7057   3.4458   3.446   0.0000    P 0.15
  loam_dry_ref     41 False   3.4282   0.1310   0.131   0.0000    P 0.02
@@ -57,8 +57,9 @@ instead of a drywell — they DRAIN off-site instead of recharging.)
 
 ## 3. Registered gates
 
-- **G-recharge-dry-wet (PRIMARY): PASS** — R_dry > R_wet in every comparison (clay·ref +23 %;
-  loam·ref +1 %; loam·long +5 %; clay·long §4). The contrast is soil-dependent (§1.2).
+- **G-recharge-dry-wet (PRIMARY): PASS in all 4 comparisons** — R_dry > R_wet: clay·ref +23 %
+  (2.77 vs 2.25), clay·long +25 % (4.62 vs 3.71), loam·ref +1 %, loam·long +5 %. The contrast is
+  soil-dependent (§1.2): clear in clay (±23–25 %), weak in loam (±1–5 %).
 - **G-backup: PASS both soils** — wet overflow > dry (clay 1.32 > 0.80; loam 0.17 > 0.13).
 - **G-capture-vs-drain: PASS all 4** — coupled recharge > control off-site loss (clay·dry
   2.77 > 1.69; clay·wet 2.25 > 2.09; loam·dry 3.43 > 0.95; loam·wet 3.39 > 1.11).
@@ -73,10 +74,12 @@ instead of a drywell — they DRAIN off-site instead of recharging.)
 | cell | ss20 | SMG |
 |---|---|---|
 | all except clay·dry·long | CLEAN (41 or 81 frames) | — |
-| clay·dry·long (wilting −150 m + 1.2 d storm = stiffest) | STALL 25/41 (books 77 %) | see below |
+| clay·dry·long (wilting −150 m + 1.2 d storm = stiffest) | STALL 25/41 (books 77 %) | CLEAN 41/41 (books 0.15 %) |
 
 The dry (ψ −150 m) high-suction IC into a high-K vertical shaft is the stiff class; only the
-LONG clay storm exceeded ss20. SMG rung: _pending — filled in below._
+LONG clay storm exceeded ss20. **SMG rung: CLEAN** (R 4.618, overflow 2.545) — the residual ground
+down slowly (SMG grinds a descending residual to tol on this stiffest cell) but converged; the
+number is banked. One cell needed the second rung; all others clean at ss20.
 
 ## 5. Fencing
 
