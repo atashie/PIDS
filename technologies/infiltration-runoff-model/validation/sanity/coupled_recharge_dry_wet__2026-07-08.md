@@ -140,10 +140,11 @@ wording/fencing, not defects.
 6. **(major) IC idealization + SMG invariance + stale open-item.** IC: §5 now fences the recharge
    MAGNITUDES to the uniform-ψ idealization (orderings robust, absolutes not field-calibrated).
    Stale open-item ("SMG number pending"): REMOVED (it is banked). SMG invariance: an RC-specific
-   ss20-vs-SMG twin on clay·dry·REF (which completed at ss20) — _outcome below._
+   ss20-vs-SMG twin on clay·dry·REF = 0.014 % (below) — the clay·dry·long SMG number is anchored.
 7. **(minor) deep-column no-box-limit + defaults** — VERIFIED (defaults byte-identical, `_h` only
    when H ≠ 1.0); the no-box-limit claim is fenced to this 3 m / one-drywell / two-storm envelope.
 
-**RC solver-invariance anchor (finding 6):** clay·dry·ref ran clean at BOTH ss20 and SMG →
-R _pending — filled in below_ (the direct twin that anchors the clay·dry·long SMG number, since
-that cell had no ss20 completion).
+**RC solver-invariance anchor (finding 6): clay·dry·ref at ss20 vs SMG → R 2.7702 vs 2.7698 =
+0.014 % apart.** The preconditioner is answer-invariant on THIS recharge construction (deep dry
+column + drywell), so banking the clay·dry·long SMG number (which had no ss20 completion) is
+validated by a direct same-construction twin, not just the E2 precedent.
