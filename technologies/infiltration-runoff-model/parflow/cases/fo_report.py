@@ -203,7 +203,8 @@ def report_ss(root):
 
 RC_RUNS = {
     "clay_dry_ref":  "trench_clay_feat_w0.3_td0.3_well0.25_nogw_ic-150_sd0.6_h3_g48x20x48.npz",
-    "clay_dry_long": "trench_clay_feat_w0.3_td0.3_well0.25_nogw_ic-150_sd1.2_h3_g48x20x48.npz",
+    # clay_dry_long (wilting + long storm = stiffest) stalled at ss20 -> SMG rung
+    "clay_dry_long": "trench_clay_feat_w0.3_td0.3_well0.25_nogw_ic-150_sd1.2_pcSMG_h3_g48x20x48.npz",
     "clay_wet_ref":  "trench_clay_feat_w0.3_td0.3_well0.25_nogw_ic-3.3_sd0.6_h3_g48x20x48.npz",
     "clay_wet_long": "trench_clay_feat_w0.3_td0.3_well0.25_nogw_ic-3.3_sd1.2_h3_g48x20x48.npz",
     "loam_dry_ref":  "trench_loam_feat_w0.3_td0.3_well0.25_nogw_ic-150_sd0.6_h3_g48x20x48.npz",
