@@ -59,10 +59,20 @@ instead of a drywell — they DRAIN off-site instead of recharging.)
 
 - **G-recharge-dry-wet (PRIMARY): PASS in all 4 comparisons** — R_dry > R_wet: clay·ref +23 %
   (2.77 vs 2.25), clay·long +25 % (4.62 vs 3.71), loam·ref +1 %, loam·long +5 %. The contrast is
-  soil-dependent (§1.2): clear in clay (±23–25 %), weak in loam (±1–5 %).
+  soil-dependent (§1.2): clear in clay (±23–25 %), weak in loam (±1–5 %). **Holds as a FRACTION
+  of rain too** (not just more total water): dry vs wet fraction captured = clay·ref 0.77 vs 0.63,
+  clay·long 0.64 vs 0.52, loam·ref 0.95 vs 0.94, loam·long 0.90 vs 0.87. Note loam captures
+  90–95 % of rain either way (capacity-rich → moisture barely binds) while clay captures 52–77 %
+  (a bigger dry/wet gap) — the same clay-vs-loam contingency, seen as a fraction.
 - **G-backup: PASS both soils** — wet overflow > dry (clay 1.32 > 0.80; loam 0.17 > 0.13).
 - **G-capture-vs-drain: PASS all 4** — coupled recharge > control off-site loss (clay·dry
-  2.77 > 1.69; clay·wet 2.25 > 2.09; loam·dry 3.43 > 0.95; loam·wet 3.39 > 1.11).
+  2.77 > 1.69; clay·wet 2.25 > 2.09; loam·dry 3.43 > 0.95; loam·wet 3.39 > 1.11). **Cleaner
+  same-metric attribution** (the coupled and control runs differ in two ways — drywell vs free
+  outlet AND closed vs open subsurface — so compare the drywell benefit on the IDENTICAL recharge
+  metric R, both stored in soil): coupled R > control R by **+30–53 %** (clay·dry 2.77 vs 1.87;
+  clay·wet 2.25 vs 1.48; loam·dry 3.43 vs 2.64; loam·wet 3.39 vs 2.47). The drywell keeps
+  30–53 % more water in the ground than the same channel with a free outlet — the headline holds
+  on the like-for-like metric, not only vs off-site loss.
 - **G-soil: clay accepts less than loam** (dry·ref 2.77 < 3.43) — the tight-matrix finding.
 - **Books:** all completing runs ≤ 0.68 % end (subsurface closed → the identity is tight); the
   deep 3 m profile did NOT box-limit at these storms (the point of the caveat), except wet clay
