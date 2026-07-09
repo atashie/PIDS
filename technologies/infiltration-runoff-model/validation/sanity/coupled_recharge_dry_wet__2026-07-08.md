@@ -16,18 +16,24 @@ longitudinal (channel→drywell→plume) and cross (lateral spread) sections.
 
 ## 1. Verdict, in plain language
 
-1. **Routing to a drywell keeps far more water on the land than a free outlet drains off-site —
-   in every case.** The coupled system recharged 2.25–6.51 m³ into the soil; the free-outlet
-   control (same channel, no drywell) let 0.95–2.09 m³ leave overland. The drywell is the whole
-   point, and it works: **G-capture-vs-drain PASS in all four soil×wetness cases** (coupled
-   recharge beats the control's off-site loss by 1.1–3.6×).
+1. **The drywell keeps 30–53 % more water in the ground than the same channel with a free
+   outlet — in every case.** On the IDENTICAL recharge metric (soil-moisture stored, both runs),
+   the coupled channel+drywell recharged 2.25–6.51 m³ vs the free-outlet control's 1.48–2.64 m³ —
+   **+30–53 %** (this is the clean, same-variable comparison, per the Codex review). Framed
+   against what the control loses OFF-SITE overland (0.95–2.09 m³), the coupled system keeps
+   1.1–3.6× more; but that mixes two changes (drywell vs free outlet AND closed vs open
+   subsurface), so the +30–53 % same-metric figure is the load-bearing one. Either way:
+   **G-capture-vs-drain PASS in all four soil×wetness cases** — the drywell works.
 2. **The dry/wet contrast is REAL but soil-dependent — clearest in clay, weak in loam.** Dry soil
    recharges more than wet in every comparison (G-recharge-dry-wet PASS), but the size depends on
    how much spare capacity the soil has: in tight CLAY the antecedent wetness matters (clay·ref
    dry 2.77 vs wet 2.25, +23 %; and the wet clay BACKS UP hard on the long storm — overflow 3.45
    m³); in permeable LOAM a 3 m column has so much air even at field capacity that dry ≈ wet
    (loam·ref 3.43 vs 3.39, < 2 %). So the moisture-contingency Arik hypothesized is a CLAY
-   phenomenon here; loam has capacity to spare either way.
+   phenomenon here; in loam the dry/wet gap (0.036 m³ at ref, ~1 %) is EFFECTIVELY NEAR-NULL —
+   the ordering holds but moisture-contingency does not meaningfully bind in a 3 m loam column.
+   (R is SOIL-ONLY recharge — matrix moisture, excluding the ~0.6 m³ channel + drywell fill; not
+   total water retained.)
 3. **Wet soil backs up; dry soil soaks it in.** G-backup PASS both soils: the wet cases overflow
    more than the dry (clay 1.32 vs 0.80; loam 0.17 vs 0.13) — most dramatically clay·wet·long,
    where the 7.2 m³ storm exceeds the wet clay's capacity and 3.45 m³ backs up to the surface.
@@ -95,13 +101,49 @@ number is banked. One cell needed the second rung; all others clean at ss20.
 
 One geometry, one grid (48×20×48), one drywell (0.25 m × 1 row, full 2.7 m depth), one channel,
 two soils, two wetness states (the standard wilting / field-capacity ψ), two storms. The
-moisture-contingency finding is DEMONSTRATED for clay and shown WEAK for loam in a 3 m column —
+moisture-contingency finding is DEMONSTRATED for clay and shown NEAR-NULL for loam in a 3 m column —
 NOT extrapolated to other depths, drywell sizes, or a wetter "wet" (field capacity is only
 Se ≈ 0.27 for loam / 0.65 for clay; a near-saturated antecedent would sharpen the contrast).
 
+**IC idealization (Codex review, finding 6):** the antecedent is a UNIFORM matric potential
+(ψ = −150 m or −3.3 m at ALL depths, no water table) — an idealized envelope, NOT a natural
+profile (real dry soil is drier near the surface and wetter at depth, or has a water table
+below). A uniformly-dry 3 m column OVER-STATES deep-soil thirst, so the recharge MAGNITUDES are
+fenced to this dry/wet idealization; the ORDERINGS (dry > wet, drywell > free outlet, wet backs
+up) are robust to it, the absolute numbers are not field-calibrated. A graded/realistic
+antecedent profile is the natural refinement.
+
 ## 6. Open items
 
-- clay·dry·long SMG number (this record's one pending line).
+- A graded/realistic antecedent profile (vs the idealized uniform ψ) to field-calibrate the
+  recharge magnitudes (Codex finding 6).
 - A wetter "wet" antecedent (near saturation) or a bigger storm would sharpen the loam contrast —
   loam has too much 3 m capacity at field capacity for wetness to bind.
 - Drywell sizing / multiple drywells (this is one 0.25 m shaft) — a capacity-scaling follow-up.
+
+## 7. Codex adversarial review (2026-07-08): UPHELD WITH CAVEATS — all 7 findings dispositioned
+
+Every finding VERIFIED by Codex (the physics and code confirmed sound); the substantive asks are
+wording/fencing, not defects.
+
+1. **(major) C1 not a clean single-variable attribution** (coupled = closed+drywell, control =
+   free-outlet+no-drywell). ACCEPTED — §1.1 now LEADS with the same-metric coupled-R vs control-R
+   (+30–53 %); the off-site 1.1–3.6× is demoted to secondary with the two-factor caveat stated.
+2. **(minor) drywell wiring + junction** — VERIFIED correct (no overlap at z = 2.7; excluded from
+   R). No change.
+3. **(minor) R is soil-only, fill ≈ 0.6 m³ not 0.05–0.2** — CORRECT; §1.2 now states R = soil-only
+   recharge excluding the ~0.6 m³ fill, not total retained water.
+4. **(minor) loam contrast near-null** — ACCEPTED; §1.2/§5 reworded loam to "effectively
+   near-null" (0.036 m³, ~1 %), not a moisture-contingency result.
+5. **(minor) backup + soil-dependence** — VERIFIED, survive as absolute and as rain-fraction. No
+   change.
+6. **(major) IC idealization + SMG invariance + stale open-item.** IC: §5 now fences the recharge
+   MAGNITUDES to the uniform-ψ idealization (orderings robust, absolutes not field-calibrated).
+   Stale open-item ("SMG number pending"): REMOVED (it is banked). SMG invariance: an RC-specific
+   ss20-vs-SMG twin on clay·dry·REF (which completed at ss20) — _outcome below._
+7. **(minor) deep-column no-box-limit + defaults** — VERIFIED (defaults byte-identical, `_h` only
+   when H ≠ 1.0); the no-box-limit claim is fenced to this 3 m / one-drywell / two-storm envelope.
+
+**RC solver-invariance anchor (finding 6):** clay·dry·ref ran clean at BOTH ss20 and SMG →
+R _pending — filled in below_ (the direct twin that anchors the clay·dry·long SMG number, since
+that cell had no ss20 completion).
