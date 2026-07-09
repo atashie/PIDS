@@ -10,6 +10,9 @@ to a 2.7 m vertical high-K drywell, closed subsurface (recharge or overflow only
 **Metric R** = soil-moisture gain θ-integrated over the soil EXCLUDING the channel + drywell fill;
 **overflow** = surface pond + overland edge (the "soil can't accept it" signal). 12 runs (8
 coupled + 4 free-outlet-channel controls); clay·dry·long needed the SMG solver rung.
+**Visual review page:** `validation/sanity/viz/rc_viz__2026-07-08.html` (gitignored; regenerate
+with `parflow/cases/make_rc_viz.py`) — per-run recharge/overflow time series + play/scrub
+longitudinal (channel→drywell→plume) and cross (lateral spread) sections.
 
 ## 1. Verdict, in plain language
 
