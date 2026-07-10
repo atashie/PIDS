@@ -1,173 +1,154 @@
-# Nested convergence-reach PIDS experiment + coarse↔fine integration — PRE-REGISTRATION rev 3 (2026-07-10)
+# Nested convergence-reach PIDS experiment + coarse↔fine integration — PRE-REGISTRATION rev 4 (2026-07-10)
 
 **Origin.** Offline-nesting path (Arik): ParFlow cannot refine locally (variable dz only; horizontal
 grid strictly uniform — [[pids-parflow-grid-constraints]]). So instead of resolving features inside
 1 km LW, we build a **fine idealized-realistic convergence reach**, resolve PIDS features in it, and
 **integrate it back into the abutting LW watershed model with mass balance** (one-way; no dynamic
 feedback — Arik). LW (var_dz ✓, CLM pending) stays the real-watershed reproduction anchor.
-**rev 3** hardens the mass-balance ledger, scaling, boundary-artifact defenses, and gates after a
-Codex adversarial review of rev 2 (verdict NOT READY → all valid findings addressed below;
-disposition table in §10).
+Hardened over **two Codex adversarial passes** (rev 2 → rev 3 → rev 4); round-2 verification: 10/15
+resolved, structure sound; rev 4 closes the remaining physical-semantics + precision blockers (§10).
 
-**Arik's locked decisions:** (1) idealized-realistic zero-order basin (convergent hollow), not a
-literal LW cut; (2) smaller reach with an injected upslope inflow; (3) 10 m deep, **no basal
-free-drainage**, subsurface exit = downslope **gradient-outflow** only; (4) integrate the reach into
-the watershed model with mass balance.
+**Arik's locked decisions:** (1) idealized zero-order basin (convergent hollow), not a literal LW
+cut; (2) smaller reach with injected upslope inflow; (3) 10 m deep, **no basal free-drainage**,
+subsurface exit = downslope **gradient-outflow** only; (4) integrate the reach into the watershed
+model with mass balance.
 
 ## 1. Integration feasibility — VERIFIED against real LW output (probes 2026-07-09)
 
-- Handoff is **surface-dominated** (subsurface Darcy flux ~0 at 1 km; convergence is overland).
-- LW var_dz is a **steady spin-up** (near-saturated valleys) → do not borrow its state as the reach
-  antecedent; drive with the design storm + a physical antecedent.
-- **Contributing area / flow width extractable** by flow-accumulation on real LW slopes (convention
-  self-calibrated to LW ponding, corr 0.76). Areas are watershed-scale for main stems but **small at
-  zero-order-basin / headwater scale** (median 3 cells) — which is the correct scale for a hillslope
-  hollow.
+Handoff is **surface-dominated** (subsurface Darcy flux ~0 at 1 km; convergence is overland). LW
+var_dz is a **steady spin-up** (near-saturated valleys) → do not borrow its state as the reach
+antecedent. **Contributing area / flow width extractable** by flow-accumulation on real LW slopes
+(convention self-calibrated to LW ponding, corr 0.76); small at zero-order-basin scale (median 3
+cells) — the right scale for a hillslope hollow.
 
-## 2. Coarse↔fine mass-balance framework (rev 3 — area-based, attributed, one-way)
+## 2. Coarse↔fine mass-balance framework (rev 4)
 
-Notation: reach footprint `A_r = W_r·L_r` (20·30 = 600 m²); storm depth `P`; representative
-headwater flow width `W_eff` and contributing ratio `r`, both from LW flow-accumulation (§10). PIDS
-treats area `A_treated = f_treat · A_cellhs` where `A_cellhs` = the LW cell's treatable hillslope area
-and `f_treat` ∈ pre-registered bounds.
+Notation: reach footprint `A_r = W_r·L_r` (20·30 = 600 m²); storm depth `P`; representative headwater
+flow width `W_eff` from LW flow-accumulation (§10). PIDS treats area `A_treated = f_treat · A_cell`,
+where `A_cell` = the LW convergence-cell planimetric area (1e6 m²) minus its valley-bottom/channel
+cells, and `f_treat` = deployment coverage (default **0.10**, bounds 0.05–0.20).
 
-**H1 — down-scale (LW → reach), inflow [width-scaled, tested].** From an **LW baseline storm run**,
-take the overland discharge `Q_head(t)` routed into a representative headwater convergence cell. The
-reach's upslope line-inflow = `runon(t) = Q_head(t) · W_r / W_eff` (a per-width share of the LW
-convergence flow width — **W_eff from flow-accumulation, NOT 1 km**; Codex 6). Applied as a specified
-overland inflow on the high-y face (exact ParFlow BC + units in §5). **Test H1:** `∫runon dt =
-∫Q_head dt · W_r/W_eff` to accounting tolerance. Subsurface inflow component = **0** (negligible, §1;
-Codex 15).
+**H1 — down-scale (LW → reach) inflow [width-scaled, tested].** From an **LW baseline storm run**,
+take the overland discharge `Q_head(t)` routed into a representative headwater convergence cell; the
+reach upslope line-inflow = `runon(t) = Q_head(t) · W_r / W_eff` (**W_eff from flow-accumulation, NOT
+1 km**). Implemented as a specified overland-inflow flux on the high-y top edge (§5). Subsurface
+inflow component = **0**. **Test H1:** `∫runon dt = ∫Q_head dt · W_r/W_eff` to tolerance.
 
-**H2 — reach closure [whole-domain, DISJOINT buckets].** For every reach run:
-`rain·A_r + ∫runon dt = runoff_out + subsurf_out + ΔS_total` (all external fluxes; base is no-flow).
-`ΔS_total` is split into **non-overlapping** masks: `ΔS_feature + ΔS_deepsoil + ΔS_rest`
-(feature cells / non-feature soil below a fixed depth / remainder). "Recharge" is a *label for
-`ΔS_deepsoil`, a subset of storage — NOT a separate additive flux* (Codex 1). Gate verifies the masks
-are disjoint and the residual < tol.
+**H2 — reach closure [whole-domain, EXPLICIT Boolean masks].**
+`rain·A_r + ∫runon dt = runoff_out + subsurf_out + ΔS_total`, where **`ΔS_total = ΔS_sub + ΔS_pond`**
+(subsurface moisture θ·vol over all cells + surface ponded storage). Subsurface storage is partitioned
+by **explicit, provably disjoint + exhaustive** masks (fixed depth `D_deep = 1.0 m` below surface):
+- `M_feature` = trench + tunnel cells;
+- `M_deepsoil = soil & (z_center < surface − D_deep) & ¬M_feature`;
+- `M_rest = domain & ¬(M_feature ∪ M_deepsoil)`  (computed as the exact complement).
+**Gate:** pairwise mask ∩ = ∅, `M_feature ∪ M_deepsoil ∪ M_rest = all cells`, and
+`ΔS_feature + ΔS_deepsoil + ΔS_rest = ΔS_sub` numerically; H2 residual < **1 %** of input. Recharge =
+the *label* for `ΔS_deepsoil` (a storage subset, not an added flux). `ΔS_pond` is transient surface
+storage — part of the balance, NOT counted as retained diversion.
 
-**H3 — up-scale (reach → LW), ATTRIBUTED retained diversion [area-scaled, sink+source].** The PIDS
-benefit is the **water genuinely retained in the ground**, not the surface-runoff drop:
-`D_retained = [ΔS_feature + ΔS_deepsoil]_(feature) − [...]_(baseline)`. Separately **decompose**
-`ΔRunoff = runoff_out(a) − runoff_out(feature)` into `Δrecharge + Δsubsurf_out + Δstorage + timing_resid`
-and REPORT it, to prove where the reduced runoff went (Codex 3); only `D_retained` up-scales. Per-area
-`D' = D_retained / A_r`. Watershed retained `= D' · A_treated`. Insert into the **LW with-feature run**
-as a **paired mass transfer** at the convergence cell(s): a surface sink `−D'·A_treated` over the
-storm **and an equal subsurface storage source `+D'·A_treated`** (Codex 2). **Gate H3:** LW water
-balance closes (`sink = source`); the LW outlet reduction equals the *routed* portion of the diverted
-volume. `F·f_treat` compounding is gone — the only up-scale factor is the single area `A_treated`
-(Codex 4, 5), with the sanity check `D'·A_treated` ≤ total diverted-able water.
+**H3 — up-scale (reach → LW), ATTRIBUTED + PERSISTENT retained diversion [area-scaled, sink-only].**
+Retained diversion `D_retained = [ΔS_feature + ΔS_deepsoil]_(feature) − [same]_(baseline)`, computed
+**only after both runs reach the same quasi-steady recession** (§8) so delayed runoff is not booked as
+retention (Codex crit-1). Separately **decompose** `ΔRunoff = Δrecharge + Δsubsurf_out + ΔS_pond_diff +
+timing_resid` and REPORT it (proves where reduced runoff went). Per-area `D' = D_retained / A_r`.
+**Linearity requirement (Codex crit-3, gate G-linearity):** run the reach at ≥2 runon magnitudes
+(50th & 90th `Q_head/W_eff`); up-scale by `A_treated` ONLY if `D'` is intensive within tolerance —
+else claims are fenced to the tested unit. Watershed retained `= D' · A_treated`.
+
+**LW coupling semantics = SINK-ONLY + external ledger (Codex crit-2 decision).** In the LW with-feature
+run, apply ONLY a surface sink `−D'·A_treated` at the convergence cell (the intercepted runoff never
+enters LW routing). Do **NOT** inject a subsurface source — LW's coarse near-saturated valley cells
+would remobilize it (defeating retention) and that would be dynamic feedback inside LW. The retained
+volume is booked in an **external ledger** (retained in features/deep soil, which a 1 km/6-layer model
+cannot faithfully hold). **Global closure:** `LW surface removed = external retained = D'·A_treated`.
+The watershed result is reported as TWO separate numbers: (i) LW outlet peak/volume reduction from
+interception; (ii) the externally-booked retained/recharge volume — never conflated.
 
 ## 3. Runs
 
-**LW (coarse):**
-- **LW baseline storm** — a storm-forced LW (recharge → design-storm pulse); provides `Q_head(t)`,
-  `W_eff`, `r`, and the untreated outlet hydrograph. 1 run.
-- **LW with-feature** — the reach-derived sink+source at convergence cells at **2 contributing-area
-  quantiles** (pre-registered §10; anti-cherry-pick, Codex 14). 2 runs.
+**LW (coarse):** LW baseline storm (provides `Q_head`, `W_eff`, untreated outlet); LW with-feature
+(sink-only) at **2 contributing-area quantiles** (§10). 3 runs.
 
-**Reach (fine unit-hollow) — Arik's 5 meta-experiments:**
-
-| # | Construction |
-|---|---|
-| **a** | baseline (uniform soil, no features) |
-| **b** | + PIDS conveyance channel(s) |
-| **c** | + conveyance channel(s) + infiltration tunnels |
-| **d** | baseline + 0.10 m high-K (~loam) basal layer |
-| **e** | high-K basal layer + channel(s) + tunnels |
+**Reach (fine unit-hollow) — Arik's 5 meta-experiments:** a baseline; b +channel(s); c +channel(s)
++tunnels; d baseline +0.10 m high-K (~loam) basal layer; e basal layer +channel(s) +tunnels.
 
 **Pre-registered sensitivity / controls (artifact defenses):**
-- **BC bracket (Codex 7):** runs **a** and **e** at 3 downslope-outflow settings — {no lateral
-  outflow, calibrated gradient-outflow, stronger conductance}. Feature conclusions must persist.
-- **Basal-pipe control (Codex 8):** run **d** at 2 downslope-BC settings + report lateral-flux exit
-  location and residence, to show the basal effect is not short-circuiting to the boundary.
-- **Antecedent sensitivity (Codex 13):** run **a** (and **e**) at a shallower water table; bound
-  claims to the antecedent range.
-- *(Optional, deferred:)* tunnels-only run to isolate drywell physics (Codex 10); until then claims
-  are narrowed to "incremental drywell effect given conveyance channels."
+- **BC bracket** (Codex 7): a & e at {no lateral outflow, calibrated gradient-outflow, stronger
+  conductance}; conclusions must persist.
+- **No-flow-base diagnostic** (Codex round-2 #7): report bottom-layer saturation/head buildup and show
+  `D_retained` is not concentrated against the no-flow base (since basal free-drainage is locked out).
+- **Basal-pipe control** (Codex 8): d at 2 downslope-BC settings + lateral-flux exit location/residence.
+- **Antecedent sensitivity** (Codex 13): a & e at a shallower water table.
+- **Linearity** (Codex crit-3): reach at 2 runon magnitudes (folds into the 2-quantile design).
+- *(Deferred optional:)* tunnels-only; until then claims = "incremental drywell effect given channels."
 
-Comparisons: b,c,e vs a (feature effect → H3); d vs a (natural basal drain); e vs c (does the
-engineered system add value with a natural basal drain); c vs b (tunnels beyond channels).
+## 4. Reach construction
 
-## 4. Reach model construction (fine ParFlow tilted-V hollow)
-
-Adapt `feature_trench_tiltedv.py`. Convergent hollow: side slopes to a central valley axis
-(Sx ≈ 0.10) + downslope grade (Sy ≈ 0.05); water exits the low downslope face. Footprint *(tunable)*
-**20 m × 30 m × 10 m**, DX=DY **1 m**, var-dz refined near surface + a **0.10 m** bottom layer; ~12 k
-cells. Base soil *(tunable)* **clay**; antecedent *(tunable)* hydrostatic **WT ≈ 7 m below surface**.
-Features: conveyance channel (high-K trench ~2 m × 0.3 m along the axis); infiltration tunnels
-(vertical high-K drywells from the channel into the unsaturated zone).
+Adapt `feature_trench_tiltedv.py`. Convergent hollow: side slopes to a valley axis (Sx ≈ 0.10) +
+downslope grade (Sy ≈ 0.05); exit at the low-y face. Footprint **20×30×10 m**, DX=DY **1 m**, var-dz
+refined near surface + **0.10 m** bottom layer; ~12 k cells. Base soil **clay**; antecedent hydrostatic
+**WT ≈ 7 m below surface**. Features: conveyance channel (high-K trench ~2 m × 0.3 m along the axis);
+infiltration tunnels (vertical high-K drywells from the channel into the unsaturated zone).
 
 ## 5. Boundary conditions
 
-- **Top (z_upper):** OverlandFlow; design storm *(~50 mm / 2 h, ~2-yr)* + recession.
-- **Upslope (high y):** injected overland runon `runon(t)` (H1). **Implementation:** a specified
-  overland-inflow flux on the high-y top edge, units m³/s converted to flux per face length over
-  `W_r`; the integral test H1 must pass. No subsurface inflow component (=0).
-- **Downslope (low y):** **gradient-outflow** — Dirichlet/general-head continuing the
-  one-cell-upslope hydraulic gradient (`DirEquilRefPatch`); the subsurface exit. **Swept** in the BC
-  bracket (§3) since it is the controlling knob over a no-flow base (Codex 7).
-- **Base (z_lower):** no-flow. **Cross-slope sides (x):** no-flow (hollow ridge divides).
+- **Top:** OverlandFlow; design storm ~50 mm/2 h + recession.
+- **Upslope (high y):** injected overland-inflow flux `runon(t)` (H1), m³/s → flux per face length
+  over `W_r`; H1 integral test must pass. No subsurface inflow (=0).
+- **Downslope (low y):** gradient-outflow (`DirEquilRefPatch` continuing the one-cell-upslope
+  gradient) — the swept controlling knob (BC bracket, §3).
+- **Base (z_lower):** no-flow. **Cross-slope sides (x):** no-flow (ridge divides).
 
 ## 6. Metrics
 
-Per reach run: surface runoff at the downslope outlet (hydrograph peak + volume); lateral subsurface
-outflow at the gradient BC; the disjoint storage buckets `ΔS_feature/ΔS_deepsoil/ΔS_rest`;
-`D_retained`; the `ΔRunoff` decomposition; full water-balance residual. Watershed (LW with vs
-without): outlet-hydrograph peak/volume change, domain storage change, LW balance residual.
+Per reach run: outlet runoff hydrograph (peak+volume); lateral subsurface outflow at the gradient BC;
+disjoint buckets `ΔS_feature/ΔS_deepsoil/ΔS_rest` + `ΔS_pond`; `D_retained` (persistent);
+`ΔRunoff` decomposition; H2 residual; bottom-layer buildup diagnostic. Watershed: LW outlet
+peak/volume change, LW balance residual, external retained ledger.
 
-## 7. Pre-registered gates (with thresholds + attribution — not directional-only, Codex 11)
+## 7. Pre-registered gates (thresholds PINNED, Codex 9/11)
 
-- **G-massbalance (PRIMARY):** H1 integral test passes; H2 residual < **1 %** of input with disjoint
-  masks; H3 `sink = source` and LW balance closes < **1 %**.
-- **G-nofill:** reach **a** does not artificially saturate — books close, any overflow is genuine
-  saturation-excess; **and must hold across the BC bracket** (else it is a boundary artifact).
-- **G-convey:** **b** cuts peak runoff by > **X %** of baseline AND H2 residual < 1 % AND
-  `Δsubsurf_out` explains < **Z %** of `ΔRunoff` (retained, not re-routed). *(X, Z fixed at build.)*
-- **G-tunnel:** **c** raises `D_retained` over **b** by > a material threshold.
-- **G-basal:** **d** shifts partition toward lateral subsurface outflow vs **a**, **and survives the
-  basal-pipe control** (not boundary short-circuiting).
-- **G-interaction:** **e** vs **c** — engineered value given a natural basal drain (sign + magnitude).
-- **G-watershed:** the LW with-feature outlet/recharge change is mass-consistent with `D'·A_treated`
-  and holds at both cell quantiles.
-- **G-robust:** the feature conclusions (G-convey/tunnel/basal) persist across the BC bracket and the
-  antecedent range; else the claim is fenced to the tested conditions.
+- **G-massbalance (PRIMARY):** H1 test passes; H2 residual < 1 %; masks disjoint+exhaustive; H3 global
+  closure `surface-removed = external-retained` < 1 %.
+- **G-nofill:** reach a books close, overflow is genuine saturation-excess, **and holds across the BC
+  bracket**; bottom-layer buildup diagnostic shows no artificial against-base accumulation.
+- **G-convey:** b cuts peak runoff by **≥ 10 %** of baseline peak AND H2 residual < 1 % AND
+  `Δsubsurf_out` explains **< 30 %** of `ΔRunoff`.
+- **G-tunnel:** `D_retained(c) − D_retained(b)` **≥ 5 %** of storm input volume.
+- **G-basal:** d shifts partition toward lateral subsurface outflow vs a by a material margin **and
+  survives the basal-pipe control**.
+- **G-interaction:** e vs c — sign + magnitude of engineered value given a natural basal drain.
+- **G-linearity:** `D'` intensive across the 2 runon magnitudes within **± 20 %**; else fence to unit.
+- **G-watershed:** LW balance closes with sink-only; outlet reduction = routed portion of `D'·A_treated`
+  at both quantiles.
+- **G-robust:** feature conclusions persist across the BC bracket + antecedent range; else fenced.
 
-## 8. Accounting window (Codex 12)
+## 8. Accounting window (Codex 12 + crit-1 persistence)
 
-Each reach + LW run continues until the outlet and subsurface fluxes fall below a threshold and the
-storage-change rate is small (quasi-steady), OR final storage is carried explicitly in H2/H3 so
-delayed runoff is booked as storage, not miscounted as diversion.
+Every reach + LW run continues until outlet and subsurface fluxes fall below **ε = 1 % of peak** and
+the storage-change rate is **< 0.5 %/step** (quasi-steady). `D_retained` is differenced only at that
+common recession state (or reported as `D_retained(t)` with the persistent post-recession value used).
 
 ## 9. Workflow
 
-TDD for the new metrics (lateral subsurface outflow at the gradient BC; the disjoint-mask H2 ledger;
-the `ΔRunoff` decomposition; H1/H3 tests; flow-accumulation `W_eff`/`r`). Pre-registration committed
-BEFORE runs → **Codex re-review of rev 3** → build → run → record → Codex review of results →
-visualization. Runs in WSL `/root/parflow-runs/` (gitignored).
+TDD for new metrics (lateral subsurface outflow; disjoint-mask H2 ledger; `ΔRunoff` decomposition;
+H1/H3 tests; `D'` linearity; flow-accumulation `W_eff`). Pre-registration committed BEFORE runs →
+Codex re-review of rev 4 → build → run → record → Codex review of results → visualization. Runs in
+WSL `/root/parflow-runs/` (gitignored).
 
-## 10. Codex rev-2 disposition + pre-registered choices
+## 10. Codex disposition (rounds 1–2) + pinned pre-registered choices
 
-| Codex finding | Disposition |
-|---|---|
-| 1 recharge double-count | H2 whole-domain + disjoint buckets; recharge = label for ΔS_deepsoil |
-| 2 LW sink no source | H3 paired sink+source mass transfer; G-massbalance gates LW closure |
-| 3 ΔRunoff ≠ diversion | up-scale only attributed `D_retained`; ΔRunoff decomposed + reported |
-| 4 width vs area | up-scale is area-based (`D'·A_treated`); width only for runon delivery |
-| 5 f_treat denominator | fixed: `A_treated = f_treat·A_cellhs`; sanity check bound |
-| 6 V-slice non-uniform | runon uses `W_eff` (flow-accum), not 1 km; up-scale by area not slice |
-| 7 downslope BC knob | BC bracket sweep; G-nofill + conclusions must persist |
-| 8 basal pipe | basal-pipe control (vary BC, report flux location/residence) |
-| 9 runon underspecified | exact overland-inflow BC + units + H1 integral test |
-| 10 isolation | claims narrowed; tunnels-only optional/deferred |
-| 11 tautological gates | thresholds + residual bounds + attribution added |
-| 12 window | quasi-steady end criterion / explicit final storage |
-| 13 antecedent | antecedent sensitivity run; claims bounded |
-| 14 cell cherry-pick | pre-registered selection = 2 contributing-area quantiles |
-| 15 negligible subsurface | set to 0 |
+Round-1 (15 findings): all addressed in rev 3. Round-2 verification: 1–4,7–10,12,13,15 RESOLVED;
+partials 5,6,11,14 and 4 fresh criticals → closed in rev 4:
+- **crit-1 timing artifact →** §8 persistence: difference `D_retained` only at common quasi-steady state.
+- **crit-2 sink+source →** §2 **decision: sink-only + external ledger** (no LW subsurface re-injection).
+- **crit-3 D′ linearity →** §2 + §7 G-linearity: verify intensive before area up-scaling.
+- **mask precision (r2-4/5) →** §2 explicit Boolean masks + numeric exhaustiveness gate incl. ΔS_pond.
+- **#5 A_cellhs →** §2 defined: `A_cell` = LW cell area − valley cells; `A_treated = f_treat·A_cell`.
+- **#9 thresholds →** §7 pinned (10 %, 30 %, 5 %, ±20 %) now, independent of feature outcomes.
+- **#14 quantiles →** two 50th/90th cells are pilot/bracket cases; watershed claim fenced to them.
+- unused `r` removed (H1 uses `W_eff` directly).
 
-**Pre-registered selection & tunables (fixed before runs):** LW convergence cells = the interior
-ponded cells nearest the **50th and 90th percentiles** of contributing area; `W_eff`, `r` read from
-LW flow-accumulation at those cells; `f_treat` default **0.10** (bounds 0.05–0.20); base soil clay;
-reach 20×30×10 m @ 1 m; storm ~50 mm/2 h; WT ~7 m; gate thresholds X, Z fixed at build from the
-baseline magnitudes.
+**Fixed before runs:** LW cells = interior ponded cells nearest the **50th & 90th** contributing-area
+percentiles; `W_eff` from flow-accumulation there; `f_treat` 0.10 (0.05–0.20); `D_deep` 1.0 m; base
+soil clay; reach 20×30×10 m @ 1 m; storm ~50 mm/2 h; WT ~7 m; gate thresholds as §7.
