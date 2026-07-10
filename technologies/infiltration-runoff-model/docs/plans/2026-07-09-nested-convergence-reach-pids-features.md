@@ -28,11 +28,17 @@ flow width `W_eff` from LW flow-accumulation (§10). PIDS treats area `A_treated
 where `A_cell` = the LW convergence-cell planimetric area (1e6 m²) minus its valley-bottom/channel
 cells, and `f_treat` = deployment coverage (default **0.10**, bounds 0.05–0.20).
 
-**H1 — down-scale (LW → reach) inflow [width-scaled, tested].** From an **LW baseline storm run**,
-take the overland discharge `Q_head(t)` routed into a representative headwater convergence cell; the
-reach upslope line-inflow = `runon(t) = Q_head(t) · W_r / W_eff` (**W_eff from flow-accumulation, NOT
-1 km**). Implemented as a specified overland-inflow flux on the high-y top edge (§5). Subsurface
-inflow component = **0**. **Test H1:** `∫runon dt = ∫Q_head dt · W_r/W_eff` to tolerance.
+**H1 — down-scale (LW → reach) inflow [HILLSLOPE-scale, Arik-approved refinement 2026-07-10].**
+The reach is a **zero-order hillslope hollow**, so its runon is the flow from its OWN small upslope
+contributing area, sized by a **hillslope contributing ratio `r`** (runon volume = `r · P · A_r`,
+default `r ≈ 5`, swept `r ∈ {3, 8}` for the G-linearity gate). This replaces the earlier
+`runon = Q_head · W_r/W_eff` from the locked LW cells — which turned out to be STREAM cells (36 &
+500 km²): a 1% width-share of a 36 km² stream discharge is ~20× the reach rain and would fill any
+600 m² hollow (a scale mismatch — a PIDS reach is a hillslope hollow, not a river). **The locked LW
+cells (q50/q90) are now the UP-SCALE ANCHORS** (§3, H3) — where the treated hillslopes' reduced
+outflow accumulates in the outlet hydrograph — NOT the runon source. Runon is a PhaseSources water
+source in the top band of the upslope (y=0) rows, ON during the storm (§5). **Test H1:** the injected
+runon volume (`PF_RUNON · V_inlet · storm_dur`, measured host-side) = `r · P · A_r` to tolerance.
 
 **H2 — reach closure [whole-domain, EXPLICIT Boolean masks].**
 `rain·A_r + ∫runon dt = runoff_out + subsurf_out + ΔS_total`, where **`ΔS_total = ΔS_sub + ΔS_pond`**
