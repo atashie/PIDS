@@ -64,7 +64,8 @@ except ImportError:
 # --- domain: MODEST convergent-V box; grid COARSE (= feature_probe_tiltedv.py) ----------------
 # H (column depth) is a knob for the coupled-recharge phase (default 1.0 = all validated runs;
 # 3.0 for recharge so the drywell has depth + the dry profile is not box-limited -- Arik caveat)
-L, W = 3.0, 4.0
+L = float(os.environ.get("PF_L", "3.0"))      # cross-slope extent [m] (reach experiment: 20)
+W = float(os.environ.get("PF_W", "4.0"))      # down-valley extent [m] (reach experiment: 30)
 H = float(os.environ.get("PF_DOMAIN_H", "1.0"))
 NX = int(os.environ.get("PF_NX", "48"))       # cross-slope (channel) direction; even -> channel on a face
 NY = int(os.environ.get("PF_NY", "20"))       # down-valley (outlet) direction
@@ -121,11 +122,11 @@ if PAD_ON:
     W = GEO["w_total"]
 DX, DY, DZ = L / NX, W / NY, H / NZ
 XC = L / 2.0                                  # central convergence (channel) line
-SX = 0.05                                     # cross-slope toward the channel
+SX = float(os.environ.get("PF_SLOPE_X", "0.05"))   # cross-slope toward the channel (reach: 0.10)
 # down-valley grade toward y=W; FO-spike knob (PF_SLOPE_Y=0 = the ungraded-pipe test, tagged _sy0)
 SY = float(os.environ.get("PF_SLOPE_Y", "0.02"))
-Z_WT = 0.35                                   # antecedent hydrostatic water table elevation (m)
-H_EXT = 0.20                                  # down-valley external head the lateral GHB drains toward (m)
+Z_WT = float(os.environ.get("PF_Z_WT", "0.35"))    # antecedent hydrostatic WT elevation (m); reach: 3.0 (7 m below a 10 m surface)
+H_EXT = float(os.environ.get("PF_H_EXT", "0.20"))  # down-valley head the gradient-outflow GHB drains toward (m); reach: ~Z_WT
 N_SI = 0.05
 N_PF = N_SI / 86400.0                          # SI Manning (s) -> ParFlow day-units (~5.79e-7)
 
