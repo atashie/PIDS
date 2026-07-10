@@ -173,6 +173,24 @@ SOILS = {"clay": CLAY, "loam": LOAM, "sand": SAND}
 # the trench fill = COARSE SAND shape (deck's SAND vG shape), Ks overridable via PF_FEAT_KS
 FEATURE = dict(theta_r=0.045, theta_s=0.43, alpha=14.5, n=2.68, Ks=FEAT_KS)
 
+# --- convergence-reach experiment (doc 2026-07-09-nested-convergence-reach): a high-K BASAL layer
+# (approximates the enhanced-conductivity saprolite/bedrock boundary) + an injected upslope RUNON
+# (the contributing area above the cut). Both OFF by default -> existing runs byte-identical. -------
+BASAL_KS = float(os.environ.get("PF_BASAL_KS", "0"))          # 0 = off; >0 = basal-layer Ks [m/day] (~loam)
+BASAL_ON = BASAL_KS > 0
+BASAL_THICK = float(os.environ.get("PF_BASAL_THICK", "0.10"))  # basal high-K layer thickness at the base [m]
+BASAL = dict(theta_r=LOAM["theta_r"], theta_s=LOAM["theta_s"], alpha=LOAM["alpha"], n=LOAM["n"], Ks=BASAL_KS)
+BX0, BX1, BY0, BY1, BZ0, BZ1 = 0.0, L, 0.0, W, 0.0, BASAL_THICK   # full-footprint slab at the column base
+# upslope runon: a PhaseSources water source in the top band of the upslope-most (y=0) rows, ON during
+# the storm phase only. PF_RUNON = source magnitude [1/day] on those cells (the ACTUAL injected volume
+# is measured host-side by the H1 ledger; the deck just applies the source).
+RUNON = float(os.environ.get("PF_RUNON", "0"))
+RUNON_ON = RUNON > 0
+INLET_ROWS = int(os.environ.get("PF_INLET_ROWS", "1"))        # upslope rows (y=0 side) receiving runon
+INLET_DEPTH = float(os.environ.get("PF_INLET_DEPTH", "1.0"))  # top-band depth the runon source enters [m]
+IX0, IX1, IY0, IY1 = 0.0, L, 0.0, INLET_ROWS * DY
+IZ0, IZ1 = max(H - INLET_DEPTH, 0.0), H
+
 # v1 banked default VERBATIM (0.5 m/d x 0.30 d / t_end 0.50); non-default PF_STORM_DUR (the A0
 # forcing knob) gets the REGISTERED 0.30 d recession (spike doc §2); PF_RAIN_RATE = the B0
 # classifier's intensity knob (short-intense / long-gentle storms; tagged _rr when non-default);
@@ -218,7 +236,8 @@ def configure_static(r, soil, feature, feature_on):
 
     # geoms: full domain (matrix) + slope geoms [+ the trench Box]. v1: left/right half-planes (the
     # V cross-slopes). PAD mode: the pad_geometry strip boxes (catch_left/right, div_main, berm_main).
-    feat_geom = (" feature_input" if feature_on else "") + (" well_input" if WELL_ON else "")
+    feat_geom = ((" basal_input" if BASAL_ON else "") + (" feature_input" if feature_on else "")
+                 + (" well_input" if WELL_ON else "") + (" inlet_input" if RUNON_ON else ""))
     if PAD_ON:
         _slope_boxes = {b[0]: b for b in GEO["slope_x_boxes"] + GEO["slope_y_boxes"]}
         r.GeomInput.Names = ("domain_input "
@@ -294,9 +313,22 @@ def configure_static(r, soil, feature, feature_on):
         r.Geom.well.Upper.X = WX1
         r.Geom.well.Upper.Y = WY1
         r.Geom.well.Upper.Z = WZ1
+    if BASAL_ON:                                   # high-K slab at the column base (saprolite/bedrock)
+        r.GeomInput.basal_input.InputType = "Box"
+        r.GeomInput.basal_input.GeomName = "basal"
+        r.Geom.basal.Lower.X, r.Geom.basal.Upper.X = BX0, BX1
+        r.Geom.basal.Lower.Y, r.Geom.basal.Upper.Y = BY0, BY1
+        r.Geom.basal.Lower.Z, r.Geom.basal.Upper.Z = BZ0, BZ1
+    if RUNON_ON:                                   # top-band inlet at the upslope (y=0) rows (PhaseSources)
+        r.GeomInput.inlet_input.InputType = "Box"
+        r.GeomInput.inlet_input.GeomName = "inlet"
+        r.Geom.inlet.Lower.X, r.Geom.inlet.Upper.X = IX0, IX1
+        r.Geom.inlet.Lower.Y, r.Geom.inlet.Upper.Y = IY0, IY1
+        r.Geom.inlet.Lower.Z, r.Geom.inlet.Upper.Z = IZ0, IZ1
 
-    # permeability: matrix on "domain" [overridden by "feature"/"well" -- order: high-K zones last]
-    zone = (" feature" if feature_on else "") + (" well" if WELL_ON else "")
+    # permeability: matrix on "domain" [overridden by "basal"/"feature"/"well" -- order: later wins]
+    zone = ((" basal" if BASAL_ON else "") + (" feature" if feature_on else "")
+            + (" well" if WELL_ON else ""))
     r.Geom.Perm.Names = "domain" + zone
     r.Geom.domain.Perm.Type = "Constant"
     r.Geom.domain.Perm.Value = soil["Ks"]      # rho=mu=g=1 -> K == Perm
@@ -306,6 +338,9 @@ def configure_static(r, soil, feature, feature_on):
     if WELL_ON:
         r.Geom.well.Perm.Type = "Constant"
         r.Geom.well.Perm.Value = feature["Ks"]      # drywell = same fill as the channel
+    if BASAL_ON:
+        r.Geom.basal.Perm.Type = "Constant"
+        r.Geom.basal.Perm.Value = BASAL["Ks"]
     r.Perm.TensorType = "TensorByGeom"
     r.Geom.Perm.TensorByGeom.Names = "domain"
     r.Geom.domain.Perm.TensorValX = 1.0
@@ -335,6 +370,9 @@ def configure_static(r, soil, feature, feature_on):
     if WELL_ON:
         r.Geom.well.Porosity.Type = "Constant"
         r.Geom.well.Porosity.Value = feature["theta_s"]
+    if BASAL_ON:
+        r.Geom.basal.Porosity.Type = "Constant"
+        r.Geom.basal.Porosity.Value = BASAL["theta_s"]
     r.Domain.GeomName = "domain"
 
     # relative permeability + saturation: matrix [+ feature] van-Genuchten
@@ -348,6 +386,9 @@ def configure_static(r, soil, feature, feature_on):
     if WELL_ON:
         r.Geom.well.RelPerm.Alpha = feature["alpha"]
         r.Geom.well.RelPerm.N = feature["n"]
+    if BASAL_ON:
+        r.Geom.basal.RelPerm.Alpha = BASAL["alpha"]
+        r.Geom.basal.RelPerm.N = BASAL["n"]
     r.Phase.Saturation.Type = "VanGenuchten"
     r.Phase.Saturation.GeomNames = "domain" + zone
     r.Geom.domain.Saturation.Alpha = soil["alpha"]
@@ -364,6 +405,11 @@ def configure_static(r, soil, feature, feature_on):
         r.Geom.well.Saturation.N = feature["n"]
         r.Geom.well.Saturation.SRes = feature["theta_r"] / feature["theta_s"]
         r.Geom.well.Saturation.SSat = 1.0
+    if BASAL_ON:
+        r.Geom.basal.Saturation.Alpha = BASAL["alpha"]
+        r.Geom.basal.Saturation.N = BASAL["n"]
+        r.Geom.basal.Saturation.SRes = BASAL["theta_r"] / BASAL["theta_s"]
+        r.Geom.basal.Saturation.SSat = 1.0
 
     r.Wells.Names = ""
 
@@ -437,8 +483,10 @@ def configure_static(r, soil, feature, feature_on):
     r.Mannings.Geom.domain.Value = N_PF
 
     r.PhaseSources.water.Type = "Constant"
-    r.PhaseSources.water.GeomNames = "domain"
+    r.PhaseSources.water.GeomNames = "domain" + (" inlet" if RUNON_ON else "")
     r.PhaseSources.water.Geom.domain.Value = 0.0
+    if RUNON_ON:
+        r.PhaseSources.water.Geom.inlet.Value = 0.0    # per-phase value set in the run loop (storm only)
     r.KnownSolution = "NoKnownSolution"
 
     # robust nonlinear/overland solver block -- VERBATIM from feature_probe_tiltedv.py, INCLUDING the
@@ -540,6 +588,11 @@ def run_scenario(soil_name, out_root):
     # per-cell porosity: matrix everywhere, FILL inside the trench box (center-in-box, matching
     # ParFlow's geometry assignment; z centers respect the variable-dz skin)
     por = np.full((NZ, NY, NX), theta_s)
+    if BASAL_ON:                                        # basal slab porosity first; feature/well override at overlaps
+        _dzs = np.array(dz_scale_list()) * DZ
+        _zc = np.cumsum(_dzs) - _dzs / 2.0
+        _izb = np.flatnonzero((_zc >= BZ0 - 1e-12) & (_zc <= BZ1 + 1e-12))
+        por[_izb, :, :] = BASAL["theta_s"]
     if FEATURE_ON:
         xcents = (np.arange(NX) + 0.5) * DX
         ycents = (np.arange(NY) + 0.5) * DY
@@ -578,6 +631,8 @@ def run_scenario(soil_name, out_root):
     wellsuf = "" if not WELL_ON else f"_well{WELL_W:g}"      # coupled-recharge: drywell tagged
     icsuf = "" if IC_PSI is None else f"_ic{IC_PSI:g}"       # uniform-psi IC (dry/wet) tagged
     hsuf = "" if H == 1.0 else f"_h{H:g}"                    # deep column tagged
+    basalsuf = "" if not BASAL_ON else f"_bas{BASAL_KS:g}"   # convergence-reach: high-K basal layer tagged
+    runonsuf = "" if not RUNON_ON else f"_ro{RUNON:g}"       # convergence-reach: upslope runon tagged
     if TWO_STORM:                                              # B1 (v): the registered sequence
         sdsuf = "_2storm"
     else:
@@ -589,11 +644,11 @@ def run_scenario(soil_name, out_root):
         tdsuf = "" if TRENCH_DEPTH == H else f"_td{TRENCH_DEPTH:g}"  # FO: shallow trench tagged
         tag = (f"{soil_name}_feat_w{TRENCH_W:g}{sb}{kssuf}{tdsuf}{wellsuf}{'_nogw' if nogw else ''}"
                f"{padsuf}{fosuf}{sysuf}{toesuf}{icsuf}{sdsuf}{rrsuf}{tolsuf}{zsuf}{pcsuf}{etasuf}"
-               f"{hsuf}{gridsuf}")
+               f"{hsuf}{basalsuf}{runonsuf}{gridsuf}")
     else:
         tag = (f"{soil_name}_base{'_nogw' if nogw else ''}"
                f"{padsuf}{fosuf}{sysuf}{toesuf}{icsuf}{sdsuf}{rrsuf}{tolsuf}{zsuf}{pcsuf}{etasuf}"
-               f"{hsuf}{gridsuf}")
+               f"{hsuf}{basalsuf}{runonsuf}{gridsuf}")
     out_dir = os.path.join(out_root, tag)
     mkdir(out_dir)
 
@@ -617,6 +672,8 @@ def run_scenario(soil_name, out_root):
         dt = dump / SUBSTEPS
         r = Run(f"{tag}_{pname}", __file__)
         configure_static(r, soil, FEATURE, FEATURE_ON)
+        if RUNON_ON:
+            r.PhaseSources.water.Geom.inlet.Value = RUNON if prate > 0 else 0.0   # runon ON during storm only
         r.ICPressure.GeomNames = "domain"
         r.Geom.domain.ICPressure.RefGeom = "domain"
         if prev_final is None and IC_PSI is not None:
@@ -696,7 +753,13 @@ def run_scenario(soil_name, out_root):
                             else np.array([np.nan, np.nan])),
              meter_delev=(GEO["meter_delev"] if PAD_ON else np.nan),
              vely_plane=vely_plane, vely_mode=vely_mode, vely_missing=vely_missing,
-             rain_schedule=rain_schedule, two_storm=TWO_STORM)
+             rain_schedule=rain_schedule, two_storm=TWO_STORM,
+             # convergence-reach experiment: basal high-K layer + upslope runon metadata
+             basal_on=BASAL_ON, basal_ks=(BASAL_KS if BASAL_ON else np.nan),
+             basal_thick=(BASAL_THICK if BASAL_ON else np.nan),
+             basal_box=(np.array([BX0, BX1, BY0, BY1, BZ0, BZ1]) if BASAL_ON else np.array([np.nan] * 6)),
+             runon_on=RUNON_ON, runon=(RUNON if RUNON_ON else np.nan),
+             inlet_box=(np.array([IX0, IX1, IY0, IY1, IZ0, IZ1]) if RUNON_ON else np.array([np.nan] * 6)))
 
     # ---- physical-sanity readout (the AUTHORITATIVE analysis is feature_analysis.py; this is a smoke print) ----
     # ParFlow's mass-consistent OverlandFlow surface store is max(psi_top, 0) (B4 / README S5c).
