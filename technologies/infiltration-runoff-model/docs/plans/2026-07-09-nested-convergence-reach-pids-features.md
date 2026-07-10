@@ -5,8 +5,8 @@ grid strictly uniform — [[pids-parflow-grid-constraints]]). So instead of reso
 1 km LW, we build a **fine idealized-realistic convergence reach**, resolve PIDS features in it, and
 **integrate it back into the abutting LW watershed model with mass balance** (one-way; no dynamic
 feedback — Arik). LW (var_dz ✓, CLM pending) stays the real-watershed reproduction anchor.
-Hardened over **two Codex adversarial passes** (rev 2 → rev 3 → rev 4); round-2 verification: 10/15
-resolved, structure sound; rev 4 closes the remaining physical-semantics + precision blockers (§10).
+Hardened over **three Codex adversarial passes** (rev 2 → rev 3 → rev 4); **rev-4 verdict: READY TO
+PROCEED TO BUILD** (Codex, 2026-07-10 — all blockers closed, no new critical/major defects; §10).
 
 **Arik's locked decisions:** (1) idealized zero-order basin (convergent hollow), not a literal LW
 cut; (2) smaller reach with injected upslope inflow; (3) 10 m deep, **no basal free-drainage**,
@@ -150,5 +150,8 @@ partials 5,6,11,14 and 4 fresh criticals → closed in rev 4:
 - unused `r` removed (H1 uses `W_eff` directly).
 
 **Fixed before runs:** LW cells = interior ponded cells nearest the **50th & 90th** contributing-area
-percentiles; `W_eff` from flow-accumulation there; `f_treat` 0.10 (0.05–0.20); `D_deep` 1.0 m; base
-soil clay; reach 20×30×10 m @ 1 m; storm ~50 mm/2 h; WT ~7 m; gate thresholds as §7.
+percentiles — **LOCKED (2026-07-10, `lw_cell_selection.py`): q50 = (y=14,x=6), A=36 km², W_eff≈2000 m;
+q90 = (y=21,x=31), A=500 km², W_eff≈2000 m** (ponded-convergence-cell distribution: median 36, 90th
+499, max 689 cells). `Q_head(t)` magnitude from the LW-storm run (topography-fixed selection stable).
+`f_treat` 0.10 (0.05–0.20); `D_deep` 1.0 m; base soil clay; reach 20×30×10 m @ 1 m; storm ~50 mm/2 h;
+WT ~7 m; gate thresholds as §7.
