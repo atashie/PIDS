@@ -111,3 +111,25 @@ def h2_balance(z, runon_in, d_deep=1.0):
     return dict(rain=rain, runon=float(runon_in), runoff_out=runoff_out, subsurf_out=subsurf_out,
                 dS_sub=dS_sub, dS_pond=dS_pond, dS_feat=dS_feat, dS_deep=dS_deep, dS_rest=dS_rest,
                 bucket_resid=(dS_feat + dS_deep + dS_rest - dS_sub))
+
+
+def d_retained(bal_feature, bal_baseline):
+    """H3 attributed retained diversion [m^3]: water genuinely retained IN THE GROUND (feature cells
+    + deep soil) by the feature, vs the baseline. NOT delta-runoff (Codex crit-3) -- storage-measured."""
+    return ((bal_feature["dS_feat"] + bal_feature["dS_deep"])
+            - (bal_baseline["dS_feat"] + bal_baseline["dS_deep"]))
+
+
+def runoff_decomposition(bal_feature, bal_baseline):
+    """Attribute the surface-runoff REDUCTION (baseline - feature) to where the water went, so a
+    runoff cut is not mistaken for capture (Codex crit-3). d_recharge + d_featstore are RETAINED;
+    d_subsurf is RE-ROUTED (left laterally, not captured); d_pond/d_rest/timing are the remainder."""
+    dRunoff = bal_baseline["runoff_out"] - bal_feature["runoff_out"]
+    d_recharge = bal_feature["dS_deep"] - bal_baseline["dS_deep"]
+    d_featstore = bal_feature["dS_feat"] - bal_baseline["dS_feat"]
+    d_rest = bal_feature["dS_rest"] - bal_baseline["dS_rest"]
+    d_pond = bal_feature["dS_pond"] - bal_baseline["dS_pond"]
+    d_subsurf = bal_feature["subsurf_out"] - bal_baseline["subsurf_out"]
+    timing_resid = dRunoff - (d_recharge + d_featstore + d_rest + d_pond + d_subsurf)
+    return dict(dRunoff=dRunoff, d_recharge=d_recharge, d_featstore=d_featstore, d_rest=d_rest,
+                d_pond=d_pond, d_subsurf=d_subsurf, timing_resid=timing_resid)

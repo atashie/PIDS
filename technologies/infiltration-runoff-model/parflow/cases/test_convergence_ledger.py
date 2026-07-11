@@ -83,3 +83,23 @@ def test_h2_balance_closes_and_buckets_exhaustive():
     # H2 identity closes: rain + runon = runoff + subsurf + dS_sub + dS_pond
     assert np.isclose(b["rain"] + b["runon"],
                       b["runoff_out"] + b["subsurf_out"] + b["dS_sub"] + b["dS_pond"])
+
+
+def test_d_retained_is_feature_minus_baseline_retained_storage():
+    base = dict(dS_feat=0.0, dS_deep=1.0)
+    feat = dict(dS_feat=0.5, dS_deep=1.4)
+    # (0.5 + 1.4) - (0.0 + 1.0) = 0.9 m^3 genuinely retained in feature + deep soil
+    assert np.isclose(cl.d_retained(feat, base), 0.9)
+
+
+def test_runoff_decomposition_accounts_for_all_reduced_runoff():
+    base = dict(runoff_out=10.0, subsurf_out=1.0, dS_feat=0.0, dS_deep=1.0, dS_rest=0.5, dS_pond=0.2)
+    feat = dict(runoff_out=6.0, subsurf_out=2.0, dS_feat=0.5, dS_deep=2.4, dS_rest=0.6, dS_pond=0.2)
+    d = cl.runoff_decomposition(feat, base)
+    assert np.isclose(d["dRunoff"], 4.0)                 # runoff cut 10 -> 6
+    assert np.isclose(d["d_recharge"], 1.4)              # deep-soil gain (2.4 - 1.0)
+    assert np.isclose(d["d_featstore"], 0.5)             # feature-cell gain
+    assert np.isclose(d["d_subsurf"], 1.0)               # re-routed to lateral subsurface (NOT retained)
+    # every m^3 of reduced runoff is attributed (components + timing residual == dRunoff)
+    assert np.isclose(d["d_recharge"] + d["d_featstore"] + d["d_rest"] + d["d_pond"]
+                      + d["d_subsurf"] + d["timing_resid"], d["dRunoff"])
