@@ -36,9 +36,13 @@ default `r ≈ 5`, swept `r ∈ {3, 8}` for the G-linearity gate). This replaces
 500 km²): a 1% width-share of a 36 km² stream discharge is ~20× the reach rain and would fill any
 600 m² hollow (a scale mismatch — a PIDS reach is a hillslope hollow, not a river). **The locked LW
 cells (q50/q90) are now the UP-SCALE ANCHORS** (§3, H3) — where the treated hillslopes' reduced
-outflow accumulates in the outlet hydrograph — NOT the runon source. Runon is a PhaseSources water
-source in the top band of the upslope (y=0) rows, ON during the storm (§5). **Test H1:** the injected
-runon volume (`PF_RUNON · V_inlet · storm_dur`, measured host-side) = `r · P · A_r` to tolerance.
+outflow accumulates in the outlet hydrograph — NOT the runon source. **Runon is delivered at the SURFACE** of the upslope (y=0) inlet rows (a spatially-concentrated
+overland-inflow flux on the inlet's top face), ON during the storm — so it can pond and route
+overland (Hortonian) BEFORE infiltrating, the way a conveyance channel can actually intercept it.
+**Superseded 2026-07-11 (Codex CRITICAL):** the earlier top-band PhaseSources *subsurface* source is
+RETIRED — it bypassed infiltration (injected below the surface) and produced runoff=0 (the first-run
+artifact). **Test H1:** the injected runon volume (measured host-side from the applied inlet flux) =
+`r · P · A_r` to tolerance, AND inlet water must be able to become ponding/overland flow.
 
 **H2 — reach closure [whole-domain, EXPLICIT Boolean masks].**
 `rain·A_r + ∫runon dt = runoff_out + subsurf_out + ΔS_total`, where **`ΔS_total = ΔS_sub + ΔS_pond`**
@@ -86,15 +90,23 @@ interception; (ii) the externally-booked retained/recharge volume — never conf
 - **Basal-pipe control** (Codex 8): d at 2 downslope-BC settings + lateral-flux exit location/residence.
 - **Antecedent sensitivity** (Codex 13): a & e at a shallower water table.
 - **Linearity** (Codex crit-3): reach at 2 runon magnitudes (folds into the 2-quantile design).
+- **Grid convergence (Codex 2026-07-11, PRIMARY per the first-run over-infiltration finding):** the
+  near-surface package must converge the feature DELTAS (b−a, c−b, d−a, e−c) — NOT just baseline
+  runoff — across ≥2 packages that BOTH resolve the 0.3 m channel + 0.1 m basal. Baseline runoff is
+  highly dz-sensitive (0.01→0.44→0.59), so a converged baseline is necessary but not sufficient; the
+  science is the deltas. Plus solver diagnostics (nonlinear iters / dt cuts) once mm cells are in.
 - *(Deferred optional:)* tunnels-only; until then claims = "incremental drywell effect given channels."
 
 ## 4. Reach construction
 
 Adapt `feature_trench_tiltedv.py`. Convergent hollow: side slopes to a valley axis (Sx ≈ 0.10) +
-downslope grade (Sy ≈ 0.05); exit at the low-y face. Footprint **20×30×10 m**, DX=DY **1 m**, var-dz
-refined near surface + **0.10 m** bottom layer; ~12 k cells. Base soil **clay**; antecedent hydrostatic
-**WT ≈ 7 m below surface**. Features: conveyance channel (high-K trench ~2 m × 0.3 m along the axis);
-infiltration tunnels (vertical high-K drywells from the channel into the unsaturated zone).
+downslope grade (Sy ≈ 0.05); exit at the low-y face. Footprint **20×30×10 m**, DX=DY **1 m**. **Custom
+vertical grid (2026-07-11, over-infiltration fix):** a fine mm-scale near-surface package (thin top
+cell, geometric growth) that BOTH converges the infiltration partition AND resolves the 0.3 m channel,
+PLUS a thin ~0.10 m BOTTOM cell that resolves the basal layer, at a higher NZ (~24). (The deck's
+`ZGROWTH` thins only the top at constant NZ — it worsens the basal — so a bespoke dz profile is
+required.) Base soil **clay**; antecedent hydrostatic **WT ≈ 7 m below surface**. Features: conveyance
+channel (high-K trench ~2 m × 0.3 m along the axis); infiltration tunnels (vertical high-K drywells).
 
 ## 5. Boundary conditions
 
@@ -128,6 +140,13 @@ peak/volume change, LW balance residual, external retained ledger.
 - **G-watershed:** LW balance closes with sink-only; outlet reduction = routed portion of `D'·A_treated`
   at both quantiles.
 - **G-robust:** feature conclusions persist across the BC bracket + antecedent range; else fenced.
+- **G-gridconv (PRIMARY, Codex 2026-07-11):** the feature DELTAS (b−a, c−b, d−a, e−c on runoff,
+  `D_retained`, `Δsubsurf_out`) converge across ≥2 near-surface packages that BOTH resolve the 0.3 m
+  channel + 0.1 m basal — a claim stands only on converged deltas, not merely a converged baseline
+  runoff. Solver diagnostics (nonlinear iters, dt cuts, any solver failures) reported at mm dz.
+- **G-tunnel-BC (Codex 2026-07-11):** the tunnel D_retained sign/magnitude must survive the BC
+  bracket (§3) — if negative only under a permissive gradient-outflow, it is a boundary-exit artifact,
+  not drywell physics, and is reported as such.
 
 ## 8. Accounting window (Codex 12 + crit-1 persistence)
 
