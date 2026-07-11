@@ -60,3 +60,39 @@ r~5 via PhaseSources top-band source, 150 mm storm = rate 0.5 m/day x 0.30 d). L
   that the physically-correct behavior, or an artifact of where the water can exit?
 - Surface-runon mechanism: is spatially-concentrated inlet rain the right way, or is a wetter
   antecedent / a longer contributing hillslope better?
+
+## SESSION STATE / RESUME (2026-07-11 — cross-VM handoff)
+
+Codex reviewed this diagnosis (4th pass) = **PROCEED WITH MODIFICATIONS**; the plan
+(`docs/plans/2026-07-09-nested-convergence-reach-pids-features.md`) was reconciled accordingly
+(surface runon; new PRIMARY gate **G-gridconv** = feature-DELTA convergence, not baseline-runoff;
+**G-tunnel-BC**; storm → ~50 mm/2 h; solver diagnostics at mm dz).
+
+**★ EXACT NEXT STEP (resume here):**
+1. **Surface runon** — retire the top-band PhaseSources *subsurface* source (`PF_RUNON` currently
+   injects below the surface → bypasses infiltration → the runoff=0 artifact). Re-implement as an
+   **overland/surface inlet flux** on the inlet top face (spatially-concentrated inlet rain) so it
+   can pond and route before infiltrating.
+2. **Custom vertical grid** — a bespoke dz profile: a fine **mm-scale near-surface package**
+   (converge infiltration + resolve the 0.3 m channel) PLUS a thin **~0.10 m bottom cell** (resolve
+   the basal layer), at higher **NZ ≈ 24**. The deck's `PF_ZGROWTH` only thins the top at constant
+   NZ (worsens the basal) → a new dz knob/profile is needed.
+3. **Re-run a–e across ≥2 near-surface packages** → test **G-gridconv** (do b−a, c−b, d−a, e−c
+   converge?) before calling any gate. Then up-scale (`D_retained·A_treated` → LW sink-only external
+   ledger) + LW-storm baseline (`Q_head` at the locked cells) → LW with-feature → record → Codex → viz.
+
+**What is built (committed):** reach deck (`parflow/cases/feature_trench_tiltedv.py`, knobs
+`PF_L/W/SLOPE_X/Z_WT/H_EXT/BASAL_KS/BASAL_THICK/RUNON/INLET_*`, all OFF by default); TDD ledger
+(`convergence_ledger.py`+`test_`, 7 green: masks/storage/h2_balance/d_retained/runoff_decomposition);
+`reach_gates.py` (a–e gate eval). Reproducibility scripts in `parflow/cases/canonical/`: `run_ae.sh`
+(a–e matrix), `run_zg.sh` (ZGROWTH sweep), `reach_calib.py`, plus the LW probes.
+
+**Key numbers:** runon calib `PF_RUNON=40 → ~67–70 m³` injected (r≈0.75); `r=5 → PF_RUNON≈256`. Runon
+is **hillslope-scale (r≈3–8)**, NOT stream-cell Q_head — locked LW cells (q50=(y14,x6) 36 km²;
+q90=(y21,x31) 500 km²) are **up-scale anchors only**. `D_deep=1.0 m`, `f_treat=0.10`.
+
+**Run pattern (per-VM setup needed):** ParFlow `parflow/parflow:latest` via Docker-in-WSL; reach
+runs in WSL `/root/parflow-runs/reach` (gitignored, regenerate via `run_ae.sh`); ledger tests via
+`/root/miniforge3/envs/pids-fem/bin/python -m pytest` from the cases dir; use the **PowerShell tool**
+(Git Bash MSYS mangles `/usr` paths); fetch web inputs via PowerShell `Invoke-WebRequest` (WSL curl
+hangs). Commits `9240d3e → <handoff>` on `main`.
