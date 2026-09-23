@@ -123,18 +123,18 @@ RUNS = {
     # books-REJECTED in the record (§4: 9.4 % closure); extracted for reference only, never a target
     "bp1_2s_base_REJECTED": ("trench_clay_base_pad_ps0.1_2storm_tol1e-5_g48x24x16.npz", "pad", {}),
     # ---- RC coupled recharge (coupled_recharge_dry_wet__2026-07-08.md §2) ----
-    "rc_clay_dry_ref": (fr.RC_RUNS["clay_dry_ref"], "rc", {"recharge": (2.7702, 0.005), "q_edge": (0.805, 0.01)}),
-    "rc_clay_dry_long": (fr.RC_RUNS["clay_dry_long"], "rc", {"recharge": (4.6180, 0.005), "q_edge": (2.545, 0.01)}),
-    "rc_clay_wet_ref": (fr.RC_RUNS["clay_wet_ref"], "rc", {"recharge": (2.2541, 0.005), "q_edge": (1.321, 0.01)}),
-    "rc_clay_wet_long": (fr.RC_RUNS["clay_wet_long"], "rc", {"recharge": (3.7057, 0.005), "q_edge": (3.446, 0.01)}),
-    "rc_loam_dry_ref": (fr.RC_RUNS["loam_dry_ref"], "rc", {"recharge": (3.4282, 0.005), "q_edge": (0.131, 0.02)}),
-    "rc_loam_dry_long": (fr.RC_RUNS["loam_dry_long"], "rc", {"recharge": (6.5057, 0.005), "q_edge": (0.647, 0.01)}),
-    "rc_loam_wet_ref": (fr.RC_RUNS["loam_wet_ref"], "rc", {"recharge": (3.3921, 0.005), "q_edge": (0.169, 0.02)}),
-    "rc_loam_wet_long": (fr.RC_RUNS["loam_wet_long"], "rc", {"recharge": (6.2267, 0.005), "q_edge": (0.927, 0.01)}),
-    "rc_clay_dry_ctl": (fr.RC_RUNS["clay_dry_ctl"], "rc", {"recharge": (1.8730, 0.005), "q_edge": (1.694, 0.01)}),
-    "rc_clay_wet_ctl": (fr.RC_RUNS["clay_wet_ctl"], "rc", {"recharge": (1.4765, 0.005), "q_edge": (2.088, 0.01)}),
-    "rc_loam_dry_ctl": (fr.RC_RUNS["loam_dry_ctl"], "rc", {"recharge": (2.6410, 0.005), "q_edge": (0.948, 0.01)}),
-    "rc_loam_wet_ctl": (fr.RC_RUNS["loam_wet_ctl"], "rc", {"recharge": (2.4740, 0.005), "q_edge": (1.111, 0.01)}),
+    "rc_clay_dry_ref": (fr.RC_RUNS["clay_dry_ref"], "rc", {"recharge_end": (2.7702, 0.005), "q_edge": (0.805, 0.01)}),
+    "rc_clay_dry_long": (fr.RC_RUNS["clay_dry_long"], "rc", {"recharge_end": (4.6180, 0.005), "q_edge": (2.545, 0.01)}),
+    "rc_clay_wet_ref": (fr.RC_RUNS["clay_wet_ref"], "rc", {"recharge_end": (2.2541, 0.005), "q_edge": (1.321, 0.01)}),
+    "rc_clay_wet_long": (fr.RC_RUNS["clay_wet_long"], "rc", {"recharge_end": (3.7057, 0.005), "q_edge": (3.446, 0.01)}),
+    "rc_loam_dry_ref": (fr.RC_RUNS["loam_dry_ref"], "rc", {"recharge_end": (3.4282, 0.005), "q_edge": (0.131, 0.02)}),
+    "rc_loam_dry_long": (fr.RC_RUNS["loam_dry_long"], "rc", {"recharge_end": (6.5057, 0.005), "q_edge": (0.647, 0.01)}),
+    "rc_loam_wet_ref": (fr.RC_RUNS["loam_wet_ref"], "rc", {"recharge_end": (3.3921, 0.005), "q_edge": (0.169, 0.02)}),
+    "rc_loam_wet_long": (fr.RC_RUNS["loam_wet_long"], "rc", {"recharge_end": (6.2267, 0.005), "q_edge": (0.927, 0.01)}),
+    "rc_clay_dry_ctl": (fr.RC_RUNS["clay_dry_ctl"], "rc", {"recharge_end": (1.8730, 0.005), "q_edge": (1.694, 0.01)}),
+    "rc_clay_wet_ctl": (fr.RC_RUNS["clay_wet_ctl"], "rc", {"recharge_end": (1.4765, 0.005), "q_edge": (2.088, 0.01)}),
+    "rc_loam_dry_ctl": (fr.RC_RUNS["loam_dry_ctl"], "rc", {"recharge_end": (2.6410, 0.005), "q_edge": (0.948, 0.01)}),
+    "rc_loam_wet_ctl": (fr.RC_RUNS["loam_wet_ctl"], "rc", {"recharge_end": (2.4740, 0.005), "q_edge": (1.111, 0.01)}),
 }
 
 
