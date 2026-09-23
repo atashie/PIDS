@@ -32,7 +32,8 @@ BASE = 1e-6      # TimingInfo.BaseUnit: every time value (stop, dump, InitialSte
 
 
 def build(name, out_dir, *, top=("OverlandFlow", -0.5), ic=("Constant", -1.0), mannings=("Constant", N_DAY),
-          evap_file=None, fbz_file=None, stop=0.05, dump=0.01, dt0=1e-4, slope_x=-0.02, nx=NX, ny=NY):
+          evap_file=None, fbz_file=None, stop=0.05, dump=0.01, dt0=1e-4, slope_x=-0.02, nx=NX, ny=NY,
+          max_step=None):
     r = Run(name, __file__)
     r.FileVersion = 4
     r.Process.Topology.P = r.Process.Topology.Q = r.Process.Topology.R = 1
@@ -64,7 +65,7 @@ def build(name, out_dir, *, top=("OverlandFlow", -0.5), ic=("Constant", -1.0), m
     r.TimingInfo.BaseUnit = BASE; r.TimingInfo.StartCount = 0; r.TimingInfo.StartTime = 0.0
     r.TimingInfo.StopTime = stop; r.TimingInfo.DumpInterval = dump
     r.TimeStep.Type = "Growth"; r.TimeStep.InitialStep = dt0; r.TimeStep.GrowthFactor = 1.3
-    r.TimeStep.MaxStep = dump; r.TimeStep.MinStep = BASE
+    r.TimeStep.MaxStep = dump if max_step is None else max_step; r.TimeStep.MinStep = BASE
     r.Geom.Porosity.GeomNames = "domain"
     r.Geom.domain.Porosity.Type = "Constant"; r.Geom.domain.Porosity.Value = LOAM["theta_s"]
     r.Domain.GeomName = "domain"

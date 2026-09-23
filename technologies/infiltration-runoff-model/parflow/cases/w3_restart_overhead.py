@@ -18,13 +18,16 @@ import w3_keys_toy as w                      # noqa: E402
 from parflow.tools.io import read_pfb        # noqa: E402
 
 NXG, NYG = 26, 40
+w.NZ = 24                                   # 24 uniform 0.125 m layers over 3 m (the toy builder reads the module global)
+w.DZ = 0.125
+w.VCELL = w.DX * w.DY * w.DZ
+MAX_STEP = 0.015                            # the G0 deck's storm dump interval = its MaxStep: same time discretisation in both runs
 
 
 def storm_run(name, out, t0, t1, ic, dt0):
     rate = -0.5 if t0 < 0.6 - 1e-9 else 0.0                     # storm until 0.6 d, then recession
     r = w.build(name, out, top=("OverlandFlow", rate), ic=ic, stop=t1 - t0, dump=t1 - t0, dt0=dt0,
-                nx=NXG, ny=NYG, slope_x=-0.05)
-    r.Geom.domain.ICPressure.Value = -150.0 if ic[0] == "Constant" else None
+                nx=NXG, ny=NYG, slope_x=-0.05, max_step=MAX_STEP)
     t = time.perf_counter(); r.run(working_directory=out); return time.perf_counter() - t
 
 
@@ -36,11 +39,11 @@ def main():
     bounds = np.linspace(0.0, 0.9, a.chunks + 1)
     # monolithic (dumps at every chunk boundary for the comparison)
     r = w.build("mono", out, top=("OverlandFlow", -0.5), ic=("Constant", -150.0), stop=0.6, dump=0.6, dt0=1e-4,
-                nx=NXG, ny=NYG, slope_x=-0.05)
+                nx=NXG, ny=NYG, slope_x=-0.05, max_step=MAX_STEP)
     t = time.perf_counter(); r.run(working_directory=out); sec_mono = time.perf_counter() - t
     pf = os.path.basename(w.final_press(out, "mono"))
     r = w.build("mono_rec", out, top=("OverlandFlow", 0.0), ic=("PFBFile", pf), stop=0.3, dump=0.3,
-                dt0=w.last_dt(os.path.join(out, "mono.out.log")), nx=NXG, ny=NYG, slope_x=-0.05)
+                dt0=w.last_dt(os.path.join(out, "mono.out.log")), nx=NXG, ny=NYG, slope_x=-0.05, max_step=MAX_STEP)
     t = time.perf_counter(); r.run(working_directory=out); sec_mono += time.perf_counter() - t
     P_mono = np.asarray(read_pfb(w.final_press(out, "mono_rec")))
     # chunked
