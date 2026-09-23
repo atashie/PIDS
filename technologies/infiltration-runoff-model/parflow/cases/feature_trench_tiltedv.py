@@ -155,8 +155,9 @@ def dz_scale_list():
         thick_topdown = [float(v) for v in DZ_PROFILE.split(",")]
         if len(thick_topdown) != NZ:
             raise SystemExit(f"PF_DZ_PROFILE has {len(thick_topdown)} layers, NZ={NZ}")
-        if abs(sum(thick_topdown) - H) > 1e-6 * H:
+        if abs(sum(thick_topdown) - H) > 1e-4 * H:
             raise SystemExit(f"PF_DZ_PROFILE sums to {sum(thick_topdown)} m, H={H} m")
+        thick_topdown = [t * H / sum(thick_topdown) for t in thick_topdown]   # exact closure to H
         base = H / NZ
         return [thick_topdown[NZ - 1 - k] / base for k in range(NZ)]   # Cell k (0=bottom)
     if ZGROWTH == 1.0:

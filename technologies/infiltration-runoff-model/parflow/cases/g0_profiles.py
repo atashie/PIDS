@@ -47,8 +47,9 @@ def dz_profile(t_top, g, dz_max, H, NZ):
 
 
 def profile_string(thick):
-    """The PF_DZ_PROFILE value: comma list, top -> bottom, 6 significant digits."""
-    return ",".join(f"{t:.6g}" for t in thick)
+    """The PF_DZ_PROFILE value: comma list, top -> bottom, 12 significant digits (the deck rescales the
+    list to sum exactly H and rejects it only if the sum is off by more than 1e-4 H)."""
+    return ",".join(f"{t:.12g}" for t in thick)
 
 
 def dz_scale_from_profile(thick, H, NZ):
