@@ -95,20 +95,24 @@ def main():
         for dx in GRIDS:
             fr, fi = {}, {}
             for rung in RUNGS:
-                found = None
+                best = None                                   # (books, f_e, f_i) of the cleanest non-stalled realization
+                n_found = 0
                 for pc in ("PFMG", "SMG"):
                     p = os.path.join(args.root, f"trench_{tag_for(cell, rung, dx, pc)}.npz")
-                    if os.path.exists(p):
-                        found = (p, pc)
-                if found is None:
+                    if not os.path.exists(p):
+                        continue
+                    n_found += 1
+                    npz = fa.load(p)
+                    f_e, f_i, books, stalled, loss = runoff_fraction(npz)
+                    print(f"{cell:>9s} {dx:>5.2f} {rung:>4s} {pc:>5s} {np.asarray(npz['times']).size:>6d} "
+                          f"{str(stalled):>5s} {f_e:>7.4f} {f_i:>7.4f} {100*books:>7.2f} {100*loss:>6.2f}")
+                    if not stalled and books <= 0.015 and (best is None or books < best[0]):
+                        best = (books, f_e, f_i)              # prereg §7.3: admitted up to 1.5 %, both meters gated
+                if n_found == 0:
                     print(f"{cell:>9s} {dx:>5.2f} {rung:>4s} {'—':>5s}  [pending] trench_{tag_for(cell, rung, dx)}.npz")
                     continue
-                npz = fa.load(found[0])
-                f_e, f_i, books, stalled, loss = runoff_fraction(npz)
-                print(f"{cell:>9s} {dx:>5.2f} {rung:>4s} {found[1]:>5s} {np.asarray(npz['times']).size:>6d} "
-                      f"{str(stalled):>5s} {f_e:>7.4f} {f_i:>7.4f} {100*books:>7.2f} {100*loss:>6.2f}")
-                if not stalled and books <= 0.015:           # prereg §7.3: admitted up to 1.5 %, both meters gated
-                    fr[rung], fi[rung] = f_e, f_i
+                if best is not None:
+                    fr[rung], fi[rung] = best[1], best[2]
             pe, d21, d32, why = evaluate(fr)
             pi, e21, e32, why_i = evaluate(fi)
             table[(cell, dx)] = (pe and pi, d21, d32, why, e21, e32, why_i)

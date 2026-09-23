@@ -95,5 +95,14 @@ evaluated.
    edge reconstruction; the identity's Ss term). A rung is admitted to the convergence sequence at
    books ≤ 1.5 %, and the convergence criterion is applied to BOTH the edge-metered and the
    identity runoff fractions (both must pass). The ≤ 1 % figure is still reported per rung.
+4. **2026-09-23, clay ladder extended (logged before the runs were evaluated):** at 1 m the dry-clay
+   cell stalled at ss5 on all three rungs; at ss20 A2 stalled and A3 completed every frame but lost
+   14.8 % of the rain in the first interval after rain-off (a diverged solve accepted as converged —
+   the `.out.log` shows three accepted recession steps; caught by the books tripwire and the new
+   per-interval loss diagnostic, not by the frame count); at SMG all three stalled with 9–25 %
+   losses (SMG is NOT answer-invariant on this domain). The time lever is therefore extended one more
+   rung (ss80, i.e. the same ×4 step the ss5→ss20 rung took) for A1/A2/A3, and package B (50 mm top)
+   is run for clay now rather than only after a formal A failure, to learn whether the clay partition
+   is skin-sensitive at all (partition record §26: −3.7 pp on shallow-WT clay).
 2. **2026-09-23, execution moved to the Mac** (native ParFlow v3.15.0; `run_g0_local.py`): same
    matrix, order and solver ladder; two runs concurrently (recorded per run).
