@@ -35,8 +35,10 @@ the archived series carry the records' realizations.
   their banked numbers.
 - **bp1_wt_base** (bare clay, 1.2 d storm, pad baseline) stalled at both ss5 and ss20 natively (43 of 81
   frames; the container completed it at ss5). It is a series-only reference (the B′ WT-rise boundary),
-  not a ladder target. Rerun at SMG in progress; the manifest marks it STALLED until a clean realization
-  replaces it (the `_pcSMG` realization will be copied to the plain tag and noted here).
+  not a ladder target. Rerun at SMG: also stalled (43 of 81 frames). It is therefore outside the native
+  build's solver envelope at ss5, ss20 and SMG — the same bare-clay class the B′ record fenced for the
+  two-storm baseline (§4 there). The manifest keeps it STALLED; its archived series ends at frame 43 and
+  must not be used as a target. Container-vs-native difference noted (HYPRE 3.2 here), not investigated.
 - Set-aside realizations stay in `~/parflow-runs/trench_v1/summaries/` prefixed `STALLED_ss20_` /
   `STALLED_ss5_`; the archived series come only from clean realizations.
 
