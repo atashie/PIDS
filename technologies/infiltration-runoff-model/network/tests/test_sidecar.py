@@ -1,0 +1,98 @@
+"""W3 (Mac part) sidecar gates: kernel, chunk rule, two-cell round trip on the mock host, Δt_h-halving,
+exchange in the loop (pre-registration docs/plans/2026-09-23-W3-sidecar-core-prereg.md §2)."""
+import numpy as np
+import pytest
+
+from pids_network import Segment, Network, FreeOutfall, Blocked
+from pids_network.sidecar.kernel import Kernel, drain_limit
+from pids_network.sidecar.chunking import chunk_length
+from pids_network.sidecar.host import MockHost
+from pids_network.sidecar.coupler import Coupler
+from pids_network.exchange.vg import VanGenuchten
+
+
+# ---------------------------------------------------------------------------
+def test_kernel_weights_normalized_and_total_mesh_independent():
+    # rho = max(DX, 2 r_w) shrinks with DX by design: the TOTAL is exact at any DX; the footprint is the
+    # analytic band 2 rho L + pi rho^2 up to cell quantization
+    for dx in (1.0, 0.5):
+        k = Kernel(nx=int(10 / dx), ny=int(10 / dx), dx=dx, dy=dx)
+        rho = max(dx, 2 * 0.15)
+        cells, w = k.cells_for_segment(x0=5.0, y0=2.0, x1=5.0, y1=8.0, rho=rho)
+        assert w.sum() == pytest.approx(1.0)
+        field = k.distribute([2.0], [(cells, w)])
+        assert field.sum() == pytest.approx(2.0)
+        band = 2 * rho * 6.0 + np.pi * rho ** 2
+        assert abs(cells.shape[0] * dx * dx / band - 1) < 0.15
+
+
+def test_drain_limit_caps_at_available_water():
+    sink = np.array([1.0, 0.2])          # m3/d requested from each cell
+    avail = np.array([0.01, 1.0])        # m3 drainable over the chunk
+    out = drain_limit(sink, avail, dt=0.1)
+    assert out[0] == pytest.approx(0.1) and out[1] == pytest.approx(0.2)
+
+
+def test_chunk_rule():
+    # q_in,max 1.2 m/d, d_s 0.05 -> 0.0125 d ; network response 0.02 d ; dt_max 1/24
+    assert chunk_length(q_in_max=1.2, d_s=0.05, t_response=0.02, dt_max=1 / 24) == pytest.approx(0.0125)
+    assert chunk_length(q_in_max=0.0, d_s=0.05, t_response=0.02, dt_max=1 / 24) == pytest.approx(0.02)
+    assert chunk_length(q_in_max=0.0, d_s=0.05, t_response=1.0, dt_max=1 / 24) == pytest.approx(1 / 24)
+
+
+# ---------------------------------------------------------------------------
+def _toy(K_out=8.64, dt_h=1 / 144, rain=0.5, t_end=0.3, with_submodel=False, blocked=False):
+    """Two columns: 0 = upslope (infiltrating loam-ish bucket), 1 = lined sump. One channel segment
+    under the sump with a weak outfall (fills, overflows, returns)."""
+    host = MockHost(nx=1, ny=2, dx=1.0, dy=1.0, f_inf=np.array([[0.05], [0.0]]),     # m/d capacity
+                    s_cap=np.array([[0.2], [0.2]]), sump_cells=[(1, 0)], d_s=0.05, psi_kernel=-1.0)
+    seg = Segment(sid=0, kind="channel", L=1.0, w=0.3, D=0.3, z_bed=0.0, n_f=0.4, K_f=864.0)
+    net = Network([seg])
+    net.add_outlet(0, Blocked() if blocked else FreeOutfall(z_out=0.0, L_end=1.0, K=K_out))
+    sub = None
+    if with_submodel:
+        soil = VanGenuchten(theta_r=0.078, theta_s=0.43, alpha=3.6, n=1.56, Ks=0.25, h_s=-0.02)
+        sub = {"soil": soil, "n": 32, "r_out": 0.5}
+    c = Coupler(host, net, seg_sump_cells={0: [(1, 0)]}, seg_kernel_cells={0: [(1, 0), (0, 0)]},
+                z_rim={0: 0.3}, submodel=sub, dt_h=dt_h)
+    res = c.run(t_end=t_end, rain=lambda t: rain if t < 0.2 else 0.0)
+    return res, host, net
+
+
+def test_two_cell_round_trip_closes_and_orders_events():
+    res, host, net = _toy()
+    L = res.ledger
+    assert L["resid"] / L["rain"] < 1e-10
+    for k in ("dS_host", "dS_pond", "dS_network", "runoff_out", "Q_outlet", "return"):
+        assert L[k] >= -1e-12, k
+    assert L["Q_outlet"] > 0 and L["runoff_out"] > 0 and L["return"] > 0
+    t_full = res.first_time(res.network_full)
+    t_ret = res.first_time(res.return_rate > 0)
+    t_run = res.first_time(res.runoff_rate > 0)
+    assert t_full <= t_ret <= t_run                    # fill -> return -> overtop
+    assert np.all(res.pond_sump >= -1e-12)
+
+
+def test_blocked_outlet_stores_exactly_the_air_volume_then_returns():
+    res, host, net = _toy(blocked=True)
+    assert res.ledger["dS_network"] == pytest.approx(net.segments[0].V_max, rel=1e-9)
+    assert res.ledger["resid"] / res.ledger["rain"] < 1e-10
+
+
+def test_dt_h_halving_converges_first_order():
+    outs = []
+    for dt in (1 / 48, 1 / 96, 1 / 192):
+        res, _, _ = _toy(dt_h=dt)
+        outs.append((res.ledger["Q_outlet"], res.ledger["runoff_out"]))
+    d1 = abs(outs[1][0] - outs[0][0]) + abs(outs[1][1] - outs[0][1])
+    d2 = abs(outs[2][0] - outs[1][0]) + abs(outs[2][1] - outs[1][1])
+    assert d2 / d1 < 0.65 and d2 / d1 > 0.25
+
+
+def test_exchange_in_loop_books_host_source_and_closes():
+    res, host, net = _toy(with_submodel=True, K_out=0.864)
+    L = res.ledger
+    assert L["resid"] / L["rain"] < 1e-8
+    assert L["exchange"] > 0                                   # fill -> dry loam: water left the network
+    assert host.source_total == pytest.approx(L["exchange"], rel=1e-8)   # and arrived in the host
+    assert np.isfinite(res.submodel_closure) and res.submodel_closure < 1e-6
