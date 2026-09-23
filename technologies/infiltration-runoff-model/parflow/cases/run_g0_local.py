@@ -29,25 +29,35 @@ PARFLOW_DIR = os.path.expanduser(os.environ.get("PARFLOW_DIR", "~/parflow/instal
 DECK, DEPS = "feature_trench_tiltedv.py", ("pad_geometry.py",)
 
 STAGES = {
-    "stage1": [(c, r, 1.0) for c in ("clay_ref", "loam_ref", "sand_int") for r in ("A1", "A2", "A3")],
-    "stage2": [(c, r, 0.25) for c in ("clay_ref", "loam_ref") for r in ("A2", "A3")] + [("sand_int", "A3", 0.25)],
-    "B": [(c, "B", 1.0) for c in ("clay_ref", "loam_ref", "sand_int")],
+    "stage1": [(c, r, 1.0) for c in ("clay_ref", "loam_ref", "sand_int", "loam_int") for r in ("A1", "A2", "A3")],
+    "stage2": [(c, r, 0.25) for c in ("clay_ref", "loam_ref", "loam_int") for r in ("A2", "A3")] + [("sand_int", "A3", 0.25)],
+    "B": [(c, "B", 1.0) for c in ("clay_ref", "loam_ref", "sand_int", "loam_int")],
 }
 
 
-def env_for(cell, rung, dx, precond, substeps, eta="EtaConstant"):
+def clean_run_dir(tag):
+    """Remove runs/<tag> before a (re)run: the deck globs every dump present and restarts its recession
+    from the highest-numbered one, so a rerun in a used directory splices realizations (review G0-2)."""
+    d = os.path.join(RUN_DIR, "runs", tag)
+    if os.path.isdir(d):
+        shutil.rmtree(d)
+    return d
+
+
+def env_for(cell, rung, dx, precond, substeps, eta="EtaConstant", rec_precond=""):
     prof = gp.profile_string(gp.dz_profile(**gp.G0_RUNGS[rung]))
-    env = g0.env_for(cell, rung, dx, precond=precond, profile=prof, eta=eta)
+    env = g0.env_for(cell, rung, dx, precond=precond, profile=prof, eta=eta, rec_precond=rec_precond)
     env["PF_SUBSTEPS"] = str(substeps)
     return env
 
 
-def _run(cell, rung, dx, precond, substeps, eta="EtaConstant"):
-    tag = g0.tag_for(cell, rung, dx, precond, eta)
+def _run(cell, rung, dx, precond, substeps, eta="EtaConstant", rec_precond=""):
+    tag = g0.tag_for(cell, rung, dx, precond, eta, rec_precond)
     summary = os.path.join(RUN_DIR, "summaries", f"trench_{tag}.npz")
     if os.path.exists(summary):
         return tag, "skip (done)", 0.0
-    env = dict(os.environ); env.update(env_for(cell, rung, dx, precond, substeps, eta))
+    clean_run_dir(tag)
+    env = dict(os.environ); env.update(env_for(cell, rung, dx, precond, substeps, eta, rec_precond))
     env["PARFLOW_DIR"] = PARFLOW_DIR; env["OMP_NUM_THREADS"] = "1"
     t0 = time.time()
     with open(os.path.join(RUN_DIR, "logs", f"{tag}.log"), "w") as log:
@@ -66,6 +76,7 @@ def main():
     ap.add_argument("--precond", default="PFMG")
     ap.add_argument("--substeps", type=int, default=5)
     ap.add_argument("--eta", default="EtaConstant", help="KINSOL forcing (EtaConstant | Walker1 | Walker2); tagged")
+    ap.add_argument("--rec-precond", default="", help="preconditioner for the recession phase only (two-lever realization; tagged _rec<pc>)")
     ap.add_argument("--only", default="", help="comma list of cell:rung, e.g. loam_ref:A3")
     args = ap.parse_args()
     if args.stage == "report":
@@ -87,7 +98,7 @@ def main():
     print(f"G0 {args.stage}: {len(runs)} runs, {args.jobs} jobs, precond {args.precond}, substeps {args.substeps}, "
           f"cores {os.cpu_count()}, dir {RUN_DIR}", flush=True)
     with cf.ThreadPoolExecutor(max_workers=args.jobs) as ex:
-        futs = [ex.submit(_run, c, r, dx, args.precond, args.substeps, args.eta) for c, r, dx in runs]
+        futs = [ex.submit(_run, c, r, dx, args.precond, args.substeps, args.eta, args.rec_precond) for c, r, dx in runs]
         for fut in cf.as_completed(futs):
             tag, status, sec = fut.result()
             print(f"  [{status:>14s}] {tag:<52s} {sec/60:7.1f} min  {time.strftime('%H:%M:%S')}", flush=True)

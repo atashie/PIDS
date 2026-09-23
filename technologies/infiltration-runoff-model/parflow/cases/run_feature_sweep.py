@@ -262,6 +262,9 @@ def tag_for(env, grid):
         zsuf = f"_dz{env.get('PF_DZ_LABEL', '').strip()}"   # G0 explicit vertical package (label, not the list)
     pc = env.get("PF_PRECOND", "PFMG")
     pcsuf = "" if pc == "PFMG" else f"_pc{pc}"    # E2: non-default preconditioner tagged
+    rpc = env.get("PF_REC_PRECOND", "").strip()
+    if rpc and rpc != pc:
+        pcsuf += f"_rec{rpc}"                     # recession-phase preconditioner (two-lever realization)
     eta = env.get("PF_ETA", "EtaConstant")
     etasuf = "" if eta == "EtaConstant" else f"_eta{eta}"  # E2: non-default KINSOL forcing tagged
     # A0 conveyance construction (spike doc §2): pad geometry + storm-duration forcing, all tagged

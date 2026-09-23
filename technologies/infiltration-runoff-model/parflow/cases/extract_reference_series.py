@@ -52,7 +52,7 @@ META_KEYS = (
     "trench_cols", "rate", "storm_dur", "t_end", "rain_schedule", "two_storm", "ic_psi",
     "toe_drop", "toe_rows", "pad_on", "pad_len", "berm_sy", "pad_sy", "gap_side", "gap_cols",
     "meter_jpair", "meter_delev", "fo_mode", "fo_closed", "well_on", "nogw", "precond",
-    "zgrowth", "vely_mode",
+    "zgrowth", "vely_mode", "substeps", "rec_precond", "phases_reached", "phases_complete",   # provenance (review W0-3)
 )
 
 # key -> (summary filename, meter family, banked end-values {name: (value, rel_tol)})
@@ -66,18 +66,18 @@ RUNS = {
             {"cq": (2.838, 0.01)}),
     "fo7": ("trench_clay_feat_w0.3_td0.3_fo_sy0_toe0.35_g48x20x16.npz", "fo",
             {"cq": (1.450, 0.01), "cq_over_s_drain": (12.64, 0.01)}),
-    "fo8": ("trench_clay_base_fo_toe0.35_sd0.6_g48x20x16.npz", "fo", {}),
+    "fo8": ("trench_clay_base_fo_toe0.35_sd0.6_g48x20x16.npz", "fo", {"q_edge": (3.456, 0.005)}),
     "fo9": ("trench_clay_feat_w0.3_sb1_td0.3_fo_toe0.35_sd0.6_g48x20x16.npz", "fo",
             {"cq": (0.0063, 0.10)}),
     # ---- FO-SS soil/storm battery (fo_soil_storm_battery__2026-07-08.md) -- series for W5/V2b ----
-    "ss_clay_burst": ("trench_clay_feat_w0.3_td0.3_fo_toe0.35_sd0.15_rr2_g48x20x16.npz", "fo", {}),
-    "ss_clay_long": ("trench_clay_feat_w0.3_td0.3_fo_toe0.35_sd1.2_g48x20x16.npz", "fo", {}),
-    "ss_loam_ref": ("trench_loam_feat_w0.3_td0.3_fo_toe0.35_sd0.6_g48x20x16.npz", "fo", {}),
-    "ss_loam_burst": ("trench_loam_feat_w0.3_td0.3_fo_toe0.35_sd0.15_rr2_g48x20x16.npz", "fo", {}),
-    "ss_loam_long": ("trench_loam_feat_w0.3_td0.3_fo_toe0.35_sd1.2_pcSMG_g48x20x16.npz", "fo", {}),
-    "ss_loam_base": ("trench_loam_base_fo_toe0.35_sd0.6_g48x20x16.npz", "fo", {}),
-    "ss_sand_ref": ("trench_sand_feat_w0.3_td0.3_fo_toe0.35_sd0.6_g48x20x16.npz", "fo", {}),
-    "ss_sand_base": ("trench_sand_base_fo_toe0.35_sd0.6_g48x20x16.npz", "fo", {}),
+    "ss_clay_burst": ("trench_clay_feat_w0.3_td0.3_fo_toe0.35_sd0.15_rr2_g48x20x16.npz", "fo", {"cq": (2.6850, 0.005)}),
+    "ss_clay_long": ("trench_clay_feat_w0.3_td0.3_fo_toe0.35_sd1.2_g48x20x16.npz", "fo", {"cq": (5.8667, 0.005)}),
+    "ss_loam_ref": ("trench_loam_feat_w0.3_td0.3_fo_toe0.35_sd0.6_g48x20x16.npz", "fo", {"cq": (2.4828, 0.005)}),
+    "ss_loam_burst": ("trench_loam_feat_w0.3_td0.3_fo_toe0.35_sd0.15_rr2_g48x20x16.npz", "fo", {"cq": (2.4641, 0.005)}),
+    "ss_loam_long": ("trench_loam_feat_w0.3_td0.3_fo_toe0.35_sd1.2_pcSMG_g48x20x16.npz", "fo", {"cq": (5.5114, 0.005)}),
+    "ss_loam_base": ("trench_loam_base_fo_toe0.35_sd0.6_g48x20x16.npz", "fo", {"q_edge": (2.983, 0.005)}),
+    "ss_sand_ref": ("trench_sand_feat_w0.3_td0.3_fo_toe0.35_sd0.6_g48x20x16.npz", "fo", {"cq": (1.261, 0.005)}),
+    "ss_sand_base": ("trench_sand_base_fo_toe0.35_sd0.6_g48x20x16.npz", "fo", {"q_edge": (1.406, 0.005)}),
     # ---- A2 conveyance battery (a2_conveyance_battery__2026-07-05.md §1) ----
     "a2_base": ("trench_clay_base_pad_ps0.1_sd0.6_g48x24x16.npz", "pad",
                 {"q_gap": (3.708, 0.005)}),
@@ -292,13 +292,13 @@ def main():
     os.makedirs(args.out, exist_ok=True)
     lines = ["# Reference series manifest (W0, represented-network plan rev. 3)", "",
              f"Extractor {EXTRACTOR_VERSION}; roots: {', '.join(args.root)}", "",
-             "| key | source | frames | stalled | extracted vs banked | status |", "|---|---|---|---|---|---|"]
+             "| key | source | frames | stalled | lever | extracted vs banked | status |", "|---|---|---|---|---|---|---|"]
     n_ok = n_bad = n_missing = 0
     for k in keys:
         fn, fam, banked = RUNS[k]
         p = find_summary(fn, args.root)
         if p is None:
-            lines.append(f"| {k} | {fn} | — | — | — | MISSING (rerun deck) |")
+            lines.append(f"| {k} | {fn} | — | — | — | — | MISSING (rerun deck) |")
             n_missing += 1
             print(f"[missing] {k}: {fn}")
             continue
@@ -317,7 +317,11 @@ def main():
         status = ("STALLED" if s["stalled"] else ("OK" if ok_all else "MISMATCH"))
         n_ok += status == "OK"
         n_bad += status != "OK"
-        lines.append(f"| {k} | {fn} | {s['n_frames']} | {s['stalled']} | {'; '.join(checks) or '—'} | {status} |")
+        meta = s.get("_meta", {})
+        lever = (f"ss{int(np.asarray(meta['substeps']))}" if "substeps" in meta else "n/a (pre-2026-09-23 deck)")
+        pc = str(np.asarray(meta["precond"])) if "precond" in meta else ""
+        lever += f" {pc}" if pc and pc != "PFMG" else ""
+        lines.append(f"| {k} | {fn} | {s['n_frames']} | {s['stalled']} | {lever} | {'; '.join(checks) or '—'} | {status} |")
         print(f"[{status:8s}] {k}: {'; '.join(checks) or 'series only'}")
     lines += ["", f"OK {n_ok} · not-OK {n_bad} · missing {n_missing}. A MISMATCH means the summary on disk is "
               "not the realization the record banked (e.g. a stalled or re-run twin) -- do not commit it "

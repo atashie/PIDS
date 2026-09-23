@@ -253,3 +253,10 @@ def test_dz_profile_tag_uses_label_and_overrides_zgrowth():
     env2 = {"PF_FEATURE": "0", "PF_SCENARIOS": "loam", "PF_DZ_PROFILE": "1,1,1", "PF_DZ_LABEL": "A1",
             "PF_IC_PSI": "-150", "PF_DOMAIN_H": "3"}
     assert rs.tag_for(env2, (26, 40, 3)) == "loam_base_ic-150_dzA1_h3_g26x40x3"
+
+
+def test_recession_preconditioner_tag():
+    env = {"PF_FEATURE": "0", "PF_PRECOND": "SMG", "PF_REC_PRECOND": "PFMG", "PF_NOGW": "1"}
+    assert rs.tag_for(env, G) == "clay_base_nogw_pcSMG_recPFMG_g48x20x16"
+    env2 = {"PF_FEATURE": "0", "PF_PRECOND": "SMG", "PF_REC_PRECOND": "SMG"}     # same as the run's: no suffix
+    assert rs.tag_for(env2, G) == "clay_base_pcSMG_g48x20x16"

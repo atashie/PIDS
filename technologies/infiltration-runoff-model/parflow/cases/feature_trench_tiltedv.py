@@ -218,6 +218,8 @@ STORM = dict(rate=RAIN_RATE, storm_dur=STORM_DUR,
 N_STORM_FRAMES = 40 if (PAD_ON or FREE_OUTLET) else 20   # metered modes storm-densified (A1 #8)
 N_REC_FRAMES = 40 if (PAD_ON or FREE_OUTLET) else 20     # + rec-densified (iter-2 #4: books trapezoid)
 SUBSTEPS = int(os.environ.get("PF_SUBSTEPS", "5"))    # internal Growth substeps/dump; raise -> smaller dt (thin-cell CFL)
+REC_PRECOND = os.environ.get("PF_REC_PRECOND", "").strip()   # G0 (review G0-3): preconditioner for the RECESSION phase only
+import pf_logs                                        # the run's own progress proof (review G0-2 / W0-7)
 
 
 def configure_static(r, soil, feature, feature_on):
@@ -541,9 +543,17 @@ def _set_timing(r, dt, dump, stop):
     r.TimeStep.MinStep = dt * 1e-3
 
 
-def _final_press(out_dir, run_name):
-    files = sorted(glob.glob(os.path.join(out_dir, f"{run_name}.out.press.*.pfb")),
+def _own_press_files(out_dir, run_name):
+    """This run's pressure dumps only: files older than the run's own .pfidb are stale leftovers of an
+    earlier attempt in the same directory (review G0-2: reruns spliced realizations)."""
+    files = sorted(pf_logs.own_dumps(glob.glob(os.path.join(out_dir, f"{run_name}.out.press.*.pfb")),
+                                     os.path.join(out_dir, f"{run_name}.pfidb")),
                    key=lambda p: int(os.path.basename(p).split(".")[-2]))
+    return files
+
+
+def _final_press(out_dir, run_name):
+    files = _own_press_files(out_dir, run_name)
     if not files:
         raise SystemExit(f"{run_name}: no pressure output -- the ParFlow run failed")
     return files[-1]
@@ -555,8 +565,7 @@ def _read_series(out_dir, run_name, dump, por):
     inside the trench box (the 2026-07-02 correction: a scalar matrix theta_s overstated in-fill
     water ~1 pp of delta). PAD mode also slices ParFlow's vely at the metering face (A1 #4):
     staggered (NZ,NY+1,NX) -> face index jb; cell-centered fallback -> two-row average (recorded)."""
-    files = sorted(glob.glob(os.path.join(out_dir, f"{run_name}.out.press.*.pfb")),
-                   key=lambda p: int(os.path.basename(p).split(".")[-2]))
+    files = _own_press_files(out_dir, run_name)
     vely_on = PAD_ON or FREE_OUTLET
     times, press, theta, osum, vely, vmiss = [], [], [], [], [], 0
     vmode = "off" if not vely_on else "absent"
@@ -630,6 +639,8 @@ def run_scenario(soil_name, out_root):
     if DZ_PROFILE:
         zsuf = f"_dz{DZ_LABEL}"                              # G0 explicit package tagged by its label
     pcsuf = "" if PRECOND == "PFMG" else f"_pc{PRECOND}"    # E2: non-default preconditioner tagged
+    if REC_PRECOND and REC_PRECOND != PRECOND:
+        pcsuf += f"_rec{REC_PRECOND}"                           # recession-phase preconditioner (two-lever realization)
     etasuf = "" if ETA == "EtaConstant" else f"_eta{ETA}"   # E2: non-default forcing tagged
     padsuf = ""                                             # A0: pad construction + variants tagged
     if PAD_ON:
@@ -680,6 +691,7 @@ def run_scenario(soil_name, out_root):
         phases = [("storm", rate, storm_dur, N_STORM_FRAMES), ("rec", 0.0, rec_dur, N_REC_FRAMES)]
 
     t_off, prev_final, sched = 0.0, None, []
+    phases_reached, phases_complete = [], []
     all_t, all_p, all_th, all_os, all_v = [], [], [], [], []
     vely_mode, vely_missing = ("absent" if (PAD_ON or FREE_OUTLET) else "off"), 0
     for pname, prate, dur, nfr in phases:
@@ -705,8 +717,16 @@ def run_scenario(soil_name, out_root):
             r.Geom.domain.ICPressure.RefPatch = "z_upper"
             r.Geom.domain.ICPressure.FileName = prev_final  # in out_dir (the run cwd); carries the pond
         r.Patch.z_upper.BCPressure.alltime.Value = -prate   # negative = into the domain; 0 = dry phase
+        if pname == "rec" and REC_PRECOND:
+            r.Solver.Linear.Preconditioner = REC_PRECOND      # declared two-lever realization (tagged _rec<pc>)
         _set_timing(r, dt, dump, dur)
         r.run(working_directory=out_dir)
+        reached = pf_logs.reached(os.path.join(out_dir, f"{tag}_{pname}.out.log"))
+        phases_reached.append(reached)
+        phases_complete.append(bool(reached >= dur - 1e-9))
+        if not phases_complete[-1]:
+            print(f"  !! phase {pname} INCOMPLETE: reached {reached:.4f} of {dur:.4f} d (stall) -- the summary is "
+                  f"flagged; frames beyond this time do not exist for this run", flush=True)
         t_p, p_p, th_p, os_p, v_p, vm_p, vs_p = _read_series(out_dir, f"{tag}_{pname}", dump, por)
         prev_final = os.path.basename(_final_press(out_dir, f"{tag}_{pname}"))
         if prate > 0:
@@ -743,7 +763,8 @@ def run_scenario(soil_name, out_root):
              trench_depth=(TRENCH_DEPTH if FEATURE_ON else np.nan), setback_cells=SETBACK,
              dz_scale=np.array(dz_scale_list()), zgrowth=ZGROWTH,
              rate=rate, storm_dur=storm_dur, t_end=t_end, nogw=nogw,
-             precond=PRECOND, eta_choice=ETA,
+             precond=PRECOND, eta_choice=ETA, substeps=SUBSTEPS, rec_precond=(REC_PRECOND or ""),
+             phases_reached=np.array(phases_reached, float), phases_complete=np.array(phases_complete, bool),
              feat_porosity=(FEATURE["theta_s"] if FEATURE_ON else np.nan), theta_percell=True,
              # A0 conveyance-construction metadata (standing rule 2 + spike doc §3, A1 #1: EVERY
              # meter input saved -- lanes/plane are npz-reproducible, no external geometry needed)

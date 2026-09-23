@@ -96,6 +96,9 @@ def _run_one(key, tag, env, log_dir):
     summary = os.path.join(RUN_DIR, "summaries", f"trench_{tag}.npz")
     if os.path.exists(summary):
         return key, "skip (done)", 0.0
+    stale = os.path.join(RUN_DIR, "runs", tag)
+    if os.path.isdir(stale):
+        shutil.rmtree(stale)                    # review W0-7/G0-2: never rerun in a used directory
     full = dict(os.environ)
     full.update(env)
     full["PARFLOW_DIR"] = PARFLOW_DIR

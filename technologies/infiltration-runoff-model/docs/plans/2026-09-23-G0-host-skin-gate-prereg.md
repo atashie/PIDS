@@ -81,28 +81,46 @@ profiles) → package B becomes the host skin. **FAIL on both** → the host dec
 ## 7. Deviations
 
 Any change to §2 after the first run is logged here with the reason, before the affected runs are
-evaluated.
+evaluated. Numbered in the order they were made; the adversarial review of 2026-09-23
+(`validation/sanity/W0_G0_adversarial_review__2026-09-23.md`) is the source of 5–8.
 
-1. **2026-09-23, evaluator rule for insensitive cells (before Stage 1 was evaluated):** criterion 2
-   (|A2−A1| > |A3−A2|) is meaningless when both increments are already ≤ 1 pp (e.g. the sand-intense
-   cell produces zero runoff at every rung: 1.0 m/d rain on Ks = 7.13 m/d sand with no water table
-   cannot run off). Rule: PASS when |A3−A2| ≤ 1 pp and either |A2−A1| ≤ 1 pp or |A2−A1| > |A3−A2|.
-   The sand cell therefore gates 'no spurious runoff', not mesh sensitivity; the §28 sand sensitivity
-   came from saturation excess in a shallow-water-table unit cell, which this dry construction
-   excludes by design.
-3. **2026-09-23, books admission (logged before the clay rungs were evaluated; loam A2 sat at 1.01 %):**
-   the books tripwire |edge − identity|/rain compares two meters that each carry ~0.5 % noise (Manning
-   edge reconstruction; the identity's Ss term). A rung is admitted to the convergence sequence at
-   books ≤ 1.5 %, and the convergence criterion is applied to BOTH the edge-metered and the
-   identity runoff fractions (both must pass). The ≤ 1 % figure is still reported per rung.
-4. **2026-09-23, clay ladder extended (logged before the runs were evaluated):** at 1 m the dry-clay
-   cell stalled at ss5 on all three rungs; at ss20 A2 stalled and A3 completed every frame but lost
-   14.8 % of the rain in the first interval after rain-off (a diverged solve accepted as converged —
-   the `.out.log` shows three accepted recession steps; caught by the books tripwire and the new
-   per-interval loss diagnostic, not by the frame count); at SMG all three stalled with 9–25 %
-   losses (SMG is NOT answer-invariant on this domain). The time lever is therefore extended one more
-   rung (ss80, i.e. the same ×4 step the ss5→ss20 rung took) for A1/A2/A3, and package B (50 mm top)
-   is run for clay now rather than only after a formal A failure, to learn whether the clay partition
-   is skin-sensitive at all (partition record §26: −3.7 pp on shallow-WT clay).
-2. **2026-09-23, execution moved to the Mac** (native ParFlow v3.15.0; `run_g0_local.py`): same
-   matrix, order and solver ladder; two runs concurrently (recorded per run).
+1. **Evaluator rule for insensitive cells (2026-09-23, 14:54, after the sand runs had produced zero
+   runoff at every rung — logged as a relaxation, see review G0-4):** criterion 2 is meaningless when
+   both increments are ≤ 1 pp; PASS when |A3−A2| ≤ 1 pp and either |A2−A1| ≤ 1 pp or |A2−A1| > |A3−A2|.
+2. **Execution moved to the Mac** (native ParFlow v3.15.0; `run_g0_local.py`): same matrix, order and
+   solver ladder; two to three runs concurrently (recorded per run).
+3. **Books admission ≤ 1.5 % (14:56, after loam A2 had read 1.01 %) — SUPERSEDED by 5.** The 1.01 %
+   was the outlet-face injection (5), not meter noise; with the face closed the ORIGINAL criterion 4
+   (books ≤ 1 %) is restored and the report admits rungs at ≤ 1 % only. Both meters are still gated.
+4. **Clay ladder extension:** at 1 m the dry-clay cell stalled at ss5 on all three rungs; ss20: A2
+   stalled, A3 completed every frame but lost 14.8 % of the rain in the first interval after rain-off
+   (a diverged solve accepted as converged); SMG: all stalled. The time lever was extended to ss80 and
+   package B run early. (Review G0-2 later showed the ss80 "clean" A1/A3 realizations were spliced from
+   ss20 storms — deviation 6 — and G0-7 that ss5/ss20/ss80 are one lever at three floors, so the
+   ladder was three levers, not five; ss80 + Walker2 forcing was an unregistered attempt that failed.)
+5. **Construction defect fixed — the outlet face (review G0-1):** `env_for` never set `PF_NOGW`, so the
+   deck's default `DirEquilRefPatch` y = W face (head 0.20 m) faced a ψ = −150 m column and injected
+   water into the toe row from below: 6.0 m³ in clay (1.93 % of rain), 3.0 m³ in loam (0.97 %),
+   1.7 m³ in sand (1.08 %) — the recorded "books" to the second decimal. Every stage-1 run is rerun with
+   `PF_NOGW=1` (all faces `FluxConst 0`, tagged `_nogw`), the construction the RC record used for the same
+   antecedent. §2's construction table gains the row "outlet face: closed (no-flow)". The partition
+   itself was barely touched (toe-row top-half gain ≈ 0.1 % of rain), so the loam and clay sequences are
+   expected to reproduce; the books are expected at the loss-diagnostic level (≤ 0.2 %).
+6. **Run hygiene (review G0-2):** lever reruns in the same run directory spliced realizations (the deck
+   globbed every dump present and restarted its recession from the highest-numbered one). All stage-1
+   realizations on disk before this fix are void as evidence for a single lever; the drivers now clean
+   `runs/<tag>` before every run, the deck reads only its own dumps and stamps each phase's reached
+   time. The rerun of 5 starts from empty directories.
+7. **Clay A2 two-lever realization (review G0-3):** the A2 storm completes at SMG (169 steps to 0.600 d)
+   and matches the PFMG storm to < 0.005 pp at shared frames; only its recession dies. A2 is rerun as a
+   declared two-lever realization: SMG storm + PFMG recession (`PF_REC_PRECOND=PFMG`, tagged
+   `_pcSMG_recPFMG`). The gate reads the partition at t_end as registered; the storm-end fractions are
+   reported alongside (review G0-3's ladder).
+8. **Cells (review G0-5):** the sand-intense cell cannot run off by construction (1.0 m/d on Ks 7.13 m/d
+   with no water table; the §28 citation was a saturation-excess case) and stays only as the
+   no-spurious-runoff null. A `loam_int` cell (loam, 1.0 m/d × 0.15 d, which does run off) is added to
+   stages 1 and 2 so the intense storm has an informative cell.
+9. **Loss diagnostic two-sided (review G0-10):** the per-interval unexplained volume is reported signed
+   (+ = left unmetered, − = appeared), so an unmetered inflow like 5 is visible.
+
+The original criteria of §4 apply to the rerun unchanged.

@@ -5,10 +5,14 @@ import pytest
 import g0_report as g
 
 
-def test_tags_are_the_decks_tags():
-    assert g.tag_for("clay_ref", "A3", 1.0) == "clay_base_ic-150_sd0.6_dzA3_h3_g26x40x24"
-    assert g.tag_for("sand_int", "A1", 0.25) == "sand_base_ic-150_sd0.15_rr1_dzA1_h3_g104x160x24"
-    assert g.tag_for("loam_ref", "A2", 1.0, precond="SMG") == "loam_base_ic-150_sd0.6_dzA2_pcSMG_h3_g26x40x24"
+def test_tags_are_the_decks_tags_with_the_closed_subsurface():
+    # PF_NOGW=1 (review G0-1): the toe face is FluxConst 0, tagged _nogw
+    assert g.tag_for("clay_ref", "A3", 1.0) == "clay_base_nogw_ic-150_sd0.6_dzA3_h3_g26x40x24"
+    assert g.tag_for("sand_int", "A1", 0.25) == "sand_base_nogw_ic-150_sd0.15_rr1_dzA1_h3_g104x160x24"
+    assert g.tag_for("loam_ref", "A2", 1.0, precond="SMG") == "loam_base_nogw_ic-150_sd0.6_dzA2_pcSMG_h3_g26x40x24"
+    assert g.tag_for("clay_ref", "A2", 1.0, precond="SMG", rec_precond="PFMG") == "clay_base_nogw_ic-150_sd0.6_dzA2_pcSMG_recPFMG_h3_g26x40x24"
+    assert g.tag_for("loam_int", "A1", 1.0) == "loam_base_nogw_ic-150_sd0.15_rr1_dzA1_h3_g26x40x24"
+    assert g.env_for("clay_ref", "A1", 1.0)["PF_NOGW"] == "1"
 
 
 def test_grids_are_quarter_acre_at_both_dx():
@@ -39,8 +43,16 @@ def test_runoff_fraction_from_synthetic_npz():
                edge_sy=0.02, n_man=0.03, rate=0.1, storm_dur=1.0, t_end=1.0, porosity=0.43,
                feature_on=False, nogw=False, trench_w=np.nan, setback_cells=0,
                rain_schedule=np.array([[0.0, 1.0, 0.1]]))
-    f_e, f_i, books, stalled, loss = g.runoff_fraction(npz)
-    assert stalled is False and np.isfinite(loss)      # the synthetic field is not mass-consistent; only finiteness is checked
+    f_e, f_i, books, stalled, loss, f_se = g.runoff_fraction(npz)
+    assert stalled is False and np.isfinite(loss) and np.isfinite(f_se)   # synthetic field: finiteness only
     # identity: rain 0.4 m3, dSoil 0, dPond 0 -> total_out = 0.4 -> f_i = 1.0
     assert f_i == pytest.approx(1.0)
     assert np.isfinite(f_e) and f_e > 0       # steady sheet at the edge row -> a positive metered fraction
+
+
+def test_clean_run_dir_removes_a_used_directory(tmp_path, monkeypatch):
+    import run_g0_local as rl
+    monkeypatch.setattr(rl, "RUN_DIR", str(tmp_path))
+    d = tmp_path / "runs" / "some_tag"; d.mkdir(parents=True); (d / "x.out.press.00007.pfb").write_text("stale")
+    rl.clean_run_dir("some_tag")
+    assert not d.exists()

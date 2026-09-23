@@ -455,5 +455,9 @@ def analyze_run(npz):
     if sched is not None:
         bounds = {float(b) for row in np.asarray(sched, float) for b in row[:2]}
         stalled = stalled or any(not np.any(np.abs(t - b) < 1e-9) for b in bounds)
+    # (d) the deck's own stamp (2026-09-23): a phase whose ParFlow log did not reach its StopTime is a
+    # stall even when dump files exist (stale dumps from an earlier attempt in the same directory).
+    if "phases_complete" in npz and np.asarray(npz["phases_complete"]).size:
+        stalled = stalled or (not bool(np.all(np.asarray(npz["phases_complete"], bool))))
     summary["stalled"] = stalled
     return summary
