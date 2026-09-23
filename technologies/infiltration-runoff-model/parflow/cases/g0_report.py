@@ -46,11 +46,13 @@ def tag_for(cell, rung, dx, precond="PFMG"):
 
 
 def runoff_fraction(npz):
-    """(f_edge, f_identity, books_end_err, stalled): edge-metered runoff fraction + the identity
-    fraction + the books-v2 closure between them (record meters, no new arithmetic)."""
+    """(f_edge, f_identity, books_end_err, stalled, max_step_loss): edge-metered runoff fraction, the
+    identity fraction, the books-v2 closure between them (record meters), and the largest single-interval
+    unexplained water loss as a fraction of rain -- the 'diverged solve accepted' class seen on the G0
+    clay A3 rung (47 m^3 vanished in one interval at rain-off with all frames present)."""
     s = fa.analyze_run(npz)
     times = np.asarray(npz["times"], float)
-    dx, dy = fa._f(npz, "dx"), fa._f(npz, "dy")
+    dx, dy, dz = fa._f(npz, "dx"), fa._f(npz, "dy"), fa._f(npz, "dz")
     nx, ny = np.asarray(npz["x"]).size, np.asarray(npz["y"]).size
     sy = fa._f(npz, "edge_sy") if "edge_sy" in npz else fa._f(npz, "slope_y")
     edge = fa.overland_edge_flux(times, npz["press"], sy, fa._f(npz, "n_man"), dx)
@@ -59,7 +61,12 @@ def runoff_fraction(npz):
     rain = fa.cum_rain_series(times, nx * dx * ny * dy, fa._f(npz, "rate"), fa._f(npz, "storm_dur"), sched)
     f_edge = float(edge[-1] / rain[-1]) if rain[-1] > 0 else float("nan")
     books_err = abs(float(edge[-1]) - s["total_out"]) / rain[-1] if rain[-1] > 0 else float("nan")
-    return f_edge, float(s["frac"]), float(books_err), bool(s["stalled"])
+    dzs = np.asarray(npz["dz_scale"], float) if "dz_scale" in npz else np.ones(np.asarray(npz["press"]).shape[1])
+    W, pond = fa._storage_series(np.asarray(npz["press"], float), fa.corrected_theta(npz), dx, dy, dz, dzs)
+    stored = W + pond
+    unexplained = -(np.diff(stored)) - np.diff(edge) + np.diff(rain)      # water that left without a meter
+    max_step_loss = float(np.max(unexplained) / rain[-1]) if rain[-1] > 0 else float("nan")
+    return f_edge, float(s["frac"]), float(books_err), bool(s["stalled"]), max_step_loss
 
 
 def evaluate(fracs, tol_pp=1.0):
@@ -82,7 +89,7 @@ def main():
     ap.add_argument("--root", default="/root/parflow-runs/g0/summaries")
     args = ap.parse_args()
     print(f"{'cell':>9s} {'dx':>5s} {'rung':>4s} {'pc':>5s} {'frames':>6s} {'stall':>5s} {'f_edge':>7s} "
-          f"{'f_ident':>7s} {'books%':>7s}")
+          f"{'f_ident':>7s} {'books%':>7s} {'loss%':>6s}")
     table = {}
     for cell in CELLS:
         for dx in GRIDS:
@@ -97,9 +104,9 @@ def main():
                     print(f"{cell:>9s} {dx:>5.2f} {rung:>4s} {'—':>5s}  [pending] trench_{tag_for(cell, rung, dx)}.npz")
                     continue
                 npz = fa.load(found[0])
-                f_e, f_i, books, stalled = runoff_fraction(npz)
+                f_e, f_i, books, stalled, loss = runoff_fraction(npz)
                 print(f"{cell:>9s} {dx:>5.2f} {rung:>4s} {found[1]:>5s} {np.asarray(npz['times']).size:>6d} "
-                      f"{str(stalled):>5s} {f_e:>7.4f} {f_i:>7.4f} {100*books:>7.2f}")
+                      f"{str(stalled):>5s} {f_e:>7.4f} {f_i:>7.4f} {100*books:>7.2f} {100*loss:>6.2f}")
                 if not stalled and books <= 0.015:           # prereg §7.3: admitted up to 1.5 %, both meters gated
                     fr[rung], fi[rung] = f_e, f_i
             pe, d21, d32, why = evaluate(fr)

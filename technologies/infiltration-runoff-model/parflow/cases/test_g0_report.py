@@ -39,8 +39,8 @@ def test_runoff_fraction_from_synthetic_npz():
                edge_sy=0.02, n_man=0.03, rate=0.1, storm_dur=1.0, t_end=1.0, porosity=0.43,
                feature_on=False, nogw=False, trench_w=np.nan, setback_cells=0,
                rain_schedule=np.array([[0.0, 1.0, 0.1]]))
-    f_e, f_i, books, stalled = g.runoff_fraction(npz)
-    assert stalled is False
+    f_e, f_i, books, stalled, loss = g.runoff_fraction(npz)
+    assert stalled is False and abs(loss) < 1e-9
     # identity: rain 0.4 m3, dSoil 0, dPond 0 -> total_out = 0.4 -> f_i = 1.0
     assert f_i == pytest.approx(1.0)
     assert np.isfinite(f_e) and f_e > 0       # steady sheet at the edge row -> a positive metered fraction
