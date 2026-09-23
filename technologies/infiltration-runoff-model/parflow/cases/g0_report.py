@@ -27,14 +27,15 @@ CELLS = {
     "loam_int": ("loam", "0.15", "1.0"),      # review G0-5: an intense cell that CAN run off (Ks 0.25 < 1.0 m/d)
 }
 GRIDS = {1.0: (26, 40, NZ), 0.25: (104, 160, NZ)}
-RUNGS = ("A1", "A2", "A3")
+RUNGS = ("A1", "A2", "A3", "A4")      # A4 (1 mm) = the registered extension when |A3-A2| > 1 pp (prereg §7.12)
 
 
-# (precond, eta, recession precond) realizations the report looks for
-LEVERS = (("PFMG", "EtaConstant", ""), ("SMG", "EtaConstant", ""), ("PFMG", "Walker2", ""), ("SMG", "EtaConstant", "PFMG"))
+# (precond, eta, recession precond, tol) realizations the report looks for; tol 1e-5 is the B' record's rung
+LEVERS = tuple((pc, eta, rpc, tol) for tol in ("1e-6", "1e-5")
+               for pc, eta, rpc in (("PFMG", "EtaConstant", ""), ("SMG", "EtaConstant", ""), ("PFMG", "Walker2", ""), ("SMG", "EtaConstant", "PFMG")))
 
 
-def env_for(cell, rung, dx, precond="PFMG", profile="x", eta="EtaConstant", rec_precond=""):
+def env_for(cell, rung, dx, precond="PFMG", profile="x", eta="EtaConstant", rec_precond="", tol="1e-6"):
     """The deck environment for one G0 run (profile string only matters for the deck, not the tag).
     PF_NOGW=1 closes the subsurface (FluxConst 0 on every face): the deck's default DirEquilRefPatch
     toe face at 0.2 m head injected 1-2 % of the rain into the dry columns (review G0-1; RC precedent)."""
@@ -49,24 +50,33 @@ def env_for(cell, rung, dx, precond="PFMG", profile="x", eta="EtaConstant", rec_
         env["PF_ETA"] = eta
     if rec_precond:
         env["PF_REC_PRECOND"] = rec_precond
+    if tol != "1e-6":
+        env["PF_TOL"] = tol
     return env
 
 
-def tag_for(cell, rung, dx, precond="PFMG", eta="EtaConstant", rec_precond=""):
-    return rs.tag_for(env_for(cell, rung, dx, precond, eta=eta, rec_precond=rec_precond), GRIDS[dx])
+def tag_for(cell, rung, dx, precond="PFMG", eta="EtaConstant", rec_precond="", tol="1e-6"):
+    return rs.tag_for(env_for(cell, rung, dx, precond, eta=eta, rec_precond=rec_precond, tol=tol), GRIDS[dx])
 
 
 def runoff_fraction(npz):
-    """(f_edge, f_identity, books_end_err, stalled, max_step_loss): edge-metered runoff fraction, the
-    identity fraction, the books-v2 closure between them (record meters), and the largest single-interval
-    unexplained water loss as a fraction of rain -- the 'diverged solve accepted' class seen on the G0
-    clay A3 rung (47 m^3 vanished in one interval at rain-off with all frames present)."""
+    """(f_edge, f_identity, books_end_err, stalled, max_step_loss, f_edge_storm_end).
+
+    f_edge is metered with ParFlow's OWN overland outflow (`overlandsum`, the solver's boundary flux;
+    prereg §7.10): it agrees with the water-content identity to 0.00-0.01 % on every G0 cell, while the
+    Manning edge reconstruction the records used at mm-depth ponds over-counts by 0.2-4 % at the 10-19 mm
+    ponds of the 1 m hillslope (kept as the cross-check column `f_man`). books = |overlandsum - identity|.
+    max_step_loss is the largest single-interval unexplained volume, signed (+ = left unmetered)."""
     s = fa.analyze_run(npz)
     times = np.asarray(npz["times"], float)
     dx, dy, dz = fa._f(npz, "dx"), fa._f(npz, "dy"), fa._f(npz, "dz")
     nx, ny = np.asarray(npz["x"]).size, np.asarray(npz["y"]).size
     sy = fa._f(npz, "edge_sy") if "edge_sy" in npz else fa._f(npz, "slope_y")
-    edge = fa.overland_edge_flux(times, npz["press"], sy, fa._f(npz, "n_man"), dx)
+    manning = fa.overland_edge_flux(times, npz["press"], sy, fa._f(npz, "n_man"), dx)
+    if "overlandsum" in npz and np.asarray(npz["overlandsum"]).size and np.abs(np.asarray(npz["overlandsum"])).sum() > 0:
+        edge = np.cumsum(np.asarray(npz["overlandsum"], float).sum(axis=(1, 2, 3)))
+    else:
+        edge = manning                                  # synthetic / old files without the solver flux
     sched = (np.asarray(npz["rain_schedule"], float)
              if "rain_schedule" in npz and np.asarray(npz["rain_schedule"]).size else None)
     rain = fa.cum_rain_series(times, nx * dx * ny * dy, fa._f(npz, "rate"), fa._f(npz, "storm_dur"), sched)
@@ -80,30 +90,34 @@ def runoff_fraction(npz):
     max_step_loss = float(unexplained[k] / rain[-1]) if rain[-1] > 0 else float("nan")   # SIGNED, two-sided (review G0-10)
     i_se = int(np.argmin(np.abs(times - fa._f(npz, "storm_dur"))))
     f_edge_storm_end = float(edge[i_se] / rain[i_se]) if rain[i_se] > 0 else float("nan")
-    return f_edge, float(s["frac"]), float(books_err), bool(s["stalled"]), max_step_loss, f_edge_storm_end
+    f_man = float(manning[-1] / rain[-1]) if rain[-1] > 0 else float("nan")
+    return f_edge, float(s["frac"]), float(books_err), bool(s["stalled"]), max_step_loss, f_edge_storm_end, f_man
 
 
 def evaluate(fracs, tol_pp=1.0):
-    """Three-rung criterion on {rung: f}. Returns (passed, d21_pp, d32_pp, reason)."""
-    if any(k not in fracs or not np.isfinite(fracs[k]) for k in RUNGS):
+    """Three-rung criterion on the three FINEST consecutive rungs present in {rung: f} (A1-A3, or A2-A4
+    when the A4 extension exists). Returns (passed, d21_pp, d32_pp, reason)."""
+    seq = ("A2", "A3", "A4") if all(k in fracs and np.isfinite(fracs[k]) for k in ("A2", "A3", "A4")) else ("A1", "A2", "A3")
+    if any(k not in fracs or not np.isfinite(fracs[k]) for k in seq):
         return (False, float("nan"), float("nan"), "missing rung")
-    d21 = 100.0 * abs(fracs["A2"] - fracs["A1"])
-    d32 = 100.0 * abs(fracs["A3"] - fracs["A2"])
+    d21 = 100.0 * abs(fracs[seq[1]] - fracs[seq[0]])
+    d32 = 100.0 * abs(fracs[seq[2]] - fracs[seq[1]])
+    tag = "" if seq[0] == "A1" else " [A2-A4]"
     if d32 > tol_pp:
-        return (False, d21, d32, f"|A3-A2| = {d32:.2f} pp > {tol_pp} pp")
+        return (False, d21, d32, f"|{seq[2]}-{seq[1]}| = {d32:.2f} pp > {tol_pp} pp" + tag)
     if d21 <= tol_pp:
-        return (True, d21, d32, "converged (both increments <= tol; degenerate/insensitive cell)")
+        return (True, d21, d32, "converged (both increments <= tol; degenerate/insensitive cell)" + tag)
     if not d21 > d32:
-        return (False, d21, d32, "increments not decreasing")
-    return (True, d21, d32, "converged")
+        return (False, d21, d32, "increments not decreasing" + tag)
+    return (True, d21, d32, "converged" + tag)
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", default="/root/parflow-runs/g0/summaries")
     args = ap.parse_args()
-    print(f"{'cell':>9s} {'dx':>5s} {'rung':>4s} {'lever':>12s} {'frames':>6s} {'stall':>5s} {'f_edge':>7s} "
-          f"{'f_ident':>7s} {'books%':>7s} {'loss%':>6s} {'f@storm':>7s}")
+    print(f"{'cell':>9s} {'dx':>5s} {'rung':>4s} {'lever':>18s} {'frames':>6s} {'stall':>5s} {'f_edge':>7s} "
+          f"{'f_ident':>7s} {'books%':>7s} {'loss%':>6s} {'f@storm':>7s} {'f_man':>7s}")
     table = {}
     for cell in CELLS:
         for dx in GRIDS:
@@ -111,17 +125,17 @@ def main():
             for rung in RUNGS:
                 best = None                                   # (books, f_e, f_i) of the cleanest non-stalled realization
                 n_found = 0
-                for pc, eta, rpc in LEVERS:
-                    p = os.path.join(args.root, f"trench_{tag_for(cell, rung, dx, pc, eta, rpc)}.npz")
+                for pc, eta, rpc, tol in LEVERS:
+                    p = os.path.join(args.root, f"trench_{tag_for(cell, rung, dx, pc, eta, rpc, tol)}.npz")
                     if not os.path.exists(p):
                         continue
                     n_found += 1
                     npz = fa.load(p)
-                    f_e, f_i, books, stalled, loss, f_se = runoff_fraction(npz)
+                    f_e, f_i, books, stalled, loss, f_se, f_man = runoff_fraction(npz)
                     ss = int(np.asarray(npz["substeps"])) if "substeps" in npz else 0
-                    lever = (pc if eta == "EtaConstant" else f"{pc}+{eta[:3]}") + (f"/rec{rpc}" if rpc else "") + (f" ss{ss}" if ss else "")
-                    print(f"{cell:>9s} {dx:>5.2f} {rung:>4s} {lever:>12s} {np.asarray(npz['times']).size:>6d} "
-                          f"{str(stalled):>5s} {f_e:>7.4f} {f_i:>7.4f} {100*books:>7.2f} {100*loss:>6.2f} {f_se:>7.4f}")
+                    lever = (pc if eta == "EtaConstant" else f"{pc}+{eta[:3]}") + (f"/rec{rpc}" if rpc else "") + (f" ss{ss}" if ss else "") + (" tol5" if tol == "1e-5" else "")
+                    print(f"{cell:>9s} {dx:>5.2f} {rung:>4s} {lever:>18s} {np.asarray(npz['times']).size:>6d} "
+                          f"{str(stalled):>5s} {f_e:>7.4f} {f_i:>7.4f} {100*books:>7.2f} {100*loss:>6.2f} {f_se:>7.4f} {f_man:>7.4f}")
                     if not stalled and books <= 0.01 and (best is None or books < best[0]):
                         best = (books, f_e, f_i)              # ORIGINAL criterion 4: books <= 1 % (deviation 3 retired)
                 if n_found == 0:

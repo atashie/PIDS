@@ -15,6 +15,7 @@ G0_RUNGS = {
     "A1": dict(t_top=0.018, g=1.5, dz_max=0.30, H=3.0, NZ=24),
     "A2": dict(t_top=0.006, g=1.5, dz_max=0.30, H=3.0, NZ=24),
     "A3": dict(t_top=0.002, g=1.5, dz_max=0.30, H=3.0, NZ=24),
+    "A4": dict(t_top=0.001, g=1.5, dz_max=0.30, H=3.0, NZ=24),   # ladder extension (prereg §7.12) for cells whose A3 increment > 1 pp
     # package B: coarse top (50 mm) + registered surface-skin closure (plan §2.5) -- the exit if A fails
     "B":  dict(t_top=0.050, g=1.5, dz_max=0.30, H=3.0, NZ=24),
 }

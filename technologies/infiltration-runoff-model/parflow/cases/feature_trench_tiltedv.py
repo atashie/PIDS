@@ -219,14 +219,16 @@ N_STORM_FRAMES = 40 if (PAD_ON or FREE_OUTLET) else 20   # metered modes storm-d
 N_REC_FRAMES = 40 if (PAD_ON or FREE_OUTLET) else 20     # + rec-densified (iter-2 #4: books trapezoid)
 SUBSTEPS = int(os.environ.get("PF_SUBSTEPS", "5"))    # internal Growth substeps/dump; raise -> smaller dt (thin-cell CFL)
 REC_PRECOND = os.environ.get("PF_REC_PRECOND", "").strip()   # G0 (review G0-3): preconditioner for the RECESSION phase only
+PF_P = int(os.environ.get("PF_P", "1"))                       # process topology (MPI ranks = P*Q); not a physics setting, untagged
+PF_Q = int(os.environ.get("PF_Q", "1"))
 import pf_logs                                        # the run's own progress proof (review G0-2 / W0-7)
 
 
 def configure_static(r, soil, feature, feature_on):
     """Grid, soil (+ optional embedded trench), phases, CONVERGENT V slopes/Manning, BCs, ANALYTIC-Jac solver."""
     r.FileVersion = 4
-    r.Process.Topology.P = 1
-    r.Process.Topology.Q = 1
+    r.Process.Topology.P = PF_P
+    r.Process.Topology.Q = PF_Q
     r.Process.Topology.R = 1
 
     r.ComputationalGrid.Lower.X = 0.0
@@ -716,6 +718,8 @@ def run_scenario(soil_name, out_root):
             r.ICPressure.Type = "PFBFile"
             r.Geom.domain.ICPressure.RefPatch = "z_upper"
             r.Geom.domain.ICPressure.FileName = prev_final  # in out_dir (the run cwd); carries the pond
+            if PF_P * PF_Q > 1:
+                r.dist(os.path.join(out_dir, prev_final))   # parallel runs need distributed input pfbs
         r.Patch.z_upper.BCPressure.alltime.Value = -prate   # negative = into the domain; 0 = dry phase
         if pname == "rec" and REC_PRECOND:
             r.Solver.Linear.Preconditioner = REC_PRECOND      # declared two-lever realization (tagged _rec<pc>)

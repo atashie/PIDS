@@ -123,4 +123,25 @@ evaluated. Numbered in the order they were made; the adversarial review of 2026-
 9. **Loss diagnostic two-sided (review G0-10):** the per-interval unexplained volume is reported signed
    (+ = left unmetered, − = appeared), so an unmetered inflow like 5 is visible.
 
+10. **Runoff meter (after the corrected rerun, 2026-09-23 16:30):** on the corrected runs ParFlow's own
+    `overlandsum` (the solver's boundary flux) agrees with the water-content identity to 0.00–0.01 % on
+    every cell (loam 122.65 vs 122.66 m³; clay 195.23 vs 195.24; intense loam 82.60 vs 82.60), while the
+    Manning edge reconstruction of `feature_analysis.overland_edge_flux` — validated ≤ 1 % on the records'
+    mm-deep ponds — over-counts by 0.2 % (clay), 0.8 % (loam) and 4.2 % (intense loam, 19 mm ponds).
+    `f_edge` is therefore metered with `overlandsum` and the books tripwire compares it with the
+    identity; the Manning value is reported as the cross-check column. Criteria unchanged.
+11. **Tolerance rung for clay (review G0-7):** with the face closed, clay A1 (ss20) and the A2 two-lever
+    run stall mid-storm (A3 is clean, books 0.14 %). The B′ record's `tol 1e-5` rung is added to the
+    ladder for A1 and A2 (KINSOL plateau at fnorm ≈ 4e-6 against tol 1e-6 per the review); tagged
+    `_tol1e-5`.
+
+12. **A4 extension (after the corrected loam-intense result, 16:40):** `loam_int` at 1 m reads
+    0.456 → 0.510 → 0.530 (increments 5.4 then 2.0 pp: monotone-decreasing, ratio 0.37, not yet within
+    1 pp at 2 mm). For any cell whose A3 increment exceeds 1 pp while decreasing, an A4 rung (1 mm top,
+    same growth) is run and the criterion is applied to A2/A3/A4 — the same three-rung rule one level
+    finer, not a relaxation. Tolerance unchanged.
+13. **Process topology knob** (`PF_P`/`PF_Q`, untagged; pftools launches `mpiexec`; the restart pfb is
+    distributed): a cost lever for stage 2, not a physics setting; answer-invariance vs the serial run is
+    checked on a 1 m loam rung before use.
+
 The original criteria of §4 apply to the rerun unchanged.

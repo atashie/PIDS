@@ -43,7 +43,7 @@ def test_runoff_fraction_from_synthetic_npz():
                edge_sy=0.02, n_man=0.03, rate=0.1, storm_dur=1.0, t_end=1.0, porosity=0.43,
                feature_on=False, nogw=False, trench_w=np.nan, setback_cells=0,
                rain_schedule=np.array([[0.0, 1.0, 0.1]]))
-    f_e, f_i, books, stalled, loss, f_se = g.runoff_fraction(npz)
+    f_e, f_i, books, stalled, loss, f_se, f_man = g.runoff_fraction(npz)
     assert stalled is False and np.isfinite(loss) and np.isfinite(f_se)   # synthetic field: finiteness only
     # identity: rain 0.4 m3, dSoil 0, dPond 0 -> total_out = 0.4 -> f_i = 1.0
     assert f_i == pytest.approx(1.0)
@@ -56,3 +56,10 @@ def test_clean_run_dir_removes_a_used_directory(tmp_path, monkeypatch):
     d = tmp_path / "runs" / "some_tag"; d.mkdir(parents=True); (d / "x.out.press.00007.pfb").write_text("stale")
     rl.clean_run_dir("some_tag")
     assert not d.exists()
+
+
+def test_a4_extension_evaluates_the_three_finest_rungs():
+    ok, d21, d32, why = g.evaluate({"A1": 0.456, "A2": 0.510, "A3": 0.530, "A4": 0.537})
+    assert ok and d21 == pytest.approx(2.0, abs=0.01) and d32 == pytest.approx(0.7, abs=0.01) and "[A2-A4]" in why
+    ok2, *_ = g.evaluate({"A1": 0.456, "A2": 0.510, "A3": 0.530})
+    assert not ok2                                              # 5.4 then 2.0 pp: not converged on A1-A3

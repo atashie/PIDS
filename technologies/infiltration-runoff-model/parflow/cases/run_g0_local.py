@@ -44,20 +44,21 @@ def clean_run_dir(tag):
     return d
 
 
-def env_for(cell, rung, dx, precond, substeps, eta="EtaConstant", rec_precond=""):
+def env_for(cell, rung, dx, precond, substeps, eta="EtaConstant", rec_precond="", tol="1e-6"):
     prof = gp.profile_string(gp.dz_profile(**gp.G0_RUNGS[rung]))
-    env = g0.env_for(cell, rung, dx, precond=precond, profile=prof, eta=eta, rec_precond=rec_precond)
+    env = g0.env_for(cell, rung, dx, precond=precond, profile=prof, eta=eta, rec_precond=rec_precond, tol=tol)
     env["PF_SUBSTEPS"] = str(substeps)
     return env
 
 
-def _run(cell, rung, dx, precond, substeps, eta="EtaConstant", rec_precond=""):
-    tag = g0.tag_for(cell, rung, dx, precond, eta, rec_precond)
+def _run(cell, rung, dx, precond, substeps, eta="EtaConstant", rec_precond="", tol="1e-6", procs="1x1"):
+    tag = g0.tag_for(cell, rung, dx, precond, eta, rec_precond, tol)
     summary = os.path.join(RUN_DIR, "summaries", f"trench_{tag}.npz")
     if os.path.exists(summary):
         return tag, "skip (done)", 0.0
     clean_run_dir(tag)
-    env = dict(os.environ); env.update(env_for(cell, rung, dx, precond, substeps, eta, rec_precond))
+    env = dict(os.environ); env.update(env_for(cell, rung, dx, precond, substeps, eta, rec_precond, tol))
+    pq = procs.lower().split("x"); env["PF_P"], env["PF_Q"] = pq[0], pq[1]
     env["PARFLOW_DIR"] = PARFLOW_DIR; env["OMP_NUM_THREADS"] = "1"
     t0 = time.time()
     with open(os.path.join(RUN_DIR, "logs", f"{tag}.log"), "w") as log:
@@ -77,6 +78,8 @@ def main():
     ap.add_argument("--substeps", type=int, default=5)
     ap.add_argument("--eta", default="EtaConstant", help="KINSOL forcing (EtaConstant | Walker1 | Walker2); tagged")
     ap.add_argument("--rec-precond", default="", help="preconditioner for the recession phase only (two-lever realization; tagged _rec<pc>)")
+    ap.add_argument("--tol", default="1e-6", help="Solver.Nonlinear.ResidualTol (1e-5 = the B' record's rung; tagged _tol<v>)")
+    ap.add_argument("--procs", default="1x1", help="MPI process topology PxQ (untagged; pftools launches mpiexec)")
     ap.add_argument("--only", default="", help="comma list of cell:rung, e.g. loam_ref:A3")
     args = ap.parse_args()
     if args.stage == "report":
@@ -86,6 +89,11 @@ def main():
     if args.only:
         keep = {tuple(x.split(":")) for x in args.only.split(",")}
         runs = [r for r in runs if (r[0], r[1]) in keep]
+        # allow rungs outside the stage list (the A4 extension): cell:rung[:dx]
+        have = {(r[0], r[1]) for r in runs}
+        for c, r, *dxs in (x.split(":") for x in args.only.split(",")):
+            if (c, r) not in have and c in g0.CELLS and r in gp.G0_RUNGS:
+                runs.append((c, r, float(dxs[0]) if dxs else 1.0))
     if args.stage == "list":
         for st, rr in STAGES.items():
             for c, r, dx in rr:
@@ -98,7 +106,7 @@ def main():
     print(f"G0 {args.stage}: {len(runs)} runs, {args.jobs} jobs, precond {args.precond}, substeps {args.substeps}, "
           f"cores {os.cpu_count()}, dir {RUN_DIR}", flush=True)
     with cf.ThreadPoolExecutor(max_workers=args.jobs) as ex:
-        futs = [ex.submit(_run, c, r, dx, args.precond, args.substeps, args.eta, args.rec_precond) for c, r, dx in runs]
+        futs = [ex.submit(_run, c, r, dx, args.precond, args.substeps, args.eta, args.rec_precond, args.tol, args.procs) for c, r, dx in runs]
         for fut in cf.as_completed(futs):
             tag, status, sec = fut.result()
             print(f"  [{status:>14s}] {tag:<52s} {sec/60:7.1f} min  {time.strftime('%H:%M:%S')}", flush=True)
