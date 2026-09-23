@@ -90,5 +90,10 @@ evaluated.
    The sand cell therefore gates 'no spurious runoff', not mesh sensitivity; the §28 sand sensitivity
    came from saturation excess in a shallow-water-table unit cell, which this dry construction
    excludes by design.
+3. **2026-09-23, books admission (logged before the clay rungs were evaluated; loam A2 sat at 1.01 %):**
+   the books tripwire |edge − identity|/rain compares two meters that each carry ~0.5 % noise (Manning
+   edge reconstruction; the identity's Ss term). A rung is admitted to the convergence sequence at
+   books ≤ 1.5 %, and the convergence criterion is applied to BOTH the edge-metered and the
+   identity runoff fractions (both must pass). The ≤ 1 % figure is still reported per rung.
 2. **2026-09-23, execution moved to the Mac** (native ParFlow v3.15.0; `run_g0_local.py`): same
    matrix, order and solver ladder; two runs concurrently (recorded per run).

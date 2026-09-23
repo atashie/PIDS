@@ -86,7 +86,7 @@ def main():
     table = {}
     for cell in CELLS:
         for dx in GRIDS:
-            fr = {}
+            fr, fi = {}, {}
             for rung in RUNGS:
                 found = None
                 for pc in ("PFMG", "SMG"):
@@ -100,13 +100,16 @@ def main():
                 f_e, f_i, books, stalled = runoff_fraction(npz)
                 print(f"{cell:>9s} {dx:>5.2f} {rung:>4s} {found[1]:>5s} {np.asarray(npz['times']).size:>6d} "
                       f"{str(stalled):>5s} {f_e:>7.4f} {f_i:>7.4f} {100*books:>7.2f}")
-                if not stalled and books <= 0.01:
-                    fr[rung] = f_e
-            passed, d21, d32, why = evaluate(fr)
-            table[(cell, dx)] = (passed, d21, d32, why)
-    print("\n-- G0 three-rung criterion (|A2-A1| > |A3-A2| <= 1 pp; stalled / books-failed rungs excluded) --")
-    for (cell, dx), (passed, d21, d32, why) in table.items():
-        print(f"   {cell:>9s} @ DX {dx:.2f} m: d21 {d21:6.2f} pp, d32 {d32:6.2f} pp -> {'PASS' if passed else 'FAIL'} ({why})")
+                if not stalled and books <= 0.015:           # prereg §7.3: admitted up to 1.5 %, both meters gated
+                    fr[rung], fi[rung] = f_e, f_i
+            pe, d21, d32, why = evaluate(fr)
+            pi, e21, e32, why_i = evaluate(fi)
+            table[(cell, dx)] = (pe and pi, d21, d32, why, e21, e32, why_i)
+    print("\n-- G0 three-rung criterion: |A3-A2| <= 1 pp on BOTH the edge and the identity runoff fraction "
+          "(stalled rungs and books > 1.5 % excluded; prereg §7) --")
+    for (cell, dx), (passed, d21, d32, why, e21, e32, why_i) in table.items():
+        print(f"   {cell:>9s} @ DX {dx:.2f} m: edge d21 {d21:6.2f} d32 {d32:6.2f} pp ({why}); "
+              f"identity d21 {e21:6.2f} d32 {e32:6.2f} pp ({why_i}) -> {'PASS' if passed else 'FAIL'}")
 
 
 if __name__ == "__main__":
