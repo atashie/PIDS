@@ -1,0 +1,43 @@
+"""Tests for g0_report.py -- the G0 gate evaluator (pre-registration 2026-09-23)."""
+import numpy as np
+import pytest
+
+import g0_report as g
+
+
+def test_tags_are_the_decks_tags():
+    assert g.tag_for("clay_ref", "A3", 1.0) == "clay_base_ic-150_sd0.6_dzA3_h3_g26x40x24"
+    assert g.tag_for("sand_int", "A1", 0.25) == "sand_base_ic-150_sd0.15_rr1_dzA1_h3_g104x160x24"
+    assert g.tag_for("loam_ref", "A2", 1.0, precond="SMG") == "loam_base_ic-150_sd0.6_dzA2_pcSMG_h3_g26x40x24"
+
+
+def test_grids_are_quarter_acre_at_both_dx():
+    for dx, (nx, ny, nz) in g.GRIDS.items():
+        assert nx * dx == pytest.approx(26.0) and ny * dx == pytest.approx(40.0)
+        assert nx * dx * ny * dx >= 1011.7        # 0.25 acre = 1011.7 m^2
+        assert nz == 24
+
+
+def test_three_rung_criterion():
+    assert g.evaluate({"A1": 0.50, "A2": 0.40, "A3": 0.395})[0]                       # 10 pp, 0.5 pp
+    assert not g.evaluate({"A1": 0.50, "A2": 0.40, "A3": 0.38})[0]                    # 2 pp > 1 pp
+    assert not g.evaluate({"A1": 0.40, "A2": 0.405, "A3": 0.395})[0]                  # increments not decreasing
+    assert g.evaluate({"A1": 0.44, "A2": 0.59})[3] == "missing rung"                  # the reach's two rungs
+
+
+def test_runoff_fraction_from_synthetic_npz():
+    nt, nz, ny, nx = 3, 2, 2, 2
+    times = np.array([0.0, 0.5, 1.0])
+    press = np.full((nt, nz, ny, nx), -0.5)
+    press[:, -1, -1, :] = 0.01                 # constant 1 cm sheet at the outlet row -> steady edge flux
+    theta = np.full((nt, nz, ny, nx), 0.2)
+    npz = dict(times=times, press=press, theta=theta, x=np.array([0.5, 1.5]), y=np.array([0.5, 1.5]),
+               z=np.array([0.5, 1.5]), dx=1.0, dy=1.0, dz=1.0, dz_scale=np.ones(nz), slope_y=0.02,
+               edge_sy=0.02, n_man=0.03, rate=0.1, storm_dur=1.0, t_end=1.0, porosity=0.43,
+               feature_on=False, nogw=False, trench_w=np.nan, setback_cells=0,
+               rain_schedule=np.array([[0.0, 1.0, 0.1]]))
+    f_e, f_i, books, stalled = g.runoff_fraction(npz)
+    assert stalled is False
+    # identity: rain 0.4 m3, dSoil 0, dPond 0 -> total_out = 0.4 -> f_i = 1.0
+    assert f_i == pytest.approx(1.0)
+    assert np.isfinite(f_e) and f_e > 0       # steady sheet at the edge row -> a positive metered fraction

@@ -1,0 +1,442 @@
+# Represented PIDS Network on a Coarse Richards Host — PLAN (2026-09-23, rev. 3)
+
+**Status:** rev. 3 ACCEPTED by Arik for execution (2026-09-23, "proceed"): one work package at a time
+with review between packages (§12). Codex adversarial review is still owed, at the G0 gate at the
+latest. Nothing here has run except W0's host-side extraction/profile tests. Supersedes the
+convergence-reach plan (`2026-07-09-nested-convergence-reach-pids-features.md`) as the forward path
+and executes Phase D of the two-tier roadmap (`2026-07-02-two-tier-feature-roadmap.md`), which was
+planned but never built.
+
+**Authors:** Claude (Fable 5.1) with Arik Tashie. Rev. 1 was reviewed by an independent Opus 5.5
+session (six ranked findings + smaller items); dispositions in §10. Rev. 2 was reviewed by the same
+session (§11; all items accepted into rev. 3), which executes the plan from W0 on.
+
+**Rev. 2 changelog:** (1) surface intake is no longer a pre-declared boundary sink; the channel
+footprint is carved into the host terrain as an intake sump drained by the sidecar, so capture happens
+inside the host's own routing (Opus #1). (2) The graded surface skin on ParFlow at acre scale is an
+UNTESTED assumption and becomes gate G0, run before any network code, with a surface-skin closure
+registered as the alternative (Opus #2). (3) The soil→feature leg gets a capillary-barrier entry gate
+(Opus #3). (4) The invented clock-relaxation rule is dropped; a 1-D radial Richards sub-model per
+segment is the primary exchange engine candidate, the validated clock the cross-check; a two-storm
+rung is added (Opus #4). (5) W0 regenerates and archives the reference time series on the WSL machine;
+standalone tolerances tightened to ±10 % (Opus #5). (6) The "~24 pp operator-split gap" is dropped from
+the host argument (Opus #6). Smaller items (W3 at the acre grid, unverified ParFlow keys, effort floor,
+§9 answers) folded in.
+
+**Rev. 3 changelog (2026-09-23; §11 dispositioned, all ACCEPTED):** (1) host DX is set by network
+density — 1 m only for sparse networks, DX ≈ trench width at patent spacing; G0 gets a 0.25 m rung and
+W5 is restated in dense mode (R3-1). (2) Sump capacity vs chunk length gets a criterion and an
+inflow-aware drain rule (R3-2). (3) The two wall-exchange legs below the water level are separated:
+fill→soil is the clock/sub-model, soil→fill the gated conductance (R3-3). (4) G0 = three vertical rungs
+with monotone-decreasing increments, explicit dz profiles (`g0_profiles.py`, deck knob `PF_DZ_PROFILE`),
+and a sand-intense cell. (5) W5's runtime target is a multiple of G0's measurement. (6) V8 is trench-only
+by construction. (7) Restart dt carried across chunks. (8) Sub-model ΔS diagnostic. (9) §9 answered.
+(10) W0 restated: the reference summaries already hold the fields; W0 EXTRACTS the series with the
+record's own meters (`extract_reference_series.py`) and reruns a deck only where a summary is missing.
+(11) §12 execution log added.
+
+---
+
+## 0. TL;DR
+
+Every solver failure in the record, in both engines, came from one modeling choice: putting the
+coarse-sand fill inside the 3-D Richards grid as a van Genuchten porous medium and resolving it. The
+July 2 reassessment already concluded "represent, don't resolve" and that the feature interior needs
+about three numbers (storage, interface conductance, conveyance capacity), not a PDE. This plan builds
+that representation:
+
+1. A **1-D feature network** (channels, tunnels, outlets) carried as explicit stored-volume state,
+   with head-driven saturated Darcy flow along the fill. No fill material in the 3-D grid.
+2. **Wall exchange** through a per-segment 1-D radial Richards sub-model (primary candidate) or the
+   validated a-priori sorptive clock (cross-check), with a capillary-barrier entry gate on soil→fill flow.
+3. A **two-way surface link** built from topography: each channel footprint is a shallow lined sump in
+   the host terrain; the host's own overland routing fills it, the sidecar drains it into the network,
+   and a full or outlet-limited network returns water to the sump, which overtops.
+4. A **coarse ParFlow host** (DX = 1 m for sparse networks, DX ≈ trench width at patent spacing —
+   §3.1; vertical skin per gate G0) coupled sequentially through
+   chunked restarts and per-cell forcing files. Barriers as native flow-barrier faces.
+5. A **blind validation ladder** against numbers already banked in `validation/sanity/`, preceded by
+   regeneration of the reference time series that live only on the WSL machine.
+
+The first thing that runs is G0: can ParFlow carry a converged Hortonian partition on dry clay, loam
+and sand at a quarter acre, at 1 m and 0.25 m cells, across three vertical rungs? Everything else
+waits on that answer.
+
+---
+
+## 1. What the record established (binding inputs to this plan)
+
+| Finding | Record | Consequence here |
+|---|---|---|
+| In-house resolved fill collapses (dt ≈ 5e-8 d) at 2 and 6 cells across, graded edge, capped K | `W0_derisk__2026-06-30.md` | No resolved features in any grid except calibration cells |
+| ParFlow resolves 5,838× contrast only with analytic Jacobian + tol 1e-6 + a per-case substep/SMG ladder; some cells stall at every rung | E1/E2, B′, FO-SS, RC records | Resolved runs are references, not a production vehicle |
+| Unit-cell delta is Ks-independent 5.8×→58,000× in a closed box (storage identity −41.1 pp/m) | `feature_probes_E1E2_porosity__2026-07-02.md` | Storage is a volume; fill conductivity does not enter that regime |
+| Conveyance regime is outlet-controlled and Ks-dependent (CQ 0.038→3.087 m³ over 8.64→8640 m/d) | `a2_conveyance_battery__2026-07-05.md` | Along-fill flow must be Darcy in fill Ks with an explicit outlet |
+| Dead-flat channel with an open end delivers 12.6× storage (mound-driven); one row of clay kills delivery 500× | `fo_shallow_trench_spike__2026-07-07.md` §5 | Head-driven, not kinematic; connectivity is binary |
+| Natural daylighting: intake over the upper 2.8 m, exfiltration to the surface over the last metre | same, §4 | Network needs a feature→surface return path |
+| Drywell keeps +30–53 % more water than a free outlet; clay dry vs wet +23–25 %; loam near-null | `coupled_recharge_dry_wet__2026-07-08.md` | Exfiltration is soil-capacity-controlled; the soil side must see host suction |
+| Storage rule breaks in loam by −23 % (matrix wicks into the fill sideways); storm 2 delivers +22 % vs storm 1 on an open trench; blocked trench refills 1.7 % | `bprime_pad_batteries__2026-07-07.md` R1, R2 | Soil→fill leg is load-bearing; a two-storm rung is required |
+| A-priori sorptive intake closure matches resolved references 0.14–4.1 % from gravel to tight clay at ψᵢ = −1 m, single wetting; drain leg semi-empirical (≤ 13–15 %); clay excluded at ψᵢ = −1 m | `pids_features_phase3__2026-06-10.md` | Clock is a validated cross-check, not a multi-storm production law |
+| Hortonian partition converged only with a graded vertical skin (2 mm top, several coarsening cells) — **in the in-house FEM engine, on a unit cell** | `overland_partition_bug_investigation__2026-06-24.md` §26 | Not evidence for ParFlow; see G0 |
+| ParFlow thin-cell record: 18 mm top cell stalls at PFMG ss5/ss20 in a 3×4 m box; all-SMG baseline stalls at 26 frames; the reach at 1 m / 18 mm top was still climbing (runoff 0.44→0.59) | E2 record §6; `reach_first_matrix_diagnosis__2026-07-10.md` | The ParFlow skin is untested; gate G0 |
+| ParFlow horizontal grid is uniform; local refinement impossible | `_feature_gridcost.md` | Irrelevant once fill leaves the grid |
+| Reference outputs (4-D summary npz per run) live only in the gitignored WSL run directories | reach diagnosis "SESSION STATE" | W0 extracts the 1-D series from those summaries with the record's own meters and archives them; a deck is rerun only where a summary is missing |
+
+---
+
+## 2. Decisions this plan asks Arik to make
+
+1. **Host engine = ParFlow with a restart-based sidecar**, gated by G0 (§5) and the W3 mechanics
+   spike. Alternatives and why they are not first:
+   - *In-house DOLFINx engine.* Serial direct-solve only; no specific storage; no relative-permeability
+     upwinding; 3-D outlet integral serial-only; its June 28 "channel intercept" sat inside the blocked
+     `[ψ, H_f]` Newton that the July 2 reassessment retired. Its closures are reused as Python; the
+     engine is not.
+   - *MODFLOW 6 + FloPy.* Multi-aquifer well, drain, water-mover, and horizontal-flow-barrier packages
+     plus an in-process API map cleanly onto this architecture; 6.5+ adds channel/overland models
+     (maturity to verify). Its unsaturated package is kinematic (no capillary gradient), a third pivot has
+     a real cost, and no reference case lives there. Documented fallback if G0 or W3 fails.
+2. **Carve channel footprints into the host terrain** as shallow lined sumps (§3.4). This changes the
+   host DEM per design; baselines run on the uncarved DEM.
+3. **Retire the convergence-reach resolved-feature experiment** as a forward path; its deck and ledger
+   stay as tooling.
+4. **Adopt the network + closures as engine-agnostic Python** (numpy/scipy) so the host decision is
+   reversible.
+5. **Register the surface-skin closure alternative now** (Green-Ampt with redistribution, or fine 1-D
+   columns feeding the top cell) so a G0 failure has a pre-declared exit.
+
+---
+
+## 3. Architecture
+
+### 3.1 Host (ParFlow, coarse)
+
+- Domain: terrain-following grid, NZ = 24. **DX = DY is set by network density (rev. 3, R3-1):** 1 m
+  where channel spacing ≥ ~3 DX (sparse networks); DX ≈ trench width (0.25–0.3 m) at patent spacing
+  (0.3 m channels every 0.9–1.5 m), where nearly every 1 m column would contain a channel and the sump
+  scheme would line and roughen most of the surface, erasing the host partition. Dense mode is
+  ~16.6 k columns per quarter acre, ~65 k per acre, ~1.6 M cells at NZ = 24 — still no fill in the
+  grid. Validation cells (V2–V5, V8) run at DX = w = 0.25 m; if a coarser host is ever used there, a
+  fractional-coverage correction f_c = w/DX on direct rain into the sump must be stated.
+  Vertical package per G0: candidate A = graded skin (~2 mm top cell, geometric growth); candidate B =
+  coarse top (~50 mm) + sidecar surface-skin closure.
+- Physics: mixed-form Richards + **diffusive** overland (`OverlandDiffusive`, so sumps fill and
+  overtop on the water-surface slope), van Genuchten soils, `SpecificStorage` 1e-6, analytic Jacobian,
+  `ResidualTol` 1e-6, PFMG with SMG as the registered lever. Spatially variable Manning roughness
+  (PFB) with a high value on sump cells (§3.4). Bentonite barriers as `FBz`/`FBx` face multipliers.
+- The host carries: surface partition, redistribution, mounding under tunnels, lateral saturated flow,
+  deep recharge, gradient outflow.
+
+### 3.2 Feature network (1-D, explicit state)
+
+Segments i = 1..N (channel reaches of length L, width w, depth D, fill porosity n_f, fill Ks K_f;
+tunnels of radius r_t, depth D_t). State = stored volume V_i, equivalently the free-surface level
+h_i = z_bed,i + V_i / (n_f · A_plan,i), capped at V_max,i.
+
+Along-network flow, head-driven and saturated in the fill:
+
+    Q_ij = K_f · A_w,ij · (h_i − h_j) / L_ij,   A_w,ij = w · min(h_up − z_bed,up, D)   (upwind wetted area)
+
+Outlets: (a) free outfall at an open end, Q_out = K_f · A_w · (h_end − z_outfall)/L_end when
+h_end > z_outfall; (b) return to the surface sump (§3.4); (c) basal permeable layer as host exchange.
+Kinematic (bed-slope) flow is not used: fo7 delivered 12.6× storage on a dead-flat channel.
+
+Small graph ODE, backward Euler, Newton on h, sub-cycled inside each host chunk. The stiff fill
+dynamics live entirely here.
+
+### 3.3 Wall exchange (per segment)
+
+Two candidate engines, decided in W2 (Opus #4; both kept until the two-storm rung discriminates):
+
+**Primary candidate — 1-D radial Richards sub-model per segment.** A fine radial (or planar for a
+wide trench wall) Richards column from the wall at r_w to R_out = the kernel radius, with its far-field
+boundary slaved to the host pressure in the kernel cells and its wall boundary set by the segment
+state. The host owns all storage: only the wall flux is booked into the host (as a kernel-distributed
+source/sink), never the far-field flux. This handles intake into dry clay, the drain leg, re-drying and
+multi-storm behaviour with no added rules, and V7 becomes its own reference. It is not the retracted M4
+dual-scale construction (a fixed shell with a hidden accumulator); here no water is stored outside the
+host. Cost: ~3,400 segments per acre × a 30–60-node tridiagonal Newton per chunk — negligible.
+Per-chunk diagnostic (rev. 3): sub-model ΔS = wall flux − far-field flux, printed next to the ledger;
+the far field is Dirichlet-slaved (§9.3) and the sub-model remains a flux evaluator outside the ledger.
+
+**Cross-check — the Phase-3 sorptive clock** (feature→soil, single wetting, validated 0.14–4.1 %):
+
+    dI/dt = (S² / 2I) · F(ζ),   ζ = I / (Δθ · r_w),   F = 2ζ / ln(1 + 2ζ)
+
+with S = Parlange sorptivity and Δθ from the host far-field suction, gravity limb K_s,soil at large I.
+No relaxation rule is proposed; the clock is scored on single-wetting rungs only.
+
+**Capillary-barrier entry gate on soil→fill flow (both engines; Opus #3).** A coarse fill is a
+capillary barrier: soil water enters only where the soil-side pressure at the wall reaches the fill's
+air-entry head h_ae,f (≈ 0 for gravel; ≈ −1/α_f ≈ −0.07 m for the Carsel-Parrish sand curve). Wall
+partition:
+- below the fill water level h_i, **fill→soil** (H_soil < h_i): in the sub-model this is the wall
+  head boundary condition; in the cross-check it is the sorptive clock above — never a
+  constant-conductance form (the Phase-3 gate rejected planar constant conductance by −29…−56 %;
+  rev. 3, R3-3);
+- below h_i, **soil→fill** (H_soil > h_i): gated conductance q = C_d · k_r(ψ_wall) · (H_soil − h_i),
+  H_soil = ψ_wall + z, active only where ψ_wall ≥ h_ae,f;
+- above h_i: soil→fill seepage only, q = C_d · k_r(ψ_wall) · (ψ_wall − h_ae,f)⁺; no fill→soil flow
+  (the fill is dry there).
+With C_d = K_s,soil · Ω_geom / ℓ (Vimoke–Taylor geometry factor, ℓ = kernel radius). In the radial
+sub-model this is the wall boundary condition (seepage-face type); in the conductance form it is the law
+itself. This is the extended-pressure condition the July 2 sweep cited (van Duijn–de Neef), reduced to a
+near-zero-entry-pressure barrier.
+
+### 3.4 Surface link (two-way, built from topography; Opus #1)
+
+A boundary-flux sink fixed per chunk cannot capture sheet flow that crosses a 1 m footprint in seconds,
+and a sink larger than the pond pulls soil water. So:
+
+- **Sump:** every channel footprint cell is lowered in the host DEM by a small sump depth d_s (design
+  default 0.05 m; a modeling setting, not the channel depth — the sump is an intake basin, the network
+  is the storage). The top host layer of sump columns gets a low-K liner (the patent's lined-channel
+  embodiment; the unlined variant is registered as a sensitivity) so pond water in the sump reaches the
+  soil only through the network's wall exchange, never twice. In dense mode (DX ≈ w) the liner is
+  dropped: the sump column IS the channel footprint and its bottom exchange belongs to the network's
+  wall exchange (§9.1).
+- **Roughness:** sump cells carry a high Manning n (registered setting, e.g. 1–10) so water landing
+  in the sump is not swept to the sump's low end within a chunk; the network, not the host, conveys
+  along the axis. The baseline (no feature) DEM has no sump and standard roughness.
+- **Drain:** at each chunk boundary the sidecar reads the sump pond, moves it into the network (booked
+  at the segment under each cell), and sets that cell's top flux for the next chunk to
+  drain = pond/Δt_h + Q̂_in, where Q̂_in is the previous chunk's measured net inflow rate to that cell,
+  zeroed when the previous chunk ended with the sump dry — the pond that is present plus the inflow the
+  chunk is about to receive (rev. 3, R3-2; replaces the 0.8 × pond/Δt_h margin, which leaves a steady
+  pond of 5× the per-chunk inflow). A dry-out counter and the ledger residual are the tripwires; W3
+  tests the round trip on a two-cell toy before the acre grid.
+- **Sump capacity vs chunk length (rev. 3, R3-2):** Δt_h · q_in,max / d_s ≲ 0.3, enforced by adaptive
+  chunk length during storms. Otherwise a sump cell fed by 10 m² at 50 mm/h receives ~0.08 m per
+  10-min chunk against d_s = 0.05 m, overtops, and its overflow runs along the trough and bypasses.
+- **Return:** where the network is full and outlet-limited (h_i > z_sump,i), the sidecar sets a positive
+  top flux on that segment's cells; the sump fills and overtops through the host's diffusive routing.
+  This is the fo1 resurfacing and the RC overflow, produced by topography rather than by a rule.
+
+Capture therefore happens inside ParFlow's own routing with no chunk lag; the chunk length is set by
+the network's response time, not by the intercept.
+
+### 3.5 Distribution kernel
+
+Each segment's net subsurface exchange is distributed over host cells within radius
+ρ = max(DX, 2 r_w) of the segment centreline with normalized weights, so the result is mesh-independent
+by construction. Drain sinks in a cell are limited to that cell's drainable water over the chunk.
+
+### 3.6 Coupling loop (per host chunk Δt_h)
+
+1. Host chunk with the top-flux and subsurface source fields from step k.
+2. Read host pressure at kernel cells and sump ponds.
+3. Move sump ponds into the network; integrate network + wall exchange over Δt_h (sub-cycled) with
+   host state frozen.
+4. Write top-flux (rain − sump drain + return) and source fields for step k+1.
+5. Ledger: `rain + runon = ΔS_host + ΔS_pond + ΔS_network + runoff_out + subsurf_out + Q_outlet + resid`.
+
+Optionally one Picard correction. Lag error measured by Δt_h-halving (W3, at the acre grid).
+
+### 3.7 ParFlow mechanics for the sidecar (W3; only the restart key has been exercised in this repo)
+
+Chunked runs restarted from the previous chunk's pressure (`ICPressure.Type = PFBFile`, exercised);
+per-cell transient top flux (`BCPressure.Type = OverlandFlowPFB` or equivalent, UNVERIFIED); per-cell
+transient subsurface sources (`Solver.EvapTransFileTransient`, UNVERIFIED); spatially variable
+roughness (`Mannings.Type = PFBFile`, UNVERIFIED); diffusive overland (`OverlandDiffusive`, UNVERIFIED);
+barriers via `Solver.Nonlinear.FlowBarrierZ` with a PFB field (UNVERIFIED). Note that ParFlow restarts
+its timestep from `TimeStep.InitialStep` every chunk; with a thin skin that cost is real and is why W3
+runs at the acre grid with the G0 skin, not on a toy. Carry the step over (rev. 3): set each chunk's
+`TimeStep.InitialStep` from the previous chunk's last accepted step.
+
+---
+
+## 4. Parameters and provenance (per the §7 discipline of the 2026-06-30 reset)
+
+| Bucket | Parameters |
+|---|---|
+| Design / measured | Feature geometry (w, D, L, r_t, D_t, spacing, connectivity, outlet type/elevation); fill porosity and K_f from grain size; fill air-entry head h_ae,f; soil van Genuchten sets; barrier thickness/K; liner presence |
+| Numerical | DX, vertical package (per G0), Δt_h, network sub-step, kernel radius ρ, radial sub-model nodes and R_out, ParFlow solver settings, sump-drain margin |
+| Modeling settings (frozen before outcomes, sensitivity-swept) | sump depth d_s, sump Manning n, Ω_geom, drain-sink cell limit |
+
+No fitted exchange coefficient. Every modeling setting gets a pre-declared range and a pass criterion
+(delta moves < 2 pp across the range) before the ladder runs.
+
+---
+
+## 5. Gates and validation ladder (blind, pre-registered, against banked numbers)
+
+**G0 — host surface partition at scale (FIRST; before any network code).** ParFlow, ≥ 0.25 acre
+(26 × 40 m convergent tilted-V, H = 3 m), no features, uniform dry antecedent ψᵢ = −150 m, three
+soil × storm cells: clay-reference, loam-reference, sand-intense (partition record §28: sand-intense
++6.4 pp is the second most mesh-sensitive case). Vertical packages A1/A2/A3 = explicit graded profiles
+with 18 / 6 / 2 mm top cells, NZ = 24, geometric growth 1.5 capped at 0.3 m
+(`parflow/cases/g0_profiles.py`; deck knob `PF_DZ_PROFILE`/`PF_DZ_LABEL`), and B = 50 mm top + the
+registered skin closure (§2.5). Horizontal rungs DX = 1 m (sparse mode) and DX = 0.25 m (dense mode).
+PASS per cell = THREE rungs with monotone-decreasing increments |A2−A1| > |A3−A2| and |A3−A2| ≤ 1 pp of
+the runoff fraction (the reach went 0.44→0.59 between successive packages; two nearby rungs can both
+be unconverged), books closure ≤ 1 %, no stall at the registered ladder (ss5 → ss20 → SMG), wall-clock
+per storm-day and core count recorded. FAIL on A → package B becomes the host skin (B must sit within
+1 pp of converged A on a unit cell). FAIL on both → host decision reopens (§2). The dry antecedent is
+mandatory: shallow-water-table unit cells were box-controlled (B0) and cannot discriminate.
+Pre-registration: `docs/plans/2026-09-23-G0-host-skin-gate-prereg.md`.
+
+Targets below already exist in `validation/sanity/`; the time series behind them are extracted and
+archived by W0 (`validation/sanity/reference_series/`). Tolerances are proposed and are committed before the first run.
+
+| Rung | Case | Target (banked) | Tolerance | Tests |
+|---|---|---|---|---|
+| V1a | Network standalone, fo7 (flat, open toe, intake series prescribed from the reference) | CQ/S_drain = 12.6 | ± 10 % | head-driven conveyance |
+| V1b | Network standalone, fo9 (one clay row before outfall) | CQ ≈ 0.002 × fo6 | < 0.05 × | binary connectivity |
+| V1c | Network standalone, A2 Ks ladder | CQ = 0.038 / 0.208 / 1.654 / 3.087 m³ | monotone, each ± 10 % | conveyance ∝ K_f |
+| V2 | Coupled, B′ clay amputated trench | ΔQ_gap ≈ S_drain (3–7 %) | ± 10 % | storage identity + sump capture |
+| V2b | Coupled, B′ loam amputated trench | arrest = 0.77 × S_drain | ± 10 % of the deficit | soil→fill leg with entry gate |
+| V3 | Coupled, fo6 toe drop, clay | CQ = 2.83 m³ (24.8 × S_drain); vessel plateau ~74 % in recession | ± 20 %; plateau within 15 pp | intake + conveyance + re-feed |
+| V4 | Coupled, RC drywell, clay & loam, dry & wet | coupled R vs free-outlet R: +30–53 %; clay dry vs wet +23–25 %; loam < 5 % | ordering + signs gate; magnitudes reported (the RC numbers came from a closed 3 m box) | exfiltration vs host capacity, dry clay |
+| V5 | Coupled, fo1 natural daylight | CQ_toe = 4.46 × S_drain; intake over the upper ~2.8 m, exfiltration over the last ~1 m | ± 20 %; profile shape | return path via sump overtopping |
+| V7 | New resolved 1-D radial reference, clay at ψᵢ = −150 m | clock relL2 vs reference; sub-model self-consistency | ≤ 10 % | dry-clay intake (excluded in Phase 3) |
+| V8 | Coupled, B′ two-storm (trench-only ratios by construction: the bare-clay two-storm baseline stalled at every lever, B′ §4) | open trench: storm 2 / storm 1 delivery = 1.22, vessel ≥ 0.98 full in the gap; blocked trench: storm-2 gain ≤ 0.02 × storm-1 | ± 0.15 on the ratio; ≤ 0.05 | re-wetting / multi-storm exchange |
+
+Pass = G0, V1–V4, V7, V8 within tolerance. V5 failing is informative, not blocking: it means the return
+path needs a seepage-face treatment rather than sump overtopping. Coupled rungs run on the 3 × 4 m
+reference boxes at host DX = 0.25 m (the trench's grid-effective width; the references' own 0.0625 m
+grids are the resolved truth).
+
+---
+
+## 6. Work packages
+
+| WP | Content | Gate | Effort (floor) |
+|---|---|---|---|
+| W0 | Decisions §2; retire the reach; **on the WSL machine, run `parflow/cases/extract_reference_series.py` over the existing summary npz files** (fo1/6/7/8/9 + FO-SS, A2 ladder, B′ incl. two-storm, RC) → one small npz per run (intake, vessel storage, outfall, pond, edge, recharge series + metadata) and a MANIFEST with banked-vs-extracted checks, committed to `validation/sanity/reference_series/`; rerun a deck only where a summary is MISSING or MISMATCHED | series committed; manifest OK on every ladder target | 1 d (+ compute only for reruns) |
+| G0 | Host surface partition at scale (§5) on ParFlow: 3 cells × 3 rungs at DX = 1 m, then A2/A3 at DX = 0.25 m (pre-registered order and stop rule) | G0 PASS | 3–5 d + compute (≈ 14 runs) |
+| W1 | Network module (numpy/scipy), TDD: graph, head-driven Darcy, outlets, sump in/out, ledger | V1a–V1c | 3–5 d |
+| W2 | Radial sub-model + clock port from `sorptive_closure.py`/`kirchhoff_ufl`; entry gate; dry-clay reference (V7); freeze modeling settings | V7; settings frozen | 4–6 d |
+| W3 | Sidecar mechanics on ParFlow **at the acre grid with the G0 skin**: verify each §3.7 key in the container; restart overhead; Δt_h-halving convergence of exchange error; sump drain/return round-trip on a two-cell toy then at scale | exchange error converges; overhead < 3× monolithic | 3–4 d |
+| W4 | Coupled ladder V2–V5, V8 | §5 pass | 6–10 d |
+| W5 | Acre-scale demonstration in DENSE mode (DX ≈ w): suburban lot to a daylight outlet first (the FO conveyance regime), then closed-base sports field; patent-spacing network; ρ, Δt_h, d_s, n sensitivity | runtime ≤ a stated multiple of G0's measured storm-day at 0.25 acre / DX 0.25 m (≈ 4× the columns; chunked restarts ≤ 3× overhead), cores recorded; deltas stable within 2 pp | 3–5 d + compute |
+| W6 | Records, viz pages, README/decision-log entries, Codex reviews at each gate | — | 1–2 d |
+
+W1 can start in parallel with G0 (it needs only the archived series). Sequential focused work ≈ 6 weeks
+**as a floor**: every June–July phase ran 2–3× over its estimate.
+
+---
+
+## 7. Risks and falsifiers
+
+- **G0 fails on ParFlow (thin skin stalls or does not converge at 500:1 aspect):** package B (skin
+  closure) is pre-registered; if B also fails, the host reopens to MODFLOW 6 or the in-house engine
+  with storage + upwinding added.
+- **Sump capture artifacts:** high roughness or the liner could distort the baseline-vs-feature
+  delta; the amputated-outlet rungs (V2, V2b) and the fo9 control are the falsifiers, and d_s/n are
+  swept in W5.
+- **Chunk-fixed sump drain over-draws:** margin registered; ledger residual must stay < 0.5 % of rain
+  and the drift flat in recession.
+- **Exchange lag error:** Δt_h-halving at the acre grid (W3, W4); Picard correction if needed.
+- **Radial sub-model far-field slaving:** R_out relative to ρ is a numerical setting; the item-C record
+  showed R_out × h interactions for the WI scheme; sweep R_out in W2 against V7.
+- **Dry-clay intake unvalidated:** V7 first.
+- **Drain leg / entry gate:** V2b and V3's plateau are its falsifiers.
+- **Kernel mesh-dependence:** sweep ρ and DX in W5; deltas stable within 2 pp.
+- **Restart overhead:** if chunked ParFlow exceeds 3× monolithic at Δt_h = 10 min, coarsen Δt_h (the
+  network tolerates lag once capture is topographic) or move the host.
+- **fo1 return path:** sump overtopping may not reproduce distributed daylighting; V5 tests it.
+
+---
+
+## 8. Explicitly not doing
+
+- No resolved fill cells in any grid beyond the banked reference cases and V7.
+- No mm-scale surface cells combined with resolved features (the reach configuration).
+- No instant-saturation abstraction; no blocked monolithic feature Newton; no fitted exchange coefficient.
+- No invented clock-relaxation rule; multi-storm behaviour comes from the sub-model or is not claimed.
+- No revival of the in-house host in this plan (closures reused as Python; engine not).
+- No compiled ParFlow hook until restart overhead at scale is measured and found limiting.
+- No optimizer; design sweeps only after W5.
+
+---
+
+## 9. Questions raised for review — answered
+
+Answered in rev. 3 (Arik, 2026-09-23; Codex may reopen at the G0 gate):
+1. Sump: d_s = 0.05 m with the liner in sparse mode; no liner in dense mode (the column is mostly soil
+   and its bottom exchange is the network's wall exchange).
+2. Yes — sand with the intense storm is a G0 cell.
+3. Dirichlet far field, with the per-chunk ΔS = wall flux − far-field flux diagnostic (§3.3).
+4. V4 gates on ordering and signs; magnitudes are reported.
+
+Answered in rev. 2 (from the Opus review): a restart sidecar is acceptable once overhead is measured at
+scale, no compiled hook yet; both exchange legs are kept until V8 discriminates; W5 starts with the
+suburban lot to a daylight outlet.
+
+---
+
+## 10. Disposition of the Opus 5.5 review of rev. 1
+
+| # | Finding | Disposition |
+|---|---|---|
+| 1 | Chunk-fixed boundary sink cannot capture sheet flow; oversized sink pulls soil water | ACCEPTED with refinements: sump carved into the DEM (§3.4), but shallow (d_s, an intake basin) rather than the channel depth, since the network is the storage and a 1 m cell is 3× the trench width; sump cells lined in the top host layer so pond water is not booked twice (bottom exfiltration belongs to the wall exchange); high roughness on sump cells so intake is booked where it landed. Diffusive overland adopted. |
+| 2 | 2 mm skin on ParFlow at acre scale is untested; ParFlow's thin-cell record points the other way | ACCEPTED: G0 first, dry clay + loam, ≥ 0.25 acre, runtime recorded; skin closure registered as package B. The "about 4 points" mesh-insensitivity for shallow-WT clay could not be located in the record; the B0 box-limit finding supports the same conclusion (shallow-WT cells cannot discriminate). |
+| 3 | Drain leg lacks an entry-pressure gate | ACCEPTED: capillary-barrier gate with wall partition above/below the fill water level (§3.3). |
+| 4 | Clock relaxation rule invented; no multi-storm rung; radial sub-model as primary | ACCEPTED: rule dropped; V8 two-storm added from the B′ record; radial sub-model is the primary candidate with host-owned storage; clock kept as the single-wetting cross-check (it is the only knob-free validated law and guards the sub-model's far-field choice). |
+| 5 | Reference series live only on the WSL machine; standalone tolerance too loose | ACCEPTED: W0 regenerates and archives; ±10 % standalone, ±20 % coupled. |
+| 6 | "~24 pp operator-split gap" is stale | ACCEPTED as a matter of argument: dropped from §2. The record is internally inconsistent on it (the 06-24 partition work reports ±1 pp after the graded package; the 06-30/07-01 reset and H2H still cite the gap), and this plan does not adjudicate it. The host decision rests on storage, upwinding, serial solve, and the retired intercept. |
+| s1 | W3 at the acre grid with the skin | ACCEPTED (§3.7, W3). |
+| s2 | Only the restart key is exercised | ACCEPTED: each key marked UNVERIFIED in §3.7. |
+| s3 | Effort ran 2–3× over in every prior phase | ACCEPTED: six weeks stated as a floor. |
+| s4 | §9 answers | ACCEPTED and recorded. |
+
+---
+
+## 11. Rev. 3 review notes (2026-09-23) — DISPOSITIONED: all items ACCEPTED (Arik "proceed", 2026-09-23) and folded into §§0, 1, 3, 5, 6, 9; Codex review outstanding
+
+Second-pass review of rev. 2. Verified against the record: the V8 targets are real
+(`bprime_pad_batteries__2026-07-07.md` §3: storm 2 / storm 1 = 0.911/0.745 = 1.223; vessel S = 0.987
+at t = 0.50; blocked-trench storm-2 gain 1.7 %), and the shallow-WT clay mesh-insensitivity rev. 2 could
+not locate is `overland_partition_bug_investigation__2026-06-24.md` line 984 (§26 table: clay 0.909
+coarse vs 0.872 converged, "only −3.7 pp"). Findings, ranked:
+
+**R3-1 (major) — the 1 m host cell does not survive patent spacing.** Channels are 0.3 m wide at
+0.9–1.5 m spacing, so at DX = 1 m nearly every treated column contains a channel: the sump scheme lines
+and roughens most of the surface and the host partition disappears. §3.4 is a SPARSE-network scheme
+(spacing ≥ ~3 DX). For dense networks set DX ≈ trench width (0.25–0.3 m): ~65k columns/acre, ~1.3 M
+cells at 20 layers — still no fill in the grid, but 16× the cell count implied in §0/§6. Consequences:
+(a) G0 must include the DX ≈ 0.3 m rung; (b) W5 "patent-spacing network at 1 m" and its runtime target
+must be restated; (c) the coupled ladder (V2–V5) runs on 3×4 m reference boxes where a 0.5 m sump
+strip over a 0.3 m trench over-captures direct rain 1.7× — the ladder's host DX is unspecified and
+should be DX = w (or a fractional-coverage correction f_c = w/DX on direct rain must be stated).
+
+**R3-2 (major) — sump capacity vs chunk length is unconstrained.** Draining 0.8 × pond leaves a steady
+pond of 5× the per-chunk inflow. With d_s = 0.05 m and Δt_h = 10 min, a sump cell fed by 10 m² at
+50 mm/h receives ~0.08 m per chunk and overtops; overflow runs along the trough and eventually bypasses.
+Add the criterion Δt_h · q_in,max / d_s ≲ 0.3 and enforce it with adaptive chunk length during storms;
+alternative: drain = pond/Δt_h + previous chunk's measured inflow, capped by the pond.
+
+**R3-3 (major, one sentence) — §3.3 conflates the two legs below the water level.** "Either direction
+with the k_r-weighted conductance" would make fill→soil the planar constant-conductance form the
+Phase-3 gate rejected (−29 … −56 %). In the cross-check, fill→soil = the clock; soil→fill = the gated
+conductance. In the sub-model the wall BC is a head, so it is unaffected.
+
+**Smaller:**
+- G0 convergence needs THREE rungs with monotone-decreasing increments (the reach went 0.44→0.59
+  between successive packages; two nearby rungs can both be unconverged) — per the 06-30 reset W1 gate.
+- Runtime budgets disagree: G0 allows 1 h/storm-day on 0.25 acre; W5 wants < 1 h/storm on 1 acre through
+  chunked restarts at ≤ 3× overhead (≈ 12 h by G0's bar). State W5 as a multiple of G0's measurement;
+  record cores.
+- V8 cannot carry a baseline-referenced delta: the bare-clay two-storm baseline stalled at every lever
+  (§4 of the B′ record). Trench-only ratios (as written) are fine; say so.
+- Carry the restart dt over: set each chunk's `TimeStep.InitialStep` from the previous chunk's last
+  accepted step — removes most of the skin restart penalty.
+- Dirichlet far field is right for the sub-model provided it stays a flux evaluator outside the ledger
+  (§3.3 already states this). Add one per-chunk diagnostic: sub-model ΔS = wall flux − far-field flux.
+
+**§9 answers:** (1) lined sump for sparse networks; drop the liner in the dense mode (column is mostly
+soil). (2) Yes, include sand with the intense storm (partition record §28: sand-intense +6.4 pp is the
+second most mesh-sensitive case). (3) Dirichlet, with the diagnostic above. (4) Gate V4 on ordering and
+signs; report magnitudes (the RC numbers came from a closed 3 m box a different host will not reproduce).
+
+**Execution constraints noted 2026-09-23:** the review machine (Mac) has `uv` but no Docker/ParFlow and
+no route to the WSL box; W0 and G0 can only run on the WSL/ParFlow machine. W1 (numpy/scipy network
+module) can run on the Mac once a `uv` env exists.
+
+---
+
+## 12. Execution log (one work package at a time; review between packages)
+
+| Date | WP | Built / ran | Where | Outcome |
+|---|---|---|---|---|
+| 2026-09-23 | W0 | Plan rev. 3 (this file); reach retired (banners in the reach plan, its diagnosis record, `parflow/README.md`, pillar README); `parflow/cases/extract_reference_series.py` (+15 tests: same meters as the records, banked-value self-check, small-npz round trip); `parflow/cases/g0_profiles.py` (+11 tests) and deck knob `PF_DZ_PROFILE`/`PF_DZ_LABEL` with driver mirror + tag test; G0 pre-registration (`docs/plans/2026-09-23-G0-host-skin-gate-prereg.md`); WSL handoff (`scratch/NEXT-SESSION-PROMPT.md`) | Mac, `uv` venv (numpy/scipy/pytest); ParFlow-cases suite 125/125 | Series NOT yet extracted and G0 NOT run — both need the WSL/Docker box. **W0 gate OPEN** until the manifest is committed. |

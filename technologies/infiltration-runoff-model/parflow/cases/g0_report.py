@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+"""G0 host-skin gate — registered evaluation (docs/plans/2026-09-23-G0-host-skin-gate-prereg.md).
+
+Cells: clay_ref, loam_ref, sand_int (uniform psi_i = -150 m, H = 3 m, 26 x 40 m tilted-V, no
+features). Rungs: A1/A2/A3 (18/6/2 mm top cell; g0_profiles.py) at DX = 1 m and DX = 0.25 m; B
+(50 mm top) only if A fails. Metric: runoff fraction f = overland edge / rain over the run (the
+record's partition + edge meters in feature_analysis; books v2 closure as the validity tripwire).
+
+PASS per cell x DX: three A rungs, |A2-A1| > |A3-A2|, |A3-A2| <= 1 pp, books <= 1 %, no stall.
+
+Run host-side (WSL): python g0_report.py --root /root/parflow-runs/g0/summaries
+"""
+import argparse
+import os
+
+import numpy as np
+
+import feature_analysis as fa
+import run_feature_sweep as rs
+
+H, NZ = 3.0, 24
+CELLS = {
+    # key: (soil, PF_STORM_DUR, PF_RAIN_RATE)
+    "clay_ref": ("clay", "0.6", "0.5"),
+    "loam_ref": ("loam", "0.6", "0.5"),
+    "sand_int": ("sand", "0.15", "1.0"),
+}
+GRIDS = {1.0: (26, 40, NZ), 0.25: (104, 160, NZ)}
+RUNGS = ("A1", "A2", "A3")
+
+
+def env_for(cell, rung, dx, precond="PFMG", profile="x"):
+    """The deck environment for one G0 run (profile string only matters for the deck, not the tag)."""
+    soil, sd, rr = CELLS[cell]
+    env = {"PF_FEATURE": "0", "PF_SCENARIOS": soil, "PF_STORM_DUR": sd, "PF_RAIN_RATE": rr,
+           "PF_IC_PSI": "-150", "PF_DOMAIN_H": f"{H:g}", "PF_DZ_PROFILE": profile, "PF_DZ_LABEL": rung,
+           "PF_L": "26", "PF_W": "40", "PF_NX": str(GRIDS[dx][0]), "PF_NY": str(GRIDS[dx][1]),
+           "PF_NZ": str(NZ), "PF_SLOPE_X": "0.05", "PF_SLOPE_Y": "0.02"}
+    if precond != "PFMG":
+        env["PF_PRECOND"] = precond
+    return env
+
+
+def tag_for(cell, rung, dx, precond="PFMG"):
+    return rs.tag_for(env_for(cell, rung, dx, precond), GRIDS[dx])
+
+
+def runoff_fraction(npz):
+    """(f_edge, f_identity, books_end_err, stalled): edge-metered runoff fraction + the identity
+    fraction + the books-v2 closure between them (record meters, no new arithmetic)."""
+    s = fa.analyze_run(npz)
+    times = np.asarray(npz["times"], float)
+    dx, dy = fa._f(npz, "dx"), fa._f(npz, "dy")
+    nx, ny = np.asarray(npz["x"]).size, np.asarray(npz["y"]).size
+    sy = fa._f(npz, "edge_sy") if "edge_sy" in npz else fa._f(npz, "slope_y")
+    edge = fa.overland_edge_flux(times, npz["press"], sy, fa._f(npz, "n_man"), dx)
+    sched = (np.asarray(npz["rain_schedule"], float)
+             if "rain_schedule" in npz and np.asarray(npz["rain_schedule"]).size else None)
+    rain = fa.cum_rain_series(times, nx * dx * ny * dy, fa._f(npz, "rate"), fa._f(npz, "storm_dur"), sched)
+    f_edge = float(edge[-1] / rain[-1]) if rain[-1] > 0 else float("nan")
+    books_err = abs(float(edge[-1]) - s["total_out"]) / rain[-1] if rain[-1] > 0 else float("nan")
+    return f_edge, float(s["frac"]), float(books_err), bool(s["stalled"])
+
+
+def evaluate(fracs, tol_pp=1.0):
+    """Three-rung criterion on {rung: f}. Returns (passed, d21_pp, d32_pp, reason)."""
+    if any(k not in fracs or not np.isfinite(fracs[k]) for k in RUNGS):
+        return (False, float("nan"), float("nan"), "missing rung")
+    d21 = 100.0 * abs(fracs["A2"] - fracs["A1"])
+    d32 = 100.0 * abs(fracs["A3"] - fracs["A2"])
+    if not d21 > d32:
+        return (False, d21, d32, "increments not decreasing")
+    if d32 > tol_pp:
+        return (False, d21, d32, f"|A3-A2| = {d32:.2f} pp > {tol_pp} pp")
+    return (True, d21, d32, "converged")
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--root", default="/root/parflow-runs/g0/summaries")
+    args = ap.parse_args()
+    print(f"{'cell':>9s} {'dx':>5s} {'rung':>4s} {'pc':>5s} {'frames':>6s} {'stall':>5s} {'f_edge':>7s} "
+          f"{'f_ident':>7s} {'books%':>7s}")
+    table = {}
+    for cell in CELLS:
+        for dx in GRIDS:
+            fr = {}
+            for rung in RUNGS:
+                found = None
+                for pc in ("PFMG", "SMG"):
+                    p = os.path.join(args.root, f"trench_{tag_for(cell, rung, dx, pc)}.npz")
+                    if os.path.exists(p):
+                        found = (p, pc)
+                if found is None:
+                    print(f"{cell:>9s} {dx:>5.2f} {rung:>4s} {'—':>5s}  [pending] trench_{tag_for(cell, rung, dx)}.npz")
+                    continue
+                npz = fa.load(found[0])
+                f_e, f_i, books, stalled = runoff_fraction(npz)
+                print(f"{cell:>9s} {dx:>5.2f} {rung:>4s} {found[1]:>5s} {np.asarray(npz['times']).size:>6d} "
+                      f"{str(stalled):>5s} {f_e:>7.4f} {f_i:>7.4f} {100*books:>7.2f}")
+                if not stalled and books <= 0.01:
+                    fr[rung] = f_e
+            passed, d21, d32, why = evaluate(fr)
+            table[(cell, dx)] = (passed, d21, d32, why)
+    print("\n-- G0 three-rung criterion (|A2-A1| > |A3-A2| <= 1 pp; stalled / books-failed rungs excluded) --")
+    for (cell, dx), (passed, d21, d32, why) in table.items():
+        print(f"   {cell:>9s} @ DX {dx:.2f} m: d21 {d21:6.2f} pp, d32 {d32:6.2f} pp -> {'PASS' if passed else 'FAIL'} ({why})")
+
+
+if __name__ == "__main__":
+    main()

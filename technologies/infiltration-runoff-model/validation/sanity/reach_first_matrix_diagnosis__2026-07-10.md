@@ -63,6 +63,10 @@ r~5 via PhaseSources top-band source, 150 mm storm = rate 0.5 m/day x 0.30 d). L
 
 ## SESSION STATE / RESUME (2026-07-11 — cross-VM handoff)
 
+> **2026-09-23: the reach experiment is RETIRED as a forward path** (represented-network plan rev. 3,
+> §2.3). The "EXACT NEXT STEP" below is NOT to be resumed; this record stays as evidence for plan §1
+> (1 m / 18 mm-top reach still climbing 0.44→0.59). Tooling (ledger, gates, run scripts) is kept.
+
 Codex reviewed this diagnosis (4th pass) = **PROCEED WITH MODIFICATIONS**; the plan
 (`docs/plans/2026-07-09-nested-convergence-reach-pids-features.md`) was reconciled accordingly
 (surface runon; new PRIMARY gate **G-gridconv** = feature-DELTA convergence, not baseline-runoff;

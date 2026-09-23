@@ -34,6 +34,7 @@ The model is the primary instrument for *verifying* the patent's quantitative cl
 | Date | Change | Integration review (components checked, outcomes) |
 |------|--------|---------------------------------------------------|
 | 2026-06-01 | Created; pillar defined. | New component; dependencies on aerial-mapping & pids-physical-system noted; matrix pending (Chunk C). |
+| 2026-09-23 | Direction reset: resolved-feature modeling (in-house DOLFINx and ParFlow high-K zones, June–July) retired as the path to scale; forward plan = a **represented PIDS network on a coarse ParFlow host** ([plan rev. 3](docs/plans/2026-09-23-represented-network-plan.md)); the convergence-reach experiment retired; banked unit-cell records become the validation set. | `forward-model` closures reused as Python (engine not revived); `parflow/` becomes the host track; `validation/sanity/reference_series/` added (W0). |
 | 2026-06-04 | Forward-model engine **decided** (build modular FEM on DOLFINx/FEniCSx; revises "extend a pre-existing model"). See [`DECISION-model-selection.md`](DECISION-model-selection.md), [`forward-model/`](forward-model/), decision memo [2026-06-03](../../docs/plans/2026-06-03-pids-forward-model-engine-evaluation.md). | Sub-component `forward-model` moved to in-development; `parameterization`, `pids-representation`, `validation` reviewed (no interface break — they feed/consume the FEM build as before). Major decision logged. |
 
 ---

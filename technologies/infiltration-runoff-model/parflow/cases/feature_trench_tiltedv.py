@@ -138,6 +138,10 @@ SETBACK = int(os.environ.get("PF_TRENCH_SETBACK", "0"))        # cells the down-
 FEAT_KS = float(os.environ.get("PF_FEAT_KS", "864.0"))         # trench fill conductivity [m/day]
 TOL = os.environ.get("PF_TOL", "1e-6").strip()                 # nonlinear ResidualTol (1e-6 default; tagged if not)
 ZGROWTH = float(os.environ.get("PF_ZGROWTH", "1.0"))          # near-surface vertical refinement (1=uniform; >1 thins top)
+DZ_PROFILE = os.environ.get("PF_DZ_PROFILE", "").strip()      # G0 (plan 2026-09-23): explicit layer thicknesses [m], TOP->BOTTOM, comma list (len NZ, sum H)
+DZ_LABEL = os.environ.get("PF_DZ_LABEL", "").strip()          # short label for the profile (REQUIRED with PF_DZ_PROFILE; tagged _dz<label>)
+if DZ_PROFILE and not DZ_LABEL:
+    raise SystemExit("PF_DZ_PROFILE needs PF_DZ_LABEL (the run tag must name the package)")
 PRECOND = os.environ.get("PF_PRECOND", "PFMG").strip()        # E2 probe: linear preconditioner (tagged if not PFMG)
 ETA = os.environ.get("PF_ETA", "EtaConstant").strip()         # E2 probe: KINSOL forcing EtaConstant|Walker1|Walker2 (tagged)
 
@@ -147,6 +151,14 @@ def dz_scale_list():
     package at CONSTANT NZ (same DOF -> avoids the horizontal cell-count stall). ZGROWTH=1 -> uniform;
     ZGROWTH>1 -> thin top cell, each cell downward g x thicker; thicknesses sum to H (so Σ dzScale == NZ).
     This refines the partition's documented convergence knob (near-surface z; pids-overland-partition-bug)."""
+    if DZ_PROFILE:
+        thick_topdown = [float(v) for v in DZ_PROFILE.split(",")]
+        if len(thick_topdown) != NZ:
+            raise SystemExit(f"PF_DZ_PROFILE has {len(thick_topdown)} layers, NZ={NZ}")
+        if abs(sum(thick_topdown) - H) > 1e-6 * H:
+            raise SystemExit(f"PF_DZ_PROFILE sums to {sum(thick_topdown)} m, H={H} m")
+        base = H / NZ
+        return [thick_topdown[NZ - 1 - k] / base for k in range(NZ)]   # Cell k (0=bottom)
     if ZGROWTH == 1.0:
         return [1.0] * NZ
     g = ZGROWTH
@@ -225,7 +237,7 @@ def configure_static(r, soil, feature, feature_on):
     r.ComputationalGrid.NZ = NZ
 
     # near-surface VERTICAL refinement (variable dz at constant NZ) -- Arik's chosen convergence direction
-    if ZGROWTH != 1.0:
+    if ZGROWTH != 1.0 or DZ_PROFILE:
         dzs = dz_scale_list()
         r.Solver.Nonlinear.VariableDz = True
         r.dzScale.GeomNames = "domain"
@@ -614,6 +626,8 @@ def run_scenario(soil_name, out_root):
     gridsuf = f"_g{NX}x{NY}x{NZ}"
     tolsuf = "" if TOL == "1e-6" else f"_tol{TOL}"     # non-default tol tagged (honest filename; coexist)
     zsuf = "" if ZGROWTH == 1.0 else f"_zg{ZGROWTH:g}"  # near-surface-z package tagged (coexist w/ uniform)
+    if DZ_PROFILE:
+        zsuf = f"_dz{DZ_LABEL}"                              # G0 explicit package tagged by its label
     pcsuf = "" if PRECOND == "PFMG" else f"_pc{PRECOND}"    # E2: non-default preconditioner tagged
     etasuf = "" if ETA == "EtaConstant" else f"_eta{ETA}"   # E2: non-default forcing tagged
     padsuf = ""                                             # A0: pad construction + variants tagged

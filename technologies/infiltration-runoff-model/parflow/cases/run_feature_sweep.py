@@ -258,6 +258,8 @@ def tag_for(env, grid):
     tolsuf = "" if tol == "1e-6" else f"_tol{tol}"
     zg = float(env.get("PF_ZGROWTH", "1.0"))
     zsuf = "" if zg == 1.0 else f"_zg{zg:g}"     # PF_SUBSTEPS is a solver knob -> NOT in the tag
+    if env.get("PF_DZ_PROFILE", "").strip():
+        zsuf = f"_dz{env.get('PF_DZ_LABEL', '').strip()}"   # G0 explicit vertical package (label, not the list)
     pc = env.get("PF_PRECOND", "PFMG")
     pcsuf = "" if pc == "PFMG" else f"_pc{pc}"    # E2: non-default preconditioner tagged
     eta = env.get("PF_ETA", "EtaConstant")

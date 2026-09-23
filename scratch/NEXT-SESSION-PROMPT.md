@@ -1,77 +1,60 @@
-# Next-session continuation prompt (PIDS Pillar-2 forward model — Module 3)
+# Next-session prompt — WSL/ParFlow machine: W0 series extraction + G0 host-skin gate (2026-09-23)
 
-Paste the block below to resume in a clean context. Full state auto-loads from memory
-(`MEMORY.md` → `pids-forward-model-engine.md`, `pids-forward-model-assumptions.md`,
-`pids-feature-physics.md`) and the design dossier
-`docs/plans/2026-06-04-pids-forward-model-architecture-design.md` (read the **§D header
-NOTE 2026-06-05** and the **§C UPDATE 2026-06-05** first — they amend the spec).
+Paste the block below into a Claude Code session ON THE WINDOWS/WSL MACHINE (the one with Docker +
+`parflow/parflow:latest` and the `/root/parflow-runs/` run directories). The Mac session that wrote
+this cannot reach that box. Plan: `technologies/infiltration-runoff-model/docs/plans/2026-09-23-represented-network-plan.md`
+(rev. 3; §12 = execution log). Memory index has the working agreement (`pids-represented-network-execution`).
 
 ---
 
 ```
-Resume the PIDS Pillar-2 forward-model build. Module 1 (subsurface Richards) and Module 2
-(overland diffusion-wave) are BOTH COMPLETE + Tier-3 signed off (M1 2026-06-04, M2
-2026-06-05); full suite 39/39. Build Module 3 next: MONOLITHIC COUPLING (design §D) —
-two-way implicit coupling of subsurface Richards (§B, pids_forward/physics/richards.py
-RichardsProblem) + overland (§C, pids_forward/physics/overland.py OverlandProblem) via the
-LAND-SURFACE exchange, assembled into ONE blocked residual [ψ, d] + one Newton (PETSc SNES)
-solve per backward-Euler step. (Embedded-feature coupling is §E/Module 4, later.)
+Resume the PIDS represented-network plan (rev. 3, 2026-09-23) on the WSL/ParFlow machine. Two jobs,
+in this order, each committed separately; stop for Arik's review after each.
 
-Work the same way M1/M2 were built:
-- Strictly TDD (tests precede code) under the three-tier sanity routine
-  (governance/claude-sanity-check-routine.md + visualize-sanity-check-routine.md): Tier-1
-  analytical/conservation/plausibility pytest → Tier-2 typical + 100-yr-extreme forcing →
-  Tier-3 interactive offline HTML (SEPARATE viz subagent) + Arik's human sign-off.
-- Dimension-agnostic UFL; commit each green increment (Arik pushes via `! git push`, or add a
-  Bash(git push:*) permission rule so Claude can push).
-- Run a 4-lens adversarial review (it caught a real bug in M2) before declaring done.
+JOB 1 — W0: extract the reference time series from the existing ParFlow summaries.
+  cd /mnt/c/Users/arikt/Documents/GitHub/PIDS && git pull
+  cd technologies/infiltration-runoff-model/parflow/cases
+  /root/miniforge3/envs/pids-fem/bin/python -m pytest -q          # expect 130+ green (incl. the new extractor tests)
+  find /root/parflow-runs -name 'trench_*.npz' | sort > /tmp/summaries.txt; wc -l /tmp/summaries.txt
+  # roots seen in the records: /root/parflow-runs/trench_v1/summaries (FO, A2, B', SS, RC may share it;
+  # if the RC/FO npzs live elsewhere, pass every directory that holds trench_*.npz as another --root)
+  /root/miniforge3/envs/pids-fem/bin/python extract_reference_series.py \
+      --root /root/parflow-runs/trench_v1/summaries [--root <other dirs>] \
+      --out ../../validation/sanity/reference_series
+  cat ../../validation/sanity/reference_series/MANIFEST.md
+  # Every ladder target (fo1/6/7/9, a2_*, bp*, rc_*) must be OK. MISMATCH = the npz on disk is not the
+  # banked realization (e.g. a STALLED_ss5_* twin was renamed, or an ss20 rerun replaced the ss5 file) --
+  # find the right file (the records name the realization) or rerun the deck with the tag's env
+  # (tag -> env: see run_feature_sweep.tag_for and the RUNS docstrings in fo_report/a2_report/bprime_report).
+  # MISSING = rerun (Docker idiom: parflow/USAGE.md; long runs detached, the W0 lesson).
+  git add ../../validation/sanity/reference_series && git commit -m "data(represented-network) W0: archive reference series + manifest"
+  # (Co-Authored-By trailer per the session's attribution rule.) Then add a W0 row to plan §12 and STOP for review.
 
-Module 3 essentials (design §D, with the 2026-06-05 amendments):
-- §D is the ASSEMBLER: composes R_sub(ψ) + R_ovl(d) + the coupling flux into one blocked
-  system; no new physics state beyond the composition.
-- Land-surface exchange = DEFAULT (B) first-order Robin (§D.3): q_ls = k_ex·(d − ψ_top),
-  k_ex = K_rel(ψ_top)·K_s/ℓ_c, ℓ_c ≈ top-cell half-height. GRAVITY-CONSISTENT: z_surf is in
-  BOTH hydraulic heads and cancels — do NOT add z_surf to the driving potential. Sign-paired
-  into both blocks ⇒ conservation is structural. Infiltration-excess (Hortonian) AND
-  saturation-excess runoff emerge naturally; k_ex→∞ reproduces common-node ψ_top=d (Tier-1
-  assertion to machine precision). Retain common-node (A) as a verification reference.
-- POSITIVITY (M2 pivot, important): overland d≥0 is NO LONGER a VI bound — it is smooth
-  newtonls + a post-step CONSERVATIVE limiter. So the coupled solve is PLAIN SNES Newton (no
-  VI block for d≥0). DECIDE where the limiter runs in the coupled loop (likely a post-step
-  correction on the d DOFs, before acceptance, conserving each block's budget).
-- KEY BUILD RISK (do this first): M2 was built standalone on its OWN surface mesh; coupling
-  must realize d on the HOST TOP FACETS (codim-1) or a shared co-dim-1 submesh, and assemble
-  the ψ↔d exchange + Jacobian across them. This is the first real exercise of the R1 cross-mesh
-  `ufl.derivative` assumption (design §A.2/§F). Spike it: can DOLFINx 0.10 assemble a blocked
-  [ψ(volume), d(top-facets)] residual + exact coupled Jacobian? If not, fall back to a
-  host-mesh co-dim line/facet restriction. Freeze the coupling contract only after the spike.
-- Tier-1 menu: (a) MMS on coupled (ψ,d) with manufactured q_ls → spatial+temporal order;
-  (b) tilted-V + "superslab" coupled benchmarks (HGS/ParFlow cross-code OPTIONAL); (c) GLOBAL
-  mass balance across the interface |Δstore_sub+Δstore_ovl − net_flux − src|/scale<1e-6 +
-  per-interface closure + flux antisymmetry q_surf→sub = −q_sub→surf; (d) plausibility
-  0≤S≤1, d≥0, bounded heads, no NaN; (e) k_ex→∞ ⇒ ψ_top=d to machine precision.
-- Tier-2: infiltration-excess vs saturation-excess PARTITIONING under typical + 100-yr Atlas-14
-  storm (sub-hourly → adaptive stepping); water-table mounding/recharge; recession limb after
-  rain; run alone → pairwise (overland+subsurface) → full system, recording couplings exercised.
-- M2 accessors to consume: OverlandProblem.add_rain / add_dirichlet / add_outflow_bc(loc,slope>0)
-  / outflow_rate() / velocity()[SI m/s] / bed_shear()[Pa] / advance() / last_outflow /
-  clip_mass_adjust. RichardsProblem exposes ψ, θ, K(ψ), and a Q_exchange volumetric slot (§B.7).
+JOB 2 — G0: the host surface-partition gate (docs/plans/2026-09-23-G0-host-skin-gate-prereg.md; do
+  NOT change §2 of that doc without logging it in its §7 first).
+  mkdir -p /root/parflow-runs/g0 && cp feature_trench_tiltedv.py pad_geometry.py canonical/run_g0.sh /root/parflow-runs/g0/
+  nproc; docker image inspect parflow/parflow:latest --format '{{.Id}}'     # record both in the G0 record
+  cd /root/parflow-runs/g0 && nohup bash run_g0.sh stage1 > stage1.out 2>&1 &    # 9 runs; detached
+  # watch: tail -f stage1.out ; per-run logs g0_<cell>_<rung>_dx1.log; summaries in /root/parflow-runs/g0/summaries
+  # stall (frames short / 'ran success' missing) -> rerun that one with -e PF_SUBSTEPS=20, then -e PF_PRECOND=SMG
+  #   e.g. (cd /root/parflow-runs/g0 && bash -c 'source run_g0.sh; run loam_ref A3 1 -e PF_SUBSTEPS=20')  -- or copy the docker line from the log
+  # STOP RULE: if any Stage-1 A3 run exceeds 1 h wall-clock per storm-day, stop before stage2 and report.
+  cd <repo>/technologies/infiltration-runoff-model/parflow/cases
+  /root/miniforge3/envs/pids-fem/bin/python g0_report.py --root /root/parflow-runs/g0/summaries
+  # then stage2 (bash run_g0.sh stage2), then the record: validation/sanity/G0_host_skin_gate__<date>.md
+  # (construction verbatim from the prereg, the g0_report table, wall-clock + cores per run, solver
+  # ladder per run, the registered predictions vs outcomes, PASS/FAIL per §4, deviations), Codex
+  # adversarial review, commit, plan §12 row, STOP for review.
 
-Env / how to run (WSL2 + conda 'pids-fem'; repo at /mnt/c/Users/arikt/Documents/GitHub/PIDS):
-  wsl -d Ubuntu -u root -- bash -lc "source /root/miniforge3/etc/profile.d/conda.sh; conda activate pids-fem; cd /mnt/c/Users/arikt/Documents/GitHub/PIDS/technologies/infiltration-runoff-model/forward-model; python -m pytest -q"
-Scripts (non-pytest) need PYTHONPATH=. . SHELL GOTCHA: in the PowerShell->wsl->bash chain a
-$var gets eaten — use explicit paths, not bash variables, and prefer per-step commands over for-loops.
-MPI: mpirun needs --allow-run-as-root in this env.
-
-Locked modeling assumptions still hold (pids-forward-model-assumptions): UNCONFINED aquifer,
-no Ss/compressibility, Vogel air-entry, permanent skeleton, no solutes. Confirm scope before
-large/locked-decision changes (the M2 VI→limiter pivot was such a case — flagged + approved).
+Environment reminders (from the July handoffs): run on the native WSL fs (/root/parflow-runs), not
+/mnt/c; explicit -v paths; use the PowerShell tool to reach WSL (Git Bash mangles /usr paths); a
+`$var` gets eaten in the PowerShell->wsl->bash chain (explicit paths, per-step commands); WSL curl
+hangs (use Invoke-WebRequest); tests via /root/miniforge3/envs/pids-fem/bin/python from parflow/cases.
+Commit messages end with: Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
 ```
 
 ---
 
-## State snapshot (2026-06-05)
-- **Module 1 (subsurface) DONE + signed off 2026-06-04.** `pids_forward/physics/{constitutive.py, richards.py}` (mixed-form Celia, Vogel air-entry, mass-lumped, adaptive BE, Dirichlet/flux/ponding BCs; unconfined/no-Ss). 20 tests.
-- **Module 2 (overland) DONE + signed off 2026-06-05.** `pids_forward/physics/overland.py` `OverlandProblem`: dimension-agnostic diffusion-wave, Manning conveyance (SECONDS_PER_DAY day-units; slope floor inside the root), adaptive `advance()`, **newtonls + conservative positivity limiter** (the locked SNES-VI failed the stiff problem — adversarially proven, Arik-approved pivot; decision-log 2026-06-05). 19 overland tests; full suite **39/39**. BCs/diagnostics: `add_rain`, `add_dirichlet`, `add_outflow_bc`+`outflow_rate`, `velocity`, `bed_shear`, `last_outflow`, `clip_mass_adjust`. Sanity report `validation/sanity/overland__2026-06-05.md` (incl. synoptic kinematic analysis: q=u·d ⇒ q∝u^{5/2}; outflow set by continuity = r·L, velocity by Manning/depth). Tier-3 HTML + 8-scenario assessment matrix (`viz/run_overland_sanity.py`, `build_all_overland_html.py`, `make_overland_html.py`); heavy HTML/NetCDF gitignored.
-- **Residual concerns carried into M3** (from the overland report): limiter is a global (non-local) conservative rescale; Dirichlet-depth + limiter and all-dry+lumped=False+huge-dt are latent edge cases; outflow BC uses bed slope as friction slope (normal-depth surrogate); local-inertial flag not built (deferred-until-triggered). Design §C.4/§C.8/§H.2 SNES-VI text superseded by the §C UPDATE 2026-06-05 note.
-- **Build order:** subsurface ✅ → overland ✅ → **coupling (NEXT, §D)** → pids-features (§E) → domain (§F) → forcing/veg (§G) → driver/IO (§I).
+## Why this replaces the June prompt
+The June 2026 Module-3 prompt that lived here is superseded: the in-house DOLFINx engine is not being
+revived (plan §2.1, §8). Its state is in git history (`git log -- scratch/NEXT-SESSION-PROMPT.md`).

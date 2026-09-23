@@ -244,3 +244,12 @@ def test_bprime_matrices_registered_tags():
     # the stall-prone legs (burst + wet-antecedent storm 2) pre-arm the validated SUBSTEPS-20 lever
     for label in ("bp1_burst_feat", "bp1_burst_base", "bp1_2s_open", "bp1_2s_amp", "bp1_2s_base"):
         assert specs[label]["env"].get("PF_SUBSTEPS") == "20", label
+
+
+def test_dz_profile_tag_uses_label_and_overrides_zgrowth():
+    # G0 (plan 2026-09-23): explicit vertical package tagged by its LABEL; ZGROWTH suffix suppressed
+    env = {"PF_FEATURE": "0", "PF_DZ_PROFILE": "0.002,0.003,2.995", "PF_DZ_LABEL": "A3", "PF_ZGROWTH": "1.4"}
+    assert rs.tag_for(env, (26, 40, 3)) == "clay_base_dzA3_g26x40x3"
+    env2 = {"PF_FEATURE": "0", "PF_SCENARIOS": "loam", "PF_DZ_PROFILE": "1,1,1", "PF_DZ_LABEL": "A1",
+            "PF_IC_PSI": "-150", "PF_DOMAIN_H": "3"}
+    assert rs.tag_for(env2, (26, 40, 3)) == "loam_base_ic-150_dzA1_h3_g26x40x3"

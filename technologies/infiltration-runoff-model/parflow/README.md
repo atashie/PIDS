@@ -16,6 +16,11 @@
 > in-house DOLFinx model remains a validated historical asset; its embedded-feature revival is optional
 > (E3-gated). Forward plan: [`../docs/plans/2026-07-02-two-tier-feature-roadmap.md`](../docs/plans/2026-07-02-two-tier-feature-roadmap.md).
 
+> **⚠ 2026-09-23 — Tier P is now being BUILT** on ParFlow as a coarse HOST with a represented 1-D network
+> sidecar (no fill in the grid): [`../docs/plans/2026-09-23-represented-network-plan.md`](../docs/plans/2026-09-23-represented-network-plan.md)
+> (rev. 3). The resolved feature runs in `cases/` are the VALIDATION SET for that network
+> (`extract_reference_series.py` archives their series); the convergence-reach experiment is retired.
+
 ## 1. Purpose
 ParFlow is the open-source, community-standard integrated 3-D variably-saturated +
 overland flow model we stand up **alongside** the in-house [`../forward-model/`](../forward-model/)

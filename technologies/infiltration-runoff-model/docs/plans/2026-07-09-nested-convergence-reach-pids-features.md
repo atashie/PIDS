@@ -1,5 +1,13 @@
 # Nested convergence-reach PIDS experiment + coarse↔fine integration — PRE-REGISTRATION rev 4 (2026-07-10)
 
+> **RETIRED AS A FORWARD PATH (2026-09-23).** Superseded by the represented-network plan
+> (`2026-09-23-represented-network-plan.md`, rev. 3, decision §2.3): the reach's resolved-feature
+> configuration (0.3 m channel inside a 1 m grid with an mm-scale top cell) is the failure mode that
+> plan retires. The deck knobs, `convergence_ledger.py`, `reach_gates.py` and the canonical run
+> scripts stay as tooling; the diagnosis record (`validation/sanity/reach_first_matrix_diagnosis__2026-07-10.md`)
+> stays as evidence (plan §1). Nothing below is to be resumed.
+
+
 **Origin.** Offline-nesting path (Arik): ParFlow cannot refine locally (variable dz only; horizontal
 grid strictly uniform — [[pids-parflow-grid-constraints]]). So instead of resolving features inside
 1 km LW, we build a **fine idealized-realistic convergence reach**, resolve PIDS features in it, and
