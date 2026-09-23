@@ -64,4 +64,7 @@ INDEPENDENT of the sub-model (different discretisation, different code).
 - Runtime: N = 48 sub-model, 100 chunks/day → far below 1 s per segment-day.
 
 ## 6. Deviations
-None yet.
+Logged in the record (`validation/sanity/W2_wall_exchange_V7__2026-09-23.md` §5), all numerical: the
+comparison quantity is the references' domain integral (`dS_per_wall`), the time-step controller
+counts Newton updates and grows faster, and the Newton tolerance floor is machine-precision-relative.
+No construction, reference, or tolerance in §2–§4 changed.

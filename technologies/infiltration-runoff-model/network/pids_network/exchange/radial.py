@@ -1,0 +1,197 @@
+"""1-D Richards sub-model normal to a feature wall (plan §3.3, primary exchange engine).
+
+Geometry 'cylindrical': radial coordinate r from the wall r_w to R_out, volumes per unit axial length
+(a tunnel, or a channel wall treated at its equivalent radius). 'planar': distance from a wide trench
+wall, volumes per unit wall area. Cell-centred finite volume on a log-graded grid, mixed-form Richards
+(theta(psi) storage), mass-lumped, backward Euler, Newton with the exact tridiagonal Jacobian.
+Inter-cell flux uses the KIRCHHOFF MEAN conductivity: Q = -A [Phi(psi_j) - Phi(psi_i)] / dr, exact for
+1-D steady flow between the two states, so dQ/dpsi_i = A K(psi_i)/dr -- the Jacobian needs no dK/dpsi.
+Gravity (optional, 'gravity_sign') is added as an upwind K term with a lagged Jacobian (Picard); the W2
+legs are gravity-free. Wall BC: ('head', psi_w) | ('seepage', h_ae) [soil->wall only] | ('noflow', None).
+Far BC: ('dirichlet', psi_far) [host-slaved] | ('noflow', None) [closed box].
+
+Ledger per step: dS = dt (Q_wall - Q_far) to Newton tolerance; I_wall / I_far are cumulative volumes per
+unit wall area (positive = into the soil / out through the far boundary)."""
+import numpy as np
+from scipy.linalg import solve_banded
+
+
+class RadialRichards:
+    def __init__(self, soil, r_w, r_out, n=48, geometry="cylindrical", gravity_sign=0,
+                 dt0=1e-8, rtol=1e-10, max_newton=30):
+        if geometry not in ("cylindrical", "planar"):
+            raise ValueError("geometry must be cylindrical|planar")
+        self.soil, self.r_w, self.r_out, self.n, self.geometry = soil, float(r_w), float(r_out), int(n), geometry
+        self.g = float(gravity_sign)
+        self.dt0, self.rtol, self.max_newton = dt0, rtol, max_newton
+        rf = r_w * (r_out / r_w) ** np.linspace(0.0, 1.0, n + 1)        # log-graded faces
+        self.r_f = rf
+        self.r_c = 0.5 * (rf[:-1] + rf[1:])
+        if geometry == "cylindrical":
+            self.V = np.pi * (rf[1:] ** 2 - rf[:-1] ** 2)
+            self.A_f = 2.0 * np.pi * rf                                   # all faces incl. wall/far
+        else:
+            self.V = np.diff(rf)
+            self.A_f = np.ones(n + 1)
+        self.A_wall = self.A_f[0]
+        self.d_c = np.diff(self.r_c)                                      # inter-centre distances
+        self.d_w = self.r_c[0] - r_w
+        self.d_far = r_out - self.r_c[-1]
+        self.t = 0.0
+        self.psi = None
+        self.I_wall = 0.0
+        self.I_far = 0.0
+        self.max_ledger_error = 0.0
+        self.dt = dt0
+        self.n_steps = 0
+        self.n_fail = 0
+
+    # ---- state ----
+    def set_initial(self, psi_i):
+        self.psi = np.full(self.n, float(psi_i))
+        self.t, self.I_wall, self.I_far, self.dt = 0.0, 0.0, 0.0, self.dt0
+        self.max_ledger_error = 0.0
+        self.S0 = self.storage
+
+    @property
+    def ledger_closure(self):
+        """Cumulative |dS - (I_wall - I_far)| / max(|dS|, |I_wall|): the plan's sub-model diagnostic."""
+        dS = self.dS_per_wall
+        return abs(dS - (self.I_wall - self.I_far)) / max(abs(dS), abs(self.I_wall), 1e-30)
+
+    @property
+    def dS_per_wall(self):
+        """Domain storage change per unit wall area [m] -- the resolved references' I(t) (a domain
+        integral); equals I_wall - I_far up to the ledger error."""
+        return (self.storage - self.S0) / self.A_wall
+
+    @property
+    def theta(self):
+        return self.soil.theta(self.psi)
+
+    @property
+    def storage(self):
+        return float(np.sum(self.theta * self.V))
+
+    # ---- fluxes at the new state ----
+    def _fluxes(self, psi, wall, far):
+        """(Q_faces[n+1]) volume rates in +r; index 0 = wall face, n = far face."""
+        s = self.soil
+        phi = s.phi(psi)
+        Q = np.zeros(self.n + 1)
+        Q[1:-1] = -self.A_f[1:-1] * (phi[1:] - phi[:-1]) / self.d_c
+        if self.g != 0.0:
+            Kup = np.where(psi[:-1] >= psi[1:], s.K(psi[:-1]), s.K(psi[1:]))
+            Q[1:-1] += -self.A_f[1:-1] * Kup * self.g
+        kind, val = wall
+        if kind in ("head", "seepage"):
+            Q[0] = -self.A_wall * (phi[0] - s.phi(val)) / self.d_w
+        fk, fv = far
+        if fk == "dirichlet":
+            Q[-1] = -self.A_f[-1] * (s.phi(fv) - phi[-1]) / self.d_far
+        return Q
+
+    def _residual_jac(self, psi, theta_n, dt, wall, far):
+        s = self.soil
+        Q = self._fluxes(psi, wall, far)
+        F = (s.theta(psi) - theta_n) * self.V - dt * (Q[:-1] - Q[1:])
+        K = s.K(psi)
+        C = s.capacity(psi)
+        diag = C * self.V
+        upper = np.zeros(self.n)        # J[i, i+1] stored at upper[i+1] for solve_banded
+        lower = np.zeros(self.n)        # J[i, i-1] stored at lower[i-1]
+        a_over_d = self.A_f[1:-1] / self.d_c
+        diag[:-1] += dt * K[:-1] * a_over_d            # dQ_{i+1/2}/dpsi_i = +A K_i/d
+        diag[1:] += dt * K[1:] * a_over_d              # dQ_{i+1/2}/dpsi_{i+1} = -A K_{i+1}/d -> F_{i+1}
+        upper[1:] = -dt * K[1:] * a_over_d             # dF_i/dpsi_{i+1}
+        lower[:-1] = -dt * K[:-1] * a_over_d           # dF_{i+1}/dpsi_i
+        kind, _ = wall
+        if kind in ("head", "seepage"):
+            diag[0] += dt * K[0] * self.A_wall / self.d_w
+        if far[0] == "dirichlet":
+            diag[-1] += dt * K[-1] * self.A_f[-1] / self.d_far
+        ab = np.vstack([upper, diag, lower])
+        return F, ab, Q
+
+    def _tol(self, psi, theta_n, dt, Q):
+        # mass-relative: the summed residual is the ledger error, so bound it by rtol x the step's own
+        # mass turnover (wall flux volume or storage change), divided by the cell count; floored.
+        dS = abs(float(np.sum((self.soil.theta(psi) - theta_n) * self.V)))
+        turnover = max(dS, abs(dt * Q[0]), abs(dt * Q[-1]))
+        # floor: residual entries carry rounding noise ~1e-16 x (theta V) of the largest cell
+        floor = 1e-13 * float(np.max(self.V) * self.soil.theta_s)
+        return max(self.rtol * turnover / self.n, floor)
+
+    def _newton(self, psi0, theta_n, dt, wall, far):
+        """Returns (psi, Q, number of Newton UPDATES taken, converged)."""
+        psi = psi0.copy()
+        F, ab, Q = self._residual_jac(psi, theta_n, dt, wall, far)
+        r0 = np.abs(F).max()
+        for it in range(0, self.max_newton + 1):
+            if r0 <= self._tol(psi, theta_n, dt, Q):
+                return psi, Q, it, True
+            if it == self.max_newton:
+                break
+            try:
+                dpsi = solve_banded((1, 1), ab, -F)
+            except Exception:
+                return psi, Q, it, False
+            lam = 1.0
+            for _ in range(12):
+                psi_t = psi + lam * dpsi
+                F_t, ab_t, Q_t = self._residual_jac(psi_t, theta_n, dt, wall, far)
+                r_t = np.abs(F_t).max()
+                if np.isfinite(r_t) and r_t < r0:
+                    psi, F, ab, Q, r0 = psi_t, F_t, ab_t, Q_t, r_t
+                    break
+                lam *= 0.5
+            else:
+                return psi, Q, it, False
+        return psi, Q, self.max_newton, False
+
+    def step(self, dt, wall, far):
+        """One backward-Euler step of length dt; returns (ok, newton_iters)."""
+        theta_n = self.soil.theta(self.psi)
+        S_n = float(np.sum(theta_n * self.V))
+        psi, Q, it, ok = self._newton(self.psi, theta_n, dt, wall, far)
+        if ok and wall[0] == "seepage" and Q[0] > 0.0:
+            # the seepage face would push water INTO the soil: the fill is dry there -> no flow
+            psi, Q, it2, ok = self._newton(self.psi, theta_n, dt, ("noflow", None), far)
+            it += it2
+        if not ok:
+            return False, it
+        self.psi = psi
+        self.t += dt
+        S_new = float(np.sum(self.soil.theta(psi) * self.V))
+        dS = S_new - S_n
+        flux = dt * (Q[0] - Q[-1])
+        mass_floor = 1e-12 * float(np.max(self.V) * self.soil.theta_s) * self.n   # rounding-level mass
+        err = abs(dS - flux) / max(abs(dS), abs(dt * Q[0]), mass_floor)
+        self.max_ledger_error = max(self.max_ledger_error, err)
+        self.I_wall += dt * Q[0] / self.A_wall
+        self.I_far += dt * Q[-1] / self.A_wall
+        self.n_steps += 1
+        return True, it
+
+    def advance_to(self, t_target, wall, far, dt_max_frac=1.0 / 64):
+        """Adaptive march to t_target: grow x2 on <= 3 Newton updates, x1.5 on <= 5, x0.7 on >= 8,
+        halve on failure; every step capped at dt_max_frac x the interval (temporal resolution)."""
+        dt_cap = (t_target - self.t) * dt_max_frac
+        while self.t < t_target - 1e-15:
+            h = min(self.dt, t_target - self.t, dt_cap)
+            ok, it = self.step(h, wall, far)
+            if ok:
+                if it <= 3:
+                    self.dt = h * 2.0
+                elif it <= 5:
+                    self.dt = h * 1.5
+                elif it >= 8:
+                    self.dt = h * 0.7
+                else:
+                    self.dt = h
+            else:
+                self.n_fail += 1
+                self.dt = h * 0.5
+                if self.dt < 1e-14:
+                    raise RuntimeError(f"dt collapse at t={self.t:.3e}")
+        return self

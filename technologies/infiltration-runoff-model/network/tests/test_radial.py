@@ -29,7 +29,7 @@ def run_I(soil, psi_i, psi_wall, times, n=400, geometry="cylindrical", r_out=R_O
     out = []
     for t in times:
         m.advance_to(t, wall=("head", psi_wall), far=(far, psi_i) if far == "dirichlet" else ("noflow", None))
-        out.append(m.I_wall)
+        out.append(m.dS_per_wall)         # the references' I(t) = domain storage change per wall area
     return np.array(out), m
 
 
