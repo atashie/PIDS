@@ -21,7 +21,9 @@ def test_grids_are_quarter_acre_at_both_dx():
 def test_three_rung_criterion():
     assert g.evaluate({"A1": 0.50, "A2": 0.40, "A3": 0.395})[0]                       # 10 pp, 0.5 pp
     assert not g.evaluate({"A1": 0.50, "A2": 0.40, "A3": 0.38})[0]                    # 2 pp > 1 pp
-    assert not g.evaluate({"A1": 0.40, "A2": 0.405, "A3": 0.395})[0]                  # increments not decreasing
+    assert not g.evaluate({"A1": 0.40, "A2": 0.405, "A3": 0.412})[0]                  # 0.5 pp then 0.7 pp: increments not decreasing
+    assert g.evaluate({"A1": 0.000, "A2": 0.000, "A3": 0.000})[0]                     # degenerate zero-runoff cell: converged
+    assert g.evaluate({"A1": 0.362, "A2": 0.386, "A3": 0.387})[0]                     # 2.4 pp then 0.1 pp
     assert g.evaluate({"A1": 0.44, "A2": 0.59})[3] == "missing rung"                  # the reach's two rungs
 
 

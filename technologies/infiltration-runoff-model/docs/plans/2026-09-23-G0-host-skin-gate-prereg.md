@@ -81,4 +81,14 @@ profiles) → package B becomes the host skin. **FAIL on both** → the host dec
 ## 7. Deviations
 
 Any change to §2 after the first run is logged here with the reason, before the affected runs are
-evaluated. None yet.
+evaluated.
+
+1. **2026-09-23, evaluator rule for insensitive cells (before Stage 1 was evaluated):** criterion 2
+   (|A2−A1| > |A3−A2|) is meaningless when both increments are already ≤ 1 pp (e.g. the sand-intense
+   cell produces zero runoff at every rung: 1.0 m/d rain on Ks = 7.13 m/d sand with no water table
+   cannot run off). Rule: PASS when |A3−A2| ≤ 1 pp and either |A2−A1| ≤ 1 pp or |A2−A1| > |A3−A2|.
+   The sand cell therefore gates 'no spurious runoff', not mesh sensitivity; the §28 sand sensitivity
+   came from saturation excess in a shallow-water-table unit cell, which this dry construction
+   excludes by design.
+2. **2026-09-23, execution moved to the Mac** (native ParFlow v3.15.0; `run_g0_local.py`): same
+   matrix, order and solver ladder; two runs concurrently (recorded per run).

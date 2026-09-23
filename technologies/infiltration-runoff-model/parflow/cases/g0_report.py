@@ -68,10 +68,12 @@ def evaluate(fracs, tol_pp=1.0):
         return (False, float("nan"), float("nan"), "missing rung")
     d21 = 100.0 * abs(fracs["A2"] - fracs["A1"])
     d32 = 100.0 * abs(fracs["A3"] - fracs["A2"])
-    if not d21 > d32:
-        return (False, d21, d32, "increments not decreasing")
     if d32 > tol_pp:
         return (False, d21, d32, f"|A3-A2| = {d32:.2f} pp > {tol_pp} pp")
+    if d21 <= tol_pp:
+        return (True, d21, d32, "converged (both increments <= tol; degenerate/insensitive cell)")
+    if not d21 > d32:
+        return (False, d21, d32, "increments not decreasing")
     return (True, d21, d32, "converged")
 
 
