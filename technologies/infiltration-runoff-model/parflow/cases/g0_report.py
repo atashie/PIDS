@@ -29,7 +29,10 @@ GRIDS = {1.0: (26, 40, NZ), 0.25: (104, 160, NZ)}
 RUNGS = ("A1", "A2", "A3")
 
 
-def env_for(cell, rung, dx, precond="PFMG", profile="x"):
+LEVERS = (("PFMG", "EtaConstant"), ("SMG", "EtaConstant"), ("PFMG", "Walker2"))   # (precond, eta) realizations the report looks for
+
+
+def env_for(cell, rung, dx, precond="PFMG", profile="x", eta="EtaConstant"):
     """The deck environment for one G0 run (profile string only matters for the deck, not the tag)."""
     soil, sd, rr = CELLS[cell]
     env = {"PF_FEATURE": "0", "PF_SCENARIOS": soil, "PF_STORM_DUR": sd, "PF_RAIN_RATE": rr,
@@ -38,11 +41,13 @@ def env_for(cell, rung, dx, precond="PFMG", profile="x"):
            "PF_NZ": str(NZ), "PF_SLOPE_X": "0.05", "PF_SLOPE_Y": "0.02"}
     if precond != "PFMG":
         env["PF_PRECOND"] = precond
+    if eta != "EtaConstant":
+        env["PF_ETA"] = eta
     return env
 
 
-def tag_for(cell, rung, dx, precond="PFMG"):
-    return rs.tag_for(env_for(cell, rung, dx, precond), GRIDS[dx])
+def tag_for(cell, rung, dx, precond="PFMG", eta="EtaConstant"):
+    return rs.tag_for(env_for(cell, rung, dx, precond, eta=eta), GRIDS[dx])
 
 
 def runoff_fraction(npz):
@@ -88,7 +93,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", default="/root/parflow-runs/g0/summaries")
     args = ap.parse_args()
-    print(f"{'cell':>9s} {'dx':>5s} {'rung':>4s} {'pc':>5s} {'frames':>6s} {'stall':>5s} {'f_edge':>7s} "
+    print(f"{'cell':>9s} {'dx':>5s} {'rung':>4s} {'lever':>8s} {'frames':>6s} {'stall':>5s} {'f_edge':>7s} "
           f"{'f_ident':>7s} {'books%':>7s} {'loss%':>6s}")
     table = {}
     for cell in CELLS:
@@ -97,14 +102,15 @@ def main():
             for rung in RUNGS:
                 best = None                                   # (books, f_e, f_i) of the cleanest non-stalled realization
                 n_found = 0
-                for pc in ("PFMG", "SMG"):
-                    p = os.path.join(args.root, f"trench_{tag_for(cell, rung, dx, pc)}.npz")
+                for pc, eta in LEVERS:
+                    p = os.path.join(args.root, f"trench_{tag_for(cell, rung, dx, pc, eta)}.npz")
                     if not os.path.exists(p):
                         continue
                     n_found += 1
                     npz = fa.load(p)
                     f_e, f_i, books, stalled, loss = runoff_fraction(npz)
-                    print(f"{cell:>9s} {dx:>5.2f} {rung:>4s} {pc:>5s} {np.asarray(npz['times']).size:>6d} "
+                    lever = pc if eta == "EtaConstant" else f"{pc}+{eta[:3]}"
+                    print(f"{cell:>9s} {dx:>5.2f} {rung:>4s} {lever:>8s} {np.asarray(npz['times']).size:>6d} "
                           f"{str(stalled):>5s} {f_e:>7.4f} {f_i:>7.4f} {100*books:>7.2f} {100*loss:>6.2f}")
                     if not stalled and books <= 0.015 and (best is None or books < best[0]):
                         best = (books, f_e, f_i)              # prereg §7.3: admitted up to 1.5 %, both meters gated

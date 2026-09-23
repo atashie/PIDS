@@ -35,19 +35,19 @@ STAGES = {
 }
 
 
-def env_for(cell, rung, dx, precond, substeps):
+def env_for(cell, rung, dx, precond, substeps, eta="EtaConstant"):
     prof = gp.profile_string(gp.dz_profile(**gp.G0_RUNGS[rung]))
-    env = g0.env_for(cell, rung, dx, precond=precond, profile=prof)
+    env = g0.env_for(cell, rung, dx, precond=precond, profile=prof, eta=eta)
     env["PF_SUBSTEPS"] = str(substeps)
     return env
 
 
-def _run(cell, rung, dx, precond, substeps):
-    tag = g0.tag_for(cell, rung, dx, precond)
+def _run(cell, rung, dx, precond, substeps, eta="EtaConstant"):
+    tag = g0.tag_for(cell, rung, dx, precond, eta)
     summary = os.path.join(RUN_DIR, "summaries", f"trench_{tag}.npz")
     if os.path.exists(summary):
         return tag, "skip (done)", 0.0
-    env = dict(os.environ); env.update(env_for(cell, rung, dx, precond, substeps))
+    env = dict(os.environ); env.update(env_for(cell, rung, dx, precond, substeps, eta))
     env["PARFLOW_DIR"] = PARFLOW_DIR; env["OMP_NUM_THREADS"] = "1"
     t0 = time.time()
     with open(os.path.join(RUN_DIR, "logs", f"{tag}.log"), "w") as log:
@@ -65,6 +65,7 @@ def main():
     ap.add_argument("--jobs", type=int, default=2)
     ap.add_argument("--precond", default="PFMG")
     ap.add_argument("--substeps", type=int, default=5)
+    ap.add_argument("--eta", default="EtaConstant", help="KINSOL forcing (EtaConstant | Walker1 | Walker2); tagged")
     ap.add_argument("--only", default="", help="comma list of cell:rung, e.g. loam_ref:A3")
     args = ap.parse_args()
     if args.stage == "report":
@@ -86,7 +87,7 @@ def main():
     print(f"G0 {args.stage}: {len(runs)} runs, {args.jobs} jobs, precond {args.precond}, substeps {args.substeps}, "
           f"cores {os.cpu_count()}, dir {RUN_DIR}", flush=True)
     with cf.ThreadPoolExecutor(max_workers=args.jobs) as ex:
-        futs = [ex.submit(_run, c, r, dx, args.precond, args.substeps) for c, r, dx in runs]
+        futs = [ex.submit(_run, c, r, dx, args.precond, args.substeps, args.eta) for c, r, dx in runs]
         for fut in cf.as_completed(futs):
             tag, status, sec = fut.result()
             print(f"  [{status:>14s}] {tag:<52s} {sec/60:7.1f} min  {time.strftime('%H:%M:%S')}", flush=True)
