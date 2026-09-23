@@ -41,4 +41,13 @@ the wall (height D − (h − z_bed)) is a second sub-model under the entry gate
   container check.
 
 ## 4. Deviations
-None yet.
+1. **Net top flux (found on the two-cell toy, logged before the gates were called):** a host sees ONE net
+   top flux per cell, so rain and return that land on a sump cell while the drain is on are consumed
+   by the drain before they reach the pond. Captured volume = what the host removed from the pond +
+   min(rain + return, drain) × Δt. Without this the ledger leaked exactly one cell-chunk of rain.
+2. **Drain capped at the network's remaining capacity + current outlet rate:** the registered
+   mechanism (drain everything, return the overflow) produced a capture → overflow → return →
+   capture circulation whose booked return volume grew ∝ 1/Δt_h. With the cap, a full outlet-limited
+   network leaves water in the sump, which overtops in the host (the plan's §3.4 intent); the return
+   path is kept for overflow produced inside a chunk. The round-trip gate's event ordering became
+   fill → overtop, return = 0 in the steady case.

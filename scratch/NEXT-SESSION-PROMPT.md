@@ -46,6 +46,20 @@ JOB 2 — G0: the host surface-partition gate (docs/plans/2026-09-23-G0-host-ski
   # ladder per run, the registered predictions vs outcomes, PASS/FAIL per §4, deviations), Codex
   # adversarial review, commit, plan §12 row, STOP for review.
 
+JOB 3 — W3 ParFlow-side checks (after G0; docs/plans/2026-09-23-W3-sidecar-core-prereg.md + the record
+  validation/sanity/W3_sidecar_core__2026-09-23.md §5). On a 2 x 2 column, 4-layer toy deck:
+  (a) pfb: write a field with network/pids_network/sidecar/pfb.py, read it in the container with
+      parflow.tools.io.read_pfb (and the reverse) -> bit-identical or the writer is fixed first;
+  (b) verify each UNVERIFIED key of plan §3.7 actually does what the manual says in parflow/parflow:latest:
+      BCPressure OverlandFlowPFB (per-cell transient top flux from files), Solver.EvapTransFileTransient
+      (per-cell transient subsurface source), Mannings.Type = PFBFile, OverlandDiffusive, FlowBarrierZ
+      with a PFB field, TimeStep.InitialStep carried across a PFBFile restart; record the exact key
+      spellings and file-naming conventions that worked;
+  (c) restart overhead: 1 storm-day monolithic vs 10-minute chunked restarts on the G0 A-package that
+      passed, wall-clock ratio (plan §7: <= 3x);
+  then write the ParFlow Host adapter (network/pids_network/sidecar/host.py interface: run_chunk,
+  pond, removed, psi_kernel, storage, runoff_out) and re-run the two-cell round trip on ParFlow.
+
 Environment reminders (from the July handoffs): run on the native WSL fs (/root/parflow-runs), not
 /mnt/c; explicit -v paths; use the PowerShell tool to reach WSL (Git Bash mangles /usr paths); a
 `$var` gets eaten in the PowerShell->wsl->bash chain (explicit paths, per-step commands); WSL curl

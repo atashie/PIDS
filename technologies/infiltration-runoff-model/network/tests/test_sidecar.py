@@ -41,7 +41,7 @@ def test_chunk_rule():
 
 
 # ---------------------------------------------------------------------------
-def _toy(K_out=8.64, dt_h=1 / 144, rain=0.5, t_end=0.3, with_submodel=False, blocked=False):
+def _toy(K_out=8.64, dt_h=1 / 144, rain=0.5, t_end=0.375, with_submodel=False, blocked=False):
     """Two columns: 0 = upslope (infiltrating loam-ish bucket), 1 = lined sump. One channel segment
     under the sump with a weak outfall (fills, overflows, returns)."""
     host = MockHost(nx=1, ny=2, dx=1.0, dy=1.0, f_inf=np.array([[0.05], [0.0]]),     # m/d capacity
@@ -55,7 +55,9 @@ def _toy(K_out=8.64, dt_h=1 / 144, rain=0.5, t_end=0.3, with_submodel=False, blo
         sub = {"soil": soil, "n": 32, "r_out": 0.5}
     c = Coupler(host, net, seg_sump_cells={0: [(1, 0)]}, seg_kernel_cells={0: [(1, 0), (0, 0)]},
                 z_rim={0: 0.3}, submodel=sub, dt_h=dt_h)
-    res = c.run(t_end=t_end, rain=lambda t: rain if t < 0.2 else 0.0)
+    # rain off at 0.25 d = 12/48 = 24/96 = 48/192 chunks: the storm end lands on a chunk boundary at every
+    # dt_h in the halving test, so refinement differences are the coupling lag, not rain sampling
+    res = c.run(t_end=t_end, rain=lambda t: rain if t < 0.25 - 1e-12 else 0.0)
     return res, host, net
 
 
@@ -65,12 +67,16 @@ def test_two_cell_round_trip_closes_and_orders_events():
     assert L["resid"] / L["rain"] < 1e-10
     for k in ("dS_host", "dS_pond", "dS_network", "runoff_out", "Q_outlet", "return"):
         assert L[k] >= -1e-12, k
-    assert L["Q_outlet"] > 0 and L["runoff_out"] > 0 and L["return"] > 0
+    assert L["Q_outlet"] > 0 and L["runoff_out"] > 0
     t_full = res.first_time(res.network_full)
-    t_ret = res.first_time(res.return_rate > 0)
     t_run = res.first_time(res.runoff_rate > 0)
-    assert t_full <= t_ret <= t_run                    # fill -> return -> overtop
+    assert t_full <= t_run                             # the network fills BEFORE the sump overtops
     assert np.all(res.pond_sump >= -1e-12)
+    assert res.pond_sump.max() == pytest.approx(0.05 * host.area)        # overtops at the rim d_s
+    # with the drain capped at the network's remaining capacity + outlet rate there is no
+    # capture -> overflow -> return circulation: the full, outlet-limited network leaves the water
+    # in the sump and the host overtops it (plan §3.4); the return path is reserved for within-chunk overflow
+    assert L["return"] == 0.0
 
 
 def test_blocked_outlet_stores_exactly_the_air_volume_then_returns():
