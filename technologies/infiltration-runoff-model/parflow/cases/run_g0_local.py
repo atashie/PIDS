@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+"""G0 host-skin gate, LOCAL driver (native ParFlow on this Mac; replaces canonical/run_g0.sh's Docker
+idiom). Same registered matrix and order as docs/plans/2026-09-23-G0-host-skin-gate-prereg.md §2:
+
+    python run_g0_local.py stage1 [--jobs 2]     # DX = 1 m: 3 cells x A1/A2/A3 (9 runs)
+    python run_g0_local.py stage2 [--jobs 2]     # DX = 0.25 m: clay_ref + loam_ref x A2/A3, sand_int x A3
+    python run_g0_local.py B                     # package B (only if A fails)
+    python run_g0_local.py report                # g0_report.py on the local summaries
+    --precond SMG / --substeps 20 apply the registered solver ladder to reruns.
+
+Wall-clock per run and the core count are written to the log (a gate output). Runs are resumable
+(a run whose summary exists is skipped).
+"""
+import argparse
+import concurrent.futures as cf
+import os
+import shutil
+import subprocess
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import g0_profiles as gp                         # noqa: E402
+import g0_report as g0                           # noqa: E402
+
+RUN_DIR = os.path.expanduser(os.environ.get("PF_G0_RUN_DIR", "~/parflow-runs/g0"))
+PARFLOW_DIR = os.path.expanduser(os.environ.get("PARFLOW_DIR", "~/parflow/install"))
+DECK, DEPS = "feature_trench_tiltedv.py", ("pad_geometry.py",)
+
+STAGES = {
+    "stage1": [(c, r, 1.0) for c in ("clay_ref", "loam_ref", "sand_int") for r in ("A1", "A2", "A3")],
+    "stage2": [(c, r, 0.25) for c in ("clay_ref", "loam_ref") for r in ("A2", "A3")] + [("sand_int", "A3", 0.25)],
+    "B": [(c, "B", 1.0) for c in ("clay_ref", "loam_ref", "sand_int")],
+}
+
+
+def env_for(cell, rung, dx, precond, substeps):
+    prof = gp.profile_string(gp.dz_profile(**gp.G0_RUNGS[rung]))
+    env = g0.env_for(cell, rung, dx, precond=precond, profile=prof)
+    env["PF_SUBSTEPS"] = str(substeps)
+    return env
+
+
+def _run(cell, rung, dx, precond, substeps):
+    tag = g0.tag_for(cell, rung, dx, precond)
+    summary = os.path.join(RUN_DIR, "summaries", f"trench_{tag}.npz")
+    if os.path.exists(summary):
+        return tag, "skip (done)", 0.0
+    env = dict(os.environ); env.update(env_for(cell, rung, dx, precond, substeps))
+    env["PARFLOW_DIR"] = PARFLOW_DIR; env["OMP_NUM_THREADS"] = "1"
+    t0 = time.time()
+    with open(os.path.join(RUN_DIR, "logs", f"{tag}.log"), "w") as log:
+        log.write(f"nproc={os.cpu_count()}  " + " ".join(f"{k}={v}" for k, v in env.items() if k.startswith("PF_")) + "\n")
+        log.flush()
+        rc = subprocess.call([sys.executable, DECK], cwd=RUN_DIR, env=env, stdout=log, stderr=subprocess.STDOUT)
+        sec = time.time() - t0
+        log.write(f"\nWALLCLOCK_SECONDS={sec:.1f} rc={rc}\n")
+    return tag, ("ok" if rc == 0 and os.path.exists(summary) else f"FAILED rc={rc}"), sec
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("stage", choices=["stage1", "stage2", "B", "report", "list"])
+    ap.add_argument("--jobs", type=int, default=2)
+    ap.add_argument("--precond", default="PFMG")
+    ap.add_argument("--substeps", type=int, default=5)
+    ap.add_argument("--only", default="", help="comma list of cell:rung, e.g. loam_ref:A3")
+    args = ap.parse_args()
+    if args.stage == "report":
+        subprocess.call([sys.executable, os.path.join(HERE, "g0_report.py"), "--root", os.path.join(RUN_DIR, "summaries")])
+        return
+    runs = STAGES.get(args.stage, [])
+    if args.only:
+        keep = {tuple(x.split(":")) for x in args.only.split(",")}
+        runs = [r for r in runs if (r[0], r[1]) in keep]
+    if args.stage == "list":
+        for st, rr in STAGES.items():
+            for c, r, dx in rr:
+                print(f"{st:>6s} {g0.tag_for(c, r, dx)}")
+        return
+    os.makedirs(os.path.join(RUN_DIR, "summaries"), exist_ok=True)
+    os.makedirs(os.path.join(RUN_DIR, "logs"), exist_ok=True)
+    for f in (DECK,) + DEPS:
+        shutil.copy(os.path.join(HERE, f), RUN_DIR)
+    print(f"G0 {args.stage}: {len(runs)} runs, {args.jobs} jobs, precond {args.precond}, substeps {args.substeps}, "
+          f"cores {os.cpu_count()}, dir {RUN_DIR}", flush=True)
+    with cf.ThreadPoolExecutor(max_workers=args.jobs) as ex:
+        futs = [ex.submit(_run, c, r, dx, args.precond, args.substeps) for c, r, dx in runs]
+        for fut in cf.as_completed(futs):
+            tag, status, sec = fut.result()
+            print(f"  [{status:>14s}] {tag:<52s} {sec/60:7.1f} min  {time.strftime('%H:%M:%S')}", flush=True)
+
+
+if __name__ == "__main__":
+    main()

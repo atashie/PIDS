@@ -1,3 +1,6 @@
+# SUPERSEDED 2026-09-23 — execution moved to the Mac (native ParFlow). See
+# technologies/infiltration-runoff-model/parflow/LOCAL-MAC.md. Kept for the job list only.
+
 # Next-session prompt — WSL/ParFlow machine: W0 series extraction + G0 host-skin gate (2026-09-23)
 
 Paste the block below into a Claude Code session ON THE WINDOWS/WSL MACHINE (the one with Docker +
