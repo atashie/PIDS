@@ -29,7 +29,7 @@ import run_feature_sweep as rs                   # noqa: E402
 RUN_DIR = os.path.expanduser(os.environ.get("PF_LOCAL_RUN_DIR", "~/parflow-runs/trench_v1"))
 PARFLOW_DIR = os.path.expanduser(os.environ.get("PARFLOW_DIR", "~/parflow/install"))
 DECK = "feature_trench_tiltedv.py"
-DECK_DEPS = ("pad_geometry.py",)
+DECK_DEPS = ("pad_geometry.py", "pf_logs.py")
 OUT_SERIES = os.path.normpath(os.path.join(HERE, "..", "..", "validation", "sanity", "reference_series"))
 
 

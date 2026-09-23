@@ -26,7 +26,7 @@ import g0_report as g0                           # noqa: E402
 
 RUN_DIR = os.path.expanduser(os.environ.get("PF_G0_RUN_DIR", "~/parflow-runs/g0"))
 PARFLOW_DIR = os.path.expanduser(os.environ.get("PARFLOW_DIR", "~/parflow/install"))
-DECK, DEPS = "feature_trench_tiltedv.py", ("pad_geometry.py",)
+DECK, DEPS = "feature_trench_tiltedv.py", ("pad_geometry.py", "pf_logs.py")
 
 STAGES = {
     "stage1": [(c, r, 1.0) for c in ("clay_ref", "loam_ref", "sand_int", "loam_int") for r in ("A1", "A2", "A3")],
