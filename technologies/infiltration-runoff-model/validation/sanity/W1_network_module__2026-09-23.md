@@ -2,7 +2,7 @@
 
 **Plan:** `docs/plans/2026-09-23-represented-network-plan.md` rev. 3, §3.2 (network), §3.4 (sump rules),
 §6 W1, §5 V1a–V1c. **Built on:** the Mac (`uv` venv, Python 3.12, numpy/scipy/pytest; no ParFlow).
-**Status:** analytic gates GREEN (36 tests pass, 3 V1 rungs skipped); **V1a–V1c NOT evaluated** — they read the W0 series that
+**Status:** analytic gates GREEN; **V1a PASS, V1b PASS, V1c 3 of 4 rungs PASS** (§6, evaluated 2026-09-23 on the natively regenerated series) — they read the W0 series that
 only the WSL box can archive, and skip until then. Nothing coupled has run.
 
 ## 1. What was built (engine-agnostic Python; plan §2.4)
@@ -72,3 +72,26 @@ cd technologies/infiltration-runoff-model
 uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python numpy scipy pytest
 cd network && ../.venv/bin/python -m pytest -q -rs
 ```
+
+## 6. V1 rungs, evaluated blind on the archived series (2026-09-23; `tests/test_v1_rungs.py`)
+
+The series come from `validation/sanity/reference_series/` (W0 record); the closures are the ones
+declared in §3 before any series existed; nothing was tuned.
+
+| Rung | Model | Banked | Tolerance | Status |
+|---|---|---|---|---|
+| V1a fo7: CQ / S_drain, dead-flat channel, open toe | 13.40 (CQ 1.538 m³) | 12.64 (1.451 m³) | ± 10 % | **PASS (+6.0 %)** |
+| (fo6, 2 % grade, open toe — not a rung, reported) | 25.49 (2.907 m³) | 24.88 (2.837 m³) | — | +2.5 % |
+| V1b fo9 / fo6 (one clay row before the drop) | 0.0095 | 0.0022 | < 0.05 | **PASS**; the saturated plug over-delivers the fo9 CQ 4× (0.0275 vs 0.0063 m³), the k_r effect §2 predicted (W2's leg) |
+| V1c A2 ladder, K_f = 86.4 / 864 / 8640 | 0.2065 / 1.671 / 3.098 m³ | 0.208 / 1.654 / 3.087 | each ± 10 %, monotone | **PASS (−0.8 / +1.0 / +0.4 %)** |
+| V1c A2 ladder, K_f = 8.64 | 0.0303 m³ | 0.0386 | ± 10 % | **FAIL (−21 %)**; the segment overflows 0.033 m³ — at the weakest fill the delivery is limited by the resistance of the 0.6 m pad reach the lumped outfall (z_out = mean pad surface, L_end = DY) does not carry |
+
+Ledger residuals 1e-9 to 1e-13. Vessel-series RMS 0.02–0.07 m³ (not gated; the declared drainable
+porosity n_f = φ_f(1 − S₀) gives V_max 0.105 vs the θ-measured 0.115 m³ on fo7 and 0.210 vs 0.230 on
+A2, i.e. 8–9 % under — a candidate cause of the +6 % on V1a as well as the fill-time mismatch).
+
+Registered next step (not applied): extend the chain through the pad rows with a distributed
+daylight (seepage) outlet per pad segment — the same construction V5 needs — and re-evaluate V1c's
+weakest rung; if the 8–9 % storage bias matters, measure n_f from the series' own vessel rise (the
+records' rule) instead of the antecedent-saturation closure. Both changes are closure refinements to
+be pre-registered before running; the ±10 % tolerances stay.
