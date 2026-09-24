@@ -129,6 +129,8 @@ Stage-2 results so far (0.25 m, 2 × 2 ranks, external load ~2–3 on the 10 cor
 | loam_ref | A2 | ss5 | complete (3.7 h) | **stalled** 0.0010 of 0.3 d at the PFMG restart | 0.3848 | not countable | 13382 s |
 | loam_ref | A2 | ss5, recession SMG (storm reused, §7.15) | reused | **stalled** identically | 0.3848 | not countable | 1132 s |
 | loam_ref | A2 | ss5, recession at dt/4 (`_recss20`, storm reused) | reused | complete (176 steps, one recovered failure) | 0.3848 | **0.3859** (identity 0.3843; books 0.16 %; f_man 0.3917) | 104 s |
+| loam_ref | A3 | ss5 | complete (5.8 h) | **stalled** 0.0010 of 0.3 d at the PFMG restart | 0.3931 | not countable | 20767 s |
+| loam_ref | A3 | ss5, recession at dt/4 (`_recss20`, storm reused) | reused | complete | 0.3931 | **0.3942** (identity 0.3925; books 0.18 %; f_man 0.3983) | 58 s |
 
 The loam A2 storm at 0.25 m ends at f = 0.3848 against 0.3845 at 1 m (+0.03 pp): the DX effect at
 this rung is at the noise level of the meters. Its cost is not spread evenly: the dump interval at
@@ -139,7 +141,7 @@ step of 3e-3 d) with 200 linear-solver convergence failures; at 1 m the same res
 solver time. Retry per §7.15: SMG on the recession fails at the same point after 19 min; the second
 rung of the ladder, the recession's starting step cut fourfold (`_recss20`), completes it in 104 s.
 **Loam A2 at 0.25 m therefore reads f = 0.3859 (edge) / 0.3843 (identity) against 0.3854 / 0.3855 at
-1 m: +0.05 / −0.12 pp.** The DX effect at this rung is within the meters' spread (books 0.16 % at
+1 m: +0.05 / −0.11 pp (six-digit values).** The DX effect at this rung is within the meters' spread (books 0.16 % at
 0.25 m against 0.00 % at 1 m).
 
 Why the recession stalled, from the source (`solver_richards.c`) and the KINSOL logs (§7.16): ParFlow
@@ -150,6 +152,16 @@ failure); starting at 7.5e-4 d it needed one halving and completed. Every comple
 matrix shows only `KINSOL_SUCCESS` returns; the 1 m clay A3 tol 1e-5 recession died the same way on
 three `STEP_LT_STPTOL` returns. Linear-solver convergence failures are endemic whenever the surface
 is ponded (98 % of storm iterations at 1 m, 99.8 % at 0.25 m) and are not by themselves the abort.
+
+**Loam at 0.25 m on the registered stage-2 set (A2/A3, prereg §2):** 0.3859 → 0.3942 on the edge
+meter (0.83 pp), 0.3843 → 0.3925 on the identity (0.81 pp), against 0.77 pp at 1 m; books 0.16–0.18 %;
+both realizations complete. Criterion 3 holds; criterion 2 (monotone increments) needs a third rung
+and is not evaluable on the registered two-rung set (the evaluator says so rather than failing it).
+**DX effect at converged A3: +0.11 pp (edge), −0.07 pp (identity)** — the registered prediction was
+< 2 pp. The 0.25 m grid's water-content books are looser than the 1 m grid's: sand (zero runoff)
+reads an identity of −0.46 % of rain at 0.25 m against −0.02 % at 1 m, loam 0.16–0.18 % against
+0.00 %; all within the 1 % tripwire. The loam storm at 0.25 m costs 5.8 h at A3 (3.7 h at A2) on 2 × 2 ranks, against 2 min at
+1 m: ~170× for 16× the columns, the onset interval dominating.
 
 Chain management after this finding: the original chain's loam A3 storm was left to finish (its
 storm is reusable), then the chain was retired and its recession retried at `_recss20`; the remaining

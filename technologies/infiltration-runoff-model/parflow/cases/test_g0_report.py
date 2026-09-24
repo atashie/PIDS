@@ -90,3 +90,12 @@ def test_storm_source_requires_a_complete_storm(tmp_path, monkeypatch):
     assert not rl.storm_source("loam_ref", "A2", 0.25, "PFMG", "EtaConstant", "1e-6")[2]   # 0.3 of 0.6 d
     log.write_text("Sequence #  Time  dt  Dumpfile #  Recompute?\n  000001     6.000000e-01   1.0e-03 p\n")
     assert rl.storm_source("loam_ref", "A2", 0.25, "PFMG", "EtaConstant", "1e-6")[2]
+
+
+def test_two_rung_stage2_set_is_evaluated_on_criterion_three_only():
+    # prereg §2 registers stage 2 (0.25 m) as A2/A3: |A3-A2| <= 1 pp decides; criterion 2 is not evaluable
+    ok, d21, d32, why = g.evaluate({"A2": 0.3859, "A3": 0.3942})
+    assert ok and np.isnan(d21) and d32 == pytest.approx(0.83, abs=0.01) and "two-rung" in why
+    ok2, _, d32b, why2 = g.evaluate({"A2": 0.40, "A3": 0.42})
+    assert not ok2 and d32b == pytest.approx(2.0, abs=0.01) and ">" in why2
+    assert g.evaluate({"A1": 0.44, "A2": 0.59})[3] == "missing rung"                  # A1/A2 alone is not the registered set

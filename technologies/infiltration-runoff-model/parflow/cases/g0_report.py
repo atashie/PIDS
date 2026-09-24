@@ -113,8 +113,15 @@ def runoff_fraction(npz):
 def evaluate(fracs, tol_pp=1.0):
     """Three-rung criterion on the three FINEST consecutive rungs present in {rung: f} (A1-A3, or A2-A4
     when the A4 extension exists). Returns (passed, d21_pp, d32_pp, reason)."""
-    seq = ("A2", "A3", "A4") if all(k in fracs and np.isfinite(fracs[k]) for k in ("A2", "A3", "A4")) else ("A1", "A2", "A3")
-    if any(k not in fracs or not np.isfinite(fracs[k]) for k in seq):
+    have = {k for k in RUNGS if k in fracs and np.isfinite(fracs[k])}
+    seq = ("A2", "A3", "A4") if {"A2", "A3", "A4"} <= have else ("A1", "A2", "A3")
+    if any(k not in have for k in seq):
+        if have == {"A2", "A3"}:
+            # the registered stage-2 set at 0.25 m is A2/A3 only (prereg §2): criterion 3 applies, criterion 2
+            # (monotone increments) needs a third rung and is reported as not evaluable, not as a failure
+            d32 = 100.0 * abs(fracs["A3"] - fracs["A2"])
+            ok = d32 <= tol_pp
+            return (ok, float("nan"), d32, f"two-rung stage-2 set: |A3-A2| = {d32:.2f} pp " + ("<=" if ok else ">") + f" {tol_pp} pp")
         return (False, float("nan"), float("nan"), "missing rung")
     d21 = 100.0 * abs(fracs[seq[1]] - fracs[seq[0]])
     d32 = 100.0 * abs(fracs[seq[2]] - fracs[seq[1]])
@@ -134,10 +141,11 @@ def main():
     args = ap.parse_args()
     print(f"{'cell':>9s} {'dx':>5s} {'rung':>4s} {'lever':>18s} {'frames':>6s} {'stall':>5s} {'f_edge':>7s} "
           f"{'f_ident':>7s} {'books%':>7s} {'loss%':>6s} {'f@storm':>7s} {'f_man':>7s}")
-    table = {}
+    table, fracs = {}, {}
     for cell in CELLS:
         for dx in GRIDS:
             fr, fi = {}, {}
+            fracs[(cell, dx)] = (fr, fi)
             for rung in RUNGS:
                 best = None                                   # (books, f_e, f_i) of the cleanest non-stalled realization
                 n_found, seen = 0, set()
@@ -172,6 +180,12 @@ def main():
     for (cell, dx), (passed, d21, d32, why, e21, e32, why_i) in table.items():
         print(f"   {cell:>9s} @ DX {dx:.2f} m: edge d21 {d21:6.2f} d32 {d32:6.2f} pp ({why}); "
               f"identity d21 {e21:6.2f} d32 {e32:6.2f} pp ({why_i}) -> {'PASS' if passed else 'FAIL'}")
+    print("\n-- DX effect, f(0.25 m) - f(1 m) at matching rungs, pp (prereg §5 registered < 2 pp at converged A3) --")
+    for cell in CELLS:
+        (fr1, fi1), (fr4, fi4) = fracs[(cell, 1.0)], fracs[(cell, 0.25)]
+        common = [r for r in RUNGS if r in fr1 and r in fr4]
+        if common:
+            print(f"   {cell:>9s}: " + "; ".join(f"{r} edge {100*(fr4[r]-fr1[r]):+.2f} identity {100*(fi4[r]-fi1[r]):+.2f}" for r in common))
 
 
 if __name__ == "__main__":
