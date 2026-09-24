@@ -51,7 +51,7 @@ def own_dumps(paths, stamp_path):
     return [p for p in paths if os.path.getmtime(p) >= t0]
 
 
-_REC_LEVER = re.compile(r"_recss\d+|_rectol[0-9.e+-]+|_rec[A-Z][A-Za-z]*")
+_REC_LEVER = re.compile(r"_recss\d+|_rectol[0-9.e+-]+|_recmf\d+|_rec[A-Z][A-Za-z]*")
 
 
 def strip_rec_levers(tag):

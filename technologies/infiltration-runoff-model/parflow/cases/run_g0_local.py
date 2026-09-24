@@ -47,39 +47,41 @@ def clean_run_dir(tag):
     return d
 
 
-def env_for(cell, rung, dx, precond, substeps, eta="EtaConstant", rec_precond="", tol="1e-6", rec_substeps=0, rec_tol=""):
+def env_for(cell, rung, dx, precond, substeps, eta="EtaConstant", rec_precond="", tol="1e-6", rec_substeps=0, rec_tol="",
+            maxfail=3, rec_maxfail=0):
     prof = gp.profile_string(gp.dz_profile(**gp.G0_RUNGS[rung]))
     env = g0.env_for(cell, rung, dx, precond=precond, profile=prof, eta=eta, rec_precond=rec_precond, tol=tol,
-                     rec_substeps=rec_substeps, rec_tol=rec_tol)
+                     rec_substeps=rec_substeps, rec_tol=rec_tol, maxfail=maxfail, rec_maxfail=rec_maxfail)
     env["PF_SUBSTEPS"] = str(substeps)
     return env
 
 
-def storm_source(cell, rung, dx, precond, eta, tol):
+def storm_source(cell, rung, dx, precond, eta, tol, maxfail=3):
     """(source tag, its run dir, storm complete?) for a recession-only rerun (prereg §7.15): the same
     realization WITHOUT recession levers, whose own step table must reach the full storm duration."""
-    src = g0.tag_for(cell, rung, dx, precond, eta, "", tol)
+    src = g0.tag_for(cell, rung, dx, precond, eta, "", tol, maxfail=maxfail)
     d = os.path.join(RUN_DIR, "runs", src)
     storm_dur = float(g0.CELLS[cell][1])
     return src, d, pf_logs.phase_complete(os.path.join(d, f"{src}_storm.out.log"), storm_dur)
 
 
 def _run(cell, rung, dx, precond, substeps, eta="EtaConstant", rec_precond="", tol="1e-6", procs="1x1",
-         rec_substeps=0, rec_tol="", storm_from=False):
-    tag = g0.tag_for(cell, rung, dx, precond, eta, rec_precond, tol, rec_substeps, rec_tol)
+         rec_substeps=0, rec_tol="", storm_from=False, maxfail=3, rec_maxfail=0):
+    tag = g0.tag_for(cell, rung, dx, precond, eta, rec_precond, tol, rec_substeps, rec_tol, maxfail, rec_maxfail)
     summary = os.path.join(RUN_DIR, "summaries", f"trench_{tag}.npz")
     if os.path.exists(summary):
         return tag, "skip (done)", 0.0
     extra = {}
     if storm_from:
-        src, src_dir, ok = storm_source(cell, rung, dx, precond, eta, tol)
+        src, src_dir, ok = storm_source(cell, rung, dx, precond, eta, tol, maxfail)
         if src == tag:
             return tag, "no rec lever", 0.0                  # nothing to rerun: the tag IS the source
         if not ok:
             return tag, "no complete storm", 0.0             # §7.15 needs a completed storm to reuse
         extra["PF_STORM_FROM"] = src_dir
     clean_run_dir(tag)
-    env = dict(os.environ); env.update(env_for(cell, rung, dx, precond, substeps, eta, rec_precond, tol, rec_substeps, rec_tol))
+    env = dict(os.environ); env.update(env_for(cell, rung, dx, precond, substeps, eta, rec_precond, tol, rec_substeps, rec_tol,
+                                               maxfail, rec_maxfail))
     env.update(extra)
     pq = procs.lower().split("x"); env["PF_P"], env["PF_Q"] = pq[0], pq[1]
     env["PARFLOW_DIR"] = PARFLOW_DIR; env["OMP_NUM_THREADS"] = "1"
@@ -106,6 +108,8 @@ def main():
     ap.add_argument("--only", default="", help="comma list of cell:rung, e.g. loam_ref:A3")
     ap.add_argument("--rec-substeps", type=int, default=0, help="substeps for the recession phase only (tagged _recss<n>; §7.15)")
     ap.add_argument("--rec-tol", default="", help="ResidualTol for the recession phase only (tagged _rectol<v>; §7.15)")
+    ap.add_argument("--maxfail", type=int, default=3, help="Solver.MaxConvergenceFailures per step (default 3; tagged _mf<n>; §7.16)")
+    ap.add_argument("--rec-maxfail", type=int, default=0, help="the same for the recession only (tagged _recmf<n>; §7.16)")
     ap.add_argument("--storm-from", action="store_true",
                     help="rerun only the recession, reusing the completed storm of the same realization without recession levers (§7.15)")
     args = ap.parse_args()
@@ -133,10 +137,11 @@ def main():
     print(f"G0 {args.stage}: {len(runs)} runs, {args.jobs} jobs, precond {args.precond}, substeps {args.substeps}, "
           f"cores {os.cpu_count()}, dir {RUN_DIR}"
           + (f"; RECESSION ONLY from the completed storm (rec levers: precond {args.rec_precond or '-'}, "
-             f"substeps {args.rec_substeps or '-'}, tol {args.rec_tol or '-'})" if args.storm_from else ""), flush=True)
+             f"substeps {args.rec_substeps or '-'}, tol {args.rec_tol or '-'}, maxfail {args.rec_maxfail or '-'})" if args.storm_from else "")
+          + (f"; maxfail {args.maxfail}" if args.maxfail != 3 else ""), flush=True)
     with cf.ThreadPoolExecutor(max_workers=args.jobs) as ex:
         futs = [ex.submit(_run, c, r, dx, args.precond, args.substeps, args.eta, args.rec_precond, args.tol, args.procs,
-                          args.rec_substeps, args.rec_tol, args.storm_from) for c, r, dx in runs]
+                          args.rec_substeps, args.rec_tol, args.storm_from, args.maxfail, args.rec_maxfail) for c, r, dx in runs]
         for fut in cf.as_completed(futs):
             tag, status, sec = fut.result()
             print(f"  [{status:>14s}] {tag:<52s} {sec/60:7.1f} min  {time.strftime('%H:%M:%S')}", flush=True)

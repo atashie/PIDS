@@ -32,15 +32,16 @@ RUNGS = ("A1", "A2", "A3", "A4")      # A4 (1 mm) = the registered extension whe
 
 # (precond, eta, recession precond, tol, recession substeps, recession tol) realizations the report looks
 # for; tol 1e-5 is the B' record's rung; the recession-only levers are the §7.15 retry ladder
-LEVERS = tuple((pc, eta, rpc, tol, rss, rtol) for tol in ("1e-6", "1e-5")
+LEVERS = tuple((pc, eta, rpc, tol, rss, rtol, mf, rmf) for tol in ("1e-6", "1e-5")
                for pc, eta, rpc in (("PFMG", "EtaConstant", ""), ("SMG", "EtaConstant", ""), ("PFMG", "Walker2", ""),
                                     ("SMG", "EtaConstant", "PFMG"), ("PFMG", "EtaConstant", "SMG"))
                for rss, rtol in ((0, ""), (20, ""), (0, "1e-5"), (20, "1e-5"))
+               for mf, rmf in ((3, 0), (9, 0), (3, 9))
                if rtol != tol)
 
 
 def env_for(cell, rung, dx, precond="PFMG", profile="x", eta="EtaConstant", rec_precond="", tol="1e-6",
-            rec_substeps=0, rec_tol=""):
+            rec_substeps=0, rec_tol="", maxfail=3, rec_maxfail=0):
     """The deck environment for one G0 run (profile string only matters for the deck, not the tag).
     PF_NOGW=1 closes the subsurface (FluxConst 0 on every face): the deck's default DirEquilRefPatch
     toe face at 0.2 m head injected 1-2 % of the rain into the dry columns (review G0-1; RC precedent)."""
@@ -61,12 +62,17 @@ def env_for(cell, rung, dx, precond="PFMG", profile="x", eta="EtaConstant", rec_
         env["PF_REC_SUBSTEPS"] = str(rec_substeps)      # §7.15 recession-only levers
     if rec_tol:
         env["PF_REC_TOL"] = rec_tol
+    if maxfail != 3:
+        env["PF_MAXFAIL"] = str(maxfail)                # §7.16 failure budget (Solver.MaxConvergenceFailures)
+    if rec_maxfail:
+        env["PF_REC_MAXFAIL"] = str(rec_maxfail)
     return env
 
 
-def tag_for(cell, rung, dx, precond="PFMG", eta="EtaConstant", rec_precond="", tol="1e-6", rec_substeps=0, rec_tol=""):
+def tag_for(cell, rung, dx, precond="PFMG", eta="EtaConstant", rec_precond="", tol="1e-6", rec_substeps=0, rec_tol="",
+            maxfail=3, rec_maxfail=0):
     return rs.tag_for(env_for(cell, rung, dx, precond, eta=eta, rec_precond=rec_precond, tol=tol,
-                              rec_substeps=rec_substeps, rec_tol=rec_tol), GRIDS[dx])
+                              rec_substeps=rec_substeps, rec_tol=rec_tol, maxfail=maxfail, rec_maxfail=rec_maxfail), GRIDS[dx])
 
 
 def runoff_fraction(npz):
@@ -135,8 +141,8 @@ def main():
             for rung in RUNGS:
                 best = None                                   # (books, f_e, f_i) of the cleanest non-stalled realization
                 n_found, seen = 0, set()
-                for pc, eta, rpc, tol, rss, rtol in LEVERS:
-                    p = os.path.join(args.root, f"trench_{tag_for(cell, rung, dx, pc, eta, rpc, tol, rss, rtol)}.npz")
+                for pc, eta, rpc, tol, rss, rtol, mf, rmf in LEVERS:
+                    p = os.path.join(args.root, f"trench_{tag_for(cell, rung, dx, pc, eta, rpc, tol, rss, rtol, mf, rmf)}.npz")
                     if not os.path.exists(p) or p in seen:    # a suppressed suffix maps two levers to one file
                         continue
                     seen.add(p)
@@ -146,6 +152,7 @@ def main():
                     ss = int(np.asarray(npz["substeps"])) if "substeps" in npz else 0
                     lever = ((pc if eta == "EtaConstant" else f"{pc}+{eta[:3]}") + (f"/rec{rpc}" if rpc else "")
                              + (f"/recss{rss}" if rss else "") + ("/rectol5" if rtol == "1e-5" else "")
+                             + (f" mf{mf}" if mf != 3 else "") + (f"/recmf{rmf}" if rmf else "")
                              + (f" ss{ss}" if ss else "") + (" tol5" if tol == "1e-5" else "")
                              + (" storm<-" if ("storm_source" in npz and str(npz["storm_source"])) else ""))
                     print(f"{cell:>9s} {dx:>5.2f} {rung:>4s} {lever:>18s} {np.asarray(npz['times']).size:>6d} "

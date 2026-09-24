@@ -168,4 +168,21 @@ evaluated. Numbered in the order they were made; the adversarial review of 2026-
     first). A reused storm must reproduce the source's storm-end fraction exactly (same data); the
     registered read stays at t_end. The evaluator lists every recession-only realization.
 
+16. **The stall mechanism and its lever (2026-09-24 13:40, before any run uses it):** ParFlow's Richards
+    driver retries a failed step with dt halved, but only while the step's failure count stays below
+    `Solver.MaxConvergenceFailures` (default 3; `solver_richards.c`: `conv_failures` reset per step,
+    abort "Time step failed" at 3) — i.e. at most TWO halvings, then the run ends and the deck reports
+    a stall. KINSOL logs confirm it: the 0.25 m loam A2 recession restart fails at dt 3e-3, 1.5e-3 and
+    7.5e-4 d (two Krylov failures, one line-search failure) and ParFlow quits; the SMG recession fails
+    identically (19 min); the 1 m clay A3 tol 1e-5 recession dies on three `STEP_LT_STPTOL` returns on
+    its third step; every completed recession shows only `KINSOL_SUCCESS`. Linear-solver convergence
+    failures are endemic whenever the surface is ponded (98 % of storm iterations at 1 m, 99.8 % at
+    0.25 m) and are not by themselves the abort. New tagged levers: `PF_MAXFAIL` (`_mf<n>`, both phases)
+    and `PF_REC_MAXFAIL` (`_recmf<n>`, recession only, usable with §7.15's storm reuse); 9 is ParFlow's
+    warning threshold and the ladder's value (eight halvings, dt down to 1.2e-5 d from the default
+    restart step). This lever changes only whether a run completes, not the converged answer; it is
+    listed by the evaluator like every other lever. Consequence for the 1 m clay "stalls" (record §6.5):
+    they are the same three-strikes abort, which the tolerance rung avoided by producing fewer failures;
+    the 1 m ladder stands (lever-invariant to 0.003 pp) and is not rerun.
+
 The original criteria of §4 apply to the rerun unchanged.

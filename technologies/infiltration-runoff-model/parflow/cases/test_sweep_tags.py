@@ -270,3 +270,11 @@ def test_recession_substeps_and_tolerance_tags():
     assert rs.tag_for(env2, G) == "clay_base_tol1e-5_g48x20x16"
     env3 = {"PF_FEATURE": "0", "PF_REC_PRECOND": "SMG", "PF_REC_SUBSTEPS": "20"}
     assert rs.tag_for(env3, G) == "clay_base_recSMG_recss20_g48x20x16"
+
+
+def test_convergence_failure_budget_tags():
+    # G0 prereg §7.16: Solver.MaxConvergenceFailures (default 3) tagged when raised; recession-only variant
+    assert rs.tag_for({"PF_FEATURE": "0", "PF_MAXFAIL": "9"}, G) == "clay_base_mf9_g48x20x16"
+    assert rs.tag_for({"PF_FEATURE": "0", "PF_REC_MAXFAIL": "9"}, G) == "clay_base_recmf9_g48x20x16"
+    assert rs.tag_for({"PF_FEATURE": "0", "PF_MAXFAIL": "9", "PF_REC_MAXFAIL": "9"}, G) == "clay_base_mf9_g48x20x16"
+    assert rs.tag_for({"PF_FEATURE": "0", "PF_MAXFAIL": "3"}, G) == "clay_base_g48x20x16"

@@ -121,6 +121,21 @@ oversubscribe the loaded machine (load average 18 during the run). Stage 2 runs 
 (ss20, tol 1e-5) → clay A3 (ss20, tol 1e-6); log `~/parflow-runs/g0_stage2_corrected.log`. Wall-clocks
 per run are appended here as they land.
 
+Stage-2 results so far (0.25 m, 2 × 2 ranks, external load ~2–3 on the 10 cores):
+
+| cell | rung | lever | storm | recession | f@storm | f at t_end | wall-clock |
+|---|---|---|---|---|---|---|---|
+| sand_int | A3 | ss5 | complete | complete | 0.0000 | 0.0000 (identity −0.0046) | 33 s |
+| loam_ref | A2 | ss5 | complete (3.7 h) | **stalled** 0.0010 of 0.3 d at the PFMG restart | 0.3848 | not countable | 13382 s |
+
+The loam A2 storm at 0.25 m ends at f = 0.3848 against 0.3845 at 1 m (+0.03 pp): the DX effect at
+this rung is at the noise level of the meters. Its cost is not spread evenly: the dump interval at
+ponding onset (0.09–0.12 d) took 112 of the first 170 min, every later interval 4–5 min; the 2 × 2
+speedup measured on the 1 m rung does not reach the onset interval, where the step collapses over the
+whole hillslope. The recession died after one accepted step (9.75e-4 d against the default restart
+step of 3e-3 d) with 200 linear-solver convergence failures; at 1 m the same restart is 4 s of
+solver time. Retry per §7.15: the recession alone, storm reused, SMG on the recession (appended below).
+
 ## 6. What the corrected matrix taught (replaces the pre-review §3)
 
 1. **The 1–2 % "books" were an unmetered inflow, not solver drift.** The deck's default

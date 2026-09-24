@@ -271,6 +271,12 @@ def tag_for(env, grid):
     rtol = env.get("PF_REC_TOL", "").strip()
     if rtol and rtol != tol:
         pcsuf += f"_rectol{rtol}"                 # recession-only tolerance (G0 §7.15)
+    mf = int(env.get("PF_MAXFAIL", "3"))
+    if mf != 3:
+        pcsuf += f"_mf{mf}"                       # convergence-failure budget per step (G0 §7.16)
+    rmf = int(env.get("PF_REC_MAXFAIL", "0") or 0)
+    if rmf and rmf != mf:
+        pcsuf += f"_recmf{rmf}"                   # recession-only budget (G0 §7.16)
     eta = env.get("PF_ETA", "EtaConstant")
     etasuf = "" if eta == "EtaConstant" else f"_eta{eta}"  # E2: non-default KINSOL forcing tagged
     # A0 conveyance construction (spike doc §2): pad geometry + storm-duration forcing, all tagged

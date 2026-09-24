@@ -221,6 +221,9 @@ SUBSTEPS = int(os.environ.get("PF_SUBSTEPS", "5"))    # internal Growth substeps
 REC_PRECOND = os.environ.get("PF_REC_PRECOND", "").strip()   # G0 (review G0-3): preconditioner for the RECESSION phase only
 REC_SUBSTEPS = int(os.environ.get("PF_REC_SUBSTEPS", "0") or 0)   # recession-only substeps (0 = SUBSTEPS); tagged _recss<n> (G0 §7.15)
 REC_TOL = os.environ.get("PF_REC_TOL", "").strip()                 # recession-only ResidualTol; tagged _rectol<v> (G0 §7.15)
+MAXFAIL = int(os.environ.get("PF_MAXFAIL", "3"))                   # Solver.MaxConvergenceFailures: failed attempts per STEP before ParFlow
+                                                                   # aborts (source: solver_richards.c, dt halved per failure); tagged _mf<n> (G0 §7.16)
+REC_MAXFAIL = int(os.environ.get("PF_REC_MAXFAIL", "0") or 0)      # the same for the recession only; tagged _recmf<n> (G0 §7.16)
 STORM_FROM = os.environ.get("PF_STORM_FROM", "").strip()           # reuse the COMPLETED storm of the same construction (recession-only
                                                                    # rerun; provenance saved as storm_source; G0 §7.15)
 PF_P = int(os.environ.get("PF_P", "1"))                       # process topology (MPI ranks = P*Q); not a physics setting, untagged
@@ -522,6 +525,7 @@ def configure_static(r, soil, feature, feature_on):
         # berm->pad metering face; FO mode: at the seepage BOUNDARY face)
         r.Solver.PrintVelocities = True
     r.Solver.MaxIter = 25000
+    r.Solver.MaxConvergenceFailures = MAXFAIL        # default 3 = at most two step halvings per step (G0 §7.16)
     r.Solver.Nonlinear.MaxIter = 200
     r.Solver.Nonlinear.ResidualTol = float(TOL)
     r.Solver.Nonlinear.EtaChoice = ETA               # E2 knob; W0b-validated default = EtaConstant 1e-3
@@ -652,6 +656,10 @@ def run_scenario(soil_name, out_root):
         pcsuf += f"_recss{REC_SUBSTEPS}"                        # recession-only substeps (G0 §7.15)
     if REC_TOL and REC_TOL != TOL:
         pcsuf += f"_rectol{REC_TOL}"                            # recession-only tolerance (G0 §7.15)
+    if MAXFAIL != 3:
+        pcsuf += f"_mf{MAXFAIL}"                                # convergence-failure budget per step (G0 §7.16)
+    if REC_MAXFAIL and REC_MAXFAIL != MAXFAIL:
+        pcsuf += f"_recmf{REC_MAXFAIL}"                         # recession-only budget (G0 §7.16)
     etasuf = "" if ETA == "EtaConstant" else f"_eta{ETA}"   # E2: non-default forcing tagged
     padsuf = ""                                             # A0: pad construction + variants tagged
     if PAD_ON:
@@ -758,6 +766,8 @@ def run_scenario(soil_name, out_root):
                 r.Solver.Linear.Preconditioner = REC_PRECOND      # declared two-lever realization (tagged _rec<pc>)
             if pname == "rec" and REC_TOL:
                 r.Solver.Nonlinear.ResidualTol = float(REC_TOL)   # recession-only tolerance (tagged _rectol<v>)
+            if pname == "rec" and REC_MAXFAIL:
+                r.Solver.MaxConvergenceFailures = REC_MAXFAIL     # recession-only failure budget (tagged _recmf<n>)
             _set_timing(r, dt, dump, dur)
             r.run(working_directory=out_dir)
             reached = pf_logs.reached(os.path.join(out_dir, f"{run_name}.out.log"))
@@ -806,6 +816,7 @@ def run_scenario(soil_name, out_root):
              rate=rate, storm_dur=storm_dur, t_end=t_end, nogw=nogw,
              precond=PRECOND, eta_choice=ETA, substeps=SUBSTEPS, rec_precond=(REC_PRECOND or ""),
              rec_substeps=REC_SUBSTEPS, rec_tol=(REC_TOL or ""), storm_source=src_tag,   # G0 §7.15 provenance
+             maxfail=MAXFAIL, rec_maxfail=REC_MAXFAIL,                                    # G0 §7.16 provenance
              phases_reached=np.array(phases_reached, float), phases_complete=np.array(phases_complete, bool),
              feat_porosity=(FEATURE["theta_s"] if FEATURE_ON else np.nan), theta_percell=True,
              # A0 conveyance-construction metadata (standing rule 2 + spike doc §3, A1 #1: EVERY

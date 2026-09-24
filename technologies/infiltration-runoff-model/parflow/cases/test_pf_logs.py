@@ -48,6 +48,7 @@ def test_strip_rec_levers_removes_only_recession_suffixes():
     assert pf_logs.strip_rec_levers("loam_base_nogw_ic-150_sd0.6_dzA2_recSMG_recss20_rectol1e-5_h3_g104x160x24") == \
         "loam_base_nogw_ic-150_sd0.6_dzA2_h3_g104x160x24"
     assert pf_logs.strip_rec_levers("x_recss20_g1x1x1") == "x_g1x1x1"          # _recss is not a preconditioner name
+    assert pf_logs.strip_rec_levers("x_mf9_recmf9_g1x1x1") == "x_mf9_g1x1x1"   # _mf is a storm lever, _recmf recession-only
 
 
 def test_phase_complete_reads_the_step_table(tmp_path):
