@@ -127,6 +127,8 @@ Stage-2 results so far (0.25 m, 2 × 2 ranks, external load ~2–3 on the 10 cor
 |---|---|---|---|---|---|---|---|
 | sand_int | A3 | ss5 | complete | complete | 0.0000 | 0.0000 (identity −0.0046) | 33 s |
 | loam_ref | A2 | ss5 | complete (3.7 h) | **stalled** 0.0010 of 0.3 d at the PFMG restart | 0.3848 | not countable | 13382 s |
+| loam_ref | A2 | ss5, recession SMG (storm reused, §7.15) | reused | **stalled** identically | 0.3848 | not countable | 1132 s |
+| loam_ref | A2 | ss5, recession at dt/4 (`_recss20`, storm reused) | reused | complete (176 steps, one recovered failure) | 0.3848 | **0.3859** (identity 0.3843; books 0.16 %; f_man 0.3917) | 104 s |
 
 The loam A2 storm at 0.25 m ends at f = 0.3848 against 0.3845 at 1 m (+0.03 pp): the DX effect at
 this rung is at the noise level of the meters. Its cost is not spread evenly: the dump interval at
@@ -134,7 +136,26 @@ ponding onset (0.09–0.12 d) took 112 of the first 170 min, every later interva
 speedup measured on the 1 m rung does not reach the onset interval, where the step collapses over the
 whole hillslope. The recession died after one accepted step (9.75e-4 d against the default restart
 step of 3e-3 d) with 200 linear-solver convergence failures; at 1 m the same restart is 4 s of
-solver time. Retry per §7.15: the recession alone, storm reused, SMG on the recession (appended below).
+solver time. Retry per §7.15: SMG on the recession fails at the same point after 19 min; the second
+rung of the ladder, the recession's starting step cut fourfold (`_recss20`), completes it in 104 s.
+**Loam A2 at 0.25 m therefore reads f = 0.3859 (edge) / 0.3843 (identity) against 0.3854 / 0.3855 at
+1 m: +0.05 / −0.12 pp.** The DX effect at this rung is within the meters' spread (books 0.16 % at
+0.25 m against 0.00 % at 1 m).
+
+Why the recession stalled, from the source (`solver_richards.c`) and the KINSOL logs (§7.16): ParFlow
+retries a failed step with dt halved only while the step's failure count is below
+`Solver.MaxConvergenceFailures` (default 3), so after two halvings it prints "Time step failed" and
+quits. The 0.25 m restart failed at 3e-3, 1.5e-3 and 7.5e-4 d (two Krylov failures, one line-search
+failure); starting at 7.5e-4 d it needed one halving and completed. Every completed recession in the
+matrix shows only `KINSOL_SUCCESS` returns; the 1 m clay A3 tol 1e-5 recession died the same way on
+three `STEP_LT_STPTOL` returns. Linear-solver convergence failures are endemic whenever the surface
+is ponded (98 % of storm iterations at 1 m, 99.8 % at 0.25 m) and are not by themselves the abort.
+
+Chain management after this finding: the original chain's loam A3 storm was left to finish (its
+storm is reusable), then the chain was retired and its recession retried at `_recss20`; the remaining
+runs (loam_int A2/A3, clay A2 at ss20 tol 1e-5, clay A3 at ss20 tol 1e-6) run with the failure budget
+raised to ParFlow's warning threshold (`_mf9`, eight halvings) and the recession at dt/4 (`_recss20`),
+one at a time on 2 × 2 ranks. Results are appended as they land.
 
 ## 6. What the corrected matrix taught (replaces the pre-review §3)
 
@@ -162,7 +183,14 @@ solver time. Retry per §7.15: the recession alone, storm reused, SMG on the rec
    by ≤ 0.003 pp where both realizations exist. The B′ record's KINSOL plateau at fnorm ≈ 4e-6 (review
    G0-7) is the mechanism. **Design input for W3/W4:** every sidecar chunk is a restart, and the lever
    that completes a phase differs between phases, so the chunk driver needs a per-chunk retry ladder
-   (tol 1e-6 ↔ 1e-5, ss20) rather than one fixed setting.
+   (tol 1e-6 ↔ 1e-5, ss20) rather than one fixed setting. Item 8 names the mechanism.
+8. **A "stall" is ParFlow's three-strikes rule, not a solver limit** (found on the 0.25 m loam A2
+   recession, §5 and prereg §7.16): a step gets three attempts, dt halved between them, and the run
+   ends on the third failure. The tolerance rung that rescued the 1 m clay storms worked by producing
+   fewer failures; the direct lever is `Solver.MaxConvergenceFailures` (tagged `_mf<n>` / `_recmf<n>`),
+   and a restart that begins with a smaller step (`_recss20`) needs fewer strikes. Both levers change
+   only whether a run completes, never a converged answer (a completed run never used the spare
+   budget). The 1 m clay ladder stands as evaluated.
 6. **The wall-clock on this Mac is a load measurement.** The same clay rung class takes ~4 min with
    two concurrent runs, ~7.5 min with six, and ~22 min with four plus a 4-rank MPI job, at similar step
    counts (244–304 storm rows). Cost estimates for stage 2 and W5 must be taken on a quiet machine.
