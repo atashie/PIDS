@@ -125,9 +125,12 @@ Verdicts for loam_int and clay at 0.25 m, the DX-effect table, and the G0 gate c
 
 ## 8. What the reviewer should try to break (my own list)
 
-1. The A4 extension (§7.12) applied to clay: was it logged before the clay A2 value existed? Commit
-   `85282ec` time vs the clay A2 tol 1e-5 log mtime (16:53). If not, the honest clay verdict is FAIL by
-   0.17 pp on A1–A3.
+1. The A4 extension (§7.12) applied to clay: was it logged before the clay A2 value existed? Checked:
+   commit `85282ec` 2026-09-23 16:33:37 −04:00 (the first commit containing "A4 extension" in the
+   prereg); the clay A2 tol 1e-5 summary and log were written at 16:53:45–46. The corrected clay A3
+   (tol 1e-6, 0.6257) existed at 16:29 and A1 had stalled, so no A1–A3 increment was known at 16:33.
+   Codex should re-derive this from `git log -S"A4 extension"` and the file mtimes. If it fails, the
+   honest clay verdict is FAIL by 0.17 pp on A1–A3.
 2. The two-rung stage-2 evaluation: does prereg §2/§4 support "criterion 2 not evaluable" at 0.25 m,
    or should a third rung (A1 or A4) be run before calling the DX effect?
 3. Storm reuse (`PF_STORM_FROM`): read deck `:715–781` for any path by which frames from a different
