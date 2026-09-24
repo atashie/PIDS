@@ -1,106 +1,182 @@
-# G0 — host surface-partition gate at scale — RECORD (2026-09-23; stage 1 complete incl. the full clay ladder, stage 2 running)
+# G0 — host surface-partition gate at scale — RECORD (2026-09-23/24; stage 1 COMPLETE on the corrected construction; stage 2 relaunched)
 
-**Pre-registration:** `docs/plans/2026-09-23-G0-host-skin-gate-prereg.md` (§7 logs four deviations, all
-before the affected rungs were evaluated). **Machine:** this Mac, native ParFlow v3.15.0, 10 cores, two
-to three runs concurrently (wall-clock per run below is under that load). **Driver / evaluator:**
-`parflow/cases/run_g0_local.py`, `g0_report.py` (+ the per-interval loss diagnostic added during the
-gate, `7604781`). **Summaries:** `~/parflow-runs/g0/summaries/` (set-aside realizations prefixed
-`STALLED_ss5_`, `STALLED_ss20_`, `SS20_`, `STALLED_ss80_`). **Codex adversarial review:** still owed.
+**Pre-registration:** `docs/plans/2026-09-23-G0-host-skin-gate-prereg.md` (§7 logs 13 deviations; 5–9 come
+from the adversarial review `W0_G0_adversarial_review__2026-09-23.md`, 10–13 were logged after the
+corrected rerun and before the affected rungs were evaluated). **Machine:** this Mac, native ParFlow
+v3.15.0, 10 cores; runs were 2–6 at a time and the wall-clock column states the load. **Driver /
+evaluator:** `parflow/cases/run_g0_local.py`, `g0_report.py` (`overlandsum` runoff meter, identity meter,
+books tripwire, signed per-interval loss, phase stamps). **Summaries:** `~/parflow-runs/g0/summaries/`
+(corrected realizations carry `_nogw` in the tag; pre-correction summaries are VOID, appendix A).
+**Codex adversarial review:** still owed on this record.
 
-## 1. Verdict (stage 1, DX = 1 m)
+This version REPLACES the stage-1 record written before the review. Every number below comes from the
+corrected construction: outlet face closed (`PF_NOGW=1`, all faces no-flow), each realization in a
+fresh run directory, the deck reading only its own dumps and stamping each phase's reached time.
 
-| Cell | Package A (graded skin 18 / 6 / 2 mm) | Verdict |
-|---|---|---|
-| loam, 300 mm reference storm | f = 0.362 → 0.386 → 0.394 (edge meter); 0.353 → 0.376 → 0.384 (identity); increments 2.4 then 0.8 pp on both meters; books 0.9–1.0 %; no stall at ss5 | **PASS** |
-| sand, intense storm | f = 0 at every rung (books 1.0–1.2 %) | **PASS as a null** (no spurious runoff; the cell cannot run off by construction, prereg §7.1) |
-| dry clay, 300 mm | no clean three-rung sequence at any lever: A2 (6 mm) stalls at ss5, ss20, ss80, SMG and the Walker2 forcing (five levers); A3 (2 mm) completes only at ss80 (books 2.0 %); A1 completes at ss20/ss80 (books 1.9–2.0 %); runoff rises with refinement, B 0.522 → A1 0.583 → A3 0.626 (+10 pp) | **FAIL package A**; package B not judgeable without its closure (§4) |
+## 1. Verdict (stage 1, DX = 1 m; registered criteria §4 with the §7.1 null rule and the §7.12 A4 extension)
 
-Runtime: every 1 m run finished in 2–14 min per 0.9 simulated days (prereg bar: 1 h per storm-day),
-so the stop rule never triggered. Loam: 1.8–2.1 min per rung; sand: 9–11 s.
+| Cell | Runoff fraction f at t_end, edge meter (`overlandsum`) | Increments (pp) | Books | Verdict |
+|---|---|---|---|---|
+| loam_ref (loam, 300 mm / 0.6 d) | A1 0.3627 → A2 0.3854 → A3 0.3931 | 2.27, 0.77 | 0.00 % | **PASS** on A1–A3 (both meters) |
+| sand_int (sand, 150 mm / 0.15 d) | 0.0000 at A1/A2/A3 | 0, 0 | 0.01–0.02 % | **PASS as a null** (no spurious runoff; cannot run off by construction, §7.8) |
+| loam_int (loam, 150 mm / 0.15 d; added by §7.8) | A1 0.4561 → A2 0.5098 → A3 0.5295 → A4 0.5346 | 5.37, 1.97, 0.51 | 0.00 % | **PASS** on A2–A4 (§7.12); on A1–A3 alone it misses criterion 3 by 0.97 pp |
+| clay_ref (clay, 300 mm / 0.6 d, dry) | A1 0.5822 → A2 0.6140 → A3 0.6257 → A4 0.6286 | 3.18, 1.17, 0.29 | 0.00–0.04 % | **PASS** on A2–A4 (§7.12); on A1–A3 alone it misses criterion 3 by 0.17 pp |
 
-## 2. Stage-1 evidence, every realization
+Identity meter (rain − ΔW_soil − ΔPond)/rain gives the same verdicts: loam 2.27/0.77 pp; loam_int
+1.97/0.51 pp on A2–A4; clay 3.19/1.21/0.27 pp. Both meters agree to ≤ 0.04 % of rain on every counted
+rung (§3). The §7.12 extension was logged at 16:40 on the loam_int result; the clay A2 value it is now
+applied to did not exist until 16:53.
 
-Loam and sand (ss5, PFMG):
+**Stage 1 PASSES in all four cells at DX = 1 m.** The G0 gate itself stays OPEN: the registered PASS
+needs the stage-2 cells at DX = 0.25 m (§5) and the Codex review.
 
-| cell | rung | frames | f_edge | f_ident | books % | loss % | wall-clock |
-|---|---|---|---|---|---|---|---|
-| loam | A1 | 41 | 0.3622 | 0.3530 | 0.92 | 0.05 | 2.1 min |
-| loam | A2 | 41 | 0.3860 | 0.3759 | 1.01 | 0.07 | 1.9 min |
-| loam | A3 | 41 | 0.3936 | 0.3840 | 0.96 | 0.08 | 1.8 min |
-| sand | A1/A2/A3 | 41 | 0.0000 | −0.010…−0.012 | 1.0–1.2 | 0.04 | 9–11 s |
+Runtime bar (§4.5, 1 h per storm-day): the slowest counted 1 m realization is clay A2 at 22 min for
+0.9 simulated days under four concurrent runs plus a 4-rank MPI job; the same rung class runs in 4 min
+with two concurrent runs (§2). The stop rule never triggered.
 
-Dry clay, the full ladder (frames of 41; "loss" = largest single-interval water loss with no meter,
-as a fraction of rain):
+## 2. Every realization on the corrected construction (provenance table)
 
-| rung | lever | frames | stalled | f_edge | f_ident | books % | loss % | wall-clock |
-|---|---|---|---|---|---|---|---|---|
-| A1 | ss5 | 39 | yes | 0.548 | 0.593 | 4.5 | — | 6.4 min |
-| A1 | ss20 | 41 | no | 0.5825 | 0.5631 | 1.94 | 0.22 | 10.3 min |
-| A1 | ss20 + SMG | 33 | yes | 0.442 | 0.685 | 24.3 | 25.5 | 5.8 min |
-| A1 | ss80 | 41 | no | 0.5830 | 0.5631 | 2.00 | 0.18 | 11.2 min |
-| A2 | ss5 | 19 | yes | 0.598 | 0.585 | 1.4 | — | 6.4 min |
-| A2 | ss20 | 39 | yes | 0.583 | 0.625 | 4.2 | — | 7.2 min |
-| A2 | ss20 + SMG | 21 | yes | 0.609 | 0.595 | 1.4 | — | 14.2 min |
-| A2 | ss80 | 39 | yes | 0.583 | 0.625 | 4.2 | 5.9 | 6.1 min |
-| A2 | ss80 + Walker2 forcing | 30 | yes | 0.424 | 0.763 | 33.9 | 35.4 | 3.4 min |
-| A3 | ss5 | 31 | yes | 0.451 | 0.759 | 30.8 | — | 3.6 min |
-| A3 | ss20 | 41 | no (all frames) | 0.6267 | 0.7587 | 13.2 | **14.8** | 8.5 min |
-| A3 | ss20 + SMG | 38 | yes | 0.574 | 0.652 | 7.7 | 9.1 | 12.2 min |
-| A3 | ss80 | 41 | no | 0.6263 | 0.6062 | 2.01 | 0.21 | 7.2 min |
-| B (50 mm) | ss20 | 41 | no | 0.5221 | 0.4994 | 2.27 | 0.09 | 7.2 min |
+Grid 26 × 40 × 24 (1040 m², H = 3 m), ψ_ic = −150 m, PFMG unless stated, `ResidualTol` 1e-6 unless
+stated. frames = dumps of 41; phases = storm reached / recession reached (of 0.6 d and 0.3 d);
+f_edge = `overlandsum`/rain at t_end; f_ident = identity; books = |f_edge − f_ident|; loss = largest
+single-interval unmetered volume, signed (+ = vanished, − = appeared), as a fraction of rain;
+f@storm = f_edge at rain-off; f_man = the Manning edge reconstruction (cross-check only, §7.10);
+wall-clock = the deck's `WALLCLOCK_SECONDS` with the number of concurrent runs in brackets.
+"Counted" = admitted by the evaluator (not stalled, books ≤ 1 %, the cleanest realization of its rung).
 
-## 3. What the clay ladder taught
+| cell | rung | lever | frames | phases | f_edge | f_ident | books % | loss % | f@storm | f_man | wall-clock | counted |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| loam_ref | A1 | ss5 | 41 | 0.6 / 0.3 | 0.3627 | 0.3628 | 0.00 | −0.00 | 0.3619 | 0.3651 | 137 s [6] | yes |
+| loam_ref | A2 | ss5 | 41 | 0.6 / 0.3 | 0.3854 | 0.3855 | 0.00 | 0.00 | 0.3845 | 0.3882 | 122 s [6] | yes |
+| loam_ref | A3 | ss5 | 41 | 0.6 / 0.3 | 0.3931 | 0.3931 | 0.00 | −0.00 | 0.3922 | 0.3963 | 121 s [6] | yes |
+| sand_int | A1 | ss5 | 41 | 0.15 / 0.3 | 0.0000 | −0.0002 | 0.02 | −0.00 | 0.0000 | 0.0000 | 9.3 s [6] | yes |
+| sand_int | A2 | ss5 | 41 | 0.15 / 0.3 | 0.0000 | −0.0001 | 0.01 | −0.00 | 0.0000 | 0.0000 | 9.4 s [6] | yes |
+| sand_int | A3 | ss5 | 41 | 0.15 / 0.3 | 0.0000 | −0.0001 | 0.01 | −0.00 | 0.0000 | 0.0000 | 9.6 s [6] | yes |
+| loam_int | A1 | ss5 | 41 | 0.15 / 0.3 | 0.4561 | 0.4561 | 0.00 | −0.00 | 0.4507 | 0.4773 | 52 s [6] | yes |
+| loam_int | A2 | ss5 | 41 | 0.15 / 0.3 | 0.5098 | 0.5098 | 0.00 | −0.00 | 0.5042 | 0.5323 | 51 s [6] | yes |
+| loam_int | A3 | ss5 | 41 | 0.15 / 0.3 | 0.5295 | 0.5295 | 0.00 | −0.00 | 0.5238 | 0.5519 | 62 s [6] | yes |
+| loam_int | A4 | ss5 | 41 | 0.15 / 0.3 | 0.5346 | 0.5346 | 0.00 | −0.00 | 0.5290 | 0.5573 | 960 s [4 + MPI] | yes |
+| clay_ref | A1 | ss20 | 39 | **0.566** / 0.3 | 0.5122 | 0.6123 | 10.01 | +10.00 | 0.5122 | 0.5486 | 345 s [6] | no — storm stalled |
+| clay_ref | A1 | ss20, tol 1e-5 | 41 | 0.6 / 0.3 | 0.5822 | 0.5818 | 0.04 | −0.01 | 0.5799 | 0.5835 | 1264 s [4 + MPI] | yes |
+| clay_ref | A2 | ss20, SMG storm + PFMG recession | 35 | **0.427** / 0.3 | 0.4043 | 0.7044 | 30.01 | +30.00 | 0.4043 | 0.5130 | 374 s [6] | no — storm stalled |
+| clay_ref | A2 | ss20, tol 1e-5 | 41 | 0.6 / 0.3 | 0.6140 | 0.6137 | 0.03 | −0.01 | 0.6117 | 0.6182 | 1347 s [4 + MPI] | yes |
+| clay_ref | A2 | ss20, tol 1e-5, SMG storm + PFMG recession | 41 | 0.6 / 0.3 | 0.6140 | 0.6137 | 0.03 | −0.01 | 0.6117 | 0.6182 | 1390 s [4 + MPI] | duplicate (lever check: −0.0004 pp) |
+| clay_ref | A3 | ss20 | 41 | 0.6 / 0.3 | 0.6257 | 0.6258 | 0.00 | 0.00 | 0.6233 | 0.6272 | 449 s [6] | yes |
+| clay_ref | A3 | ss20, tol 1e-5 | 21 | 0.6 / **0.0027** | 0.6234 | 0.6234 | 0.01 | −0.00 | 0.6234 | 0.6185 | 198 s [2] | no — recession stalled (storm end +0.003 pp vs the counted A3) |
+| clay_ref | A4 | ss20, tol 1e-5 | 41 | 0.6 / 0.3 | 0.6286 | 0.6284 | 0.02 | −0.00 | 0.6263 | 0.6304 | 232 s [2] | yes |
 
-1. **A diverged solve can dump every frame.** The A3 ss20 realization has all 41 frames and would have
-   passed the record's stall detector (frame count / phase boundaries). Its books are 13 % because
-   47 m³ (15 % of the rain) vanished from the wetting-front layers (dz 77–173 mm, S 0.93 → 0.65 and
-   0.70 → 0.42) in the first interval after rain-off, with no outflow; ParFlow's recession log shows
-   three accepted steps. The tripwire that caught it is the water-content books; the per-interval
-   loss diagnostic (`g0_report.py`, "loss %") now flags it directly and belongs in every future
-   evaluator.
-2. **The lever ladder is not answer-invariant on this domain.** SMG (the records' answer-invariant
-   rescue on the 3 × 4 m boxes) made every clay rung worse (stalls, 9–25 % losses). The time lever
-   (ss20 → ss80) rescued A1 and A3 but not A2, which stalls mid-storm at every lever tried (five: ss5,
-   ss20, ss80, SMG, ss80 + Walker2 forcing).
-3. **ParFlow's books on dry clay under 300 mm close to ~2 %, not 1 %.** Even the clean A1/A3/B
-   realizations carry a 1.9–2.3 % storm-phase drift between the edge meter and the identity (loam:
-   0.9–1.0 %). ParFlow's own `overlandsum` agrees with the Manning edge meter to 0.3 %, so the drift
-   is in the subsurface solve. The prereg's 1 % books criterion (§4.4) is therefore not met by any clay
-   rung; the admission relaxation to 1.5 % (§7.3) does not rescue them either.
-4. **Dry clay IS skin-sensitive, in the opposite sense to the shallow-water-table record.** Runoff
-   rises with refinement: 50 mm top 0.52 → 18 mm 0.58 → 2 mm 0.63 (edge meter; identity 0.50 → 0.56
-   → 0.61). The thin skin resolves the early sorptive intake into the wilting-point clay, which the
-   coarse top cell over-admits. The partition record's "clay −3.7 pp" (§26) was a storage-limited
-   shallow-WT box; the dry column is sorptivity-limited, as the prereg §5 anticipated. Whether A3 is
-   converged cannot be said: A2 is missing and A1→A3 is +4.3 pp.
-5. **Loam refines the other way and converges**: 0.362 → 0.386 → 0.394 (+2.4, +0.8 pp), i.e. the
-   coarse skin UNDER-predicts runoff here, opposite to the in-house FEM finding on the unit cell
-   (0.547 → 0.312). Not a contradiction of physics, a difference of construction (dry 3 m column vs a
-   1 m column with a water table); recorded, not interpreted further.
+Lever invariance on this construction, where two completed realizations of one rung exist: clay A2
+SMG-storm vs PFMG at tol 1e-5, −0.0004 pp at t_end and +0.0012 pp at rain-off; clay A3 tol 1e-5 vs
+tol 1e-6 at rain-off, +0.003 pp. The clay ladder therefore mixes tolerance rungs (A1/A2/A4 at 1e-5,
+A3 at 1e-6) with a demonstrated lever effect three orders below the criterion. The MPI 2 × 2 probe
+of loam A3 (separate directory `~/parflow-runs/g0_mpi`) gave f_edge 0.39309 vs the serial 0.39310.
 
-## 4. Consequence for the plan (prereg §6; proposal for Arik's decision)
+Set-asides: the three stalled clay realizations above are the only non-counted runs on the corrected
+construction. Nothing was re-run in place; every tag has one directory.
 
-- Loam PASSES package A at 1 m: the graded 2 mm skin (A3, or A2 at ≤ 1 pp) is a usable host skin
-  for loam-class soils. Stage 2 (DX = 0.25 m) is running for loam and sand.
-- Dry clay FAILS package A: no converged three-rung sequence exists at any registered lever and the
-  books never close within the criterion. Package B (coarse 50 mm top) runs cleanly (books 2.3 %) but
-  is the unconverged coarse end of a 10 pp sequence, so by §4 it can only pass together with the
-  registered surface-skin closure — which was never built. The prereg's "FAIL on both → host
-  decision reopens" is therefore NOT yet triggered: B has not been evaluated with its closure.
-- **Proposal:** build the registered closure as "fine 1-D columns feeding the top cell" using the W2
-  engine in vertical planar mode (the same Richards solver that reproduced the resolved references to
-  ≤ 1 %, with gravity on): per host column, a 2 mm-resolved 1-D column takes the rain, returns the
-  infiltration flux to the host's 50 mm top cell as its top BC and the excess as ponding; the host
-  keeps redistribution, lateral flow and routing. Gate it (a) on 1-D column convergence (the same
-  three-rung criterion, in the column solver, where refinement is free), (b) against the ParFlow
-  loam A3 partition at 1 m (must agree within 1 pp on a cell that ParFlow can converge), then
-  (c) rerun the clay G0 cell with B + closure. If (c) still fails the books, the host decision reopens
-  as registered.
+## 3. The clay ladder at rain-off and at t_end
 
-## 5. Stage 2 (DX = 0.25 m; loam A2/A3, sand A3)
+| rung (top cell) | f@storm (rain-off, 0.6 d) | f at t_end (0.9 d) | Δ t_end − storm (pp) |
+|---|---|---|---|
+| A1 (18 mm) | 0.5799 | 0.5822 | +0.23 |
+| A2 (6 mm) | 0.6117 | 0.6140 | +0.23 |
+| A3 (2 mm) | 0.6233 (tol 1e-6); 0.6234 (tol 1e-5) | 0.6257 | +0.24 |
+| A4 (1 mm) | 0.6263 | 0.6286 | +0.23 |
 
-Running at the time of writing (started 15:35). Runtime is already a finding: the 0.25 m loam rungs
-(104 × 160 × 24 = 400 k cells, ss5) had completed 3 of 41 dumps after 50 min, i.e. roughly 10 h per
-0.9 simulated days on this machine versus 2 min at 1 m — a ~300× cost for a 16× cell count. Dense mode
-(DX ≈ trench width, plan §3.1) at acre scale is therefore not a workstation job with this host as
-configured; results are appended when the runs finish.
+Increments at rain-off 3.18, 1.16, 0.30 pp; at t_end 3.18, 1.17, 0.29 pp. The recession adds a
+uniform +0.23 pp (the pond draining after rain-off) and moves no increment: the partition is set
+during the storm, and the review's storm-end ladder (G0-3) and the registered t_end read agree.
+
+Meters on the counted rungs: `overlandsum` and the identity agree to 0.00–0.04 % of rain in every
+cell; the Manning reconstruction over-counts by +0.15 to +0.20 pp on clay, +0.32 pp on loam and
++2.1 to +2.3 pp on loam_int (19 mm ponds), the reason for §7.10.
+
+## 4. Registered predictions (prereg §5) versus outcomes
+
+| Item | Registered prediction | Outcome | Score |
+|---|---|---|---|
+| clay_ref | f decreases with refinement; \|A3 − A2\| < 1 pp; total shift a few pp | f RISES with refinement, +4.6 pp A1 → A4; \|A3 − A2\| = 1.17 pp; \|A4 − A3\| = 0.29 pp | direction wrong; magnitude right; convergence one rung later than predicted |
+| loam_ref | most mesh-sensitive cell; A1 over-predicts by > 5 pp; A2–A3 within 1–2 pp; likeliest FAIL | A1 UNDER-predicts by 3.0 pp; A2–A3 0.77 pp; PASS; not the most sensitive cell | direction wrong; magnitude smaller; the FAIL call wrong |
+| sand_int | A1 over-predicts by ~5 pp; converges by A3 | zero runoff at every rung | not testable: the cell was mis-specified (§7.8); kept as the null |
+| loam_int | (none — added after the review) | 0.4561 → 0.5346, +7.9 pp A1 → A4; the most mesh-sensitive cell | unregistered; recorded as a finding |
+| Solver | A3 needs ss20 or SMG in ≥ 1 cell; A1 clean at ss5 | loam, sand, loam_int clean at ss5 on every rung incl. A4; clay needs ss20 AND tol 1e-5 at A1/A2/A4 and completes A3 at ss20 / tol 1e-6 only; SMG neutral at tol 1e-5 and no rescue at 1e-6 | half right: the ladder is needed, but only in clay, and the working lever is tolerance, not preconditioner |
+| Runtime | unknown; the point of the gate | 1 m: seconds (sand) to 4–8 min (clay) per 0.9 d at ≤ 6 concurrent runs; up to 22 min under 4 runs + MPI; bar 1 h per storm-day never approached | measured |
+| DX effect | < 2 pp between 1 m and 0.25 m at converged A3 | stage 2 pending (§5) | open |
+
+## 5. Stage 2 (DX = 0.25 m; 104 × 160 × 24 = 399 k cells)
+
+Registered set (prereg §2 + §7.8): clay_ref, loam_ref, loam_int × A2/A3 and sand_int × A3 (7 runs);
+the §7.12 A4 extension applies per cell if its A3 increment exceeds 1 pp. The pre-correction launch
+(15:34, loam A2/A3, open face, two jobs beside three to four clay runs) was killed after the review; it
+had reached 3 of 41 dumps in 50 min, i.e. an extrapolated ~10 h per run — a loaded, pre-correction
+number that is not carried forward. The relaunch on the corrected construction measures the cost
+afresh; results and the DX-effect row of §4 are appended when the runs finish.
+
+MPI topology (§7.13): answer-invariant on the partition — three realizations of the 1 m loam A3 rung
+give f_edge 0.393100 (serial), 0.393092 (2 × 2) and 0.393110 (2 × 5), a 0.002 pp spread, books
+0.003–0.004 %. Back-to-back timing of that rung (26 × 40 × 24) on this machine under an external load
+of ~3 on 10 cores: serial 86 s, 2 × 2 (4 ranks) 31 s (2.8×), 2 × 5 (10 ranks) 69 s — ten ranks
+oversubscribe the loaded machine (load average 18 during the run). Stage 2 runs one job at a time at
+2 × 2, launched 2026-09-24 07:35 in the §7.14 order: sand A3 → loam A2, A3 → loam_int A2, A3 → clay A2
+(ss20, tol 1e-5) → clay A3 (ss20, tol 1e-6); log `~/parflow-runs/g0_stage2_corrected.log`. Wall-clocks
+per run are appended here as they land.
+
+## 6. What the corrected matrix taught (replaces the pre-review §3)
+
+1. **The 1–2 % "books" were an unmetered inflow, not solver drift.** The deck's default
+   `DirEquilRefPatch` toe face at 0.2 m head fed the ψ = −150 m columns: 1.93 % of rain in clay, 0.97 %
+   in loam, 1.08 % in sand (review G0-1, §7.5). Closed, the books read 0.00–0.04 % on every counted
+   rung and the partition moved by ≤ 0.1 pp. The earlier claim that "ParFlow's books on dry clay close
+   to ~2 %, not 1 %" is withdrawn.
+2. **In-place reruns spliced realizations** (review G0-2, §7.6): the pre-review ss80 "clean" clay
+   A1/A3 were ss20 storms with ss80 recessions. Every pre-correction realization is void (appendix A);
+   the drivers now clean the run directory, the deck reads only its own dumps and stamps each phase.
+3. **A diverged solve can still dump every frame** (the pre-correction clay A3 ss20 lost 14.8 % of the
+   rain at rain-off with all 41 frames present). On the corrected construction the three stalled clay
+   realizations are caught twice: by the phase stamp (storm reached 0.566 / 0.427 d; recession 0.0027 d)
+   and by the signed loss diagnostic (+10 %, +30 %). Both stay in the evaluator.
+4. **Dry clay converges, one rung later than loam.** Runoff rises as the skin thins (18 → 1 mm:
+   0.582 → 0.629): the coarse top cell over-admits the early sorptive intake into wilting-point clay.
+   Loam rises too (+3.0 pp, 18 → 2 mm) and the intense loam storm most of all (+7.9 pp, 18 → 1 mm):
+   the direction is the opposite of the in-house FEM's unit cell (coarse over-predicted runoff), whose
+   1 m column carried a water table. Recorded, not interpreted further.
+5. **The working solver lever on dry clay is the tolerance, not the preconditioner.** With the face
+   closed, clay A1 and A2 stall mid-storm at ss20 / tol 1e-6 (both with PFMG and with the SMG-storm
+   two-lever realization) and complete at tol 1e-5; A3 completes at tol 1e-6 but its tol 1e-5 twin dies
+   at the restart into the recession after 0.0027 d; A4 completes at tol 1e-5. The lever moves the answer
+   by ≤ 0.003 pp where both realizations exist. The B′ record's KINSOL plateau at fnorm ≈ 4e-6 (review
+   G0-7) is the mechanism. **Design input for W3/W4:** every sidecar chunk is a restart, and the lever
+   that completes a phase differs between phases, so the chunk driver needs a per-chunk retry ladder
+   (tol 1e-6 ↔ 1e-5, ss20) rather than one fixed setting.
+6. **The wall-clock on this Mac is a load measurement.** The same clay rung class takes ~4 min with
+   two concurrent runs, ~7.5 min with six, and ~22 min with four plus a 4-rank MPI job, at similar step
+   counts (244–304 storm rows). Cost estimates for stage 2 and W5 must be taken on a quiet machine.
+
+## 7. Consequence for the plan (prereg §6)
+
+- **Stage 1 PASS in all cells at 1 m.** By §6 the host skin for W3/W4 at 1 m is package A3: 2 mm top
+  cell, growth 1.5 capped at 0.3 m, NZ = 24 to H = 3 m (`g0_profiles.dz_profile("A3")`). A2 (6 mm) is
+  admissible for loam-class cells only (A2–A3 0.77 pp); clay and the intense storm need A3 (A3–A4
+  0.29 and 0.51 pp).
+- **Package B and the proposed 1-D column closure are withdrawn.** The pre-review clay "FAIL" was the
+  open face, the spliced directories and the tolerance floor, not the physics; B was run early
+  (§7.4) and is void with the rest of appendix A. No skin closure is needed at 1 m.
+- **Dense mode waits on stage 2.** The 0.25 m rung decides between "PASS at both DX" and "sparse host
+  only" (§6); nothing in stage 1 informs it except the cost of the 1 m runs.
+- **Solver policy for the sidecar** (item 5 above) goes into the W3/W4 pre-registration.
+
+## Appendix A — pre-correction realizations (VOID as evidence; kept for the audit trail)
+
+Open toe face (`DirEquilRefPatch` at 0.2 m head), lever reruns in shared directories (spliced), Manning
+edge meter. Quoted from the superseded record; do not cite these as G0 evidence.
+
+Loam and sand (ss5, PFMG): loam A1/A2/A3 f_edge 0.3622 / 0.3860 / 0.3936, identity 0.3530 / 0.3759 /
+0.3840, books 0.92–1.01 %; sand 0.0000 at every rung, books 1.0–1.2 %.
+
+Dry clay ladder (f_edge / f_ident / books %): A1 ss5 stalled 0.548 / 0.593 / 4.5; A1 ss20 0.5825 /
+0.5631 / 1.94; A1 ss20 + SMG stalled 0.442 / 0.685 / 24.3; A1 ss80 0.5830 / 0.5631 / 2.00 (spliced);
+A2 ss5 stalled 0.598 / 0.585 / 1.4; A2 ss20 stalled 0.583 / 0.625 / 4.2; A2 ss20 + SMG stalled 0.609 /
+0.595 / 1.4; A2 ss80 stalled (spliced) 0.583 / 0.625 / 4.2; A2 ss80 + Walker2 stalled 0.424 / 0.763 /
+33.9; A3 ss5 stalled 0.451 / 0.759 / 30.8; A3 ss20 all frames but 14.8 % lost at rain-off 0.6267 /
+0.7587 / 13.2; A3 ss20 + SMG stalled 0.574 / 0.652 / 7.7; A3 ss80 (spliced) 0.6263 / 0.6062 / 2.01;
+B (50 mm) ss20 0.5221 / 0.4994 / 2.27. Pre-correction 0.25 m loam A2/A3: killed at 3 of 41 dumps.

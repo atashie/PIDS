@@ -144,4 +144,13 @@ evaluated. Numbered in the order they were made; the adversarial review of 2026-
     distributed): a cost lever for stage 2, not a physics setting; answer-invariance vs the serial run is
     checked on a 1 m loam rung before use.
 
+14. **Stage-2 starting lever (2026-09-24 07:45, before any stage-2 run):** the 1 m matrix showed the
+    ss5 → ss20 climb is wasted on clay (every clay rung stalls at ss5 and at ss20 / tol 1e-6 except A3),
+    while loam, loam_int and sand are clean at ss5. Stage 2 therefore starts each cell at the lever that
+    completed its 1 m rung: loam_ref / loam_int / sand_int at ss5, tol 1e-6; clay_ref A2 at ss20, tol 1e-5
+    and clay_ref A3 at ss20, tol 1e-6; a stall is retried at the other tolerance. The levers are the
+    registered answer-invariant ones (§2; record §2 measures ≤ 0.003 pp between them). Process topology
+    per §7.13 is chosen from the back-to-back 1 m timing in the record §5. Order: sand, loam, loam_int,
+    clay (cheapest first, as §2). A4 per §7.12 if a cell's A3 increment exceeds 1 pp at 0.25 m.
+
 The original criteria of §4 apply to the rerun unchanged.
