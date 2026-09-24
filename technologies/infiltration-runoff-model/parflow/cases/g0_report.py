@@ -30,12 +30,17 @@ GRIDS = {1.0: (26, 40, NZ), 0.25: (104, 160, NZ)}
 RUNGS = ("A1", "A2", "A3", "A4")      # A4 (1 mm) = the registered extension when |A3-A2| > 1 pp (prereg §7.12)
 
 
-# (precond, eta, recession precond, tol) realizations the report looks for; tol 1e-5 is the B' record's rung
-LEVERS = tuple((pc, eta, rpc, tol) for tol in ("1e-6", "1e-5")
-               for pc, eta, rpc in (("PFMG", "EtaConstant", ""), ("SMG", "EtaConstant", ""), ("PFMG", "Walker2", ""), ("SMG", "EtaConstant", "PFMG")))
+# (precond, eta, recession precond, tol, recession substeps, recession tol) realizations the report looks
+# for; tol 1e-5 is the B' record's rung; the recession-only levers are the §7.15 retry ladder
+LEVERS = tuple((pc, eta, rpc, tol, rss, rtol) for tol in ("1e-6", "1e-5")
+               for pc, eta, rpc in (("PFMG", "EtaConstant", ""), ("SMG", "EtaConstant", ""), ("PFMG", "Walker2", ""),
+                                    ("SMG", "EtaConstant", "PFMG"), ("PFMG", "EtaConstant", "SMG"))
+               for rss, rtol in ((0, ""), (20, ""), (0, "1e-5"), (20, "1e-5"))
+               if rtol != tol)
 
 
-def env_for(cell, rung, dx, precond="PFMG", profile="x", eta="EtaConstant", rec_precond="", tol="1e-6"):
+def env_for(cell, rung, dx, precond="PFMG", profile="x", eta="EtaConstant", rec_precond="", tol="1e-6",
+            rec_substeps=0, rec_tol=""):
     """The deck environment for one G0 run (profile string only matters for the deck, not the tag).
     PF_NOGW=1 closes the subsurface (FluxConst 0 on every face): the deck's default DirEquilRefPatch
     toe face at 0.2 m head injected 1-2 % of the rain into the dry columns (review G0-1; RC precedent)."""
@@ -52,11 +57,16 @@ def env_for(cell, rung, dx, precond="PFMG", profile="x", eta="EtaConstant", rec_
         env["PF_REC_PRECOND"] = rec_precond
     if tol != "1e-6":
         env["PF_TOL"] = tol
+    if rec_substeps:
+        env["PF_REC_SUBSTEPS"] = str(rec_substeps)      # §7.15 recession-only levers
+    if rec_tol:
+        env["PF_REC_TOL"] = rec_tol
     return env
 
 
-def tag_for(cell, rung, dx, precond="PFMG", eta="EtaConstant", rec_precond="", tol="1e-6"):
-    return rs.tag_for(env_for(cell, rung, dx, precond, eta=eta, rec_precond=rec_precond, tol=tol), GRIDS[dx])
+def tag_for(cell, rung, dx, precond="PFMG", eta="EtaConstant", rec_precond="", tol="1e-6", rec_substeps=0, rec_tol=""):
+    return rs.tag_for(env_for(cell, rung, dx, precond, eta=eta, rec_precond=rec_precond, tol=tol,
+                              rec_substeps=rec_substeps, rec_tol=rec_tol), GRIDS[dx])
 
 
 def runoff_fraction(npz):
@@ -124,16 +134,20 @@ def main():
             fr, fi = {}, {}
             for rung in RUNGS:
                 best = None                                   # (books, f_e, f_i) of the cleanest non-stalled realization
-                n_found = 0
-                for pc, eta, rpc, tol in LEVERS:
-                    p = os.path.join(args.root, f"trench_{tag_for(cell, rung, dx, pc, eta, rpc, tol)}.npz")
-                    if not os.path.exists(p):
+                n_found, seen = 0, set()
+                for pc, eta, rpc, tol, rss, rtol in LEVERS:
+                    p = os.path.join(args.root, f"trench_{tag_for(cell, rung, dx, pc, eta, rpc, tol, rss, rtol)}.npz")
+                    if not os.path.exists(p) or p in seen:    # a suppressed suffix maps two levers to one file
                         continue
+                    seen.add(p)
                     n_found += 1
                     npz = fa.load(p)
                     f_e, f_i, books, stalled, loss, f_se, f_man = runoff_fraction(npz)
                     ss = int(np.asarray(npz["substeps"])) if "substeps" in npz else 0
-                    lever = (pc if eta == "EtaConstant" else f"{pc}+{eta[:3]}") + (f"/rec{rpc}" if rpc else "") + (f" ss{ss}" if ss else "") + (" tol5" if tol == "1e-5" else "")
+                    lever = ((pc if eta == "EtaConstant" else f"{pc}+{eta[:3]}") + (f"/rec{rpc}" if rpc else "")
+                             + (f"/recss{rss}" if rss else "") + ("/rectol5" if rtol == "1e-5" else "")
+                             + (f" ss{ss}" if ss else "") + (" tol5" if tol == "1e-5" else "")
+                             + (" storm<-" if ("storm_source" in npz and str(npz["storm_source"])) else ""))
                     print(f"{cell:>9s} {dx:>5.2f} {rung:>4s} {lever:>18s} {np.asarray(npz['times']).size:>6d} "
                           f"{str(stalled):>5s} {f_e:>7.4f} {f_i:>7.4f} {100*books:>7.2f} {100*loss:>6.2f} {f_se:>7.4f} {f_man:>7.4f}")
                     if not stalled and books <= 0.01 and (best is None or books < best[0]):

@@ -153,4 +153,19 @@ evaluated. Numbered in the order they were made; the adversarial review of 2026-
     per §7.13 is chosen from the back-to-back 1 m timing in the record §5. Order: sand, loam, loam_int,
     clay (cheapest first, as §2). A4 per §7.12 if a cell's A3 increment exceeds 1 pp at 0.25 m.
 
+15. **Recession-only rerun from a completed storm (2026-09-24 11:40, after the first 0.25 m loam rung):**
+    loam A2 at 0.25 m completed its storm in 3.7 h (storm-end f = 0.3848, +0.03 pp on the 1 m rung) and
+    then stalled 0.001 d into the recession restart (one accepted step, 200 linear-solver convergence
+    failures, PFMG). Rerunning a 4 h storm to retry a 1 min recession is waste, so the deck gains
+    `PF_STORM_FROM`: the recession is rerun as its own tagged realization that REUSES the completed storm
+    of the same construction (same tag minus recession levers; the storm's own step table must reach
+    the full duration; the storm frames are read from the source directory and its final pressure is
+    the recession IC; `storm_source` is saved in the summary). This is deviation 7's two-lever
+    realization made explicit, not review G0-2's undeclared splice: nothing is re-run in place and the
+    provenance is in the file. Recession-only levers, all tagged: `PF_REC_PRECOND` (`_rec<PC>`, from 7),
+    `PF_REC_SUBSTEPS` (`_recss<n>`), `PF_REC_TOL` (`_rectol<v>`). Retry ladder for a stalled stage-2
+    recession: recSMG → recss20 → rectol 1e-5 (the failure is linear convergence, so the preconditioner
+    first). A reused storm must reproduce the source's storm-end fraction exactly (same data); the
+    registered read stays at t_end. The evaluator lists every recession-only realization.
+
 The original criteria of §4 apply to the rerun unchanged.

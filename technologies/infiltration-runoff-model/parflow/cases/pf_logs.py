@@ -5,6 +5,7 @@ The step table in a run's `<name>.out.log` lists every accepted step as
 it got -- the dump files in a directory are not (a rerun in the same directory inherits stale dumps).
 """
 import os
+import re
 
 
 def step_table(log_path):
@@ -48,3 +49,18 @@ def own_dumps(paths, stamp_path):
         return list(paths)
     t0 = os.path.getmtime(stamp_path) - 1.0            # 1 s slack for filesystem timestamp granularity
     return [p for p in paths if os.path.getmtime(p) >= t0]
+
+
+_REC_LEVER = re.compile(r"_recss\d+|_rectol[0-9.e+-]+|_rec[A-Z][A-Za-z]*")
+
+
+def strip_rec_levers(tag):
+    """The tag with every recession-only lever suffix removed (`_rec<PC>`, `_recss<n>`, `_rectol<v>`):
+    the realization whose COMPLETED storm a recession-only rerun may reuse (deck `PF_STORM_FROM`;
+    G0 prereg §7.15). Same construction, same storm, a different recession lever, all tagged."""
+    return _REC_LEVER.sub("", tag)
+
+
+def phase_complete(log_path, duration):
+    """True when the run's own step table reached the phase's full duration."""
+    return reached(log_path) >= duration - 1e-9

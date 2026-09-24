@@ -63,3 +63,26 @@ def test_a4_extension_evaluates_the_three_finest_rungs():
     assert ok and d21 == pytest.approx(2.0, abs=0.01) and d32 == pytest.approx(0.7, abs=0.01) and "[A2-A4]" in why
     ok2, *_ = g.evaluate({"A1": 0.456, "A2": 0.510, "A3": 0.530})
     assert not ok2                                              # 5.4 then 2.0 pp: not converged on A1-A3
+
+
+def test_recession_only_levers_are_tagged_and_the_lever_table_has_no_duplicates():
+    # prereg §7.15: a recession-only rerun of a completed storm is its own tagged realization
+    assert g.tag_for("loam_ref", "A2", 0.25, rec_precond="SMG") == "loam_base_nogw_ic-150_sd0.6_dzA2_recSMG_h3_g104x160x24"
+    assert g.tag_for("loam_ref", "A2", 0.25, rec_substeps=20, rec_tol="1e-5") == \
+        "loam_base_nogw_ic-150_sd0.6_dzA2_recss20_rectol1e-5_h3_g104x160x24"
+    assert g.env_for("clay_ref", "A3", 0.25, rec_substeps=20, rec_tol="1e-5")["PF_REC_SUBSTEPS"] == "20"
+    assert len(set(g.LEVERS)) == len(g.LEVERS)
+    assert all(rtol != tol for (_, _, _, tol, _, rtol) in g.LEVERS)
+
+
+def test_storm_source_requires_a_complete_storm(tmp_path, monkeypatch):
+    import run_g0_local as rl
+    monkeypatch.setattr(rl, "RUN_DIR", str(tmp_path))
+    src, d, ok = rl.storm_source("loam_ref", "A2", 0.25, "PFMG", "EtaConstant", "1e-6")
+    assert src == "loam_base_nogw_ic-150_sd0.6_dzA2_h3_g104x160x24" and not ok
+    (tmp_path / "runs" / src).mkdir(parents=True)
+    log = tmp_path / "runs" / src / f"{src}_storm.out.log"
+    log.write_text("Sequence #  Time  dt  Dumpfile #  Recompute?\n  000001     3.000000e-01   1.0e-03 p\n")
+    assert not rl.storm_source("loam_ref", "A2", 0.25, "PFMG", "EtaConstant", "1e-6")[2]   # 0.3 of 0.6 d
+    log.write_text("Sequence #  Time  dt  Dumpfile #  Recompute?\n  000001     6.000000e-01   1.0e-03 p\n")
+    assert rl.storm_source("loam_ref", "A2", 0.25, "PFMG", "EtaConstant", "1e-6")[2]

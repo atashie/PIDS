@@ -260,3 +260,13 @@ def test_recession_preconditioner_tag():
     assert rs.tag_for(env, G) == "clay_base_nogw_pcSMG_recPFMG_g48x20x16"
     env2 = {"PF_FEATURE": "0", "PF_PRECOND": "SMG", "PF_REC_PRECOND": "SMG"}     # same as the run's: no suffix
     assert rs.tag_for(env2, G) == "clay_base_pcSMG_g48x20x16"
+
+
+def test_recession_substeps_and_tolerance_tags():
+    # G0 prereg §7.15: recession-only levers tagged after the preconditioner suffixes; suppressed when equal
+    env = {"PF_FEATURE": "0", "PF_NOGW": "1", "PF_REC_SUBSTEPS": "20", "PF_REC_TOL": "1e-5"}
+    assert rs.tag_for(env, G) == "clay_base_nogw_recss20_rectol1e-5_g48x20x16"
+    env2 = {"PF_FEATURE": "0", "PF_SUBSTEPS": "20", "PF_REC_SUBSTEPS": "20", "PF_TOL": "1e-5", "PF_REC_TOL": "1e-5"}
+    assert rs.tag_for(env2, G) == "clay_base_tol1e-5_g48x20x16"
+    env3 = {"PF_FEATURE": "0", "PF_REC_PRECOND": "SMG", "PF_REC_SUBSTEPS": "20"}
+    assert rs.tag_for(env3, G) == "clay_base_recSMG_recss20_g48x20x16"

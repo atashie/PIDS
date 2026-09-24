@@ -39,3 +39,18 @@ def test_own_dumps_rejects_files_older_than_the_run_database(tmp_path):
     fresh = tmp_path / "r.out.press.00001.pfb"; fresh.write_text("new")
     kept = pf_logs.own_dumps([str(stale), str(fresh)], str(db))
     assert kept == [str(fresh)]
+
+
+def test_strip_rec_levers_removes_only_recession_suffixes():
+    base = "clay_base_nogw_ic-150_sd0.6_tol1e-5_dzA2_pcSMG_h3_g26x40x24"
+    assert pf_logs.strip_rec_levers(base) == base
+    assert pf_logs.strip_rec_levers("clay_base_nogw_ic-150_sd0.6_tol1e-5_dzA2_pcSMG_recPFMG_h3_g26x40x24") == base
+    assert pf_logs.strip_rec_levers("loam_base_nogw_ic-150_sd0.6_dzA2_recSMG_recss20_rectol1e-5_h3_g104x160x24") == \
+        "loam_base_nogw_ic-150_sd0.6_dzA2_h3_g104x160x24"
+    assert pf_logs.strip_rec_levers("x_recss20_g1x1x1") == "x_g1x1x1"          # _recss is not a preconditioner name
+
+
+def test_phase_complete_reads_the_step_table(tmp_path):
+    p = tmp_path / "x.out.log"; p.write_text(LOG)
+    assert pf_logs.phase_complete(str(p), 2.654437e-3)
+    assert not pf_logs.phase_complete(str(p), 0.3)

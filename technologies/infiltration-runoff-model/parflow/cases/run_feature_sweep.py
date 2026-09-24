@@ -265,6 +265,12 @@ def tag_for(env, grid):
     rpc = env.get("PF_REC_PRECOND", "").strip()
     if rpc and rpc != pc:
         pcsuf += f"_rec{rpc}"                     # recession-phase preconditioner (two-lever realization)
+    rss = int(env.get("PF_REC_SUBSTEPS", "0") or 0)
+    if rss and rss != int(env.get("PF_SUBSTEPS", "5")):
+        pcsuf += f"_recss{rss}"                   # recession-only substeps (G0 §7.15)
+    rtol = env.get("PF_REC_TOL", "").strip()
+    if rtol and rtol != tol:
+        pcsuf += f"_rectol{rtol}"                 # recession-only tolerance (G0 §7.15)
     eta = env.get("PF_ETA", "EtaConstant")
     etasuf = "" if eta == "EtaConstant" else f"_eta{eta}"  # E2: non-default KINSOL forcing tagged
     # A0 conveyance construction (spike doc §2): pad geometry + storm-duration forcing, all tagged

@@ -219,9 +219,14 @@ N_STORM_FRAMES = 40 if (PAD_ON or FREE_OUTLET) else 20   # metered modes storm-d
 N_REC_FRAMES = 40 if (PAD_ON or FREE_OUTLET) else 20     # + rec-densified (iter-2 #4: books trapezoid)
 SUBSTEPS = int(os.environ.get("PF_SUBSTEPS", "5"))    # internal Growth substeps/dump; raise -> smaller dt (thin-cell CFL)
 REC_PRECOND = os.environ.get("PF_REC_PRECOND", "").strip()   # G0 (review G0-3): preconditioner for the RECESSION phase only
+REC_SUBSTEPS = int(os.environ.get("PF_REC_SUBSTEPS", "0") or 0)   # recession-only substeps (0 = SUBSTEPS); tagged _recss<n> (G0 §7.15)
+REC_TOL = os.environ.get("PF_REC_TOL", "").strip()                 # recession-only ResidualTol; tagged _rectol<v> (G0 §7.15)
+STORM_FROM = os.environ.get("PF_STORM_FROM", "").strip()           # reuse the COMPLETED storm of the same construction (recession-only
+                                                                   # rerun; provenance saved as storm_source; G0 §7.15)
 PF_P = int(os.environ.get("PF_P", "1"))                       # process topology (MPI ranks = P*Q); not a physics setting, untagged
 PF_Q = int(os.environ.get("PF_Q", "1"))
 import pf_logs                                        # the run's own progress proof (review G0-2 / W0-7)
+import shutil
 
 
 def configure_static(r, soil, feature, feature_on):
@@ -643,6 +648,10 @@ def run_scenario(soil_name, out_root):
     pcsuf = "" if PRECOND == "PFMG" else f"_pc{PRECOND}"    # E2: non-default preconditioner tagged
     if REC_PRECOND and REC_PRECOND != PRECOND:
         pcsuf += f"_rec{REC_PRECOND}"                           # recession-phase preconditioner (two-lever realization)
+    if REC_SUBSTEPS and REC_SUBSTEPS != SUBSTEPS:
+        pcsuf += f"_recss{REC_SUBSTEPS}"                        # recession-only substeps (G0 §7.15)
+    if REC_TOL and REC_TOL != TOL:
+        pcsuf += f"_rectol{REC_TOL}"                            # recession-only tolerance (G0 §7.15)
     etasuf = "" if ETA == "EtaConstant" else f"_eta{ETA}"   # E2: non-default forcing tagged
     padsuf = ""                                             # A0: pad construction + variants tagged
     if PAD_ON:
@@ -694,45 +703,73 @@ def run_scenario(soil_name, out_root):
 
     t_off, prev_final, sched = 0.0, None, []
     phases_reached, phases_complete = [], []
+    src_tag, src_dir = "", ""
+    if STORM_FROM:
+        # G0 prereg §7.15: a recession-only rerun reuses the COMPLETED storm of the same construction
+        # (same tag minus recession levers); the storm frames are read from the source directory and
+        # its final pressure is copied here as the recession IC. Declared and tagged, not a splice.
+        if TWO_STORM:
+            raise SystemExit("PF_STORM_FROM: the two-storm sequence has no single storm phase to reuse")
+        src_dir = STORM_FROM if os.path.isabs(STORM_FROM) else os.path.join(out_root, STORM_FROM)
+        src_tag = os.path.basename(os.path.normpath(src_dir))
+        if src_tag == tag or pf_logs.strip_rec_levers(src_tag) != pf_logs.strip_rec_levers(tag):
+            raise SystemExit(f"PF_STORM_FROM={src_tag}: not this construction ({tag}) minus its recession levers")
+        src_log = os.path.join(src_dir, f"{src_tag}_storm.out.log")
+        if not pf_logs.phase_complete(src_log, storm_dur):
+            raise SystemExit(f"PF_STORM_FROM={src_tag}: its storm is not complete "
+                             f"(reached {pf_logs.reached(src_log):.4f} of {storm_dur:.4f} d)")
+        print(f"  storm phase REUSED from {src_tag} (complete: reached {pf_logs.reached(src_log):.4f} d); "
+              f"only the recession runs here", flush=True)
     all_t, all_p, all_th, all_os, all_v = [], [], [], [], []
     vely_mode, vely_missing = ("absent" if (PAD_ON or FREE_OUTLET) else "off"), 0
     for pname, prate, dur, nfr in phases:
         dump = dur / nfr
         dt = dump / SUBSTEPS
-        r = Run(f"{tag}_{pname}", __file__)
-        configure_static(r, soil, FEATURE, FEATURE_ON)
-        if RUNON_ON:
-            r.PhaseSources.water.Geom.inlet.Value = RUNON if prate > 0 else 0.0   # runon ON during storm only
-        r.ICPressure.GeomNames = "domain"
-        r.Geom.domain.ICPressure.RefGeom = "domain"
-        if prev_final is None and IC_PSI is not None:
-            # coupled-recharge phase: UNIFORM matric potential (dry = wilting / wet = field
-            # capacity); no water table -- a uniformly-unsaturated deep column to recharge into
-            r.ICPressure.Type = "Constant"
-            r.Geom.domain.ICPressure.Value = IC_PSI
-        elif prev_final is None:
-            r.ICPressure.Type = "HydroStaticPatch"
-            r.Geom.domain.ICPressure.RefPatch = "z_lower"   # water table at z = Z_WT (psi = Z_WT - z)
-            r.Geom.domain.ICPressure.Value = Z_WT
+        run_name, run_dir = f"{tag}_{pname}", out_dir
+        if STORM_FROM and pname == "storm":
+            run_name, run_dir = f"{src_tag}_storm", src_dir       # §7.15: the completed storm, read in place
+            reached = pf_logs.reached(os.path.join(src_dir, f"{run_name}.out.log"))
         else:
-            r.ICPressure.Type = "PFBFile"
-            r.Geom.domain.ICPressure.RefPatch = "z_upper"
-            r.Geom.domain.ICPressure.FileName = prev_final  # in out_dir (the run cwd); carries the pond
-            if PF_P * PF_Q > 1:
-                r.dist(os.path.join(out_dir, prev_final))   # parallel runs need distributed input pfbs
-        r.Patch.z_upper.BCPressure.alltime.Value = -prate   # negative = into the domain; 0 = dry phase
-        if pname == "rec" and REC_PRECOND:
-            r.Solver.Linear.Preconditioner = REC_PRECOND      # declared two-lever realization (tagged _rec<pc>)
-        _set_timing(r, dt, dump, dur)
-        r.run(working_directory=out_dir)
-        reached = pf_logs.reached(os.path.join(out_dir, f"{tag}_{pname}.out.log"))
+            if pname == "rec" and REC_SUBSTEPS:
+                dt = dump / REC_SUBSTEPS                            # recession-only step floor (tagged _recss<n>)
+            r = Run(run_name, __file__)
+            configure_static(r, soil, FEATURE, FEATURE_ON)
+            if RUNON_ON:
+                r.PhaseSources.water.Geom.inlet.Value = RUNON if prate > 0 else 0.0   # runon ON during storm only
+            r.ICPressure.GeomNames = "domain"
+            r.Geom.domain.ICPressure.RefGeom = "domain"
+            if prev_final is None and IC_PSI is not None:
+                # coupled-recharge phase: UNIFORM matric potential (dry = wilting / wet = field
+                # capacity); no water table -- a uniformly-unsaturated deep column to recharge into
+                r.ICPressure.Type = "Constant"
+                r.Geom.domain.ICPressure.Value = IC_PSI
+            elif prev_final is None:
+                r.ICPressure.Type = "HydroStaticPatch"
+                r.Geom.domain.ICPressure.RefPatch = "z_lower"   # water table at z = Z_WT (psi = Z_WT - z)
+                r.Geom.domain.ICPressure.Value = Z_WT
+            else:
+                r.ICPressure.Type = "PFBFile"
+                r.Geom.domain.ICPressure.RefPatch = "z_upper"
+                r.Geom.domain.ICPressure.FileName = prev_final  # in out_dir (the run cwd); carries the pond
+                if PF_P * PF_Q > 1:
+                    r.dist(os.path.join(out_dir, prev_final))   # parallel runs need distributed input pfbs
+            r.Patch.z_upper.BCPressure.alltime.Value = -prate   # negative = into the domain; 0 = dry phase
+            if pname == "rec" and REC_PRECOND:
+                r.Solver.Linear.Preconditioner = REC_PRECOND      # declared two-lever realization (tagged _rec<pc>)
+            if pname == "rec" and REC_TOL:
+                r.Solver.Nonlinear.ResidualTol = float(REC_TOL)   # recession-only tolerance (tagged _rectol<v>)
+            _set_timing(r, dt, dump, dur)
+            r.run(working_directory=out_dir)
+            reached = pf_logs.reached(os.path.join(out_dir, f"{run_name}.out.log"))
         phases_reached.append(reached)
         phases_complete.append(bool(reached >= dur - 1e-9))
         if not phases_complete[-1]:
             print(f"  !! phase {pname} INCOMPLETE: reached {reached:.4f} of {dur:.4f} d (stall) -- the summary is "
                   f"flagged; frames beyond this time do not exist for this run", flush=True)
-        t_p, p_p, th_p, os_p, v_p, vm_p, vs_p = _read_series(out_dir, f"{tag}_{pname}", dump, por)
-        prev_final = os.path.basename(_final_press(out_dir, f"{tag}_{pname}"))
+        t_p, p_p, th_p, os_p, v_p, vm_p, vs_p = _read_series(run_dir, run_name, dump, por)
+        prev_final = os.path.basename(_final_press(run_dir, run_name))
+        if run_dir != out_dir:
+            shutil.copyfile(os.path.join(run_dir, prev_final), os.path.join(out_dir, prev_final))  # recession IC in the run cwd
         if prate > 0:
             sched.append((t_off, t_off + dur, prate))
         k = 0 if not all_t else 1                            # drop each later phase's shared t=0 frame
@@ -768,6 +805,7 @@ def run_scenario(soil_name, out_root):
              dz_scale=np.array(dz_scale_list()), zgrowth=ZGROWTH,
              rate=rate, storm_dur=storm_dur, t_end=t_end, nogw=nogw,
              precond=PRECOND, eta_choice=ETA, substeps=SUBSTEPS, rec_precond=(REC_PRECOND or ""),
+             rec_substeps=REC_SUBSTEPS, rec_tol=(REC_TOL or ""), storm_source=src_tag,   # G0 §7.15 provenance
              phases_reached=np.array(phases_reached, float), phases_complete=np.array(phases_complete, bool),
              feat_porosity=(FEATURE["theta_s"] if FEATURE_ON else np.nan), theta_percell=True,
              # A0 conveyance-construction metadata (standing rule 2 + spike doc §3, A1 #1: EVERY
