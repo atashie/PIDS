@@ -134,7 +134,8 @@ Stage-2 results so far (0.25 m, 2 × 2 ranks, external load ~2–3 on the 10 cor
 | loam_int | A2 | ss5, `_recss20_mf9` | complete | complete | 0.5060 | **0.5116** (identity 0.5102; books 0.14 %) | 4100 s |
 | loam_int | A3 | ss5, `_recss20_mf9` | complete | complete | 0.5260 | **0.5317** (identity 0.5303; books 0.14 %) | 2742 s |
 | clay_ref | A2 | ss20, tol 1e-5, `_mf9` (recession at the storm's ss20, so no `_recss` tag) | complete (10.5 h) | complete | 0.6096 | **0.6116** (identity 0.6141; books 0.25 %) | 37799 s |
-| clay_ref | A3 | ss20, tol 1e-6, `_mf9` | running since 2026-09-25 05:28 | | | | |
+| clay_ref | A3 | ss20, tol 1e-6, `_mf9` | complete (7.1 h) | complete | 0.6248 | **0.6268** (identity 0.6263; books 0.04 %) | 25598 s |
+| clay_ref | A4 | ss20, tol 1e-5, `_mf9` (§7.12 at 0.25 m) | launched 2026-09-25 12:40 | | | | |
 | loam_int | A4 | ss5, `_recss20_mf9` (§7.12 at 0.25 m) | complete | complete | 0.5310 | **0.5367** (identity 0.5354; books 0.12 %) | 6714 s |
 
 The loam A2 storm at 0.25 m ends at f = 0.3848 against 0.3845 at 1 m (+0.03 pp): the DX effect at
@@ -176,8 +177,13 @@ run (112 min): 0.5116 → 0.5317 → 0.5367 (edge; 2.01 then 0.50 pp) and 0.5102
 0.51 pp). DX effects: loam_int A2 +0.18 / +0.04, A3 +0.22 / +0.09, A4 +0.20 / +0.08 pp (edge /
 identity). **Clay A2 at 0.25 m:** 0.6116 / 0.6141 against 0.6140 / 0.6137 at 1 m, i.e. −0.24 /
 +0.04 pp; the two meters at 0.25 m sit 0.25 % of rain apart (books), which is the whole spread. The
-storm took 10.5 h on 2 × 2 ranks (2.8× the 0.25 m loam A2 storm; 22 min at 1 m under load). Clay A3
-at 0.25 m is running; if its increment on A2 exceeds 1 pp, §7.12 asks for clay A4 at 0.25 m as well.
+storm took 10.5 h on 2 × 2 ranks (2.8× the 0.25 m loam A2 storm; 22 min at 1 m under load). **Clay A3
+at 0.25 m:** 0.6268 / 0.6263 against 0.6257 / 0.6258 at 1 m (+0.10 / +0.06 pp), books
+0.04 %, 7.1 h. The 0.25 m increment on A2 is 1.52 pp (edge) / 1.22 pp (identity) against 1.17 /
+1.21 pp at 1 m — the edge-meter increment is inflated by the A2 realization's 0.25 % books (its edge
+meter reads 0.25 pp under its identity), the identity increment matches the 1 m ladder. Both exceed
+1 pp, so §7.12 applies as it did at 1 m (where A4 brought the increment to 0.29 pp): clay A4 at 0.25 m
+was launched (12:40) with the 1 m A4 lever (ss20, tol 1e-5) and the failure budget.
 
 Driver defect found by the clay A2 run and fixed: the deck drops the `_recss<n>` suffix when the
 recession's substeps equal the storm's, the driver did not, so it looked for `_recss20_mf9` where the
