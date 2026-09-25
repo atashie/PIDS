@@ -135,7 +135,7 @@ Stage-2 results so far (0.25 m, 2 × 2 ranks, external load ~2–3 on the 10 cor
 | loam_int | A3 | ss5, `_recss20_mf9` | complete | complete | 0.5260 | **0.5317** (identity 0.5303; books 0.14 %) | 2742 s |
 | clay_ref | A2 | ss20, tol 1e-5, `_mf9` (recession at the storm's ss20, so no `_recss` tag) | complete (10.5 h) | complete | 0.6096 | **0.6116** (identity 0.6141; books 0.25 %) | 37799 s |
 | clay_ref | A3 | ss20, tol 1e-6, `_mf9` | running since 2026-09-25 05:28 | | | | |
-| loam_int | A4 | ss5, `_recss20_mf9` (§7.12 at 0.25 m) | launched 2026-09-25 09:15 | | | | |
+| loam_int | A4 | ss5, `_recss20_mf9` (§7.12 at 0.25 m) | complete | complete | 0.5310 | **0.5367** (identity 0.5354; books 0.12 %) | 6714 s |
 
 The loam A2 storm at 0.25 m ends at f = 0.3848 against 0.3845 at 1 m (+0.03 pp): the DX effect at
 this rung is at the noise level of the meters. Its cost is not spread evenly: the dump interval at
@@ -171,7 +171,9 @@ reads an identity of −0.46 % of rain at 0.25 m against −0.02 % at 1 m, loam 
 **Intense loam at 0.25 m (A2/A3):** 0.5116 → 0.5317 on the edge meter and 0.5102 → 0.5303 on the
 identity, an increment of 2.01 pp on both — the same shape as its 1 m A1–A3 window (1.97 pp), where
 the A4 rung brought the increment to 0.51 pp. §7.12 applies per cell and per DX, so A4 at 0.25 m was
-launched (09:15). DX effects so far: loam_int A2 +0.18 / +0.04 pp, A3 +0.22 / +0.09 pp (edge /
+run (112 min): 0.5116 → 0.5317 → 0.5367 (edge; 2.01 then 0.50 pp) and 0.5102 → 0.5303 → 0.5354
+(identity; 2.01 then 0.51 pp) — **PASS on A2–A4 at 0.25 m**, the same ladder shape as at 1 m (1.97,
+0.51 pp). DX effects: loam_int A2 +0.18 / +0.04, A3 +0.22 / +0.09, A4 +0.20 / +0.08 pp (edge /
 identity). **Clay A2 at 0.25 m:** 0.6116 / 0.6141 against 0.6140 / 0.6137 at 1 m, i.e. −0.24 /
 +0.04 pp; the two meters at 0.25 m sit 0.25 % of rain apart (books), which is the whole spread. The
 storm took 10.5 h on 2 × 2 ranks (2.8× the 0.25 m loam A2 storm; 22 min at 1 m under load). Clay A3
