@@ -73,11 +73,13 @@ def gate_H0(out):
     t0 = time.perf_counter()
     r = ph.build_host_run("storm", cfg, wd, ic=("const", -150.0), stop=STORM, dump=STORM / 20, dt0=STORM / 20 / 5,
                           max_step=STORM / 20, top=("const", -RATE), script=__file__)
-    r.run(working_directory=wd)
+    with ph._clean_argv(__file__):
+        r.run(working_directory=wd)
     assert pf_logs.phase_complete(os.path.join(wd, "storm.out.log"), STORM), "H0 storm incomplete"
     r = ph.build_host_run("rec", cfg, wd, ic=("pfb", "storm.out.press.00020.pfb"), stop=REC, dump=REC / 20,
                           dt0=REC / 20 / 5, max_step=REC / 20, top=("const", 0.0), script=__file__)
-    r.run(working_directory=wd)
+    with ph._clean_argv(__file__):
+        r.run(working_directory=wd)
     assert pf_logs.phase_complete(os.path.join(wd, "rec.out.log"), REC), "H0 recession incomplete"
     wall = time.perf_counter() - t0
     a, b = phase_totals(wd, "storm", 20, cfg), phase_totals(wd, "rec", 20, cfg)
@@ -89,7 +91,8 @@ def gate_H0(out):
     wdb = fresh(os.path.join(out, "H0b"))
     r = ph.build_host_run("storm", cfg, wdb, ic=("const", -150.0), stop=STORM, dump=STORM / 20, dt0=STORM / 20 / 5,
                           max_step=STORM / 20, top=("const", -RATE), slopes="pfb", manning="pfb", script=__file__)
-    r.run(working_directory=wdb)
+    with ph._clean_argv(__file__):
+        r.run(working_directory=wdb)
     ab = phase_totals(wdb, "storm", 20, cfg)
     res = dict(f_edge=f_edge, f_ident=f_ident, books=abs(f_edge - f_ident), f_edge_storm_end=f_edge_storm,
                d_edge_vs_G0_pp=100 * (f_edge - G0_LOAM_A3["f_edge"]), d_ident_vs_G0_pp=100 * (f_ident - G0_LOAM_A3["f_ident"]),

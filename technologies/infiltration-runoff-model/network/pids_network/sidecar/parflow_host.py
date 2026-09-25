@@ -12,6 +12,7 @@ succeeded (`pf_logs.phase_complete`, Codex G0-S2-05); the retry ladder is the re
 
 `parflow` (pftools) is imported lazily so the pure parts (fields, bands, ledger) are testable anywhere.
 """
+import contextlib
 import json
 import os
 import shutil
@@ -38,6 +39,18 @@ SOILS = {
 # the registered per-chunk retry ladder (W4a prereg §2): each rung = settings overriding attempt 1
 LADDER = (dict(), dict(dt_div=4.0), dict(tol=1e-5), dict(maxfail=9))
 LADDER_NAMES = ("carried step", "step/4", "tol 1e-5", "mf9")
+
+
+@contextlib.contextmanager
+def _clean_argv(script):
+    """pftools' Run parses sys.argv (its own -p/-q/--working-directory options) and exits on anything else:
+    under pytest or a driver with its own arguments it must see a bare command line."""
+    saved = sys.argv
+    sys.argv = [script]
+    try:
+        yield
+    finally:
+        sys.argv = saved
 
 
 def rnd(x):
@@ -190,7 +203,8 @@ def build_host_run(name, cfg, work_dir, *, ic, stop, dump, dt0, max_step, top=("
     exactly the G0 deck) | 'pfb' (the cfg fields written to work_dir). Times are rounded to BASE."""
     from parflow import Run
     from parflow.tools.io import write_pfb
-    r = Run(name, script or __file__)
+    with _clean_argv(script or __file__):
+        r = Run(name, script or __file__)
     r.FileVersion = 4
     r.Process.Topology.P, r.Process.Topology.Q, r.Process.Topology.R = cfg.procs[0], cfg.procs[1], 1
     r.ComputationalGrid.Lower.X = r.ComputationalGrid.Lower.Y = r.ComputationalGrid.Lower.Z = 0.0
@@ -373,7 +387,8 @@ class ParFlowHost:
                                top=("pfb", tf), evap_pfb=ev, tol=tol, maxfail=mf,
                                slopes="pfb" if self.sump else "const", manning="pfb" if self.sump else "const",
                                fbz_pfb=self.fbz)
-            r.run(working_directory=wd)
+            with _clean_argv(__file__):
+                r.run(working_directory=wd)
             log = os.path.join(wd, f"{name}.out.log")
             if pf_logs.phase_complete(log, dt):
                 done = (name, a, log)
