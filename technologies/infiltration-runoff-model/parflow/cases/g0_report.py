@@ -41,7 +41,7 @@ LEVERS = tuple((pc, eta, rpc, tol, rss, rtol, mf, rmf) for tol in ("1e-6", "1e-5
 
 
 def env_for(cell, rung, dx, precond="PFMG", profile="x", eta="EtaConstant", rec_precond="", tol="1e-6",
-            rec_substeps=0, rec_tol="", maxfail=3, rec_maxfail=0):
+            rec_substeps=0, rec_tol="", maxfail=3, rec_maxfail=0, substeps=None):
     """The deck environment for one G0 run (profile string only matters for the deck, not the tag).
     PF_NOGW=1 closes the subsurface (FluxConst 0 on every face): the deck's default DirEquilRefPatch
     toe face at 0.2 m head injected 1-2 % of the rain into the dry columns (review G0-1; RC precedent)."""
@@ -66,13 +66,19 @@ def env_for(cell, rung, dx, precond="PFMG", profile="x", eta="EtaConstant", rec_
         env["PF_MAXFAIL"] = str(maxfail)                # §7.16 failure budget (Solver.MaxConvergenceFailures)
     if rec_maxfail:
         env["PF_REC_MAXFAIL"] = str(rec_maxfail)
+    if substeps is not None:
+        env["PF_SUBSTEPS"] = str(substeps)              # untagged itself, but the deck suppresses _recss<n> when equal to it
     return env
 
 
 def tag_for(cell, rung, dx, precond="PFMG", eta="EtaConstant", rec_precond="", tol="1e-6", rec_substeps=0, rec_tol="",
-            maxfail=3, rec_maxfail=0):
+            maxfail=3, rec_maxfail=0, substeps=None):
+    """The deck's tag for this realization. `substeps` matters only through the deck's rule that a recession
+    substep count equal to the storm's is not tagged (found the hard way: the driver derived `_recss20_mf9`
+    for a run the deck named `_mf9`, and reported a completed run as FAILED)."""
     return rs.tag_for(env_for(cell, rung, dx, precond, eta=eta, rec_precond=rec_precond, tol=tol,
-                              rec_substeps=rec_substeps, rec_tol=rec_tol, maxfail=maxfail, rec_maxfail=rec_maxfail), GRIDS[dx])
+                              rec_substeps=rec_substeps, rec_tol=rec_tol, maxfail=maxfail, rec_maxfail=rec_maxfail,
+                              substeps=substeps), GRIDS[dx])
 
 
 def runoff_fraction(npz):

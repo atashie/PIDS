@@ -77,6 +77,11 @@ def test_recession_only_levers_are_tagged_and_the_lever_table_has_no_duplicates(
     assert g.tag_for("clay_ref", "A2", 0.25, maxfail=9) == "clay_base_nogw_ic-150_sd0.6_dzA2_mf9_h3_g104x160x24"
     assert g.tag_for("loam_ref", "A2", 0.25, rec_maxfail=9) == "loam_base_nogw_ic-150_sd0.6_dzA2_recmf9_h3_g104x160x24"
     assert g.env_for("clay_ref", "A2", 0.25, maxfail=9)["PF_MAXFAIL"] == "9"
+    # the deck drops _recss<n> when it equals the storm's substeps: the driver's tag must follow the deck's
+    assert g.tag_for("clay_ref", "A2", 0.25, tol="1e-5", rec_substeps=20, maxfail=9, substeps=20) == \
+        "clay_base_nogw_ic-150_sd0.6_tol1e-5_dzA2_mf9_h3_g104x160x24"
+    assert g.tag_for("clay_ref", "A2", 0.25, tol="1e-5", rec_substeps=20, maxfail=9, substeps=5) == \
+        "clay_base_nogw_ic-150_sd0.6_tol1e-5_dzA2_recss20_mf9_h3_g104x160x24"
 
 
 def test_storm_source_requires_a_complete_storm(tmp_path, monkeypatch):

@@ -67,7 +67,8 @@ def storm_source(cell, rung, dx, precond, eta, tol, maxfail=3):
 
 def _run(cell, rung, dx, precond, substeps, eta="EtaConstant", rec_precond="", tol="1e-6", procs="1x1",
          rec_substeps=0, rec_tol="", storm_from=False, maxfail=3, rec_maxfail=0):
-    tag = g0.tag_for(cell, rung, dx, precond, eta, rec_precond, tol, rec_substeps, rec_tol, maxfail, rec_maxfail)
+    tag = g0.tag_for(cell, rung, dx, precond, eta, rec_precond, tol, rec_substeps, rec_tol, maxfail, rec_maxfail,
+                     substeps=substeps)                   # the deck's tag, incl. its _recss suppression rule
     summary = os.path.join(RUN_DIR, "summaries", f"trench_{tag}.npz")
     if os.path.exists(summary):
         return tag, "skip (done)", 0.0
