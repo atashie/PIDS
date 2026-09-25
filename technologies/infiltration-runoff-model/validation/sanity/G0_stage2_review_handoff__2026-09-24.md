@@ -176,13 +176,18 @@ Sump routing (W3 keys record §3.3); V1c refinement pre-registration; sidecar so
 (per-chunk retry ladder: `_mf9` + `_recss20`-style restart step, record §6.5/§6.8); dense mode after
 the clay 0.25 m result and cost.
 
-## Appendix — commit timestamps
-- `fbb8bc0` 2026-09-24 17:06:43 -0400 — G0 stage 2: loam @ 0.25 m PASSES the registered two-rung set (0.3859→0.3942, 0.83 pp; DX effect at A
-- `ff47fe1` 2026-09-24 13:32:54 -0400 — record(G0): stage 2 so far — sand null; loam A2 @ 0.25 m f 0.3859/0.3843 vs 0.3854/0.3855 at 1 m (+0
-- `d89dbba` 2026-09-24 13:32:01 -0400 — G0: the stall mechanism — ParFlow aborts a step after 3 failed attempts (Solver.MaxConvergenceFailur
-- `f46907f` 2026-09-24 11:24:53 -0400 — G0: recession-only rerun from a completed storm (prereg §7.15) — deck PF_STORM_FROM reuses the same 
-- `0d62feb` 2026-09-24 07:34:00 -0400 — record(G0): corrected stage 1 PASSES in all four cells at 1 m — clay 0.5822→0.6140→0.6257→0.6286 (A2
+## Appendix — commit timestamps (oldest at the bottom; the commit that adds this appendix is not listed)
+- `881d211` 2026-09-25 13:29:28 -0400 — G0 stage 2 COMPLETE: clay A4 @ 0.25 m 0.6264/0.6294 (50 min) → clay PASS on A2–A4 at 0.25 m; all four cells pa
+- `e6a8e54` 2026-09-25 12:36:31 -0400 — record(G0): clay A3 @ 0.25 m 0.6268/0.6263 (+0.11/+0.05 pp vs 1 m; 7.1 h); increment on A2 1.52/1.22 pp > 1 pp
+- `98b8ea7` 2026-09-25 11:01:29 -0400 — record(G0): loam_int @ 0.25 m PASSES on A2–A4 (0.5116→0.5317→0.5367; 2.01, 0.50 pp; DX effect +0.20/+0.08 pp a
+- `5b573fb` 2026-09-25 09:09:01 -0400 — record(G0): stage 2 — loam_int A2/A3 @ 0.25 m (0.5116→0.5317, 2.01 pp → A4 per §7.12 launched), clay A2 @ 0.25
+- `85d9510` 2026-09-25 09:09:01 -0400 — G0 driver: derive the deck's exact tag (the deck drops _recss<n> when it equals the storm's substeps; the driv
+- `be81333` 2026-09-24 17:16:52 -0400 — handoff: A4-extension timing verified from git and file mtimes
+- `6eba5e7` 2026-09-24 17:16:21 -0400 — G0: review handoff DRAFT for the Codex pass (commit map, file:line pointers, rationale, landed results; stage-
+- `fbb8bc0` 2026-09-24 17:06:43 -0400 — G0 stage 2: loam @ 0.25 m PASSES the registered two-rung set (0.3859→0.3942, 0.83 pp; DX effect at A3 +0.11/−0
+- `ff47fe1` 2026-09-24 13:32:54 -0400 — record(G0): stage 2 so far — sand null; loam A2 @ 0.25 m f 0.3859/0.3843 vs 0.3854/0.3855 at 1 m (+0.05/−0.12 
+- `d89dbba` 2026-09-24 13:32:01 -0400 — G0: the stall mechanism — ParFlow aborts a step after 3 failed attempts (Solver.MaxConvergenceFailures, two ha
+- `f46907f` 2026-09-24 11:24:53 -0400 — G0: recession-only rerun from a completed storm (prereg §7.15) — deck PF_STORM_FROM reuses the same constructi
+- `0d62feb` 2026-09-24 07:34:00 -0400 — record(G0): corrected stage 1 PASSES in all four cells at 1 m — clay 0.5822→0.6140→0.6257→0.6286 (A2–A4), loam
 - `7bce912` 2026-09-23 16:52:16 -0400 — drivers: copy pf_logs.py with the deck
-- `85282ec` 2026-09-23 16:33:37 -0400 — G0: runoff metered with ParFlow's own overlandsum (identity to 0.01 %; Manning +4 % at 19 mm ponds),
-- `c9b5ca3` 2026-09-23 16:22:49 -0400 — review(W0+G0): integrate the adversarial review — closed toe face, run-dir hygiene, provenance stamp
-- `7000cb5` 2026-09-23 15:49:21 -0400 — record(W0): bp1_wt_base stalls natively at ss5/ss20/SMG (series-only; flagged STALLED in the manifes
+- `85282ec` 2026-09-23 16:33:37 -0400 — G0: runoff metered with ParFlow's own overlandsum (identity to 0.01 %; Manning +4 % at 19 mm ponds), tol 1e-5 
