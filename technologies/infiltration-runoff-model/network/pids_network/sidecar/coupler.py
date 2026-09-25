@@ -38,8 +38,18 @@ class CouplerResult:
 
 class Coupler:
     def __init__(self, host, net, seg_sump_cells, seg_kernel_cells, z_rim, submodel=None, dt_h=1 / 144,
-                 substeps=20):
+                 substeps=20, spill_to=None, d_s=None, dt_h_fn=None):
+        """spill_to / d_s (plan §3.4 rev. 3.1): the SIDECAR spills -- at each chunk boundary the pond above the rim
+        d_s in a sump cell is moved to spill_to[cell] as a positive top flux over the next chunk and removed from
+        the sump by an equal negative flux (a kinematic pit never overtops by itself). dt_h_fn(t) -> chunk length
+        overrides dt_h when given (the storm/recession chunk rule)."""
         self.host, self.net = host, net
+        self.spill_to = dict(spill_to) if spill_to else {}
+        self.d_s = float(d_s) if d_s is not None else None
+        self.dt_h_fn = dt_h_fn
+        if self.spill_to:
+            sumps = {c for cs in seg_sump_cells.values() for c in cs}
+            assert not (set(self.spill_to.values()) & sumps), "spill target must not be a sump cell"
         self.seg_sump = seg_sump_cells
         self.seg_kernel = seg_kernel_cells
         self.z_rim = z_rim
@@ -75,11 +85,12 @@ class Coupler:
         rain_cum = outlet_cum = 0.0
         exchange_cum = 0.0
         return_cum = 0.0
+        spill_cum = 0.0
         times, ponds, fulls, rets, runs, outs, exs = [0.0], [host.pond_volume()], [False], [0.0], [0.0], [0.0], [0.0]
         t = 0.0
         runoff_prev = host.runoff_out
         while t < t_end - 1e-15:
-            dt = min(self.dt_h, t_end - t)
+            dt = min(self.dt_h if self.dt_h_fn is None else float(self.dt_h_fn(t)), t_end - t)
             # ---- 1. network + sub-models over dt ----
             inflow = np.array([removed_prev.get(s.sid, 0.0) / dt for s in net.segments])
             E = np.zeros(n)
@@ -124,18 +135,28 @@ class Coupler:
                 kc = self.seg_kernel[s.sid]
                 for (j, i) in kc:
                     src[j, i] += exch_rate[k] / len(kc)
+            spill = {c: 0.0 for c in cells_all}
+            if self.spill_to:
+                for c in cells_all:
+                    excess = max(host.pond[c] - self.d_s, 0.0)           # measured at the chunk start
+                    if excess > 0.0 and c in self.spill_to:
+                        spill[c] = excess / dt                            # m/d out of the sump, into its neighbour
+                        tj, ti = self.spill_to[c]
+                        top[tj, ti] += spill[c]
             for c in cells_all:
-                top[c] = pos[c] - drain[c]           # the host sees ONE net top flux per cell
+                top[c] = pos[c] - drain[c] - spill[c]   # the host sees ONE net top flux per cell
             P_before = {c: host.pond[c] for c in cells_all}
             host.run_chunk(dt, top, src)
             # ---- 3. read back: the drain captured what the host removed from the pond PLUS the part of
             # the positive top flux (rain + return) it consumed before that water reached the pond ----
-            captured = {c: host.removed[c] + min(pos[c], drain[c]) * dt * area for c in cells_all}
+            captured_tot = {c: host.removed[c] + min(pos[c], drain[c] + spill[c]) * dt * area for c in cells_all}
+            captured = {c: captured_tot[c] - spill[c] * dt * area for c in cells_all}   # the network's share
+            spill_cum += float(sum(spill[c] for c in cells_all)) * dt * area
             for s in net.segments:
                 removed_prev[s.sid] = float(sum(captured[c] for c in self.seg_sump[s.sid]))
             for c in cells_all:
                 dP = (host.pond[c] - P_before[c]) * area
-                q_hat[c] = max((captured[c] + dP) / (dt * area), 0.0) if host.pond[c] > 1e-12 else 0.0
+                q_hat[c] = max((captured_tot[c] + dP) / (dt * area), 0.0) if host.pond[c] > 1e-12 else 0.0
             rain_cum += float(rain(t)) * dt * host.nx * host.ny * area
             return_cum += ret_total * dt
             t += dt
@@ -147,7 +168,7 @@ class Coupler:
         pending = float(sum(removed_prev.values()))
         led = dict(rain=rain_cum, dS_host=host.storage() - S_host0, dS_pond=host.pond_volume() - P0,
                    dS_network=float(V.sum()), runoff_out=host.runoff_out, subsurf_out=host.subsurf_out,
-                   Q_outlet=outlet_cum, pending=pending, exchange=exchange_cum, **{"return": return_cum})
+                   Q_outlet=outlet_cum, pending=pending, exchange=exchange_cum, spill=spill_cum, **{"return": return_cum})
         led["resid"] = (led["rain"] - led["dS_host"] - led["dS_pond"] - led["dS_network"] - led["runoff_out"]
                         - led["subsurf_out"] - led["Q_outlet"] - led["pending"])
         closure = max((m.ledger_closure for m in self.subs.values()), default=float("nan"))

@@ -102,3 +102,34 @@ def test_exchange_in_loop_books_host_source_and_closes():
     assert L["exchange"] > 0                                   # fill -> dry loam: water left the network
     assert host.source_total == pytest.approx(L["exchange"], rel=1e-8)   # and arrived in the host
     assert np.isfinite(res.submodel_closure) and res.submodel_closure < 1e-6
+
+
+def test_sidecar_spill_equals_host_overtop_up_to_the_lag():
+    # plan §3.4 rev. 3.1: a kinematic pit never overtops; the coupler moves the pond above the rim to the
+    # neighbour one chunk late. On the mock host the two mechanisms must deliver the same water (lag aside).
+    from pids_network.sidecar.host import MockHost
+    from pids_network.sidecar.coupler import Coupler
+    from pids_network import Segment, Network, Blocked
+
+    def run(spill):
+        # 3 rows: 0 = upslope (routes into the sump), 1 = sump, 2 = the spill target (a plain cell that keeps its pond)
+        host = MockHost(nx=1, ny=3, dx=1.0, dy=1.0, f_inf=np.array([[0.05], [0.0], [0.0]]),
+                        s_cap=np.array([[0.2], [0.2], [0.2]]), sump_cells=[(1, 0)],
+                        d_s=(np.inf if spill else 0.05), psi_kernel=-1.0, route_to={(0, 0): (1, 0)})
+        seg = Segment(sid=0, kind="channel", L=1.0, w=0.3, D=0.3, z_bed=0.0, n_f=0.4, K_f=864.0)
+        net = Network([seg]); net.add_outlet(0, Blocked())
+        c = Coupler(host, net, seg_sump_cells={0: [(1, 0)]}, seg_kernel_cells={0: [(1, 0)]}, z_rim={0: 0.3}, dt_h=1 / 144,
+                    spill_to={(1, 0): (2, 0)} if spill else None, d_s=0.05 if spill else None)
+        res = c.run(t_end=0.3, rain=lambda t: 0.5 if t < 0.25 else 0.0)
+        return res, host
+
+    r0, h0 = run(spill=False)
+    r1, h1 = run(spill=True)
+    assert r0.ledger["resid"] / r0.ledger["rain"] < 1e-10 and r1.ledger["resid"] / r1.ledger["rain"] < 1e-10
+    assert r0.ledger["dS_network"] == pytest.approx(r1.ledger["dS_network"])                  # both fill the segment
+    delivered0 = h0.runoff_out                                                              # the host's own overtop
+    delivered1 = h1.pond[2, 0] * h1.area - 0.5 * 0.25 * h1.area                             # the target's pond minus its own rain
+    assert r1.ledger["spill"] == pytest.approx(delivered1)
+    assert abs(delivered1 - delivered0) <= 1.5 * 0.5 * (1 / 144) * h1.area + 1e-12          # one chunk of rain of lag
+    assert h1.pond[1, 0] <= 0.05 + 0.5 * (1 / 144) + 1e-12                                   # never beyond rim + one chunk
+    assert r1.ledger["spill"] > 0.0
