@@ -38,15 +38,19 @@ class CouplerResult:
 
 class Coupler:
     def __init__(self, host, net, seg_sump_cells, seg_kernel_cells, z_rim, submodel=None, dt_h=1 / 144,
-                 substeps=20, spill_to=None, d_s=None, dt_h_fn=None):
+                 substeps=20, spill_to=None, d_s=None, dt_h_fn=None, adaptive_ratio=None, dt_h_min=1e-4):
         """spill_to / d_s (plan §3.4 rev. 3.1): the SIDECAR spills -- at each chunk boundary the pond above the rim
         d_s in a sump cell is moved to spill_to[cell] as a positive top flux over the next chunk and removed from
         the sump by an equal negative flux (a kinematic pit never overtops by itself). dt_h_fn(t) -> chunk length
-        overrides dt_h when given (the storm/recession chunk rule)."""
+        overrides dt_h when given (the storm/recession chunk rule). adaptive_ratio (plan §3.4, rev. 3 R3-2): the
+        chunk is also capped at adaptive_ratio * d_s / max(Q_hat) over the sump cells, i.e. the sump cannot overtop by
+        more than that fraction of its rim within a chunk, from the PREVIOUS chunk's measured inflow."""
         self.host, self.net = host, net
         self.spill_to = dict(spill_to) if spill_to else {}
         self.d_s = float(d_s) if d_s is not None else None
         self.dt_h_fn = dt_h_fn
+        self.adaptive_ratio = adaptive_ratio
+        self.dt_h_min = float(dt_h_min)
         if self.spill_to:
             sumps = {c for cs in seg_sump_cells.values() for c in cs}
             assert not (set(self.spill_to.values()) & sumps), "spill target must not be a sump cell"
@@ -86,11 +90,17 @@ class Coupler:
         exchange_cum = 0.0
         return_cum = 0.0
         spill_cum = 0.0
-        times, ponds, fulls, rets, runs, outs, exs = [0.0], [host.pond_volume()], [False], [0.0], [0.0], [0.0], [0.0]
+        sump_pond = lambda: float(sum(host.pond[c] for c in cells_all) * area)      # the SUMP cells' pond (not the whole host)
+        times, ponds, fulls, rets, runs, outs, exs = [0.0], [sump_pond()], [False], [0.0], [0.0], [0.0], [0.0]
         t = 0.0
         runoff_prev = host.runoff_out
         while t < t_end - 1e-15:
-            dt = min(self.dt_h if self.dt_h_fn is None else float(self.dt_h_fn(t)), t_end - t)
+            dt = self.dt_h if self.dt_h_fn is None else float(self.dt_h_fn(t))
+            if self.adaptive_ratio is not None and self.d_s is not None:
+                q_max = max(q_hat.values()) if q_hat else 0.0
+                if q_max > 0.0:
+                    dt = max(min(dt, self.adaptive_ratio * self.d_s / q_max), self.dt_h_min)
+            dt = min(dt, t_end - t)
             # ---- 1. network + sub-models over dt ----
             inflow = np.array([removed_prev.get(s.sid, 0.0) / dt for s in net.segments])
             E = np.zeros(n)
@@ -160,7 +170,7 @@ class Coupler:
             rain_cum += float(rain(t)) * dt * host.nx * host.ny * area
             return_cum += ret_total * dt
             t += dt
-            times.append(t); ponds.append(host.pond_volume())
+            times.append(t); ponds.append(sump_pond())
             fulls.append(bool(np.any(V >= net.V_max() * (1 - 1e-9))))
             rets.append(ret_total); runs.append((host.runoff_out - runoff_prev) / dt)
             outs.append(float(res.outlet_rate[-1].sum())); exs.append(float(exch_rate.sum()))

@@ -133,3 +133,29 @@ def test_sidecar_spill_equals_host_overtop_up_to_the_lag():
     assert abs(delivered1 - delivered0) <= 1.5 * 0.5 * (1 / 144) * h1.area + 1e-12          # one chunk of rain of lag
     assert h1.pond[1, 0] <= 0.05 + 0.5 * (1 / 144) + 1e-12                                   # never beyond rim + one chunk
     assert r1.ledger["spill"] > 0.0
+
+
+def test_adaptive_chunk_rule_bounds_the_sump_overshoot():
+    # plan §3.4 (rev. 3 R3-2): dt <= ratio * d_s / q_in,max from the previous chunk's measured inflow, so the pond
+    # above the rim at a chunk end stays at ratio * d_s (steady inflow) instead of one fixed chunk's inflow
+    from pids_network.sidecar.host import MockHost
+    from pids_network.sidecar.coupler import Coupler
+    from pids_network import Segment, Network, Blocked
+
+    def run(adaptive):
+        host = MockHost(nx=1, ny=3, dx=1.0, dy=1.0, f_inf=np.array([[0.0], [0.0], [0.0]]),
+                        s_cap=np.array([[0.2], [0.2], [0.2]]), sump_cells=[(1, 0)], d_s=np.inf, psi_kernel=-1.0,
+                        route_to={(0, 0): (1, 0)})
+        seg = Segment(sid=0, kind="channel", L=1.0, w=0.3, D=0.3, z_bed=0.0, n_f=0.4, K_f=864.0)
+        net = Network([seg]); net.add_outlet(0, Blocked())
+        c = Coupler(host, net, seg_sump_cells={0: [(1, 0)]}, seg_kernel_cells={0: [(1, 0)]}, z_rim={0: 0.3},
+                    dt_h=1 / 144, spill_to={(1, 0): (2, 0)}, d_s=0.05, adaptive_ratio=0.3 if adaptive else None)
+        res = c.run(t_end=0.5, rain=lambda t: 2.0)            # 2 m/d on two cells -> 4 m/d into the sump
+        return res, host
+
+    r0, h0 = run(False)
+    r1, h1 = run(True)
+    assert r0.pond_sump.max() / h0.area > 0.05 + 0.3 * 0.05 + 0.005     # 10-min chunks: 4/144 = 0.028 m per chunk over the rim
+    assert r1.pond_sump.max() / h1.area <= 0.05 + 0.3 * 0.05 + 1e-9       # adaptive: at most 0.3 d_s over the rim
+    assert len(r1.times) > len(r0.times)                                 # shorter chunks were taken
+    assert r1.ledger["resid"] / r1.ledger["rain"] < 1e-10

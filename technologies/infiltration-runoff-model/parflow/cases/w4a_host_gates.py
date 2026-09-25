@@ -190,9 +190,10 @@ def gate_H5(out):
 
 
 # ---- H3: the coupler with the blocked-outlet segment and the spill rule ----------------------------
-def gate_H3(out, h1):
+def gate_H3(out, h1, adaptive=None, tag="H3"):
+    """adaptive = the plan §3.4 chunk-rule ratio (H3b, prereg deviation 2) or None (H3: the fixed schedule)."""
     cfg = ph.HostConfig(soil="loam", sump_cells=SUMP)
-    wd = fresh(os.path.join(out, "H3"))
+    wd = fresh(os.path.join(out, tag))
     host = ph.ParFlowHost(cfg, wd, psi_i=-150.0)
     seg = Segment(sid=0, kind="channel", L=3.0, w=0.3, D=0.3, z_bed=0.0, n_f=0.4, K_f=864.0)
     net = Network([seg]); net.add_outlet(0, Blocked())
@@ -202,7 +203,7 @@ def gate_H3(out, h1):
         k = int(np.searchsorted(bounds, t + 1e-9, side="right") - 1)
         return dts[min(k, len(dts) - 1)]
     c = Coupler(host, net, seg_sump_cells={0: list(SUMP)}, seg_kernel_cells={0: list(SUMP)}, z_rim={0: seg.z_bed + seg.D},
-                dt_h=dts[0], spill_to=SPILL_TO, d_s=D_S, dt_h_fn=dt_h_fn)
+                dt_h=dts[0], spill_to=SPILL_TO, d_s=D_S, dt_h_fn=dt_h_fn, adaptive_ratio=adaptive)
     t0 = time.perf_counter()
     res_c = c.run(t_end=float(bounds[-1]), rain=rain_of)
     wall = time.perf_counter() - t0
@@ -213,13 +214,14 @@ def gate_H3(out, h1):
     res = dict(rain_m3=L["rain"], runoff_m3=L["runoff_out"], f_edge=f_edge, dS_network_m3=L["dS_network"], V_max_m3=seg.V_max,
                spill_m3=L["spill"], return_m3=L["return"], pending_m3=L["pending"], resid_over_rain=L["resid"] / L["rain"],
                pond_peak_m=pond_peak, d_s=D_S, chunks=len(host.rows), retried=host.ledger()["retried"], dry_out=host.dry_out,
-               wall_s=wall, host_resid_over_rain=host.ledger()["resid"] / L["rain"],
+               wall_s=wall, host_resid_over_rain=host.ledger()["resid"] / L["rain"], adaptive_ratio=adaptive,
+               chunk_min_d=float(min(r["dt"] for r in host.rows)), pond_excess_max_m=pond_peak - D_S,
                d_edge_vs_H1_pp=100 * (f_edge - (h1["f_edge"] if h1 else G0_LOAM_A3["f_edge"])))
     res["pass_"] = bool(abs(res["resid_over_rain"]) <= 0.01 and abs(res["dS_network_m3"] / seg.V_max - 1) <= 0.01
                         and pond_peak <= D_S + 0.3 * D_S + chunk_inflow_max and abs(res["d_edge_vs_H1_pp"]) <= 1.0 and L["return"] == 0.0)
-    host.save(os.path.join(out, "H3.npz"), times=res_c.times, pond_sump=res_c.pond_sump, runoff_rate=res_c.runoff_rate,
+    host.save(os.path.join(out, f"{tag}.npz"), times=res_c.times, pond_sump=res_c.pond_sump, runoff_rate=res_c.runoff_rate,
               coupler_ledger=json.dumps(L))
-    dump(out, "H3", res)
+    dump(out, tag, res)
     return res
 
 
@@ -296,6 +298,8 @@ def main():
             gate_H2(a.out, load(a.out, "H1"))
         elif g == "H3":
             gate_H3(a.out, load(a.out, "H1"))
+        elif g == "H3b":
+            gate_H3(a.out, load(a.out, "H1"), adaptive=0.3, tag="H3b")
         elif g == "H4":
             gate_H4(a.out)
         elif g == "H5":

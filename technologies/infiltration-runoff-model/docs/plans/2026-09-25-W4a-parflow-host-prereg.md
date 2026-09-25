@@ -92,3 +92,16 @@ pre-registered item, not W4a's. The coupled validation ladder V2–V5, V8 (W4b) 
    while the applied source uses the true cell volume — the ledger therefore books requested volumes and keeps
    `evaptranssum` as a raw diagnostic. H1 is now a purer test (no per-cell field at all: rain only), H2–H5
    unchanged in construction; the criteria of §4 are unchanged. Consequence for W3's key table: two addenda.
+
+2. **H3b — the adaptive chunk rule (2026-09-25 19:05, after H3 landed and before H3b runs):** H3 met four of its
+   five criteria (ledger 2.6e-5 of rain; network at V_max to 1e-9; return 0; f_edge +0.048 pp vs H1) and missed the
+   pond bound by 0.2 mm: peak 0.0687 m against d_s + 0.3 d_s + one 10-min chunk's rain = 0.0685 m. The pond sat
+   exactly one chunk's inflow above the rim (mean excess 0.0172 m over 73 chunks), as the spill rule implies; the
+   miss is that the fixed 10-min chunk was sized in §2 for q_in ≈ 1.5 m/d while H2 measures a peak intake of
+   2.68 m/d per sump cell (mean 1.70) — the registered rule Δt ≤ 0.3 d_s / q_in,max gives 8.1 min at that peak.
+   Plan §3.4 (rev. 3, R3-2) already prescribes an ADAPTIVE chunk during storms; the coupler now implements it
+   (`adaptive_ratio`: Δt ≤ ratio · d_s / max Q̂_in from the previous chunk's measured inflow; mock-host test) and
+   H3b = H3 with `adaptive_ratio = 0.3`, everything else identical. Registered criteria for H3b: the five of H3 with
+   the pond bound read as peak ≤ d_s + 0.3 d_s + the first chunk's inflow before any Q̂ exists (≤ 0.0685 m),
+   plus: the minimum chunk taken is reported. H3 stays in the record as run (FAIL on the bound as literally
+   registered; its lag and delivery numbers stand).
