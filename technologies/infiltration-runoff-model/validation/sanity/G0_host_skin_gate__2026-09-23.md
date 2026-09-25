@@ -131,6 +131,11 @@ Stage-2 results so far (0.25 m, 2 × 2 ranks, external load ~2–3 on the 10 cor
 | loam_ref | A2 | ss5, recession at dt/4 (`_recss20`, storm reused) | reused | complete (176 steps, one recovered failure) | 0.3848 | **0.3859** (identity 0.3843; books 0.16 %; f_man 0.3917) | 104 s |
 | loam_ref | A3 | ss5 | complete (5.8 h) | **stalled** 0.0010 of 0.3 d at the PFMG restart | 0.3931 | not countable | 20767 s |
 | loam_ref | A3 | ss5, recession at dt/4 (`_recss20`, storm reused) | reused | complete | 0.3931 | **0.3942** (identity 0.3925; books 0.18 %; f_man 0.3983) | 58 s |
+| loam_int | A2 | ss5, `_recss20_mf9` | complete | complete | 0.5060 | **0.5116** (identity 0.5102; books 0.14 %) | 4100 s |
+| loam_int | A3 | ss5, `_recss20_mf9` | complete | complete | 0.5260 | **0.5317** (identity 0.5303; books 0.14 %) | 2742 s |
+| clay_ref | A2 | ss20, tol 1e-5, `_mf9` (recession at the storm's ss20, so no `_recss` tag) | complete (10.5 h) | complete | 0.6096 | **0.6116** (identity 0.6141; books 0.25 %) | 37799 s |
+| clay_ref | A3 | ss20, tol 1e-6, `_mf9` | running since 2026-09-25 05:28 | | | | |
+| loam_int | A4 | ss5, `_recss20_mf9` (§7.12 at 0.25 m) | launched 2026-09-25 09:15 | | | | |
 
 The loam A2 storm at 0.25 m ends at f = 0.3848 against 0.3845 at 1 m (+0.03 pp): the DX effect at
 this rung is at the noise level of the meters. Its cost is not spread evenly: the dump interval at
@@ -162,6 +167,21 @@ and is not evaluable on the registered two-rung set (the evaluator says so rathe
 reads an identity of −0.46 % of rain at 0.25 m against −0.02 % at 1 m, loam 0.16–0.18 % against
 0.00 %; all within the 1 % tripwire. The loam storm at 0.25 m costs 5.8 h at A3 (3.7 h at A2) on 2 × 2 ranks, against 2 min at
 1 m: ~170× for 16× the columns, the onset interval dominating.
+
+**Intense loam at 0.25 m (A2/A3):** 0.5116 → 0.5317 on the edge meter and 0.5102 → 0.5303 on the
+identity, an increment of 2.01 pp on both — the same shape as its 1 m A1–A3 window (1.97 pp), where
+the A4 rung brought the increment to 0.51 pp. §7.12 applies per cell and per DX, so A4 at 0.25 m was
+launched (09:15). DX effects so far: loam_int A2 +0.18 / +0.04 pp, A3 +0.22 / +0.09 pp (edge /
+identity). **Clay A2 at 0.25 m:** 0.6116 / 0.6141 against 0.6140 / 0.6137 at 1 m, i.e. −0.24 /
++0.04 pp; the two meters at 0.25 m sit 0.25 % of rain apart (books), which is the whole spread. The
+storm took 10.5 h on 2 × 2 ranks (2.8× the 0.25 m loam A2 storm; 22 min at 1 m under load). Clay A3
+at 0.25 m is running; if its increment on A2 exceeds 1 pp, §7.12 asks for clay A4 at 0.25 m as well.
+
+Driver defect found by the clay A2 run and fixed: the deck drops the `_recss<n>` suffix when the
+recession's substeps equal the storm's, the driver did not, so it looked for `_recss20_mf9` where the
+deck had written `_mf9` and reported a completed run as FAILED. The deck's tag is authoritative; the
+driver now derives it with the same rule (regression test in `test_g0_report.py`). No result was
+affected; the evaluator enumerates both spellings.
 
 Chain management after this finding: the original chain's loam A3 storm was left to finish (its
 storm is reusable), then the chain was retired and its recession retried at `_recss20`; the remaining
