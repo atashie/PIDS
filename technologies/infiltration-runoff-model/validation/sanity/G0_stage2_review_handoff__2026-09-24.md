@@ -1,5 +1,7 @@
 # G0 host-skin gate — review handoff for the Codex pass (2026-09-24/25) — FINAL: stages 1 and 2 landed
 
+> **Codex review added 2026-09-25:** see section 10 for the independent findings, structured JSON and evidence hashes. The original handoff below is preserved; its unqualified PASS claim is not the review verdict.
+
 **Purpose.** One map of everything done since the adversarial review of W0 + G0 landed
 (`W0_G0_adversarial_review__2026-09-23.md`): each edit, each code change with a file:line pointer,
 the reason for it, and the results that have landed. Arik reviews this with Codex before anything
@@ -191,3 +193,403 @@ the clay 0.25 m result and cost.
 - `0d62feb` 2026-09-24 07:34:00 -0400 — record(G0): corrected stage 1 PASSES in all four cells at 1 m — clay 0.5822→0.6140→0.6257→0.6286 (A2–A4), loam
 - `7bce912` 2026-09-23 16:52:16 -0400 — drivers: copy pf_logs.py with the deck
 - `85282ec` 2026-09-23 16:33:37 -0400 — G0: runoff metered with ParFlow's own overlandsum (identity to 0.01 %; Manning +4 % at 19 mm ponds), tol 1e-5 
+
+
+---
+
+## 10. Codex critical review — 2026-09-25
+
+**Review complete; changes requested before an unqualified gate call.** The corrected experiments
+support the narrow scientific result: ParFlow can produce the measured, vertically stable runoff
+partition on this dry, featureless, kinematic hillslope at both tested horizontal grids. The reported
+fractions reproduce, all 192 case tests pass, and the reused storms are bit-identical to their sources.
+I do not recommend repeating the matrix or reviving package B on this evidence.
+
+The gate implementation and its description need repair. Exceptions for the fine-grid two-rung test
+and sand null are applied without cell/grid context, so incomplete unrelated matrices can pass.
+The planned two-rung stage-2 matrix also conflicts with the written three-rung pass criteria; accept
+that as an explicit amendment, not as proof that the original criteria were unchanged. The fine-grid
+clay result passes both meters, but its small edge reversal is below their discrepancy and should not
+be interpreted physically. Keep both meters; do not promote identity alone after seeing the answer.
+
+Before transferring this result to W3/W4, make run identity/resume reliable, correct the solver-policy
+claims, and distinguish this kinematic partition test from the unresolved routing/coupling gate.
+Runtime estimates also need correction: 10.5 hours is the worst measured event cost, equivalent to
+17.5 hours per storm-day for that 0.6-day storm, including recession cost. Acre scaling remains an
+assumption. A cheap sand balance/tolerance probe is the best first follow-up diagnostic; expensive
+clay reruns should answer a preregistered precision question rather than repeat the whole matrix.
+
+The preceding handoff is preserved as Claude's original claim. This review does not change the
+experiment code, registration, or plan and does not launch the deferred work. Paths in the structured
+review are relative to `technologies/infiltration-runoff-model/`, unless absolute. Line references
+refer to the reviewed commit. Priorities: P1 = resolve before the affected gate/transfer claim;
+P2 = correct or qualify before reuse/further inference; P3 = audit-record cleanup. These are review
+recommendations, not newly imposed numerical pass criteria.
+
+### 10.1 Machine-readable review
+
+```json
+{
+  "schema_version": "g0-stage2-review/v1",
+  "review_date": "2026-09-25",
+  "reviewer": "Codex",
+  "reviewed_commit": "4b3df4091e2a2ff38046bb73581f57b224491df6",
+  "scope": "G0 corrected stages 1 and 2, current evaluator/drivers, registration and plan consequences; W0 not independently re-audited",
+  "review_status": "complete_changes_requested",
+  "recommendation": {
+    "scientific_partition_result": "supported_with_qualifications",
+    "formal_unqualified_gate_call": "withhold_until_evaluator_and_registration_are_reconciled",
+    "current_matrix_rerun": "not_recommended",
+    "integrated_dense_host": "not_validated_by_G0",
+    "proposed_next_work": [
+      "G0-S2-01",
+      "G0-S2-02",
+      "G0-S2-09",
+      "G0-S2-03",
+      "G0-S2-04",
+      "G0-S2-05",
+      "G0-S2-06",
+      "G0-S2-07",
+      "G0-S2-08"
+    ]
+  },
+  "verification": {
+    "case_suite": "192 passed in 0.12 s",
+    "commands": [
+      "cd technologies/infiltration-runoff-model/parflow/cases && ../../.venv/bin/python -m pytest -q",
+      "cd technologies/infiltration-runoff-model/parflow/cases && ../../.venv/bin/python g0_report.py --root /Users/arik/parflow-runs/g0/summaries"
+    ],
+    "summary_count": 30,
+    "stage1_summary_count": 18,
+    "stage2_summary_count": 12,
+    "complete_summary_count": 24,
+    "stalled_summary_count": 6,
+    "unenumerated_summary_count": 0,
+    "independent_arithmetic": "Summed saved overlandsum; recomputed rain minus theta-weighted layer storage change minus positive top-pressure pond storage. Reproduces reported fractions to printed precision.",
+    "reused_storm_prefixes": "All 3 equal their source summaries exactly for times, press, theta and overlandsum.",
+    "stale_pressure_dumps": 0,
+    "completed_phase_final_kinsol_return_codes": [
+      1
+    ],
+    "completed_mf9_max_consecutive_failed_solves": 2,
+    "limitations": [
+      "No new ParFlow simulations or performance benchmarks launched.",
+      "Checked summary arrays, run stamps, pressure-dump freshness and solver logs; did not reload every raw PFB field.",
+      "The physical cause of fine-grid books discrepancies remains unresolved.",
+      "mtime corroborates local chronology but is not tamper-proof provenance.",
+      "An adjacent-rung difference is the registered operational criterion, not a proof of error to an exact solution."
+    ]
+  },
+  "upheld_claims": [
+    "Boundary closure and phase-stamp changes repair the earlier admission problems for the present counted matrix.",
+    "Stage-1 three-rung ladders pass on both meters under the disclosed null/A4 amendments.",
+    "Stage-2 clay and loam_int A2-A4 ladders pass on both meters; loam_ref A2-A3 meets the one-point difference threshold.",
+    "Matching-grid A3 effects in the three runoff-producing cells are at most about 0.22 pp on the edge meter; the broad less-than-2-pp finding is supported.",
+    "A4 registration precedes the corrected clay A2 result; storm reuse is genuine in this data.",
+    "No wholesale rerun or return to package B is justified by the current evidence."
+  ],
+  "findings": [
+    {
+      "id": "G0-S2-01",
+      "priority": "P1",
+      "category": "evaluator",
+      "status": "open",
+      "title": "Stage-specific exceptions can pass missing data from any cell or grid",
+      "locations": [
+        "parflow/cases/g0_report.py:119",
+        "parflow/cases/g0_report.py:185",
+        "parflow/cases/test_g0_report.py:132"
+      ],
+      "evidence": [
+        "evaluate has no cell, DX, expected-rung set, or null designation argument.",
+        "Executed counterexamples: evaluate({\"A1\": 0.009}) and evaluate({\"A4\": -0.009}) both PASS as a null; evaluate({\"A2\": 0.4, \"A3\": 0.405}) passes regardless of whether this is stage 1.",
+        "The null branch accepts any single A rung with |f| <= 0.01 and prints f = 0 even when f is nonzero.",
+        "The A4 branch also accepts A1=0.10,A2=0.12,A3=0.15,A4=0.155, despite the original A3 increment increasing; it does not enforce the registered extension trigger."
+      ],
+      "consequence": "An absent, stalled, or inadmissible required rung can silently become PASS. This is a real implementation defect; the current complete stage-1 matrix does not rely on it.",
+      "requested_change": "Pass explicit cell/DX/expected-rung policy and approved deviations into evaluation. Restrict the single-rung null to sand_int at DX=0.25 with A3. Require three admitted rungs at DX=1. Report NULL_CONTROL separately from convergence. Enforce the applicable A4 trigger, including the distinct stage-2 rule in deviation 14.",
+      "acceptance_checks": [
+        "The counterexamples fail outside their explicit permitted contexts.",
+        "Missing or excluded stage-1 A1 cannot yield a two-rung PASS.",
+        "A sand edge fraction of 0.009 is not reported as exact zero; null edge tolerance and identity/books tolerance are separate.",
+        "Emit the selected realization IDs and per-criterion statuses, including NOT_EVALUABLE."
+      ]
+    },
+    {
+      "id": "G0-S2-02",
+      "priority": "P1",
+      "category": "registration",
+      "status": "open",
+      "title": "The blanket registered PASS conceals a contradiction between the run matrix and the pass criteria",
+      "locations": [
+        "docs/plans/2026-09-23-G0-host-skin-gate-prereg.md:20",
+        "docs/plans/2026-09-23-G0-host-skin-gate-prereg.md:48",
+        "validation/sanity/G0_host_skin_gate__2026-09-23.md:188"
+      ],
+      "evidence": [
+        "Preregistration section 2 schedules only A2/A3 for the informative stage-2 cells and A3 for sand.",
+        "Section 4 nevertheless requires three completed rungs and decreasing increments per cell per DX, and defines G0 PASS using criteria 1-4 at both DX.",
+        "Fine-grid loam_ref has two admitted rungs: edge increment 0.828964 pp and identity increment 0.814457 pp. Its three-rung trend is not evaluated.",
+        "The single-rung null rule was implemented after the result; deviation 1 originally addressed two small increments, not a single-rung criterion."
+      ],
+      "consequence": "The two-rung interpretation is scientifically reasonable given the planned matrix and the 1 m ladder, but is an interpretation/amendment, not literal satisfaction of unchanged section 4.",
+      "requested_change": "Record an explicit retrospective reconciliation: stage 1 establishes the trend; stage 2 tests the registered fine-rung difference and DX sensitivity; sand is a null control. Keep the original criteria visible and distinguish original, amended, and not-evaluable verdicts. If literal three-rung compliance at each DX is required, preregister a loam_ref A4 confirmation and evaluate A2-A4.",
+      "acceptance_checks": [
+        "One coherent policy appears in the preregistration, evaluator, record and plan.",
+        "No claim that all original criteria passed unchanged.",
+        "No expensive loam rerun is required merely to conceal a documentation contradiction; an explicit amendment is the preferred resolution."
+      ]
+    },
+    {
+      "id": "G0-S2-03",
+      "priority": "P2",
+      "category": "provenance",
+      "status": "open",
+      "title": "Substep retries still collide, and resume treats any summary as completed",
+      "locations": [
+        "parflow/cases/g0_report.py:69",
+        "parflow/cases/run_g0_local.py:59",
+        "parflow/cases/run_g0_local.py:73",
+        "parflow/cases/feature_trench_tiltedv.py:648",
+        "parflow/cases/feature_trench_tiltedv.py:718"
+      ],
+      "evidence": [
+        "Executed: tag_for(clay_ref,A3,1.0,substeps=5) == tag_for(clay_ref,A3,1.0,substeps=20).",
+        "The driver returns skip (done) solely because a summary exists, before checking completion or requested settings.",
+        "storm_source has no substeps parameter; reuse validates tag equality after removing recession suffixes, not a full storm configuration.",
+        "The three existing reused storm prefixes are bit-identical to their source summaries for times, pressure, theta and overlandsum. No present splice was found."
+      ],
+      "consequence": "A future ss5-to-ss20 retry can silently skip a stalled result, while a reused storm can be described with the requested rather than actual storm substeps. Cleaning prevents stale frames but does not make realizations unique.",
+      "requested_change": "Use immutable attempt IDs or a canonical configuration hash covering all storm settings, profiles, executable/deck revision and topology. Validate completion and configuration before resume. Preserve source attempts and record their hashes; derive inherited storm metadata from the actual source. Clear inherited PF_* controls before applying an explicit run configuration.",
+      "acceptance_checks": [
+        "A stalled ss5 summary does not prevent an ss20 attempt.",
+        "Requested/source storm substep mismatch is rejected or explicitly represented as inherited metadata.",
+        "Two attempts cannot overwrite a storm referenced by a completed recession summary.",
+        "Existing evidence is retained and migration does not invalidate its original tags."
+      ]
+    },
+    {
+      "id": "G0-S2-04",
+      "priority": "P2",
+      "category": "solver_inference",
+      "status": "open",
+      "title": "The failure-budget explanation overstates what the new experiments demonstrated",
+      "locations": [
+        "validation/sanity/G0_host_skin_gate__2026-09-23.md:259",
+        "docs/plans/2026-09-23-G0-host-skin-gate-prereg.md:164",
+        "validation/sanity/G0_stage2_review_handoff__2026-09-24.md:117"
+      ],
+      "evidence": [
+        "Parsed every numeric KINSol return value, treating 1 and 2 as success per the installed KINSOL wrapper. Every completed mf9 phase has at most two consecutive failed solves before success: none used the additional budget beyond the default three-attempt limit.",
+        "Completed recessions do include unsuccessful attempts: clay A3 at DX=0.25 has 16 (14 code 3 and 2 code 8); loam_ref A2 and A3 recss20 each have one.",
+        "Some return code 7 failures have no ---KINSOL_* label. Counting only named labels misses failures.",
+        "The Richards source retries at smaller dt, aborts at max_failures, then continues through logging; a larger budget can allow a trajectory that the default would never complete."
+      ],
+      "consequence": "The source mechanism is supported. Claims that every completed recession has only successes, that mf9 rescued these runs, or that completion proves unused budget in general are unsupported or false.",
+      "requested_change": "State the narrower observed result: all completed mf9 runs stayed within the original failure allowance; smaller recession initial steps rescued the loam runs. Treat mf9 as an available retry policy, not a demonstrated cure. Assess any future rescue using retry counts, time-step history, books and answer sensitivity.",
+      "acceptance_checks": [
+        "Record return-code counts, longest failed sequence and whether extra budget was actually used.",
+        "Remove unconditional claims that retry/tolerance levers never affect the computed answer.",
+        "Do not infer a mechanism for every historical stall from this matrix."
+      ]
+    },
+    {
+      "id": "G0-S2-05",
+      "priority": "P2",
+      "category": "completion_guard",
+      "status": "open",
+      "title": "A last step-table timestamp is not proof that the final solve was accepted",
+      "locations": [
+        "parflow/cases/pf_logs.py:11",
+        "parflow/cases/pf_logs.py:64",
+        "parflow/cases/feature_trench_tiltedv.py:772"
+      ],
+      "evidence": [
+        "The failed fine-grid loam A2 recession has a final table timestamp 0.000975 d but zero successful KINSOL returns: codes 8,8,4. The record calls this one accepted step.",
+        "The Richards driver logs a step even after exhausting its convergence-failure budget (installed solver_richards.c:3387-3406 and :4575-4601).",
+        "All phases in the 24 completed summaries audited here finish with return code 1; this defect does not disqualify a counted run in this matrix."
+      ],
+      "consequence": "The helper documentation overstates accepted progress, and timestamp-only phase_complete is an incomplete reusable validity guard.",
+      "requested_change": "Require a successful final nonlinear solve, the requested phase boundary and expected output files, and reject explicit solver aborts. Store attempted time separately from last accepted time; avoid identifying reconstructed dump times as accepted solver progress.",
+      "acceptance_checks": [
+        "A terminal-failure fixture cannot be admitted just because its table time is at/within the completion tolerance.",
+        "A complete phase with recovered intermediate failures remains admissible.",
+        "The loam stalled-recession description no longer claims a successful step."
+      ]
+    },
+    {
+      "id": "G0-S2-06",
+      "priority": "P2",
+      "category": "numerical_uncertainty",
+      "status": "open",
+      "title": "Fine-grid books limit precision claims, but do not overturn the measured one-point convergence result",
+      "locations": [
+        "validation/sanity/G0_host_skin_gate__2026-09-23.md:176",
+        "validation/sanity/G0_host_skin_gate__2026-09-23.md:207",
+        "parflow/cases/g0_report.py:98"
+      ],
+      "evidence": [
+        "At DX=0.25, clay A3 edge/identity = 0.62675432/0.62633498; A4 = 0.62636386/0.62939110. The edge change is -0.039046 pp, identity +0.305612 pp; A4 books = 0.302724 pp.",
+        "The largest cross-meter A3-to-A4 difference is only 0.305612 pp, still below the registered 1 pp bound. Both registered meters pass; selecting identity alone is unnecessary.",
+        "Sand books grow from 0.010010 pp at DX=1 to 0.464303 pp at DX=0.25 despite zero edge runoff (about 0.724 m3 apparent excess water). Calling this water-content noise does not identify its cause.",
+        "The <=0.003 pp tolerance comparison is a 1 m storm-end check, not a paired tolerance study at DX=0.25 or at full t_end.",
+        "g0_report falls back to Manning if overlandsum is absent OR all zero; the deck substitutes zero for missing overlandsum files. The existing sand fields are zero, but the policy cannot distinguish a valid zero meter from a missing meter."
+      ],
+      "consequence": "Broad partition agreement is supported. The sign of the tiny clay edge reversal and sub-0.3 pp DX effects should not be given physical meaning, and the fine-grid tolerance invariance claim is unmeasured.",
+      "requested_change": "Retain both meters and the 1% admission rule. Label the books discrepancy unexplained until localized. Start with the cheap sand null: audit full storage/boundary terms and a preregistered tighter-tolerance/time-step comparison. If precise clay sensitivity matters, compare a matching fine-grid clay rung at both tolerances. Treat a missing required solver meter as invalid and preserve genuine zero arrays.",
+      "acceptance_checks": [
+        "No switch to whichever meter makes a preferred conclusion.",
+        "A tolerance study specifies its own answer/books target before new results.",
+        "Missing meter and valid-zero meter are distinct states.",
+        "The current clay result is described as passing the measured refinement criterion with unresolved meter discrepancy, not as precision convergence to 0.04 pp."
+      ]
+    },
+    {
+      "id": "G0-S2-07",
+      "priority": "P1",
+      "category": "scope",
+      "status": "open",
+      "title": "G0 supports the featureless kinematic partition, not the proposed complete dense-network host",
+      "locations": [
+        "parflow/cases/feature_trench_tiltedv.py:473",
+        "docs/plans/2026-09-23-represented-network-plan.md:123",
+        "validation/sanity/G0_host_skin_gate__2026-09-23.md:282"
+      ],
+      "evidence": [
+        "Every G0 deck uses OverlandFlow, PF_FEATURE=0, a dry uniform antecedent, no-flow subsurface boundaries, 1040 m2 and one storm plus recession.",
+        "The plan still specifies OverlandDiffusive; its W3 log proposes a kinematic-plus-sidecar spill alternative and records unresolved diffusive perimeter leakage.",
+        "The record concludes dense host mode may proceed with the same skin; that inference exceeds the routing, boundary, antecedent and coupling conditions tested."
+      ],
+      "consequence": "Numerical host-partition feasibility is established for this construction. Sump routing, chunked exchange, seasons and acre-scale dense-network performance remain separate gates.",
+      "requested_change": "Scope the G0 acceptance explicitly. Resolve and preregister the intended routing/spill construction in W3; verify conservation and partition on that construction before transferring the G0 result to the integrated host. Keep A3 as the tested working candidate, with A4 as its refinement comparator, not a universal soil-independent guarantee.",
+      "acceptance_checks": [
+        "Plan, G0 consequences and next-stage preregistration agree on the routing model.",
+        "No W4/V1c/sump implementation is authorized by this review alone.",
+        "A routing or coupling change has its own measured acceptance check."
+      ]
+    },
+    {
+      "id": "G0-S2-08",
+      "priority": "P2",
+      "category": "runtime",
+      "status": "open",
+      "title": "Runtime conclusions mix per-event and per-storm-day units and extrapolate unmeasured scaling",
+      "locations": [
+        "validation/sanity/G0_host_skin_gate__2026-09-23.md:282",
+        "validation/sanity/G0_stage2_review_handoff__2026-09-24.md:150"
+      ],
+      "evidence": [
+        "Clay A2 takes 37798.5 s = 10.4996 h for a 0.6 d storm plus 0.3 d recession: 17.4993 h per storm-day when the full run cost is normalized to storm duration.",
+        "For the proposed A3 skin, fine-grid clay takes 25597.5 s (7.1104 h/event, 11.8507 h/storm-day); loam_ref requires 20767 s plus 58.1 s for its successful recession (about 5.785 h/event).",
+        "The 0.8-10.5 h figures are event costs, not normalized storm-day costs. The acre estimate assumes linear scaling by area; neither that scaling nor chunk overhead was measured here.",
+        "Clay A4 is faster than A3 at different tolerances. Its storm has 418 successful solves versus 752 for A3; this is not a controlled mesh-only runtime comparison."
+      ],
+      "consequence": "Dense mode feasibility and W5 budgets should not be chosen from the current mislabeled 3-40 h per storm-day projection.",
+      "requested_change": "Publish event seconds, storm duration, recession duration, MPI ranks, machine load, and whether a storm was reused. Derive normalized units explicitly. Include source-storm cost in reuse totals, and retries separately. Mark area/coupling extrapolations as assumptions; benchmark the chosen A3/routing/chunk configuration before season or acre-scale commitments.",
+      "acceptance_checks": [
+        "10.5 h/event is not relabeled 10.5 h/storm-day.",
+        "A3 operational estimates do not mix A2/A4 extrema without explanation.",
+        "Quiet-machine timing and scale tests are planned as performance work, not new partition evidence."
+      ]
+    },
+    {
+      "id": "G0-S2-09",
+      "priority": "P3",
+      "category": "audit_record",
+      "status": "open",
+      "title": "Retain the audit trail and correct small reproducibility claims",
+      "locations": [
+        "validation/sanity/G0_host_skin_gate__2026-09-23.md:49",
+        "docs/plans/2026-09-23-represented-network-plan.md:452",
+        "parflow/cases/g0_report.py:178"
+      ],
+      "evidence": [
+        "The current folder contains 30 summaries: 18 at 1 m and 12 at 0.25 m; 24 complete and 6 stalled. The stage-1 record/plan says 17.",
+        "All 30 summaries are enumerated once by the current evaluator; no clay tag-alias loss or double count was found.",
+        "Lowest-books selection chooses the SMG/PFMG clay A2 duplicate at 1 m (books 0.032308 pp versus 0.032528 pp), whereas the provenance table labels the PFMG realization counted. Edge difference is only 0.000433 pp.",
+        "A4 was committed at 2026-09-23 16:33:37 -0400 (85282ec); the clay A2 summary/log mtimes are 16:53:45/46. The clay timing claim holds; the prose timestamp 16:40 should be reconciled. The loam-driven extension remains an adaptive amendment, not an original prediction.",
+        "The case suite is 192 passed, not the handoff section 5 value of 191."
+      ],
+      "consequence": "These do not change a numerical verdict, but the selected realization and the adaptation history should be exactly reproducible.",
+      "requested_change": "Correct counts/timestamps; identify the selected realization by immutable ID and record all admissible alternatives and their spread. Freeze the selection rule prospectively. Keep the pre-review void labels and distinguish original predictions from adaptive A4 evidence.",
+      "acceptance_checks": [
+        "Record provenance matches the actual selected A2 realization.",
+        "A rerun of the report accounts for the full input inventory.",
+        "The small discrepancies are fixed without rewriting the historical original claims."
+      ]
+    }
+  ],
+  "source_references": [
+    {
+      "description": "ParFlow v3.15.0 failure loop, step logging and interval overland-sum reset; also inspected installed source",
+      "url": "https://github.com/parflow/parflow/blob/v3.15.0/pfsimulator/parflow_lib/solver_richards.c"
+    },
+    {
+      "description": "Installed KINSOL success mapping: return codes 1 and 2",
+      "path": "/Users/arik/parflow/src/pfsimulator/parflow_lib/kinsol_nonlin_solver.c:442"
+    }
+  ]
+}
+```
+
+### 10.2 Audited summary inventory
+
+Root: `/Users/arik/parflow-runs/g0/summaries/`. SHA-256 values identify the exact local files reviewed.
+Fractions for stalled summaries are diagnostic only and are excluded from the gate. This inventory
+records the independent arithmetic, not a replacement selection policy.
+
+```json
+[
+  {"summary": "trench_clay_base_nogw_ic-150_sd0.6_dzA1_h3_g26x40x24.npz", "sha256": "a9535e06d0186f4f42670815b11d1f4bb30e2ab4997fb05f33bf71a5142430f7", "complete": false, "f_edge": 0.5121933416, "f_identity": 0.6122796061},
+  {"summary": "trench_clay_base_nogw_ic-150_sd0.6_dzA2_pcSMG_recPFMG_h3_g26x40x24.npz", "sha256": "7c70c01ef84c8cc4d6f9833b461ba853855a068001d63789f29c41ab8c9e9e99", "complete": false, "f_edge": 0.4043019215, "f_identity": 0.7043744287},
+  {"summary": "trench_clay_base_nogw_ic-150_sd0.6_dzA3_h3_g26x40x24.npz", "sha256": "f2ec0a37b964956589825813b1c0a1d4fdc1e269b1b558cd499b252bbcd73844", "complete": true, "f_edge": 0.6257259041, "f_identity": 0.6257703892},
+  {"summary": "trench_clay_base_nogw_ic-150_sd0.6_dzA3_mf9_h3_g104x160x24.npz", "sha256": "a947ab4ef91d5e42b4c73cd3d08986ed9db7a217345bd7523580ef7906ad029c", "complete": true, "f_edge": 0.6267543187, "f_identity": 0.6263349769},
+  {"summary": "trench_clay_base_nogw_ic-150_sd0.6_tol1e-5_dzA1_h3_g26x40x24.npz", "sha256": "c02e544bb1ce15c0d3075894745bbdc4f02c10e387578099f545afdced0f22a9", "complete": true, "f_edge": 0.5822205815, "f_identity": 0.5818110246},
+  {"summary": "trench_clay_base_nogw_ic-150_sd0.6_tol1e-5_dzA2_h3_g26x40x24.npz", "sha256": "cc3b06de87474ccc9907edb9cded9844db42a61a7e0142635bf2be03ef8e7dda", "complete": true, "f_edge": 0.6140283688, "f_identity": 0.6137030896},
+  {"summary": "trench_clay_base_nogw_ic-150_sd0.6_tol1e-5_dzA2_mf9_h3_g104x160x24.npz", "sha256": "4a84e184dabfa22088665dabe9a2c27f2f2b1f84a325c20b260f199694430554", "complete": true, "f_edge": 0.6116024827, "f_identity": 0.6141484031},
+  {"summary": "trench_clay_base_nogw_ic-150_sd0.6_tol1e-5_dzA2_pcSMG_recPFMG_h3_g26x40x24.npz", "sha256": "0186055fd886732b77f384f97b150814e9d99c467c48509c6d7459689b4696e8", "complete": true, "f_edge": 0.6140240401, "f_identity": 0.6137009639},
+  {"summary": "trench_clay_base_nogw_ic-150_sd0.6_tol1e-5_dzA3_h3_g26x40x24.npz", "sha256": "ddc6c273aa4d8e529a42a3b4b4a90d91ad68bb2e0eba3bff86f6b94e096c0d1b", "complete": false, "f_edge": 0.6233610762, "f_identity": 0.6234140285},
+  {"summary": "trench_clay_base_nogw_ic-150_sd0.6_tol1e-5_dzA4_h3_g26x40x24.npz", "sha256": "69d6a11cdc75b2b7429bf8d4bf1b2692d08056c4221a205ad537480b938a6c5f", "complete": true, "f_edge": 0.628648663, "f_identity": 0.6284223309},
+  {"summary": "trench_clay_base_nogw_ic-150_sd0.6_tol1e-5_dzA4_mf9_h3_g104x160x24.npz", "sha256": "2f9c398b83b79ba1b21489f66db38ddce919e313c322705728c8b011ef999022", "complete": true, "f_edge": 0.6263638636, "f_identity": 0.6293911016},
+  {"summary": "trench_loam_base_nogw_ic-150_sd0.15_rr1_dzA1_h3_g26x40x24.npz", "sha256": "884a5927197d7aa8fadf1444ccbc73307ba1d99ca233f7db9b376a29522d1dae", "complete": true, "f_edge": 0.4561262052, "f_identity": 0.4561379403},
+  {"summary": "trench_loam_base_nogw_ic-150_sd0.15_rr1_dzA2_h3_g26x40x24.npz", "sha256": "092e00bc2c7eb47d900a41903c11e64408c519d340face4c1a48edbccbffcc82", "complete": true, "f_edge": 0.5098387072, "f_identity": 0.5098175076},
+  {"summary": "trench_loam_base_nogw_ic-150_sd0.15_rr1_dzA2_recss20_mf9_h3_g104x160x24.npz", "sha256": "a6dd4359174dc201cecfc0cd0e70704d21319fbf287a962b1d7569366602f2e0", "complete": true, "f_edge": 0.5116044467, "f_identity": 0.5102320433},
+  {"summary": "trench_loam_base_nogw_ic-150_sd0.15_rr1_dzA3_h3_g26x40x24.npz", "sha256": "76c6f18e495cb9c206013b7c40cfefcf9ad51017f794abe21d7856bcd19a5cd7", "complete": true, "f_edge": 0.5294864127, "f_identity": 0.529480733},
+  {"summary": "trench_loam_base_nogw_ic-150_sd0.15_rr1_dzA3_recss20_mf9_h3_g104x160x24.npz", "sha256": "0628798626a8af8f3f4cd2b4e7d1f0b4b7645bb0af914e3ccdbe49e82c8ed13d", "complete": true, "f_edge": 0.5316877754, "f_identity": 0.5303330263},
+  {"summary": "trench_loam_base_nogw_ic-150_sd0.15_rr1_dzA4_h3_g26x40x24.npz", "sha256": "b8047603166473834ce7548f5eed5e7b9f206780f20e381cd8e601747b8479f5", "complete": true, "f_edge": 0.5346335876, "f_identity": 0.5346186052},
+  {"summary": "trench_loam_base_nogw_ic-150_sd0.15_rr1_dzA4_recss20_mf9_h3_g104x160x24.npz", "sha256": "dc61769350fe7b9e07ad70a51b6fda9d31d9ed165d27e2bbee698bb32f4d4ad8", "complete": true, "f_edge": 0.536663099, "f_identity": 0.5354432651},
+  {"summary": "trench_loam_base_nogw_ic-150_sd0.6_dzA1_h3_g26x40x24.npz", "sha256": "a6b9e2ae4ec9656c254fc19c9d449fa294d1fb9c7133c25a4e58a96030bc9dea", "complete": true, "f_edge": 0.3627485923, "f_identity": 0.3627864747},
+  {"summary": "trench_loam_base_nogw_ic-150_sd0.6_dzA2_h3_g104x160x24.npz", "sha256": "efd7ac36867c8ca4c4038b2dc3f9db004fac2b31b76827f91f26a5cb8c9db10d", "complete": false, "f_edge": 0.3848222969, "f_identity": 0.3839952672},
+  {"summary": "trench_loam_base_nogw_ic-150_sd0.6_dzA2_h3_g26x40x24.npz", "sha256": "e47cc8cbbaab733aecbd49750b379fdfb406e139b5763847fffe5306a77d3f67", "complete": true, "f_edge": 0.3854382637, "f_identity": 0.3854773148},
+  {"summary": "trench_loam_base_nogw_ic-150_sd0.6_dzA2_recSMG_h3_g104x160x24.npz", "sha256": "b164e58f9fba0c692e5448be2d198be1992a081db6c0d15a8b0ef7a2c1e35c25", "complete": false, "f_edge": 0.3848222969, "f_identity": 0.3839952672},
+  {"summary": "trench_loam_base_nogw_ic-150_sd0.6_dzA2_recss20_h3_g104x160x24.npz", "sha256": "32b47ea506163460ed7b3268c1b3173fb619826c7e4c9b51759a66df81853f6c", "complete": true, "f_edge": 0.385946776, "f_identity": 0.3843416191},
+  {"summary": "trench_loam_base_nogw_ic-150_sd0.6_dzA3_h3_g104x160x24.npz", "sha256": "601809fab049dced9845a595e56a15fca612db8c60f648b4eb071a387258ae4e", "complete": false, "f_edge": 0.3931112851, "f_identity": 0.3921732911},
+  {"summary": "trench_loam_base_nogw_ic-150_sd0.6_dzA3_h3_g26x40x24.npz", "sha256": "23985e75197f88af05d3648f63666edc27722b29fb6d3cdf3d0aa1252345c3ff", "complete": true, "f_edge": 0.3931003167, "f_identity": 0.393136575},
+  {"summary": "trench_loam_base_nogw_ic-150_sd0.6_dzA3_recss20_h3_g104x160x24.npz", "sha256": "d281f0bd8345205bb58b643a643a66ca1ef2f85e1355441fb01895e50122bba4", "complete": true, "f_edge": 0.3942364219, "f_identity": 0.3924861947},
+  {"summary": "trench_sand_base_nogw_ic-150_sd0.15_rr1_dzA1_h3_g26x40x24.npz", "sha256": "0036a716af44389588b15d33dced75fc232f8550573a9a397c0dfa8633c3f583", "complete": true, "f_edge": 0.0, "f_identity": -0.0001536186},
+  {"summary": "trench_sand_base_nogw_ic-150_sd0.15_rr1_dzA2_h3_g26x40x24.npz", "sha256": "b6214081daf36315f23d539d95c6bc88c98504d12d70c26a80497c448c0310a8", "complete": true, "f_edge": 0.0, "f_identity": -0.0001235702},
+  {"summary": "trench_sand_base_nogw_ic-150_sd0.15_rr1_dzA3_h3_g104x160x24.npz", "sha256": "6c35feecc05e08e2be721903d6121483c13bc087e528f0752152f71e09328096", "complete": true, "f_edge": 0.0, "f_identity": -0.0046430273},
+  {"summary": "trench_sand_base_nogw_ic-150_sd0.15_rr1_dzA3_h3_g26x40x24.npz", "sha256": "5cc1a78008627a97ff1ec73d14678e38a37220d788e5b0d853a3455ab57bbf57", "complete": true, "f_edge": 0.0, "f_identity": -0.0001000961}
+]
+```
+
+### 10.3 Reproducing the targeted logic checks
+
+From `parflow/cases` with the project Python, import `g0_report as g` and evaluate the four dictionaries
+in G0-S2-01. All currently return `True`; the repaired evaluator must require the appropriate context.
+Compare `g.tag_for("clay_ref", "A3", 1.0, substeps=5)` and the same call with `substeps=20`; they
+currently collide. For the independent fractions in the inventory, use:
+
+```python
+rain = rate * storm_dur * L * W
+water = (theta * (dx * dy * dz * dz_scale)[None, :, None, None]).sum(axis=(1, 2, 3))
+pond = maximum(press[:, -1], 0).sum(axis=(1, 2)) * dx * dy
+f_edge = overlandsum.sum() / rain
+f_identity = (rain - (water[-1] - water[0]) - (pond[-1] - pond[0])) / rain
+```
+
+For retry counts, read every numeric `KINSol return value`, not just the named `---KINSOL_*` lines;
+codes 1 and 2 are success in this installed build. Count consecutive other codes between successes.
+The source's failure loop and subsequent logging explain why a terminal table row can describe a
+failed attempt: [ParFlow v3.15.0 Richards driver](https://github.com/parflow/parflow/blob/v3.15.0/pfsimulator/parflow_lib/solver_richards.c).
+The interval `overlandsum` is reset after each output, consistent with summing its saved frames.
