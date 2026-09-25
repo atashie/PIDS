@@ -1,4 +1,4 @@
-# G0 — host surface-partition gate at scale — RECORD (2026-09-23/25; stages 1 and 2 COMPLETE on the corrected construction; PASS on the reconciled criteria (prereg §7.17), scoped to the kinematic featureless partition; Codex review integrated in §8; the gate call is Arik's)
+# G0 — host surface-partition gate at scale — RECORD (2026-09-23/25; stages 1 and 2 COMPLETE on the corrected construction; PASS on the reconciled criteria (prereg §7.17), scoped to the kinematic featureless partition; Codex review integrated in §8; **GATE CLOSED: PASS, Arik 2026-09-25**)
 
 **Pre-registration:** `docs/plans/2026-09-23-G0-host-skin-gate-prereg.md` (§7 logs 18 deviations; 5–9 come
 from the adversarial review `W0_G0_adversarial_review__2026-09-23.md`, 10–13 were logged after the
@@ -31,7 +31,7 @@ is approximate) on the loam_int result; the clay A2 summary it is now applied to
 **Stage 1 PASSES in all four cells at DX = 1 m, and stage 2 PASSES in all four at DX = 0.25 m (§5).**
 By prereg §4 as reconciled in §7.17 that is G0 PASS — an explicit amendment (the stage-2 two-rung set and
 the null control are not literal §4), scoped to the kinematic `OverlandFlow` partition on this closed,
-featureless hillslope (§8; Codex G0-S2-02/07). The Codex review landed 2026-09-25 (§8); the gate call is Arik's.
+featureless hillslope (§8; Codex G0-S2-02/07). The Codex review landed 2026-09-25 (§8). **Arik called the gate on 2026-09-25: PASS**, with this scope; host skin A3 at either DX; routing option A (plan rev. 3.1) means the result transfers to the host without a new run.
 
 Runtime bar (§4.5, 1 h per storm-day, read per §7.17 as event hours / storm days: 22 min per 0.6 d storm =
 37 min per storm-day): the slowest counted 1 m realization is clay A2 at 22 min per event for

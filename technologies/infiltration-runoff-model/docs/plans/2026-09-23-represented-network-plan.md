@@ -120,8 +120,11 @@ waits on that answer.
   fractional-coverage correction f_c = w/DX on direct rain into the sump must be stated.
   Vertical package per G0: candidate A = graded skin (~2 mm top cell, geometric growth); candidate B =
   coarse top (~50 mm) + sidecar surface-skin closure.
-- Physics: mixed-form Richards + **diffusive** overland (`OverlandDiffusive`, so sumps fill and
-  overtop on the water-surface slope), van Genuchten soils, `SpecificStorage` 1e-6, analytic Jacobian,
+- Physics: mixed-form Richards + **kinematic** overland (`OverlandFlow`, cell-centred slopes — the routing
+  G0 validated and every record metered with `overlandsum`; sumps are kinematic pits and overtopping is the
+  sidecar's spill rule, §3.4 — **rev. 3.1, 2026-09-25, Arik's decision on the W3 keys finding**; `OverlandDiffusive`
+  + a perimeter berm + a reconstructed perimeter meter is the registered fallback if the spill lag shows in V5),
+  van Genuchten soils, `SpecificStorage` 1e-6, analytic Jacobian,
   `ResidualTol` 1e-6, PFMG with SMG as the registered lever. Spatially variable Manning roughness
   (PFB) with a high value on sump cells (§3.4). Bentonite barriers as `FBz`/`FBx` face multipliers.
 - The host carries: surface partition, redistribution, mounding under tunnels, lateral saturated flow,
@@ -208,9 +211,12 @@ and a sink larger than the pond pulls soil water. So:
 - **Sump capacity vs chunk length (rev. 3, R3-2):** Δt_h · q_in,max / d_s ≲ 0.3, enforced by adaptive
   chunk length during storms. Otherwise a sump cell fed by 10 m² at 50 mm/h receives ~0.08 m per
   10-min chunk against d_s = 0.05 m, overtops, and its overflow runs along the trough and bypasses.
-- **Return:** where the network is full and outlet-limited (h_i > z_sump,i), the sidecar sets a positive
-  top flux on that segment's cells; the sump fills and overtops through the host's diffusive routing.
-  This is the fo1 resurfacing and the RC overflow, produced by topography rather than by a rule.
+- **Return (rev. 3.1, 2026-09-25):** where the network is full and outlet-limited (h_i > z_sump,i), the drain
+  is capped at the network's remaining capacity (W3), the sump fills to the rim d_s, and the **sidecar spills**:
+  at each chunk boundary the pond above the rim is moved to the sump cell's down-valley neighbour as a positive
+  top flux over the next chunk (and removed from the sump by an equal negative flux), one chunk late — the lag
+  the chunk rule below bounds. Under kinematic routing a pit never overtops by itself (W3 keys record §3), so the
+  rule, not topography, produces the fo1 resurfacing and the RC overflow. Registered checks: W4a prereg H2/H3.
 
 Capture therefore happens inside ParFlow's own routing with no chunk lag; the chunk length is set by
 the network's response time, not by the intercept.
@@ -220,6 +226,10 @@ the network's response time, not by the intercept.
 Each segment's net subsurface exchange is distributed over host cells within radius
 ρ = max(DX, 2 r_w) of the segment centreline with normalized weights, so the result is mesh-independent
 by construction. Drain sinks in a cell are limited to that cell's drainable water over the chunk.
+**Vertical placement (rev. 3.1, 2026-09-25):** within a kernel column the exchange is spread uniformly over the
+layers whose centres lie in the segment's wetted depth range (thickness-weighted, i.e. one volumetric source
+rate for the band), delivered as `EvapTransFile` values per chunk; the wall sub-model's first cell is ≤ 2 mm for
+every wall geometry (G0's skin finding applied to the wall: N ≈ 160 at a channel's r_eq, 48 at a tunnel's r_w).
 
 ### 3.6 Coupling loop (per host chunk Δt_h)
 
@@ -238,7 +248,8 @@ Chunked runs restarted from the previous chunk's pressure (`ICPressure.Type = PF
 per-cell transient top flux (`BCPressure.Type = OverlandFlowPFB` or equivalent, UNVERIFIED); per-cell
 transient subsurface sources (`Solver.EvapTransFileTransient`, UNVERIFIED); spatially variable
 roughness (`Mannings.Type = PFBFile`, UNVERIFIED); diffusive overland (`OverlandDiffusive`, UNVERIFIED);
-barriers via `Solver.Nonlinear.FlowBarrierZ` with a PFB field (UNVERIFIED). Note that ParFlow restarts
+barriers via `Solver.Nonlinear.FlowBarrierZ` with a PFB field (UNVERIFIED). [All verified by W3 on 2026-09-23,
+`W3_parflow_keys__2026-09-23.md`; diffusive routing verified and NOT used (rev. 3.1).] Note that ParFlow restarts
 its timestep from `TimeStep.InitialStep` every chunk; with a thin skin that cost is real and is why W3
 runs at the acre grid with the G0 skin, not on a toy. Carry the step over (rev. 3): set each chunk's
 `TimeStep.InitialStep` from the previous chunk's last accepted step.
@@ -309,6 +320,7 @@ grids are the resolved truth).
 | W3 | Sidecar mechanics on ParFlow **at the acre grid with the G0 skin**: verify each §3.7 key in the container; restart overhead; Δt_h-halving convergence of exchange error; sump drain/return round-trip on a two-cell toy then at scale | exchange error converges; overhead < 3× monolithic | 3–4 d |
 | W4 | Coupled ladder V2–V5, V8 | §5 pass | 6–10 d |
 | W5 | Acre-scale demonstration in DENSE mode (DX ≈ w): suburban lot to a daylight outlet first (the FO conveyance regime), then closed-base sports field; patent-spacing network; ρ, Δt_h, d_s, n sensitivity | runtime ≤ a stated multiple of G0's measured storm-day at 0.25 acre / DX 0.25 m (≈ 4× the columns; chunked restarts ≤ 3× overhead), cores recorded; deltas stable within 2 pp | 3–5 d + compute |
+| W5 (rev. 3.1, 2026-09-25, Arik) | **By mode:** (i) FIRST a pre-registered dense-vs-sparse comparison — one patent-spacing design, one storm, a quarter acre, run at DX 0.25 m and at DX 1 m with the fractional-coverage capture closure (§3.1) — which decides whether sparse mode carries the design sweeps; (ii) the acre-scale demonstrations, seasons and sweeps in SPARSE mode (1 m) unless (i) fails; dense mode for the registered validation cells and single-storm design checks | (i) deltas between modes within 2 pp on the partition and 10 % on network delivery; W5 budget set from a quiet-machine benchmark of the chosen A3 / routing / chunk configuration at 1 m (G0 record §7: 0.25 m quarter-acre = 0.8–7.1 h per event on 4 ranks; acre scaling unmeasured) | 3–5 d + compute |
 | W6 | Records, viz pages, README/decision-log entries, Codex reviews at each gate | — | 1–2 d |
 
 W1 can start in parallel with G0 (it needs only the archived series). Sequential focused work ≈ 6 weeks
@@ -335,6 +347,8 @@ W1 can start in parallel with G0 (it needs only the archived series). Sequential
 - **Restart overhead:** if chunked ParFlow exceeds 3× monolithic at Δt_h = 10 min, coarsen Δt_h (the
   network tolerates lag once capture is topographic) or move the host.
 - **fo1 return path:** sump overtopping may not reproduce distributed daylighting; V5 tests it.
+- **Spill lag (rev. 3.1):** the sidecar spill delivers a full sump's excess one chunk late; bounded by the
+  chunk rule (Δt_h · q_in,max / d_s ≲ 0.3); W4a H3 measures it on the quarter-acre; V5 is the falsifier at scale.
 
 ---
 
@@ -452,3 +466,5 @@ module) can run on the Mac once a `uv` env exists.
 | 2026-09-24 | G0 (stage 1, corrected) | Corrected 1 m matrix: 4 cells × A1–A3 plus A4 on clay and loam_int (17 realizations incl. 3 stalled set-asides and 1 lever duplicate — corrected 2026-09-25: 18 = 14 counted + 3 + 1); record rewritten (provenance table, storm-end ladder, predictions vs outcomes) | Mac; 9 s (sand) to 8 min (clay) per 0.9 d at ≤ 6 concurrent runs, 22 min under 4 runs + MPI | **Stage 1 PASS in all four cells** on both meters, books ≤ 0.04 %: loam 0.3627→0.3854→0.3931 (2.27, 0.77 pp); sand null; loam_int 0.4561→0.5098→0.5295→0.5346 (5.37, 1.97, 0.51 pp; PASS on A2–A4); clay 0.5822→0.6140→0.6257→0.6286 (3.18, 1.17, 0.29 pp; PASS on A2–A4, misses the A1–A3 window by 0.17 pp). Lever effects ≤ 0.003 pp. Registered directions wrong in clay and loam (runoff RISES with refinement). Host skin for W3/W4 at 1 m = A3 (2 mm top). Package B and the 1-D column closure proposal withdrawn. **G0 gate OPEN** pending stage 2 (0.25 m, relaunched on the corrected construction) and the Codex review. Solver finding for W3/W4: per-chunk retry ladder (tol 1e-6 ↔ 1e-5). |
 | 2026-09-25 | G0 (stage 2, 0.25 m) | 12 realizations at 104 × 160 × 24 on 2 × 2 ranks (loam A2/A3, loam_int A2/A3/A4, clay A2/A3/A4, sand A3, plus three stalled recessions and one SMG retry); deck `PF_STORM_FROM` (recession-only rerun reusing a completed storm, prereg §7.15), recession-only levers `_recss<n>`/`_rectol<v>`, failure-budget levers `_mf<n>`/`_recmf<n>` (§7.16: ParFlow aborts a step after 3 failed attempts — the mechanism behind every "stall" in this repo) [corrected 2026-09-25: the mechanism of THESE stalls, a run of 3 consecutive failures; no completed run used the `_mf9` budget; §7.16 correction]; driver `--storm-from/--rec-substeps/--rec-tol/--maxfail/--rec-maxfail`; evaluator: registered two-rung stage-2 set, single-rung null, DX-effect line; record §5–§7; review handoff `validation/sanity/G0_stage2_review_handoff__2026-09-24.md` | Mac; 33 s (sand) to 10.5 h (clay A2) per run; suite 192 green | **Stage 2 PASS in all four cells**: loam 0.3859→0.3942 (0.83 pp); loam_int 0.5116→0.5317→0.5367 (2.01, 0.50 pp, A2–A4); clay 0.6116→0.6268→0.6264 edge / 0.6141→0.6263→0.6294 identity (1.22, 0.31 pp on the identity, A2–A4); sand null. **DX effect at converged A3: +0.10/+0.06 (clay), +0.11/−0.07 (loam), +0.22/+0.09 (loam_int) pp** vs the registered < 2 pp. **G0 PASS by the registered criteria (§4 with §7.1/§7.12); gate call deferred to the Codex review** (Arik) [review landed 2026-09-25 → next row]. Cost: 0.25 m is 50–170× the 1 m cost; dense mode = design checks, not seasons (decision for Arik). Host skin for W3/W4 = A3 at either DX. |
 | 2026-09-25 | review (G0 stage 2) | Codex review landed (handoff §10: nine findings, all upheld) and integrated (`8a13bdb` + records): evaluator takes the cell/DX context, null-control verdict, A4 trigger enforced, per-criterion statuses, frozen selection rule; realization identity (`_ss<n>` tag, configuration string, inherited storm substeps, archive/refuse resume rule, referenced-storm guard); KINSOL-aware completion guard (`phase_complete` = table time + successful final solve); meter presence counted; runtime table; prereg §7.15/§7.16 corrections, §7.17 reconciliation (§2 vs §4; scope = kinematic partition), §7.18 sand books probe; record §8 | Mac; suite 201; probe 2 runs × ~35 s | **G0 PASS on the reconciled criteria (§7.17), scoped to the kinematic featureless partition; the gate call is Arik's.** Probe: tol 1e-7 cuts the 0.25 m sand books 0.46 → 0.02 % (21×), ss20 leaves 0.44 % → the fine-grid books are the solver's mass-balance error at a fixed absolute tolerance (a tolerance-dependent meter uncertainty, not a leak; sub-books differences not interpreted). Solver claims narrowed: no completed run used the `_mf9` budget; `_recss20` (the phase-start step) is the rescue lever. Transfer of the A3 skin to the host waits on Arik's routing decision (W3 keys §3.3) plus a partition check on that routing (loam + clay A3 at 1 m, minutes). Runtime, per event on 4 ranks: 0.25 m quarter-acre A3 = 0.8–7.1 h (5–12 h per storm-day); acre scaling unmeasured. Next: Arik's decisions (routing model; dense vs sparse), then W4 pre-registration incl. the dry-clay kernel-source gate and the sub-model→host handoff. |
+| 2026-09-25 | decisions (Arik) | After the Codex review and the expounded options: (1) **G0 gate CLOSED — PASS** on the reconciled criteria, scoped to the kinematic featureless partition; host skin = A3 (2 mm top, growth 1.5, NZ 24) at either DX; no further G0 runs. (2) **Routing = kinematic `OverlandFlow` + kinematic pit sumps + sidecar spill rule** (W3 keys record §3.3 proposal), diffusive + berm as the fallback; plan §3.1/§3.4/§3.5/§3.7 amended (rev. 3.1); the two 1 m checks (capture, spill) pre-registered in W4a. (3) **Dense vs sparse by role**: validation cells and single-storm design checks dense; seasons, sweeps and acre runs sparse; a pre-registered dense-vs-sparse comparison opens W5 (§6 W5 row amended). | — | The G0 result transfers to the host without a new run under (2) (same routing). Next package: W4a (`docs/plans/2026-09-25-W4a-parflow-host-prereg.md`): ParFlow host adapter + H0 builder equivalence, H1 chunk equivalence/overhead, H2 capture, H3 spill, H4 dry-clay kernel handoff, H5 over-draw probe. |
+| 2026-09-25 | W4a (pre-registered) | `docs/plans/2026-09-25-W4a-parflow-host-prereg.md` committed before any run: construction (G0 quarter-acre, A3, 1 m), the three-cell on-contour sump (zero-slope pit, FBz liner, Manning 1.0), spill rule, blocked-outlet segment, the H4 channel + `RadialRichards` N = 160 kernel source with vertical band placement, per-chunk retry ladder, gates H0–H5 with criteria and predictions | Mac | Running next; record `validation/sanity/W4a_parflow_host_gates__2026-09-25.md`. |
