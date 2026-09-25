@@ -1,4 +1,4 @@
-# G0 — host surface-partition gate at scale — RECORD (2026-09-23/24; stage 1 COMPLETE on the corrected construction; stage 2 relaunched)
+# G0 — host surface-partition gate at scale — RECORD (2026-09-23/25; stages 1 and 2 COMPLETE on the corrected construction; PASS by the registered criteria; gate call pending the Codex review)
 
 **Pre-registration:** `docs/plans/2026-09-23-G0-host-skin-gate-prereg.md` (§7 logs 13 deviations; 5–9 come
 from the adversarial review `W0_G0_adversarial_review__2026-09-23.md`, 10–13 were logged after the
@@ -27,8 +27,9 @@ Identity meter (rain − ΔW_soil − ΔPond)/rain gives the same verdicts: loam
 rung (§3). The §7.12 extension was logged at 16:40 on the loam_int result; the clay A2 value it is now
 applied to did not exist until 16:53.
 
-**Stage 1 PASSES in all four cells at DX = 1 m.** The G0 gate itself stays OPEN: the registered PASS
-needs the stage-2 cells at DX = 0.25 m (§5) and the Codex review.
+**Stage 1 PASSES in all four cells at DX = 1 m, and stage 2 PASSES in all four at DX = 0.25 m (§5).**
+By prereg §4 that is G0 PASS; the gate is CALLED only after the Codex adversarial pass on this record
+(prereg header), which is the next step.
 
 Runtime bar (§4.5, 1 h per storm-day): the slowest counted 1 m realization is clay A2 at 22 min for
 0.9 simulated days under four concurrent runs plus a 4-rank MPI job; the same rung class runs in 4 min
@@ -100,8 +101,8 @@ cell; the Manning reconstruction over-counts by +0.15 to +0.20 pp on clay, +0.32
 | sand_int | A1 over-predicts by ~5 pp; converges by A3 | zero runoff at every rung | not testable: the cell was mis-specified (§7.8); kept as the null |
 | loam_int | (none — added after the review) | 0.4561 → 0.5346, +7.9 pp A1 → A4; the most mesh-sensitive cell | unregistered; recorded as a finding |
 | Solver | A3 needs ss20 or SMG in ≥ 1 cell; A1 clean at ss5 | loam, sand, loam_int clean at ss5 on every rung incl. A4; clay needs ss20 AND tol 1e-5 at A1/A2/A4 and completes A3 at ss20 / tol 1e-6 only; SMG neutral at tol 1e-5 and no rescue at 1e-6 | half right: the ladder is needed, but only in clay, and the working lever is tolerance, not preconditioner |
-| Runtime | unknown; the point of the gate | 1 m: seconds (sand) to 4–8 min (clay) per 0.9 d at ≤ 6 concurrent runs; up to 22 min under 4 runs + MPI; bar 1 h per storm-day never approached | measured |
-| DX effect | < 2 pp between 1 m and 0.25 m at converged A3 | stage 2 pending (§5) | open |
+| Runtime | unknown; the point of the gate | 1 m: seconds (sand) to 4–8 min (clay) per 0.9 d at ≤ 6 concurrent runs; up to 22 min under 4 runs + MPI; bar 1 h per storm-day never approached. 0.25 m: 33 s (sand) to 10.5 h (clay A2) per 0.9 d on 2 × 2 ranks (§5) | measured |
+| DX effect | < 2 pp between 1 m and 0.25 m at converged A3 | clay +0.10 / +0.06, loam +0.11 / −0.07, loam_int +0.22 / +0.09 pp (edge / identity) at A3; all rungs within ±0.25 pp | right, by an order of magnitude |
 
 ## 5. Stage 2 (DX = 0.25 m; 104 × 160 × 24 = 399 k cells)
 
@@ -135,7 +136,7 @@ Stage-2 results so far (0.25 m, 2 × 2 ranks, external load ~2–3 on the 10 cor
 | loam_int | A3 | ss5, `_recss20_mf9` | complete | complete | 0.5260 | **0.5317** (identity 0.5303; books 0.14 %) | 2742 s |
 | clay_ref | A2 | ss20, tol 1e-5, `_mf9` (recession at the storm's ss20, so no `_recss` tag) | complete (10.5 h) | complete | 0.6096 | **0.6116** (identity 0.6141; books 0.25 %) | 37799 s |
 | clay_ref | A3 | ss20, tol 1e-6, `_mf9` | complete (7.1 h) | complete | 0.6248 | **0.6268** (identity 0.6263; books 0.04 %) | 25598 s |
-| clay_ref | A4 | ss20, tol 1e-5, `_mf9` (§7.12 at 0.25 m) | launched 2026-09-25 12:40 | | | | |
+| clay_ref | A4 | ss20, tol 1e-5, `_mf9` (§7.12 at 0.25 m) | complete (50 min) | complete | 0.6244 | **0.6264** (identity 0.6294; books 0.30 %) | 2996 s |
 | loam_int | A4 | ss5, `_recss20_mf9` (§7.12 at 0.25 m) | complete | complete | 0.5310 | **0.5367** (identity 0.5354; books 0.12 %) | 6714 s |
 
 The loam A2 storm at 0.25 m ends at f = 0.3848 against 0.3845 at 1 m (+0.03 pp): the DX effect at
@@ -183,7 +184,41 @@ at 0.25 m:** 0.6268 / 0.6263 against 0.6257 / 0.6258 at 1 m (+0.10 / +0.06 pp), 
 1.21 pp at 1 m — the edge-meter increment is inflated by the A2 realization's 0.25 % books (its edge
 meter reads 0.25 pp under its identity), the identity increment matches the 1 m ladder. Both exceed
 1 pp, so §7.12 applies as it did at 1 m (where A4 brought the increment to 0.29 pp): clay A4 at 0.25 m
-was launched (12:40) with the 1 m A4 lever (ss20, tol 1e-5) and the failure budget.
+was run with the 1 m A4 lever (ss20, tol 1e-5) and the failure budget. **Clay at 0.25 m on A2–A4:**
+0.6116 → 0.6268 → 0.6264 on the edge meter (1.52 then 0.04 pp) and 0.6141 → 0.6263 → 0.6294 on the
+identity (1.22 then 0.31 pp) — **PASS on A2–A4 on both meters.** The two tol 1e-5 realizations (A2,
+A4) carry 0.25–0.30 % books at 0.25 m with the edge meter reading under the identity, the tol 1e-6
+realization (A3) 0.04 %; the identity ladder (1.22, 0.31 pp) reproduces the 1 m ladder (1.21, 0.27 pp)
+and the edge ladder's 0.04 pp final increment is a reversal inside that books spread. Observation not
+interpreted: the 1 mm clay storm ran 12× faster than the 6 mm one at 0.25 m (50 min vs 10.5 h) and
+5× faster at 1 m (232 s vs 1347 s), both at the same levers.
+
+### Stage-2 verdicts (DX = 0.25 m; registered set A2/A3 per cell, A3 only for sand, A4 per §7.12)
+
+| cell | 0.25 m ladder, edge (identity) | increments, pp | books | verdict |
+|---|---|---|---|---|
+| loam_ref | 0.3859 → 0.3942 (0.3843 → 0.3925) | 0.83 (0.81) | 0.16–0.18 % | **PASS** on the registered two-rung set |
+| sand_int | A3 0.0000 (−0.0046) | — | 0.46 % | **PASS as the null** (single registered rung, zero runoff) |
+| loam_int | 0.5116 → 0.5317 → 0.5367 (0.5102 → 0.5303 → 0.5354) | 2.01, 0.50 (2.01, 0.51) | 0.12–0.14 % | **PASS** on A2–A4 |
+| clay_ref | 0.6116 → 0.6268 → 0.6264 (0.6141 → 0.6263 → 0.6294) | 1.52, 0.04 (1.22, 0.31) | 0.04–0.30 % | **PASS** on A2–A4 |
+
+DX effect, f(0.25 m) − f(1 m) at matching rungs, edge / identity, pp (registered: < 2 pp at converged A3):
+
+| cell | A2 | A3 | A4 |
+|---|---|---|---|
+| clay_ref | −0.24 / +0.04 | +0.10 / +0.06 | −0.23 / +0.10 |
+| loam_ref | +0.05 / −0.11 | +0.11 / −0.07 | — |
+| loam_int | +0.18 / +0.04 | +0.22 / +0.09 | +0.20 / +0.08 |
+| sand_int | — | 0.00 / −0.45 | — |
+
+Every DX effect is within ±0.25 pp except the sand identity (−0.45 pp, the 0.25 m grid's water-content
+books on a zero-runoff cell). The partition at the converged skin is a column process to this
+precision: the horizontal cell size does not enter it between 1 m and 0.25 m.
+
+Wall-clock at 0.25 m (104 × 160 × 24, 2 × 2 ranks, external load ~2–3 on 10 cores): sand A3 33 s;
+loam A2 3.7 h + 104 s recession retry, A3 5.8 h + 58 s; loam_int A2 68 min, A3 46 min, A4 112 min;
+clay A2 10.5 h, A3 7.1 h, A4 50 min. Against 9 s–8 min at 1 m: 50–170× for 16× the columns, the
+ponding-onset dump interval dominating every 0.25 m storm.
 
 Driver defect found by the clay A2 run and fixed: the deck drops the `_recss<n>` suffix when the
 recession's substeps equal the storm's, the driver did not, so it looked for `_recss20_mf9` where the
@@ -244,8 +279,12 @@ one at a time on 2 × 2 ranks. Results are appended as they land.
 - **Package B and the proposed 1-D column closure are withdrawn.** The pre-review clay "FAIL" was the
   open face, the spliced directories and the tolerance floor, not the physics; B was run early
   (§7.4) and is void with the rest of appendix A. No skin closure is needed at 1 m.
-- **Dense mode waits on stage 2.** The 0.25 m rung decides between "PASS at both DX" and "sparse host
-  only" (§6); nothing in stage 1 informs it except the cost of the 1 m runs.
+- **PASS at both DX (§6 first bullet):** the host may run in dense mode where the design demands it,
+  with the same A3 skin; the partition does not depend on DX between 1 m and 0.25 m (§5). The
+  constraint is cost, not physics: a quarter-acre storm-day at 0.25 m takes 0.8–10.5 h on four ranks
+  of this Mac (clay the worst), so the acre grid (4× the columns) is 3–40 h per storm-day. **Decision
+  for Arik:** dense mode for single-storm design checks, sparse mode (1 m, minutes per storm) for
+  seasons and sweeps — or a bigger machine.
 - **Solver policy for the sidecar** (item 5 above) goes into the W3/W4 pre-registration.
 
 ## Appendix A — pre-correction realizations (VOID as evidence; kept for the audit trail)

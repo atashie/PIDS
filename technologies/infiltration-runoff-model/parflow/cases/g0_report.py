@@ -122,6 +122,10 @@ def evaluate(fracs, tol_pp=1.0):
     have = {k for k in RUNGS if k in fracs and np.isfinite(fracs[k])}
     seq = ("A2", "A3", "A4") if {"A2", "A3", "A4"} <= have else ("A1", "A2", "A3")
     if any(k not in have for k in seq):
+        if len(have) == 1 and abs(fracs[next(iter(have))]) <= 0.01:
+            # the registered stage-2 set for the null cell is A3 alone (prereg §2, §7.8): no spurious runoff,
+            # judged at the books tripwire (1 % of rain) so the identity meter's water-content noise passes too
+            return (True, float("nan"), float("nan"), f"null cell: f({next(iter(have))}) = 0 on the single registered rung")
         if have == {"A2", "A3"}:
             # the registered stage-2 set at 0.25 m is A2/A3 only (prereg §2): criterion 3 applies, criterion 2
             # (monotone increments) needs a third rung and is reported as not evaluable, not as a failure

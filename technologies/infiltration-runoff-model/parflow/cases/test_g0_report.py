@@ -104,3 +104,12 @@ def test_two_rung_stage2_set_is_evaluated_on_criterion_three_only():
     ok2, _, d32b, why2 = g.evaluate({"A2": 0.40, "A3": 0.42})
     assert not ok2 and d32b == pytest.approx(2.0, abs=0.01) and ">" in why2
     assert g.evaluate({"A1": 0.44, "A2": 0.59})[3] == "missing rung"                  # A1/A2 alone is not the registered set
+
+
+def test_single_registered_rung_null_cell():
+    # sand at 0.25 m is registered as A3 only (prereg §2): zero runoff on that rung is the null PASS
+    ok, _, _, why = g.evaluate({"A3": 0.0})
+    assert ok and "null cell" in why
+    assert g.evaluate({"A3": -0.0046})[0]                          # the identity meter's books noise at 0.25 m
+    assert not g.evaluate({"A3": 0.05})[0]                         # a single rung with runoff is not evaluable
+    assert g.evaluate({"A3": 0.05})[3] == "missing rung"

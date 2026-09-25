@@ -1,10 +1,11 @@
-# G0 host-skin gate — review handoff for the Codex pass (2026-09-24) — DRAFT, stage 2 in flight
+# G0 host-skin gate — review handoff for the Codex pass (2026-09-24/25) — FINAL: stages 1 and 2 landed
 
 **Purpose.** One map of everything done since the adversarial review of W0 + G0 landed
 (`W0_G0_adversarial_review__2026-09-23.md`): each edit, each code change with a file:line pointer,
 the reason for it, and the results that have landed. Arik reviews this with Codex before anything
-proceeds (no W4, no V1c refinement, no sump work until then). Sections marked PENDING fill in when
-the last stage-2 run lands.
+proceeds (no W4, no V1c refinement, no sump work until then). The last stage-2 run (clay A4 at
+0.25 m) landed 2026-09-25 13:26; nothing is pending. **Claimed verdict: G0 PASS by the registered
+criteria (prereg §4 with §7.1 and §7.12) at both DX; the gate is called only after this review.**
 
 **Governing documents.** Plan rev. 3 `docs/plans/2026-09-23-represented-network-plan.md` (§12 log);
 pre-registration `docs/plans/2026-09-23-G0-host-skin-gate-prereg.md` (§7 deviations 5–16 are this
@@ -28,7 +29,9 @@ prints every realization and the verdicts.
 | `f46907f` | recession-only rerun that reuses a completed storm (`PF_STORM_FROM`); recession-only substeps/tolerance levers | deck, `pf_logs.py`, `run_feature_sweep.py`, `g0_report.py`, `run_g0_local.py`, tests | §7.15 |
 | `d89dbba` | the stall mechanism (ParFlow's per-step failure budget) and its tagged levers `PF_MAXFAIL` / `PF_REC_MAXFAIL` | same set | §7.16 |
 | `ff47fe1`, `fbb8bc0` | stage-2 results so far in the record; evaluator: registered two-rung stage-2 set + DX-effect line | record, `g0_report.py`, tests | — |
-| PENDING | final stage-2 results, plan §12 row, this handoff finalized | | |
+| `85d9510` | driver derives the deck's exact tag (found by the clay A2 run: the deck drops `_recss<n>` when equal to the storm's substeps; the driver reported a completed run FAILED) | `g0_report.py`, `run_g0_local.py`, test | — |
+| `5b573fb`, `98b8ea7`, `e6a8e54` | stage-2 results as they landed (record §5) | record | §7.12 applied at 0.25 m to loam_int and clay |
+| final (see appendix) | evaluator: single registered rung null (sand at 0.25 m); record close-out (verdict tables, DX effect, consequences); plan §12 row; this handoff | `g0_report.py`, test, record, plan, handoff | — |
 
 Commit timestamps (for the "logged before evaluated" checks in §3): appended at the end of this file.
 
@@ -112,16 +115,27 @@ failures. The 1 m ladder is not rerun (lever-invariant to 0.003 pp).
 | loam_ref | A2 | recession at dt/4 (`_recss20`), storm reused | reused | ok | **0.3859 / 0.3843** | 0.16 % | 104 s |
 | loam_ref | A3 | ss5 | ok, 5.8 h | stalled (3 strikes) | — | — | 20767 s |
 | loam_ref | A3 | `_recss20`, storm reused | reused | ok | **0.3942 / 0.3925** | 0.18 % | 58 s |
-| loam_int | A2 | `_recss20_mf9` | PENDING | | | | |
-| loam_int | A3 | `_recss20_mf9` | PENDING | | | | |
-| clay_ref | A2 | ss20 tol 1e-5 `_recss20_mf9` | PENDING | | | | |
-| clay_ref | A3 | ss20 `_recss20_mf9` | PENDING | | | | |
+| loam_int | A2 | ss5 `_recss20_mf9` | ok | ok | **0.5116 / 0.5102** | 0.14 % | 4100 s |
+| loam_int | A3 | ss5 `_recss20_mf9` | ok | ok | **0.5317 / 0.5303** | 0.14 % | 2742 s |
+| loam_int | A4 | ss5 `_recss20_mf9` (§7.12 at 0.25 m) | ok | ok | **0.5367 / 0.5354** | 0.12 % | 6714 s |
+| clay_ref | A2 | ss20 tol 1e-5 `_mf9` (recession at the storm's ss20 → no `_recss` tag) | ok, 10.5 h | ok | **0.6116 / 0.6141** | 0.25 % | 37799 s |
+| clay_ref | A3 | ss20 `_mf9` | ok, 7.1 h | ok | **0.6268 / 0.6263** | 0.04 % | 25598 s |
+| clay_ref | A4 | ss20 tol 1e-5 `_mf9` (§7.12 at 0.25 m) | ok, 50 min | ok | **0.6264 / 0.6294** | 0.30 % | 2996 s |
 
 Loam at 0.25 m on the registered A2/A3 set: 0.83 pp (edge) / 0.81 pp (identity) → PASS; DX effect at
 A3 +0.11 / −0.07 pp (registered < 2 pp). Cost: the 0.25 m storm is ~170× the 1 m storm for 16× the
 columns, concentrated in the ponding-onset dump interval (112 of the first 170 min of loam A2).
 
-Verdicts for loam_int and clay at 0.25 m, the DX-effect table, and the G0 gate call: PENDING.
+Stage-2 verdicts (evaluator output, `run_g0_local.py report`): loam PASS (two-rung set, 0.83 / 0.81 pp);
+sand PASS as the null (single registered rung, f = 0); loam_int PASS on A2–A4 (2.01, 0.50 pp; identity
+2.01, 0.51); clay PASS on A2–A4 (edge 1.52, 0.04 pp; identity 1.22, 0.31 pp). DX effect, edge /
+identity, pp: clay A2 −0.24 / +0.04, A3 +0.10 / +0.06, A4 −0.23 / +0.10; loam A2 +0.05 / −0.11, A3
++0.11 / −0.07; loam_int A2 +0.18 / +0.04, A3 +0.22 / +0.09, A4 +0.20 / +0.08; sand A3 0.00 / −0.45.
+Full tables in the record §5 ("Stage-2 verdicts"). Costs: 0.25 m storms are 50–170× the 1 m storms.
+
+**G0 call claimed:** PASS at both DX by prereg §4 with §7.1 (null rule) and §7.12 (A4 extension, applied
+at 0.25 m to loam_int and clay exactly as at 1 m). Consequence (prereg §6 first bullet): the host may
+run dense where the design demands it, same A3 skin; cost is the constraint (record §7).
 
 ## 8. What the reviewer should try to break (my own list)
 
@@ -144,6 +158,17 @@ Verdicts for loam_int and clay at 0.25 m, the DX-effect table, and the G0 gate c
 8. The sand null: the cell cannot run off by construction (§7.8); is keeping it as a PASS row misleading?
 9. Wall-clocks are load measurements (2–6 concurrent runs; MPI); the runtime bar is met either way.
 10. Pre-review realizations declared void: is anything from appendix A still cited anywhere?
+11. The driver tag defect (`85d9510`): the deck's tag is authoritative and the evaluator reads both
+    spellings; confirm no realization was double-counted or lost (summaries dir vs the report's rows).
+12. Clay at 0.25 m: the two tol 1e-5 realizations (A2, A4) carry 0.25–0.30 % books with the edge meter
+    under the identity; the edge ladder's last increment (0.04 pp) is a reversal inside that spread while
+    the identity ladder (1.22, 0.31) reproduces the 1 m ladder (1.21, 0.27). Is a PASS on both meters
+    honest here, or should the clay 0.25 m call rest on the identity meter alone?
+13. The single-rung null rule for sand at 0.25 m was added to the evaluator AFTER the sand result
+    existed (the registered set is A3 only; the rule is "f = 0 on that rung"). It changes no number;
+    check that it cannot pass anything else.
+14. The 1 mm clay storm ran 12× faster than the 6 mm one at 0.25 m (and 5× at 1 m). Unexplained;
+    does it point at anything about the A2 realizations?
 
 ## 9. Open decisions (unchanged; not started, per instruction)
 
