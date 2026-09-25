@@ -39,10 +39,17 @@ def _col(c, cell, v):
     return a
 
 
-def test_top_flux_field_uses_parflow_sign_on_the_top_layer():
+def test_top_flux_splits_into_uniform_rain_and_top_cell_deviations():
+    # W4a deviation 1: rain -> constant OverlandFlow BC (the overlandsum meter works); drain/spill -> top-cell EvapTrans
     c = cfg()
-    f = ph.top_flux_field(c, _col(c, (3, 4), 0.5) - _col(c, (5, 6), 0.2))
-    assert f[-1, 3, 4] == -0.5 and f[-1, 5, 6] == 0.2 and f[:-1].sum() == 0.0
+    top = np.full((c.ny, c.nx), 0.5) - _col(c, (19, 6), 1.2) + _col(c, (20, 6), 0.7)
+    base, dev = ph.split_top_flux(top)
+    assert base == 0.5 and dev[19, 6] == pytest.approx(-1.2) and dev[20, 6] == pytest.approx(0.7) and np.count_nonzero(dev) == 2
+    f = ph.surface_deviation_field(c, dev)
+    assert f[-1, 19, 6] == pytest.approx(-1.2 / 0.002) and f[-1, 20, 6] == pytest.approx(0.7 / 0.002) and f[:-1].sum() == 0.0
+    delivered = float((f * c.thick_k()[:, None, None]).sum() * c.area)
+    assert delivered == pytest.approx(-0.5)                                                  # -1.2 + 0.7 m^3/d net
+    assert ph.split_top_flux(np.zeros((3, 3)))[0] == 0.0
 
 
 def test_pit_fields():

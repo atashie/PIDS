@@ -78,4 +78,17 @@ pre-registered item, not W4a's. The coupled validation ladder V2–V5, V8 (W4b) 
 
 ## 7. Deviations (logged as they happen, before the affected gate is evaluated)
 
-(none yet)
+1. **Surface deviations go through the top cell, not `OverlandFlowPFB` (2026-09-25 18:50, after H0 and 15 chunks of
+   the first H1 attempt, before any H1 number was evaluated):** under `OverlandFlowPFB` ParFlow writes the
+   `overlandsum` file but never fills it (`overlandsum.c` sums outflow for the `OverlandFlow` BC type only): the
+   H1 attempt's per-chunk identity residual equalled the runoff (4.42 m³ in chunk 8 against 0.0000 in the file),
+   and the whole chain was stopped and its directories discarded. Mechanism now: the contract's top flux is split
+   into its uniform part (rain → the constant `OverlandFlow` BC, meter intact) and its per-cell deviation (drain,
+   spill → an `EvapTransFile` sink/source in the 2 mm top cell, whose positive pressure is the pond). Verified on
+   the 4 × 4 toy before relaunch: base run books close to 3e-7 m³; a top-cell sink of 0.3 m³/d over 0.02 d removes
+   exactly the requested 0.006 m³ (the identity closes with the requested volume) and lowers that cell's pond
+   (0.0004 vs 0.0006 m). Second finding from the same toy: with variable dz ParFlow's `evaptranssum` output is
+   scaled by the nominal DZ (0.125 m here: −0.375 m³ reported for −0.006 m³ applied, ratio 62.5 = 0.125/0.002),
+   while the applied source uses the true cell volume — the ledger therefore books requested volumes and keeps
+   `evaptranssum` as a raw diagnostic. H1 is now a purer test (no per-cell field at all: rain only), H2–H5
+   unchanged in construction; the criteria of §4 are unchanged. Consequence for W3's key table: two addenda.

@@ -2,9 +2,15 @@
 
 The construction is the G0 quarter-acre (tilted-V, A3 skin, closed faces, kinematic `OverlandFlow`) as a
 function of a HostConfig; `ParFlowHost.run_chunk` runs ONE ParFlow chunk restarted from the previous chunk's
-final pressure with the carried step, the per-cell top flux as an `OverlandFlowPFB` field (ParFlow sign:
-negative = into the domain; the contract's top_flux is + into the surface), and the per-column subsurface
-source as an `EvapTransFile` field spread over the registered layer band (plan §3.5 rev. 3.1). Sumps are
+final pressure with the carried step. The contract's per-cell top flux (+ into the surface) is split into its
+uniform part (the rain), applied as the constant `OverlandFlow` BC that populates ParFlow's `overlandsum` edge
+meter, and its per-cell deviation (sump drain, spill), applied as an `EvapTransFile` sink/source in the TOP cell
+(W4a prereg deviation 1: under `OverlandFlowPFB` ParFlow writes `overlandsum` but never fills it; the top cell's
+positive pressure IS the pond, so a top-cell sink drains it -- verified on the 4 x 4 toy 2026-09-25). The
+per-column subsurface source goes into the same EvapTrans field over the registered layer band (plan §3.5
+rev. 3.1). ParFlow applies EvapTrans rates per TRUE (dz-scaled) cell volume but its `evaptranssum` output is
+scaled by the nominal DZ (62.5x here): the ledger books the requested volumes and keeps that file as a raw
+diagnostic only. Sumps are
 zero-slope cells (a kinematic pit releases nothing; W3 keys record §3), optionally lined with an FBz
 multiplier below the top cell. Every attempt of every chunk is its own ParFlow run name (no splice; review
 G0-2); a chunk is complete only when its step table reaches the chunk length AND its final nonlinear solve
@@ -150,10 +156,20 @@ class HostConfig:
         return f
 
 
-def top_flux_field(cfg, top_flux):
-    """OverlandFlowPFB field (nz, ny, nx): top-layer values, ParFlow sign (negative = into the domain)."""
+def split_top_flux(top_flux):
+    """(base, deviation): the uniform part of a top-flux field (its most common value, the rain) and the per-cell
+    remainder (drain, spill), so base goes to the constant `OverlandFlow` BC and the remainder to the top cell."""
+    t = np.asarray(top_flux, float)
+    vals, counts = np.unique(t, return_counts=True)
+    base = float(vals[np.argmax(counts)])
+    return base, t - base
+
+
+def surface_deviation_field(cfg, deviation):
+    """EvapTrans field (nz, ny, nx) [1/d] putting a surface flux deviation [m/d, + into the surface] into the top
+    cell: rate = deviation / top-cell thickness (ParFlow applies it per true cell volume)."""
     f = np.zeros((cfg.nz, cfg.ny, cfg.nx))
-    f[-1] = -np.asarray(top_flux, float)
+    f[-1] = np.asarray(deviation, float) / cfg.thick_k()[-1]
     return f
 
 
@@ -369,12 +385,15 @@ class ParFlowHost:
         dt = rnd(dt)
         top = np.asarray(top_flux, float)
         src = np.asarray(sub_source, float)
-        tf = f"top{self.k:04d}.pfb"
-        write_pfb(os.path.join(wd, tf), top_flux_field(cfg, top), dx=cfg.dx, dy=cfg.dy, dz=cfg.H / cfg.nz)
+        base, dev = split_top_flux(top)
         ev = None
-        if np.any(src != 0.0):
+        field = source_field(cfg, src, self.band) if np.any(src != 0.0) else None
+        if np.any(dev != 0.0):
+            sf = surface_deviation_field(cfg, dev)
+            field = sf if field is None else field + sf
+        if field is not None:
             ev = f"src{self.k:04d}.pfb"
-            write_pfb(os.path.join(wd, ev), source_field(cfg, src, self.band), dx=cfg.dx, dy=cfg.dy, dz=cfg.H / cfg.nz)
+            write_pfb(os.path.join(wd, ev), field, dx=cfg.dx, dy=cfg.dy, dz=cfg.H / cfg.nz)
         dt0 = self.dt0 if self.dt0 is not None else dt / 5.0
         dt0 = min(dt0, dt)
         S_before, P_before = self.storage(), self.pond_volume()
@@ -384,7 +403,7 @@ class ParFlowHost:
             name = f"c{self.k:04d}a{a}"
             d0, tol, mf = ladder_settings(a, dt0, cfg.tol, cfg.maxfail)
             r = build_host_run(name, cfg, wd, ic=self.ic, stop=dt, dump=dt, dt0=d0, max_step=dt,
-                               top=("pfb", tf), evap_pfb=ev, tol=tol, maxfail=mf,
+                               top=("const", -base), evap_pfb=ev, tol=tol, maxfail=mf,
                                slopes="pfb" if self.sump else "const", manning="pfb" if self.sump else "const",
                                fbz_pfb=self.fbz)
             with _clean_argv(__file__):
@@ -402,7 +421,7 @@ class ParFlowHost:
         self.press, self.satur = P, S
         self.pond = pond_of(P)
         over = float(O.sum()) if O is not None else 0.0
-        booked = float(E.sum()) if E is not None else 0.0
+        booked = float(E.sum()) if E is not None else 0.0            # raw evaptranssum: nominal-DZ scaled, diagnostic only
         self.runoff_out += over
         req_src = float(src.sum() * dt)
         self.source_total += req_src
@@ -411,7 +430,8 @@ class ParFlowHost:
         self.inflow[:] = np.maximum(top, 0.0) * dt * self.area
         net_top_in = float(top.sum() * dt * self.area)
         row = ledger_row(net_top_in, req_src, self.storage() - S_before, self.pond_volume() - P_before, over)
-        row.update(t0=self.t, dt=dt, attempt=a, source_booked=booked, chunk=self.k)
+        row.update(t0=self.t, dt=dt, attempt=a, source_booked=booked, chunk=self.k, base_rain=base,
+                   deviation_in=float(dev.sum() * dt * self.area))
         dry = [c for c in self.sump if top[c] < 0.0 and P[-1][c] <= 1e-9]
         row["dry_out"] = len(dry)
         row["pond_sump"] = [float(self.pond[c]) for c in self.sump]

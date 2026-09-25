@@ -218,7 +218,7 @@ def gate_H3(out, h1):
     res["pass_"] = bool(abs(res["resid_over_rain"]) <= 0.01 and abs(res["dS_network_m3"] / seg.V_max - 1) <= 0.01
                         and pond_peak <= D_S + 0.3 * D_S + chunk_inflow_max and abs(res["d_edge_vs_H1_pp"]) <= 1.0 and L["return"] == 0.0)
     host.save(os.path.join(out, "H3.npz"), times=res_c.times, pond_sump=res_c.pond_sump, runoff_rate=res_c.runoff_rate,
-              ledger=json.dumps(L))
+              coupler_ledger=json.dumps(L))
     dump(out, "H3", res)
     return res
 

@@ -66,6 +66,16 @@ bounds (Δt_h · q_in,max / d_s ≲ 0.3), and the W3-Mac drain cap keeps the spi
 alternative — `OverlandDiffusive` + face-centred sumps + a perimeter berm row + a new perimeter
 meter — is registered as the fallback if the spill lag shows up in V5 (natural daylighting).
 
+### 3.4 Addenda from W4a (2026-09-25)
+
+- **`overlandsum` is NOT populated under `OverlandFlowPFB`** (file written, all zeros; `overlandsum.c` handles
+  the `OverlandFlow` BC type only): a per-cell top flux costs the edge meter. The W4a adapter keeps rain as the
+  constant `OverlandFlow` BC and applies per-cell surface deviations as `EvapTrans` sinks/sources in the top cell
+  (verified: a top-cell sink drains the pond by exactly the requested volume). Key table row A above is therefore
+  "flux applied correctly, meter lost".
+- **`evaptranssum` with variable dz is scaled by the nominal DZ** (ratio 62.5 at a 2 mm top cell under DZ =
+  0.125 m); the applied source uses the true cell volume (identity-verified). Book requested volumes, not the file.
+
 ## 4. `overland_bc_flux` as a meter
 
 Not usable: `PrintOverlandBCFlux` writes (1, ny, nx) files that are all zeros for every BC type here
