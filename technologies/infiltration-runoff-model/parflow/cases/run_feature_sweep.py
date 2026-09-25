@@ -257,7 +257,11 @@ def tag_for(env, grid):
     tol = env.get("PF_TOL", "1e-6")
     tolsuf = "" if tol == "1e-6" else f"_tol{tol}"
     zg = float(env.get("PF_ZGROWTH", "1.0"))
-    zsuf = "" if zg == 1.0 else f"_zg{zg:g}"     # PF_SUBSTEPS is a solver knob -> NOT in the tag
+    zsuf = "" if zg == 1.0 else f"_zg{zg:g}"
+    ss = int(env.get("PF_SUBSTEPS", "5"))
+    # PF_SUBSTEPS is untagged in the banked reference set; G0 tags it (opt-in PF_TAG_SUBSTEPS=1, n != 5) so
+    # ss5 and ss20 realizations are distinct files (Codex review G0-S2-03, 2026-09-25)
+    sssuf = f"_ss{ss}" if (env.get("PF_TAG_SUBSTEPS", "") == "1" and ss != 5) else ""
     if env.get("PF_DZ_PROFILE", "").strip():
         zsuf = f"_dz{env.get('PF_DZ_LABEL', '').strip()}"   # G0 explicit vertical package (label, not the list)
     pc = env.get("PF_PRECOND", "PFMG")
@@ -320,9 +324,9 @@ def tag_for(env, grid):
         td = float(env.get("PF_TRENCH_DEPTH", "1.0"))
         tdsuf = "" if td == 1.0 else f"_td{td:g}"    # FO spike: shallow trench tagged
         return (f"{soil}_feat_w{w:g}{sbs}{kssuf}{tdsuf}{wellsuf}{'_nogw' if nogw else ''}{padsuf}{fosuf}"
-                f"{sysuf}{toesuf}{icsuf}{sdsuf}{rrsuf}{tolsuf}{zsuf}{pcsuf}{etasuf}{hsuf}{gridsuf}")
+                f"{sysuf}{toesuf}{icsuf}{sdsuf}{rrsuf}{tolsuf}{zsuf}{sssuf}{pcsuf}{etasuf}{hsuf}{gridsuf}")
     return (f"{soil}_base{'_nogw' if nogw else ''}{padsuf}{fosuf}{sysuf}{toesuf}{icsuf}{sdsuf}{rrsuf}"
-            f"{tolsuf}{zsuf}{pcsuf}{etasuf}{hsuf}{gridsuf}")
+            f"{tolsuf}{zsuf}{sssuf}{pcsuf}{etasuf}{hsuf}{gridsuf}")
 
 
 def npz_path(env, grid):

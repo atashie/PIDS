@@ -278,3 +278,13 @@ def test_convergence_failure_budget_tags():
     assert rs.tag_for({"PF_FEATURE": "0", "PF_REC_MAXFAIL": "9"}, G) == "clay_base_recmf9_g48x20x16"
     assert rs.tag_for({"PF_FEATURE": "0", "PF_MAXFAIL": "9", "PF_REC_MAXFAIL": "9"}, G) == "clay_base_mf9_g48x20x16"
     assert rs.tag_for({"PF_FEATURE": "0", "PF_MAXFAIL": "3"}, G) == "clay_base_g48x20x16"
+
+
+def test_storm_substeps_tagged_only_under_the_g0_flag():
+    # Codex G0-S2-03: ss5/ss20 collided; G0 opts in (PF_TAG_SUBSTEPS=1), the banked reference names never change
+    assert rs.tag_for({"PF_FEATURE": "0", "PF_SUBSTEPS": "20"}, G) == "clay_base_g48x20x16"
+    assert rs.tag_for({"PF_FEATURE": "0", "PF_SUBSTEPS": "20", "PF_TAG_SUBSTEPS": "1"}, G) == "clay_base_ss20_g48x20x16"
+    assert rs.tag_for({"PF_FEATURE": "0", "PF_SUBSTEPS": "5", "PF_TAG_SUBSTEPS": "1"}, G) == "clay_base_g48x20x16"
+    env = {"PF_FEATURE": "0", "PF_SUBSTEPS": "20", "PF_TAG_SUBSTEPS": "1", "PF_TOL": "1e-5", "PF_PRECOND": "SMG",
+           "PF_REC_SUBSTEPS": "20", "PF_MAXFAIL": "9"}
+    assert rs.tag_for(env, G) == "clay_base_tol1e-5_ss20_pcSMG_mf9_g48x20x16"       # _recss20 suppressed (equal), _ss20 kept

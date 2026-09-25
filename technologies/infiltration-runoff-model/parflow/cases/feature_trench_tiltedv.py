@@ -218,6 +218,9 @@ STORM = dict(rate=RAIN_RATE, storm_dur=STORM_DUR,
 N_STORM_FRAMES = 40 if (PAD_ON or FREE_OUTLET) else 20   # metered modes storm-densified (A1 #8)
 N_REC_FRAMES = 40 if (PAD_ON or FREE_OUTLET) else 20     # + rec-densified (iter-2 #4: books trapezoid)
 SUBSTEPS = int(os.environ.get("PF_SUBSTEPS", "5"))    # internal Growth substeps/dump; raise -> smaller dt (thin-cell CFL)
+TAG_SUBSTEPS = os.environ.get("PF_TAG_SUBSTEPS", "").strip() == "1"   # tag the storm substeps (_ss<n>, n != 5): G0 realizations at
+                                                                   # ss5 and ss20 are distinct files (Codex review G0-S2-03); the
+                                                                   # banked reference set keeps its untagged names (opt-in)
 REC_PRECOND = os.environ.get("PF_REC_PRECOND", "").strip()   # G0 (review G0-3): preconditioner for the RECESSION phase only
 REC_SUBSTEPS = int(os.environ.get("PF_REC_SUBSTEPS", "0") or 0)   # recession-only substeps (0 = SUBSTEPS); tagged _recss<n> (G0 §7.15)
 REC_TOL = os.environ.get("PF_REC_TOL", "").strip()                 # recession-only ResidualTol; tagged _rectol<v> (G0 §7.15)
@@ -230,6 +233,7 @@ PF_P = int(os.environ.get("PF_P", "1"))                       # process topology
 PF_Q = int(os.environ.get("PF_Q", "1"))
 import pf_logs                                        # the run's own progress proof (review G0-2 / W0-7)
 import shutil
+import hashlib
 
 
 def configure_static(r, soil, feature, feature_on):
@@ -563,6 +567,17 @@ def _own_press_files(out_dir, run_name):
     return files
 
 
+def _storm_substeps(src_dir, src_tag, dump):
+    """The substeps a SOURCE storm actually ran at, from its own key dump (TimeStep.InitialStep = dump /
+    substeps): storm substeps are not in the tag, so a reused storm's provenance comes from the source,
+    not from the request (Codex review G0-S2-03)."""
+    p = os.path.join(src_dir, f"{src_tag}_storm.out.pftcl")
+    for line in open(p):
+        if line.startswith("pfset TimeStep.InitialStep"):
+            return int(round(dump / float(line.split()[-1].strip('"'))))
+    raise SystemExit(f"{p}: no TimeStep.InitialStep")
+
+
 def _final_press(out_dir, run_name):
     files = _own_press_files(out_dir, run_name)
     if not files:
@@ -578,7 +593,7 @@ def _read_series(out_dir, run_name, dump, por):
     staggered (NZ,NY+1,NX) -> face index jb; cell-centered fallback -> two-row average (recorded)."""
     files = _own_press_files(out_dir, run_name)
     vely_on = PAD_ON or FREE_OUTLET
-    times, press, theta, osum, vely, vmiss = [], [], [], [], [], 0
+    times, press, theta, osum, vely, vmiss, omiss = [], [], [], [], [], 0, 0
     vmode = "off" if not vely_on else "absent"
     for pf in files:
         i = int(os.path.basename(pf).split(".")[-2])
@@ -588,7 +603,13 @@ def _read_series(out_dir, run_name, dump, por):
         press.append(P.copy())
         theta.append(por * S)
         of = os.path.join(out_dir, f"{run_name}.out.overlandsum.{i:05d}.pfb")
-        osum.append(np.asarray(read_pfb(of)) if os.path.exists(of) else np.zeros((1, NY, NX)))
+        if os.path.exists(of):
+            osum.append(np.asarray(read_pfb(of)))
+        else:
+            # no interval sum exists before the first step (frame 0); any later gap is a MISSING meter,
+            # counted and saved so the evaluator can tell a missing meter from a genuine zero (Codex G0-S2-06)
+            osum.append(np.zeros((1, NY, NX)))
+            omiss += int(i > 0)
         if vely_on:
             vf = os.path.join(out_dir, f"{run_name}.out.vely.{i:05d}.pfb")
             if os.path.exists(vf):
@@ -612,7 +633,7 @@ def _read_series(out_dir, run_name, dump, por):
                 vmiss += 1
                 vely.append(np.zeros((NZ, NX)))        # t=0 hydrostatic start: ~zero-flow; counted
     return (np.array(times, float), np.array(press, float), np.array(theta, float),
-            np.array(osum, float), np.array(vely, float) if vely_on else None, vmode, vmiss)
+            np.array(osum, float), np.array(vely, float) if vely_on else None, vmode, vmiss, omiss)
 
 
 def run_scenario(soil_name, out_root):
@@ -649,6 +670,7 @@ def run_scenario(soil_name, out_root):
     zsuf = "" if ZGROWTH == 1.0 else f"_zg{ZGROWTH:g}"  # near-surface-z package tagged (coexist w/ uniform)
     if DZ_PROFILE:
         zsuf = f"_dz{DZ_LABEL}"                              # G0 explicit package tagged by its label
+    sssuf = f"_ss{SUBSTEPS}" if (TAG_SUBSTEPS and SUBSTEPS != 5) else ""   # G0: storm substeps tagged (opt-in; G0-S2-03)
     pcsuf = "" if PRECOND == "PFMG" else f"_pc{PRECOND}"    # E2: non-default preconditioner tagged
     if REC_PRECOND and REC_PRECOND != PRECOND:
         pcsuf += f"_rec{REC_PRECOND}"                           # recession-phase preconditioner (two-lever realization)
@@ -688,11 +710,11 @@ def run_scenario(soil_name, out_root):
         kssuf = "" if FEAT_KS == 864.0 else f"_ks{FEAT_KS:g}"  # E1: non-default fill Ks tagged
         tdsuf = "" if TRENCH_DEPTH == H else f"_td{TRENCH_DEPTH:g}"  # FO: shallow trench tagged
         tag = (f"{soil_name}_feat_w{TRENCH_W:g}{sb}{kssuf}{tdsuf}{wellsuf}{'_nogw' if nogw else ''}"
-               f"{padsuf}{fosuf}{sysuf}{toesuf}{icsuf}{sdsuf}{rrsuf}{tolsuf}{zsuf}{pcsuf}{etasuf}"
+               f"{padsuf}{fosuf}{sysuf}{toesuf}{icsuf}{sdsuf}{rrsuf}{tolsuf}{zsuf}{sssuf}{pcsuf}{etasuf}"
                f"{hsuf}{basalsuf}{runonsuf}{gridsuf}")
     else:
         tag = (f"{soil_name}_base{'_nogw' if nogw else ''}"
-               f"{padsuf}{fosuf}{sysuf}{toesuf}{icsuf}{sdsuf}{rrsuf}{tolsuf}{zsuf}{pcsuf}{etasuf}"
+               f"{padsuf}{fosuf}{sysuf}{toesuf}{icsuf}{sdsuf}{rrsuf}{tolsuf}{zsuf}{sssuf}{pcsuf}{etasuf}"
                f"{hsuf}{basalsuf}{runonsuf}{gridsuf}")
     out_dir = os.path.join(out_root, tag)
     mkdir(out_dir)
@@ -711,7 +733,7 @@ def run_scenario(soil_name, out_root):
 
     t_off, prev_final, sched = 0.0, None, []
     phases_reached, phases_complete = [], []
-    src_tag, src_dir = "", ""
+    src_tag, src_dir, storm_ss = "", "", SUBSTEPS
     if STORM_FROM:
         # G0 prereg §7.15: a recession-only rerun reuses the COMPLETED storm of the same construction
         # (same tag minus recession levers); the storm frames are read from the source directory and
@@ -726,10 +748,15 @@ def run_scenario(soil_name, out_root):
         if not pf_logs.phase_complete(src_log, storm_dur):
             raise SystemExit(f"PF_STORM_FROM={src_tag}: its storm is not complete "
                              f"(reached {pf_logs.reached(src_log):.4f} of {storm_dur:.4f} d)")
-        print(f"  storm phase REUSED from {src_tag} (complete: reached {pf_logs.reached(src_log):.4f} d); "
-              f"only the recession runs here", flush=True)
+        storm_ss = _storm_substeps(src_dir, src_tag, storm_dur / N_STORM_FRAMES)
+        if storm_ss != SUBSTEPS:
+            raise SystemExit(f"PF_STORM_FROM={src_tag}: its storm ran at {storm_ss} substeps, this run requests "
+                             f"{SUBSTEPS}; storm substeps are inherited from the source (set PF_SUBSTEPS={storm_ss})")
+        print(f"  storm phase REUSED from {src_tag} (complete: reached {pf_logs.reached(src_log):.4f} d, "
+              f"{storm_ss} substeps); only the recession runs here", flush=True)
     all_t, all_p, all_th, all_os, all_v = [], [], [], [], []
     vely_mode, vely_missing = ("absent" if (PAD_ON or FREE_OUTLET) else "off"), 0
+    osum_missing, kin = 0, []                            # meter presence; per-phase KINSOL counts (G0-S2-04/06)
     for pname, prate, dur, nfr in phases:
         dump = dur / nfr
         dt = dump / SUBSTEPS
@@ -771,12 +798,18 @@ def run_scenario(soil_name, out_root):
             _set_timing(r, dt, dump, dur)
             r.run(working_directory=out_dir)
             reached = pf_logs.reached(os.path.join(out_dir, f"{run_name}.out.log"))
+        log = os.path.join(run_dir, f"{run_name}.out.log")
+        ks = pf_logs.kinsol_summary(pf_logs.kinsol_log_for(log))
+        kin.append((ks["n"], ks["failed"], ks["longest_failed"], -1 if ks["last"] is None else ks["last"]))
         phases_reached.append(reached)
-        phases_complete.append(bool(reached >= dur - 1e-9))
+        phases_complete.append(pf_logs.phase_complete(log, dur))   # table time AND a successful final solve (G0-S2-05)
+        print(f"  phase {pname}: reached {reached:.4f} of {dur:.4f} d; KINSOL solves {ks['n']}, failed {ks['failed']} "
+              f"(longest run {ks['longest_failed']}, codes {ks['codes']}), final return {ks['last']}", flush=True)
         if not phases_complete[-1]:
             print(f"  !! phase {pname} INCOMPLETE: reached {reached:.4f} of {dur:.4f} d (stall) -- the summary is "
                   f"flagged; frames beyond this time do not exist for this run", flush=True)
-        t_p, p_p, th_p, os_p, v_p, vm_p, vs_p = _read_series(run_dir, run_name, dump, por)
+        t_p, p_p, th_p, os_p, v_p, vm_p, vs_p, om_p = _read_series(run_dir, run_name, dump, por)
+        osum_missing += om_p
         prev_final = os.path.basename(_final_press(run_dir, run_name))
         if run_dir != out_dir:
             shutil.copyfile(os.path.join(run_dir, prev_final), os.path.join(out_dir, prev_final))  # recession IC in the run cwd
@@ -817,6 +850,11 @@ def run_scenario(soil_name, out_root):
              precond=PRECOND, eta_choice=ETA, substeps=SUBSTEPS, rec_precond=(REC_PRECOND or ""),
              rec_substeps=REC_SUBSTEPS, rec_tol=(REC_TOL or ""), storm_source=src_tag,   # G0 §7.15 provenance
              maxfail=MAXFAIL, rec_maxfail=REC_MAXFAIL,                                    # G0 §7.16 provenance
+             overlandsum_missing=osum_missing,     # dumps after t=0 without an overlandsum file; 0 = meter complete (G0-S2-06)
+             storm_substeps=storm_ss,              # the substeps the STORM ran at, inherited from a reused source (G0-S2-03)
+             procs=PF_P * PF_Q, config=pf_logs.config_string(os.environ),
+             deck_sha256=hashlib.sha256(open(__file__, "rb").read()).hexdigest(),
+             kinsol=np.array(kin, int),            # per phase: solves, failed, longest failed run, final return (G0-S2-04)
              phases_reached=np.array(phases_reached, float), phases_complete=np.array(phases_complete, bool),
              feat_porosity=(FEATURE["theta_s"] if FEATURE_ON else np.nan), theta_percell=True,
              # A0 conveyance-construction metadata (standing rule 2 + spike doc §3, A1 #1: EVERY

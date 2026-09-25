@@ -167,6 +167,11 @@ evaluated. Numbered in the order they were made; the adversarial review of 2026-
     recession: recSMG → recss20 → rectol 1e-5 (the failure is linear convergence, so the preconditioner
     first). A reused storm must reproduce the source's storm-end fraction exactly (same data); the
     registered read stays at t_end. The evaluator lists every recession-only realization.
+    *Correction (2026-09-25, Codex review G0-S2-05):* that loam A2 recession had ZERO accepted steps, not
+    one. Its single step-table row (0.000975 d) is the attempt that exhausted the failure budget (KINSOL
+    returns 8, 8, 4), which ParFlow logs before shutting down. `pf_logs.reached` is therefore the ATTEMPTED
+    time; `pf_logs.accepted` drops a failed final row, and the completion guard (`phase_complete`) now
+    requires the table time AND a successful final nonlinear solve.
 
 16. **The stall mechanism and its lever (2026-09-24 13:40, before any run uses it):** ParFlow's Richards
     driver retries a failed step with dt halved, but only while the step's failure count stays below
@@ -184,5 +189,76 @@ evaluated. Numbered in the order they were made; the adversarial review of 2026-
     listed by the evaluator like every other lever. Consequence for the 1 m clay "stalls" (record §6.5):
     they are the same three-strikes abort, which the tolerance rung avoided by producing fewer failures;
     the 1 m ladder stands (lever-invariant to 0.003 pp) and is not rerun.
+    *Correction (2026-09-25, Codex review G0-S2-04; every KINSOL log re-read by numeric return code):*
+    (i) "every completed recession shows only `KINSOL_SUCCESS`" is FALSE — completed recessions carry
+    recovered failures (1 m clay A1–A4: 5–19 each; 0.25 m clay A3: 16, codes 3 and 8; the loam `_recss20`
+    recessions: 1 each). The abort is a failure RUN, three consecutive failed attempts on one step; every
+    completed phase kept its longest run at ≤ 2. (ii) No completed `_mf9` realization used the extra
+    budget (longest failed run 2, within the default 3): `_mf9` rescued nothing in this matrix; the loam
+    recessions were rescued by the smaller restart step (`_recss20`) and the clay runs would have completed
+    under the default. `_mf9` is an available retry policy, not a demonstrated cure. (iii) "changes only
+    whether a run completes, not the converged answer" was asserted, not measured: a run that completes
+    only by using extra budget follows a trajectory the default never reaches. The measured lever effect
+    is 0.003 pp at 1 m at rain-off; nothing was measured at 0.25 m. A future rescue is judged by its retry
+    counts (the summary now stores per-phase solves / failures / longest failed run / final code), its
+    time-step history, books and answer sensitivity. (iv) The 1 m clay stalls are the three-strikes abort
+    (storm longest failed run 3, final code 7); that is evidence about these runs, not about every
+    historical stall in this repository.
 
-The original criteria of §4 apply to the rerun unchanged.
+17. **Reconciliation of the registered matrix (§2) with the pass criteria (§4), and the evaluator's
+    context (2026-09-25, after the Codex review — G0-S2-01/02/03/05/06/09 — and before any further run):**
+    §2 registers stage 2 as A2/A3 per runoff-producing cell and A3 alone for sand_int, while §4 criterion
+    1 asks for three rungs per cell per DX — a contradiction written into this pre-registration before any
+    run. Resolution, recorded as an explicit amendment and NOT as a claim that §4 was met unchanged:
+    (a) stage 1 (1 m, three rungs) establishes the convergence trend per cell; (b) stage 2 (0.25 m) tests
+    the registered fine-rung difference (criterion 3 on A2/A3) and the DX effect (§5); criterion 2 is NOT
+    EVALUABLE there by registration; the A4 extension applies at 0.25 m when the A3 increment exceeds 1 pp
+    (deviation 14's rule, without the decreasing clause because there is no A1) and A2–A4 is then judged by
+    the three-rung rule; (c) sand_int is the NULL CONTROL and is judged as such, not as a convergence
+    ladder: the metered edge fraction must be exactly zero on every registered rung and the identity
+    fraction within the books tripwire (1 % of rain, its water-content noise), both reported with their
+    actual values; (d) the single-rung "null cell" rule of the previous evaluator (added after the 0.25 m
+    sand result) is withdrawn in favour of (c), which is what it stood in for. The evaluator
+    (`g0_report.evaluate`) now takes the cell and DX, requires the registered set, enforces the A4 trigger,
+    reports per-criterion statuses (PASS / FAIL / NOT_EVALUABLE) and names the selected realization of
+    every rung. **Frozen selection rule** among admissible realizations of one rung (every phase complete,
+    books ≤ 1 %, meter present): the fewest non-default levers, then the lowest books; alternatives are
+    printed with their spread (the 1 m clay A2 duplicate: −0.0004 pp edge). **Realization identity:** the
+    storm substeps are tagged from now on (`_ss<n>`, n ≠ 5; deck `PF_TAG_SUBSTEPS=1`, set by the G0
+    driver; the 30 legacy summaries keep their names and are read by their file's own `substeps`); the
+    summary stores its configuration string, the deck's hash, the process count and the storm substeps
+    inherited from a reused source (a mismatch is refused by the deck); the driver skips an existing
+    summary only when it is complete AND records the requested configuration, archives a stalled attempt of
+    the same configuration to `attempts/<tag>/<stamp>/` before retrying, refuses another configuration
+    under the same name, and never cleans a run directory whose storm a summary reuses. **Meter
+    presence:** a missing overlandsum file after t = 0 is counted in the summary and makes the realization
+    inadmissible; a genuine all-zero array is a valid meter. (Verified by hand for the 30 legacy summaries
+    on 2026-09-25: every complete phase has one overlandsum file per dump after t = 0.) **Runtime** is
+    reported as event seconds with the phase durations, ranks and storm reuse; per-day figures are derived
+    from them and labeled (§4.5's "per storm-day" bar is read as event hours / storm days). If literal
+    three-rung compliance at 0.25 m is ever required, a loam_ref A4 at 0.25 m (A2–A4) is the registered way
+    to obtain it; it is not run now. **Scope of a G0 PASS:** the kinematic (`OverlandFlow`) partition on a
+    dry, featureless, closed quarter-acre hillslope, one storm plus recession. The plan's host (§3.1) names
+    `OverlandDiffusive`, and the W3 keys record leaves the routing model to be decided; the host skin
+    transfers to the chosen routing only after a partition check on that construction (one loam and one
+    clay A3 rung at 1 m, minutes each), which will be its own pre-registered item.
+
+18. **The 0.25 m books probe on the null cell (2026-09-25, registered before the runs; Codex G0-S2-06):**
+    at 0.25 m the counted sand_int A3 realization shows zero metered runoff and an identity fraction of
+    −0.46 % (books 0.46 % of rain = 0.72 m³; 0.01 % at 1 m): with every face closed and no outflow, the
+    soil "stored" more water than fell. Question: is this the nonlinear solver's mass-balance error at a
+    fixed ABSOLUTE residual norm (16× the cells at the same `ResidualTol` 1e-6 is a looser per-cell
+    residual, accumulated over the run's steps), or a meter/reader artifact? Runs: sand_int A3 at 0.25 m
+    at (a) `ResidualTol` 1e-7 (`_tol1e-7`) and (b) 20 substeps (`_ss20`), everything else as the counted
+    realization, 2 × 2 ranks, ~1 min each. Read: books and the identity fraction at t_end, the signed
+    per-interval loss. Predictions: (a) books ≤ 0.1 % (≥ 4× smaller) if the cause is nonlinear
+    convergence; (b) little change (the step is not the cause; a ≥ 2× reduction under (b) alone would point
+    to time truncation instead). Consequence: if (a) holds, the counted 0.25 m realizations' 0.12–0.30 %
+    books are a tolerance-dependent meter uncertainty of the same origin and are labeled so in the record
+    (the clay A3 → A4 edge reversal of 0.04 pp lies inside it and is not interpreted); if neither lever
+    moves the books, the discrepancy is UNEXPLAINED and the next diagnostic is a storage-term audit (theta
+    = `satur` × porosity on the thin cells; the pond term) before any interpretation. Neither run enters a
+    verdict; both are listed by the evaluator.
+
+The original criteria of §4 apply to the rerun unchanged; §7.17 records how the registered matrix of §2
+maps onto them and does not alter them.

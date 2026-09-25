@@ -51,7 +51,41 @@ def test_strip_rec_levers_removes_only_recession_suffixes():
     assert pf_logs.strip_rec_levers("x_mf9_recmf9_g1x1x1") == "x_mf9_g1x1x1"   # _mf is a storm lever, _recmf recession-only
 
 
-def test_phase_complete_reads_the_step_table(tmp_path):
+KIN_OK = "KINSol return value 1\n---KINSOL_SUCCESS\n"
+KIN_INIT = "KINSol return value 2\n"                       # KINSOL_INITIAL_GUESS_OK: a success too
+KIN_KRY = "KINSol return value 8\n---KINSOL_KRYLOV_FAILURE\n"
+KIN_7 = "KINSol return value 7\n"                          # logged WITHOUT a ---KINSOL_* label in this build
+
+
+def test_phase_complete_needs_the_table_time_and_a_successful_final_solve(tmp_path):
+    # Codex G0-S2-05: the 0.25 m loam A2 recession logged one table row (0.000975 d) with KINSOL returns 8, 8, 4
     p = tmp_path / "x.out.log"; p.write_text(LOG)
-    assert pf_logs.phase_complete(str(p), 2.654437e-3)
+    k = tmp_path / "x.out.kinsol.log"
+    assert pf_logs.kinsol_log_for(str(p)) == str(k)
+    assert not pf_logs.phase_complete(str(p), 2.654437e-3)                 # no KINSOL log: the final solve is unproven
+    k.write_text(KIN_OK + KIN_KRY + KIN_OK + KIN_OK)
+    assert pf_logs.phase_complete(str(p), 2.654437e-3)                     # recovered intermediate failure: complete
     assert not pf_logs.phase_complete(str(p), 0.3)
+    k.write_text(KIN_OK + KIN_OK + KIN_KRY + KIN_KRY + KIN_7)
+    assert not pf_logs.phase_complete(str(p), 2.654437e-3)                 # at the boundary, but the final solve failed
+    assert pf_logs.reached(str(p)) == 2.654437e-3                          # attempted
+    assert pf_logs.accepted(str(p)) == 2.2425e-3                           # the last row was the failed attempt
+    k.write_text(KIN_OK + KIN_INIT)
+    assert pf_logs.accepted(str(p)) == 2.654437e-3 and pf_logs.last_solve_ok(str(k)) is True
+    assert pf_logs.last_solve_ok(str(tmp_path / "none.kinsol.log")) is None
+
+
+def test_kinsol_summary_counts_numeric_codes_not_labels(tmp_path):
+    k = tmp_path / "k.out.kinsol.log"
+    k.write_text(KIN_OK + KIN_KRY + KIN_7 + KIN_OK + KIN_KRY + KIN_OK + KIN_INIT)
+    s = pf_logs.kinsol_summary(str(k))
+    assert s == {"n": 7, "failed": 3, "longest_failed": 2, "codes": {8: 2, 7: 1}, "last": 2}
+    assert pf_logs.kinsol_summary(str(tmp_path / "none")) == {"n": 0, "failed": 0, "longest_failed": 0, "codes": {}, "last": None}
+
+
+def test_config_string_is_sorted_and_excludes_topology_paths_and_naming():
+    env = {"PF_SUBSTEPS": "20", "PF_NOGW": "1", "PF_P": "2", "PF_Q": "5", "PF_G0_RUN_DIR": "/x", "PF_TAG_SUBSTEPS": "1",
+           "PARFLOW_DIR": "/pf", "PF_STORM_FROM": "/Users/a/runs/loam_base_nogw_dzA2_h3_g104x160x24/"}
+    assert pf_logs.config_string(env) == "PF_NOGW=1 PF_STORM_FROM=loam_base_nogw_dzA2_h3_g104x160x24 PF_SUBSTEPS=20"
+    assert pf_logs.config_string(dict(env, PF_P="1")) == pf_logs.config_string(env)
+    assert pf_logs.config_string(dict(env, PF_SUBSTEPS="5")) != pf_logs.config_string(env)
