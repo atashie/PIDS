@@ -1,13 +1,13 @@
-# G0 — host surface-partition gate at scale — RECORD (2026-09-23/25; stages 1 and 2 COMPLETE on the corrected construction; PASS by the registered criteria; gate call pending the Codex review)
+# G0 — host surface-partition gate at scale — RECORD (2026-09-23/25; stages 1 and 2 COMPLETE on the corrected construction; PASS on the reconciled criteria (prereg §7.17), scoped to the kinematic featureless partition; Codex review integrated in §8; the gate call is Arik's)
 
-**Pre-registration:** `docs/plans/2026-09-23-G0-host-skin-gate-prereg.md` (§7 logs 13 deviations; 5–9 come
+**Pre-registration:** `docs/plans/2026-09-23-G0-host-skin-gate-prereg.md` (§7 logs 18 deviations; 5–9 come
 from the adversarial review `W0_G0_adversarial_review__2026-09-23.md`, 10–13 were logged after the
 corrected rerun and before the affected rungs were evaluated). **Machine:** this Mac, native ParFlow
 v3.15.0, 10 cores; runs were 2–6 at a time and the wall-clock column states the load. **Driver /
 evaluator:** `parflow/cases/run_g0_local.py`, `g0_report.py` (`overlandsum` runoff meter, identity meter,
 books tripwire, signed per-interval loss, phase stamps). **Summaries:** `~/parflow-runs/g0/summaries/`
 (corrected realizations carry `_nogw` in the tag; pre-correction summaries are VOID, appendix A).
-**Codex adversarial review:** still owed on this record.
+**Codex adversarial review:** landed 2026-09-25 (handoff §10: nine findings, all upheld); integrated in §8.
 
 This version REPLACES the stage-1 record written before the review. Every number below comes from the
 corrected construction: outlet face closed (`PF_NOGW=1`, all faces no-flow), each realization in a
@@ -24,14 +24,17 @@ fresh run directory, the deck reading only its own dumps and stamping each phase
 
 Identity meter (rain − ΔW_soil − ΔPond)/rain gives the same verdicts: loam 2.27/0.77 pp; loam_int
 1.97/0.51 pp on A2–A4; clay 3.19/1.21/0.27 pp. Both meters agree to ≤ 0.04 % of rain on every counted
-rung (§3). The §7.12 extension was logged at 16:40 on the loam_int result; the clay A2 value it is now
-applied to did not exist until 16:53.
+rung (§3). The §7.12 extension was committed at 16:33:37 −04:00 (`85282ec`; the prereg's prose stamp "16:40"
+is approximate) on the loam_int result; the clay A2 summary it is now applied to was written at 16:53:45
+(order confirmed from the commit and file times by Codex, G0-S2-09).
 
 **Stage 1 PASSES in all four cells at DX = 1 m, and stage 2 PASSES in all four at DX = 0.25 m (§5).**
-By prereg §4 that is G0 PASS; the gate is CALLED only after the Codex adversarial pass on this record
-(prereg header), which is the next step.
+By prereg §4 as reconciled in §7.17 that is G0 PASS — an explicit amendment (the stage-2 two-rung set and
+the null control are not literal §4), scoped to the kinematic `OverlandFlow` partition on this closed,
+featureless hillslope (§8; Codex G0-S2-02/07). The Codex review landed 2026-09-25 (§8); the gate call is Arik's.
 
-Runtime bar (§4.5, 1 h per storm-day): the slowest counted 1 m realization is clay A2 at 22 min for
+Runtime bar (§4.5, 1 h per storm-day, read per §7.17 as event hours / storm days: 22 min per 0.6 d storm =
+37 min per storm-day): the slowest counted 1 m realization is clay A2 at 22 min per event for
 0.9 simulated days under four concurrent runs plus a 4-rank MPI job; the same rung class runs in 4 min
 with two concurrent runs (§2). The stop rule never triggered.
 
@@ -43,7 +46,10 @@ f_edge = `overlandsum`/rain at t_end; f_ident = identity; books = |f_edge − f_
 single-interval unmetered volume, signed (+ = vanished, − = appeared), as a fraction of rain;
 f@storm = f_edge at rain-off; f_man = the Manning edge reconstruction (cross-check only, §7.10);
 wall-clock = the deck's `WALLCLOCK_SECONDS` with the number of concurrent runs in brackets.
-"Counted" = admitted by the evaluator (not stalled, books ≤ 1 %, the cleanest realization of its rung).
+"Counted" = admitted by the evaluator (not stalled, books ≤ 1 %, meter present) and selected by the rule frozen
+in prereg §7.17: the fewest non-default levers, then the lowest books. (Until 2026-09-25 the code's rule was
+"lowest books", which would have counted the SMG/PFMG clay A2 duplicate below — books 0.0323 vs 0.0325 %, a
+0.0004 pp difference, Codex G0-S2-09; the labels in this table were always the registered-default realization.)
 
 | cell | rung | lever | frames | phases | f_edge | f_ident | books % | loss % | f@storm | f_man | wall-clock | counted |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -73,7 +79,8 @@ A3 at 1e-6) with a demonstrated lever effect three orders below the criterion. T
 of loam A3 (separate directory `~/parflow-runs/g0_mpi`) gave f_edge 0.39309 vs the serial 0.39310.
 
 Set-asides: the three stalled clay realizations above are the only non-counted runs on the corrected
-construction. Nothing was re-run in place; every tag has one directory.
+construction. Nothing was re-run in place; every tag has one directory. Count at 1 m: 18 realizations (14
+counted, 3 stalled, 1 duplicate); the plan's §12 row said 17 (corrected 2026-09-25, Codex G0-S2-09).
 
 ## 3. The clay ladder at rain-off and at t_end
 
@@ -143,8 +150,10 @@ The loam A2 storm at 0.25 m ends at f = 0.3848 against 0.3845 at 1 m (+0.03 pp):
 this rung is at the noise level of the meters. Its cost is not spread evenly: the dump interval at
 ponding onset (0.09–0.12 d) took 112 of the first 170 min, every later interval 4–5 min; the 2 × 2
 speedup measured on the 1 m rung does not reach the onset interval, where the step collapses over the
-whole hillslope. The recession died after one accepted step (9.75e-4 d against the default restart
-step of 3e-3 d) with 200 linear-solver convergence failures; at 1 m the same restart is 4 s of
+whole hillslope. The recession died with ZERO accepted steps: its single step-table row (9.75e-4 d, against
+the default restart step of 3e-3 d) is the attempt that exhausted the failure budget, which ParFlow logs
+before quitting (KINSOL returns 8, 8, 4; corrected 2026-09-25, Codex G0-S2-05), after 200 linear-solver
+convergence failures; at 1 m the same restart is 4 s of
 solver time. Retry per §7.15: SMG on the recession fails at the same point after 19 min; the second
 rung of the ladder, the recession's starting step cut fourfold (`_recss20`), completes it in 104 s.
 **Loam A2 at 0.25 m therefore reads f = 0.3859 (edge) / 0.3843 (identity) against 0.3854 / 0.3855 at
@@ -155,9 +164,11 @@ Why the recession stalled, from the source (`solver_richards.c`) and the KINSOL 
 retries a failed step with dt halved only while the step's failure count is below
 `Solver.MaxConvergenceFailures` (default 3), so after two halvings it prints "Time step failed" and
 quits. The 0.25 m restart failed at 3e-3, 1.5e-3 and 7.5e-4 d (two Krylov failures, one line-search
-failure); starting at 7.5e-4 d it needed one halving and completed. Every completed recession in the
-matrix shows only `KINSOL_SUCCESS` returns; the 1 m clay A3 tol 1e-5 recession died the same way on
-three `STEP_LT_STPTOL` returns. Linear-solver convergence failures are endemic whenever the surface
+failure); starting at 7.5e-4 d it needed one halving and completed. Completed recessions carry recovered
+failures too (§6.8: up to 19 at 1 m, 16 in the 0.25 m clay A3), always with a longest run of ≤ 2 — the
+earlier sentence here, "every completed recession shows only `KINSOL_SUCCESS`", was wrong (corrected
+2026-09-25, Codex G0-S2-04); the 1 m clay A3 tol 1e-5 recession died the same way on three
+`STEP_LT_STPTOL` returns, a run of 3. Linear-solver convergence failures are endemic whenever the surface
 is ponded (98 % of storm iterations at 1 m, 99.8 % at 0.25 m) and are not by themselves the abort.
 
 **Loam at 0.25 m on the registered stage-2 set (A2/A3, prereg §2):** 0.3859 → 0.3942 on the edge
@@ -189,7 +200,8 @@ was run with the 1 m A4 lever (ss20, tol 1e-5) and the failure budget. **Clay at
 identity (1.22 then 0.31 pp) — **PASS on A2–A4 on both meters.** The two tol 1e-5 realizations (A2,
 A4) carry 0.25–0.30 % books at 0.25 m with the edge meter reading under the identity, the tol 1e-6
 realization (A3) 0.04 %; the identity ladder (1.22, 0.31 pp) reproduces the 1 m ladder (1.21, 0.27 pp)
-and the edge ladder's 0.04 pp final increment is a reversal inside that books spread. Observation not
+and the edge ladder's 0.04 pp final increment is a reversal inside that books spread — smaller than the
+realizations' books and NOT interpreted (the books' origin is established below, §7.18 probe). Observation not
 interpreted: the 1 mm clay storm ran 12× faster than the 6 mm one at 0.25 m (50 min vs 10.5 h) and
 5× faster at 1 m (232 s vs 1347 s), both at the same levers.
 
@@ -197,8 +209,8 @@ interpreted: the 1 mm clay storm ran 12× faster than the 6 mm one at 0.25 m (50
 
 | cell | 0.25 m ladder, edge (identity) | increments, pp | books | verdict |
 |---|---|---|---|---|
-| loam_ref | 0.3859 → 0.3942 (0.3843 → 0.3925) | 0.83 (0.81) | 0.16–0.18 % | **PASS** on the registered two-rung set |
-| sand_int | A3 0.0000 (−0.0046) | — | 0.46 % | **PASS as the null** (single registered rung, zero runoff) |
+| loam_ref | 0.3859 → 0.3942 (0.3843 → 0.3925) | 0.83 (0.81) | 0.16–0.18 % | **PASS** on the registered two-rung set (§7.17 amendment: criterion 2 not evaluable by registration) |
+| sand_int | A3 0.0000 (−0.0046) | — | 0.46 % | **NULL CONTROL PASS** (edge exactly zero; identity within the 1 % tripwire; §7.17(c); books probed in §7.18 / §8) |
 | loam_int | 0.5116 → 0.5317 → 0.5367 (0.5102 → 0.5303 → 0.5354) | 2.01, 0.50 (2.01, 0.51) | 0.12–0.14 % | **PASS** on A2–A4 |
 | clay_ref | 0.6116 → 0.6268 → 0.6264 (0.6141 → 0.6263 → 0.6294) | 1.52, 0.04 (1.22, 0.31) | 0.04–0.30 % | **PASS** on A2–A4 |
 
@@ -211,8 +223,8 @@ DX effect, f(0.25 m) − f(1 m) at matching rungs, edge / identity, pp (register
 | loam_int | +0.18 / +0.04 | +0.22 / +0.09 | +0.20 / +0.08 |
 | sand_int | — | 0.00 / −0.45 | — |
 
-Every DX effect is within ±0.25 pp except the sand identity (−0.45 pp, the 0.25 m grid's water-content
-books on a zero-runoff cell). The partition at the converged skin is a column process to this
+Every DX effect is within ±0.25 pp except the sand identity (−0.45 pp, the 0.25 m grid's books on a
+zero-runoff cell — the solver's mass-balance error at the registered tolerance, see the §7.18 probe below). The partition at the converged skin is a column process to this
 precision: the horizontal cell size does not enter it between 1 m and 0.25 m.
 
 Wall-clock at 0.25 m (104 × 160 × 24, 2 × 2 ranks, external load ~2–3 on 10 cores): sand A3 33 s;
@@ -231,6 +243,33 @@ storm is reusable), then the chain was retired and its recession retried at `_re
 runs (loam_int A2/A3, clay A2 at ss20 tol 1e-5, clay A3 at ss20 tol 1e-6) run with the failure budget
 raised to ParFlow's warning threshold (`_mf9`, eight halvings) and the recession at dt/4 (`_recss20`),
 one at a time on 2 × 2 ranks. Results are appended as they land.
+
+### The 0.25 m books (prereg §7.18 probe, registered 2026-09-25 before the runs; Codex G0-S2-06)
+
+On the null cell at 0.25 m the identity meter reads −0.46 % of rain (0.72 m³ "stored" beyond the rain
+with every face closed and zero metered runoff) against 0.01 % at 1 m; the counted 0.25 m realizations
+carry 0.04–0.30 %. Two realizations of sand_int A3 at 0.25 m, everything else as the counted one, on
+2 × 2 ranks (new deck: meter presence counted, per-phase KINSOL counts and the configuration saved):
+
+| realization | tol | substeps | f_edge | f_ident | books | largest interval loss | KINSOL solves storm / rec | wall-clock |
+|---|---|---|---|---|---|---|---|---|
+| counted, `…_dzA3_h3_g104x160x24` | 1e-6 | 5 | 0.0000 | −0.004643 | 0.464 % | −0.046 % | (legacy summary) | 33.4 s |
+| `…_tol1e-7_dzA3_h3_g104x160x24` | 1e-7 | 5 | 0.0000 | −0.000215 | 0.022 % | −0.004 % | 91 / 91, no failures | 37.2 s |
+| `…_dzA3_ss20_h3_g104x160x24` | 1e-6 | 20 | 0.0000 | −0.004385 | 0.439 % | −0.051 % | 89 / 89, no failures | 30.9 s |
+| 1 m counted, `…_dzA3_h3_g26x40x24` | 1e-6 | 5 | 0.0000 | −0.000100 | 0.010 % | −0.002 % | (legacy summary) | 9.6 s |
+
+Prediction (a) held: books ≤ 0.1 % at tol 1e-7 (0.022 %, a 21× reduction). Prediction (b) held: ss20
+leaves them at 0.94× (0.439 %). **The 0.25 m books are the nonlinear solver's mass-balance error at a
+fixed absolute residual norm** (16× the cells at the same `ResidualTol` is a looser per-cell residual,
+accumulated over the run), not a meter or reader artifact and not a leak. Consequence per §7.18: the
+counted 0.25 m realizations' books — 0.04 % for clay A3 at tol 1e-6, 0.12–0.18 % for the loam cells at
+1e-6, 0.25–0.30 % for the tol 1e-5 clay A2/A4 — are a tolerance-dependent meter uncertainty of this
+origin and are labeled so; differences smaller than a realization's books (the clay A3 → A4 edge
+reversal of 0.04 pp) are not interpreted. Two things the probe does not say: whether the PARTITION of a
+runoff-producing cell moves at 1e-7 (the sand cell has no runoff to move; a tighter-tolerance clay or loam
+rung at 0.25 m costs hours and is unmeasured), and that ss20 refines the run — with Growth stepping the
+substep count sets the phase-START step and the floor, not the number of steps (89 vs 91 solves), which is
+why `_recss20` works as a restart lever (§6.8) and not as a time-truncation probe.
 
 ## 6. What the corrected matrix taught (replaces the pre-review §3)
 
@@ -259,13 +298,20 @@ one at a time on 2 × 2 ranks. Results are appended as they land.
    G0-7) is the mechanism. **Design input for W3/W4:** every sidecar chunk is a restart, and the lever
    that completes a phase differs between phases, so the chunk driver needs a per-chunk retry ladder
    (tol 1e-6 ↔ 1e-5, ss20) rather than one fixed setting. Item 8 names the mechanism.
-8. **A "stall" is ParFlow's three-strikes rule, not a solver limit** (found on the 0.25 m loam A2
-   recession, §5 and prereg §7.16): a step gets three attempts, dt halved between them, and the run
-   ends on the third failure. The tolerance rung that rescued the 1 m clay storms worked by producing
-   fewer failures; the direct lever is `Solver.MaxConvergenceFailures` (tagged `_mf<n>` / `_recmf<n>`),
-   and a restart that begins with a smaller step (`_recss20`) needs fewer strikes. Both levers change
-   only whether a run completes, never a converged answer (a completed run never used the spare
-   budget). The 1 m clay ladder stands as evaluated.
+8. **A "stall" is ParFlow's three-strikes rule** (found on the 0.25 m loam A2 recession, §5 and prereg
+   §7.16 with its 2026-09-25 correction): a step gets three attempts, dt halved between them, and the run
+   ends on the third consecutive failure — the abort is a failure RUN, not a failure count. Every KINSOL
+   log re-read by numeric return code (Codex G0-S2-04): completed phases carry recovered failures (up to
+   19 in a 1 m clay recession, 253 in the 0.25 m clay A3 storm) with a longest run of ≤ 2; the stalled
+   phases end on a run of 3 (1 m clay storms: final code 7; the 1 m clay A3 tol 1e-5 recession: 3, 3, 3;
+   the 0.25 m loam recessions: 8, 8, 4 and 8, 8, 8 — zero accepted steps, the single table row being
+   the failed attempt). No completed `_mf9` realization used its extra budget: that lever rescued nothing
+   here; the loam recessions were rescued by the smaller restart step (`_recss20`, longest run 1) and the
+   0.25 m clay runs would have completed under the default. `_mf9` is an available retry policy, not a
+   demonstrated cure, and whether a rescue by extra budget changes the answer is unmeasured (the measured
+   lever effect is 0.003 pp, at 1 m, at rain-off). The summary now stores per-phase solves / failures /
+   longest run / final code, and a phase counts as complete only with a successful final solve. The 1 m
+   clay ladder stands as evaluated.
 6. **The wall-clock on this Mac is a load measurement.** The same clay rung class takes ~4 min with
    two concurrent runs, ~7.5 min with six, and ~22 min with four plus a 4-rank MPI job, at similar step
    counts (244–304 storm rows). Cost estimates for stage 2 and W5 must be taken on a quiet machine.
@@ -279,13 +325,62 @@ one at a time on 2 × 2 ranks. Results are appended as they land.
 - **Package B and the proposed 1-D column closure are withdrawn.** The pre-review clay "FAIL" was the
   open face, the spliced directories and the tolerance floor, not the physics; B was run early
   (§7.4) and is void with the rest of appendix A. No skin closure is needed at 1 m.
-- **PASS at both DX (§6 first bullet):** the host may run in dense mode where the design demands it,
-  with the same A3 skin; the partition does not depend on DX between 1 m and 0.25 m (§5). The
-  constraint is cost, not physics: a quarter-acre storm-day at 0.25 m takes 0.8–10.5 h on four ranks
-  of this Mac (clay the worst), so the acre grid (4× the columns) is 3–40 h per storm-day. **Decision
-  for Arik:** dense mode for single-storm design checks, sparse mode (1 m, minutes per storm) for
-  seasons and sweeps — or a bigger machine.
+- **PASS at both DX (§6 first bullet), scoped (Codex G0-S2-07):** the partition does not depend on DX
+  between 1 m and 0.25 m (§5) on THIS construction — kinematic `OverlandFlow`, dry uniform antecedent,
+  every face closed, no features, one storm plus recession. The plan's host (§3.1) names
+  `OverlandDiffusive`, and the W3 keys record (§3.3) leaves the routing model to Arik's decision
+  (kinematic + sump/sidecar spill, or diffusive + perimeter berm). The A3 skin transfers to the chosen
+  routing only after a partition check on that construction (one loam and one clay A3 rung at 1 m,
+  minutes each; prereg §7.17). Sump routing, chunked exchange, seasons and acre-scale dense performance
+  are their own gates; A3 is the tested working candidate with A4 as its refinement comparator, not a
+  soil-independent guarantee.
+- **Cost (Codex G0-S2-08; runtime table from the driver logs, `g0_report.py --runtime`):** the figures
+  below are per EVENT as launched (storm + 0.3 d recession) on 2 × 2 ranks of this loaded Mac (external
+  load 2–3 on 10 cores, not logged per run); the per-day columns are derived from them, and any area
+  scaling is an assumption, not a measurement (no acre grid or chunked run was timed).
+
+  | cell | rung (levers) | ranks | event s | storm d | rec d | h / event | h / simulated day | h / storm-day |
+  |---|---|---|---|---|---|---|---|---|
+  | clay_ref | A2 (tol 1e-5, ss20, mf9) | 4 | 37 798.5 | 0.60 | 0.30 | 10.50 | 11.67 | 17.50 |
+  | clay_ref | A3 (ss20, mf9) | 4 | 25 597.5 | 0.60 | 0.30 | 7.11 | 7.90 | 11.85 |
+  | clay_ref | A4 (tol 1e-5, ss20, mf9) | 4 | 2 995.8 | 0.60 | 0.30 | 0.83 | 0.92 | 1.39 |
+  | loam_ref | A2 (storm 13 381.5 s + recession retry 103.8 s) | 4 | 13 485.3 | 0.60 | 0.30 | 3.75 | 4.16 | 6.24 |
+  | loam_ref | A3 (storm 20 767.3 s + recession retry 58.1 s) | 4 | 20 825.4 | 0.60 | 0.30 | 5.78 | 6.43 | 9.64 |
+  | loam_int | A2 (recss20, mf9) | 4 | 4 100.0 | 0.15 | 0.30 | 1.14 | 2.53 | 7.59 |
+  | loam_int | A3 (recss20, mf9) | 4 | 2 741.8 | 0.15 | 0.30 | 0.76 | 1.69 | 5.08 |
+  | loam_int | A4 (recss20, mf9) | 4 | 6 713.8 | 0.15 | 0.30 | 1.86 | 4.14 | 12.43 |
+  | sand_int | A3 | 4 | 33.4 | 0.15 | 0.30 | 0.01 | 0.02 | 0.06 |
+
+  At 1 m the same cells take 9 s (sand) to 22 min (clay A2 under four runs plus MPI) per event (§2, §5).
+  For the A3 skin the measured 0.25 m quarter-acre cost is 0.8–7.1 h per event (5–12 h per storm-day).
+  The earlier "0.8–10.5 h per storm-day … acre grid 3–40 h per storm-day" mixed per-event costs, the A2
+  and A4 extremes and an untested linear area scaling; it is withdrawn. The clay A4 storm (418 successful
+  solves) ran faster than A3 (752) at a different tolerance: not a controlled mesh-only comparison.
+  **Decision for Arik:** dense mode for single-storm design checks, sparse mode (1 m, minutes per storm)
+  for seasons and sweeps — or a bigger machine; a quiet-machine benchmark of the chosen A3 / routing /
+  chunk configuration is performance work before any season or acre commitment.
 - **Solver policy for the sidecar** (item 5 above) goes into the W3/W4 pre-registration.
+
+## 8. Codex review (2026-09-25) — findings and resolutions
+
+Review: handoff `G0_stage2_review_handoff__2026-09-24.md` §10 (structured JSON, audited inventory with
+SHA-256 of every summary, nine findings). Every executable claim reproduced on re-check; all nine upheld.
+Fixes: `8a13bdb` (code + prereg §7.15/§7.16 corrections, §7.17, §7.18), this record, plan §12, handoff §11.
+
+| Finding | Resolution |
+|---|---|
+| **01 (P1)** evaluator exceptions applied without cell / grid context (four executed counterexamples passed) | `g0_report.evaluate(fracs, cell, dx, meter)`: registered sets per prereg §2; null control is its own verdict (edge exactly zero, identity within the 1 % tripwire, actual values printed); A4 window only on the §7.12 trigger (1 m: > 1 pp while decreasing; 0.25 m: > 1 pp, deviation 14); per-criterion PASS / FAIL / NOT_EVALUABLE; the selected realization of every rung named. The four counterexamples are now NOT_EVALUABLE or leave the window unchanged (tests). |
+| **02 (P1)** §2's two-rung stage-2 matrix contradicts §4's three-rung criteria; the single-rung null rule was added after the result | Explicit amendment, prereg §7.17: stage 1 = trend, stage 2 = fine-rung difference + DX effect (criterion 2 not evaluable by registration), sand = null control; the single-rung rule withdrawn. No loam A4 rerun (registered as the route to literal compliance if ever required). §1 and §5 say "reconciled", not "unchanged". |
+| **03 (P2)** ss5 / ss20 share a tag; the driver skipped on summary existence; reuse validated the tag, not the storm settings | Storm substeps tagged `_ss<n>` (deck `PF_TAG_SUBSTEPS=1`, G0 driver; reference names unchanged; the 30 legacy files read by their own `substeps`); summary stores its configuration string, deck hash, process count, storm substeps inherited from the source's own keys (mismatch refused), meter-presence count, per-phase KINSOL counts; driver skips only complete + same configuration, archives a stalled same-configuration attempt to `attempts/`, refuses another configuration under the same name and any tag whose storm a summary reuses. |
+| **04 (P2)** failure-budget claims overstated | §6.8 rewritten; prereg §7.16 corrected: completed recessions carry recovered failures; longest failed run ≤ 2 in every completed phase; no completed `_mf9` run used its extra budget; `_recss20` (the phase-start step) is the rescue lever; answer-invariance measured only at 1 m (0.003 pp, rain-off); the return code is read numerically (code 7 has no label). |
+| **05 (P2)** a final step-table row is not an accepted step | `pf_logs.phase_complete` = table time AND a successful final KINSOL return; `reached` (attempted) vs `accepted`; the deck stamps phases with it; "one accepted step" corrected to zero (§5, prereg §7.15). Re-verified: all 24 counted phases end on return code 1. |
+| **06 (P2)** fine-grid books limit precision claims; missing vs zero meter indistinguishable | Both meters kept; §7.18 probe run (above): the books are the solver's mass-balance error at a fixed absolute tolerance → labeled a tolerance-dependent meter uncertainty; the clay A3 → A4 edge reversal is not interpreted. Deck counts missing overlandsum files after t = 0 (inadmissible if > 0; a zero array is a valid meter); the 30 legacy summaries verified by hand. |
+| **07 (P1)** G0 supports the kinematic featureless partition, not the dense-network host | §1 and §7 scoped: kinematic `OverlandFlow`, closed faces, dry antecedent, no features. The routing model is Arik's decision (W3 keys record §3.3); the A3 skin transfers only after a partition check on that routing (loam + clay A3 at 1 m, minutes; prereg §7.17). No W4 / V1c / sump work is authorized by this review. |
+| **08 (P2)** runtime units mixed per-event and per-storm-day; acre scaling unmeasured | §7 runtime table (event seconds, phase durations, ranks, storm reuse; derived h per simulated day and per storm-day; `g0_report.py --runtime`); the "3–40 h per acre storm-day" withdrawn; area scaling labeled an assumption. |
+| **09 (P3)** 18 not 17 summaries at 1 m; 192 not 191 tests; 16:33:37 vs "16:40"; lowest-books selection picked the SMG clay A2 duplicate | All corrected in place with the original text kept; selection rule frozen (fewest non-default levers, then lowest books) so the counted clay A2 is the PFMG realization the provenance table names; alternatives and their spread printed. |
+
+One pointer in the review does not resolve: `test_g0_report.py:132` (the file had 115 lines at the
+reviewed commit). Nothing in the review's numbers was found wrong.
 
 ## Appendix A — pre-correction realizations (VOID as evidence; kept for the audit trail)
 

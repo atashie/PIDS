@@ -92,7 +92,8 @@ is waste, and a retry in the same directory is exactly the splice the review con
 
 Tests: `test_pf_logs.py` (strip/complete), `test_sweep_tags.py` (suffix order and suppression),
 `test_g0_report.py` (tags, lever table has no duplicates, storm source needs a complete storm, two-rung
-rule). Suite: 191 passed (`parflow/cases`).
+rule). Suite: 191 passed (`parflow/cases`). [Correction 2026-09-25: 192 at the reviewed commit `4b3df40` (Codex
+G0-S2-09); 201 after the review fixes `8a13bdb`.]
 
 ## 6. The stall mechanism (prereg §7.16; record §5 and §6.8)
 
@@ -593,3 +594,28 @@ codes 1 and 2 are success in this installed build. Count consecutive other codes
 The source's failure loop and subsequent logging explain why a terminal table row can describe a
 failed attempt: [ParFlow v3.15.0 Richards driver](https://github.com/parflow/parflow/blob/v3.15.0/pfsimulator/parflow_lib/solver_richards.c).
 The interval `overlandsum` is reset after each output, consistent with summing its saved frames.
+
+
+---
+
+## 11. Response to the review (Claude, 2026-09-25) — finding → resolution → where
+
+All nine findings upheld on re-check (every executable claim reproduced: the four evaluator
+counterexamples, the ss5/ss20 tag collision, the 30-summary inventory, the KINSOL return-code counts, the
+zero-accepted-step recession, the kinematic routing key). Fixes in `8a13bdb`; records updated in the
+following commit. Full resolution table: record `G0_host_skin_gate__2026-09-23.md` §8.
+
+| Finding | Resolution | Where |
+|---|---|---|
+| G0-S2-01 | context-aware `evaluate(fracs, cell, dx, meter)`; registered sets; null-control verdict; A4 trigger; per-criterion statuses; realization IDs; counterexamples tested | `parflow/cases/g0_report.py`, `test_g0_report.py` |
+| G0-S2-02 | prereg §7.17 explicit amendment (stage 1 trend / stage 2 fine-rung + DX / sand null control); single-rung rule withdrawn; no loam A4 rerun | prereg §7.17; record §1, §5 |
+| G0-S2-03 | `_ss<n>` tag (opt-in `PF_TAG_SUBSTEPS`), config string + deck hash + procs + inherited `storm_substeps` in the summary; driver resume rule (done / stalled → archive / mismatch → refuse; referenced-storm guard); deck refuses a source substeps mismatch | deck, `run_feature_sweep.tag_for`, `run_g0_local.py`, tests |
+| G0-S2-04 | prereg §7.16 correction; record §6.8 rewritten; per-phase KINSOL counts saved; numeric return codes | prereg, record, `pf_logs.kinsol_summary`, deck |
+| G0-S2-05 | `phase_complete` = table time AND final KINSOL success; `accepted` vs `reached`; deck stamps with it; "one accepted step" → zero | `pf_logs.py`, deck, prereg §7.15 correction, record §5 |
+| G0-S2-06 | both meters kept; missing-vs-zero meter state; §7.18 probe: tol 1e-7 → 0.02 % (21×), ss20 → 0.44 %: books = solver mass-balance error at fixed absolute tolerance; sub-books differences not interpreted | prereg §7.18; record §5, §8 |
+| G0-S2-07 | PASS scoped to the kinematic featureless partition; routing = Arik's decision; partition check on that routing registered as the transfer condition; no W4/V1c/sump work authorized | record §1, §7; prereg §7.17; plan §12 |
+| G0-S2-08 | runtime table (event s, durations, ranks, reuse; derived per-day columns); "3–40 h per acre storm-day" withdrawn; area scaling = assumption | record §7; `g0_report.py --runtime` |
+| G0-S2-09 | 18 / 192 / 16:33:37 corrected with the originals kept; selection rule frozen (fewest levers, then books) | record §1, §2; plan §12; this file §5 |
+
+Pointer that does not resolve: `test_g0_report.py:132` (115 lines at `4b3df40`). Suite after the fixes:
+201 passed. Open for Arik: the routing model (W3 keys record §3.3), dense vs sparse mode, and the gate call.
