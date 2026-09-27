@@ -9,8 +9,9 @@ meter, and its per-cell deviation (sump drain, spill), applied as an `EvapTransF
 positive pressure IS the pond, so a top-cell sink drains it -- verified on the 4 x 4 toy 2026-09-25). The
 per-column subsurface source goes into the same EvapTrans field over the registered layer band (plan §3.5
 rev. 3.1). ParFlow applies EvapTrans rates per TRUE (dz-scaled) cell volume but its `evaptranssum` output is
-scaled by the nominal DZ (62.5x here): the ledger books the requested volumes and keeps that file as a raw
-diagnostic only. Sumps are
+scaled by the nominal DZ per layer: the ledger books the requested volumes and checks them every chunk against
+the per-layer corrected file (`applied_source_volume`; W4a review 2026-09-26, finding 6). The chunk ledger also
+carries ParFlow's specific-storage term Ss V d(pS) (`dS_ss`, `resid_ss`; review finding 4). Sumps are
 zero-slope cells (a kinematic pit releases nothing; W3 keys record §3), optionally lined with an FBz
 multiplier below the top cell. Every attempt of every chunk is its own ParFlow run name (no splice; review
 G0-2); a chunk is complete only when its step table reaches the chunk length AND its final nonlinear solve
@@ -36,6 +37,7 @@ import pf_logs                                    # noqa: E402  (the run's own p
 import g0_profiles                                # noqa: E402
 
 BASE = 1e-6                    # TimingInfo.BaseUnit [d]: every time value is a multiple (W3 keys record)
+SS = 1.0e-6                    # SpecificStorage [1/m] of the deck; ParFlow's term is Ss * V * d(p * S) (nl_function_eval.c)
 N_PF = 0.05 / 86400.0          # Manning 0.05 s m^-1/3 in ParFlow's day units (the G0 deck's N_PF)
 SOILS = {
     "loam": dict(theta_r=0.078, theta_s=0.43, alpha=3.6, n=1.56, Ks=0.25),
@@ -244,7 +246,7 @@ def build_host_run(name, cfg, work_dir, *, ic, stop, dump, dt0, max_step, top=("
     r.Geom.Perm.Names = "domain"; r.Geom.domain.Perm.Type = "Constant"; r.Geom.domain.Perm.Value = soil["Ks"]
     r.Perm.TensorType = "TensorByGeom"; r.Geom.Perm.TensorByGeom.Names = "domain"
     r.Geom.domain.Perm.TensorValX = r.Geom.domain.Perm.TensorValY = r.Geom.domain.Perm.TensorValZ = 1.0
-    r.SpecificStorage.Type = "Constant"; r.SpecificStorage.GeomNames = "domain"; r.Geom.domain.SpecificStorage.Value = 1.0e-6
+    r.SpecificStorage.Type = "Constant"; r.SpecificStorage.GeomNames = "domain"; r.Geom.domain.SpecificStorage.Value = SS
     r.Phase.Names = "water"
     r.Phase.water.Density.Type = "Constant"; r.Phase.water.Density.Value = 1.0
     r.Phase.water.Viscosity.Type = "Constant"; r.Phase.water.Viscosity.Value = 1.0
@@ -312,16 +314,37 @@ def build_host_run(name, cfg, work_dir, *, ic, stop, dump, dt0, max_step, top=("
     return r
 
 
-def read_frame(work_dir, name, i):
-    """(press, satur, overlandsum, evaptranssum) of dump i; missing overlandsum/evaptranssum -> None."""
+def read_frame(work_dir, name, i, require_overland=False, require_evap=False):
+    """(press, satur, overlandsum, evaptranssum) of dump i; a missing overlandsum/evaptranssum -> None unless
+    required, in which case it is an error (a required meter must never read as zero; W4a review finding 6)."""
     from parflow.tools.io import read_pfb
     P = np.asarray(read_pfb(os.path.join(work_dir, f"{name}.out.press.{i:05d}.pfb")))
     S = np.asarray(read_pfb(os.path.join(work_dir, f"{name}.out.satur.{i:05d}.pfb")))
     of = os.path.join(work_dir, f"{name}.out.overlandsum.{i:05d}.pfb")
     ef = os.path.join(work_dir, f"{name}.out.evaptranssum.{i:05d}.pfb")
+    if require_overland and not os.path.exists(of):
+        raise RuntimeError(f"required meter missing: {of}")
+    if require_evap and not os.path.exists(ef):
+        raise RuntimeError(f"required meter missing: {ef}")
     O = np.asarray(read_pfb(of)) if os.path.exists(of) else None
     E = np.asarray(read_pfb(ef)) if os.path.exists(ef) else None
     return P, S, O, E
+
+
+def applied_source_volume(cfg, evaptranssum):
+    """The volume ParFlow applied from an `evaptranssum` field [m^3]: the file is scaled by the nominal DZ
+    (H/nz) while the source acts on the true cell volume, so each layer is corrected by thick_k / DZ_nominal
+    (W4a prereg deviation 1; review finding 6: the correction is per layer, 62.5x for the 2 mm top cell only)."""
+    scale = cfg.thick_k() / (cfg.H / cfg.nz)
+    return float((np.asarray(evaptranssum, float) * scale[:, None, None]).sum())
+
+
+def specific_storage_change(cfg, press0, satur0, press1, satur1):
+    """ParFlow's compressibility store change Ss * V * d(p * S) [m^3] summed over the domain (nl_function_eval.c:
+    `ss * vol * z_mult * (p * s * rho - p_old * s_old * rho_old)`, unit density)."""
+    vol = cfg.thick_k()[:, None, None] * cfg.area
+    d = np.asarray(press1) * np.asarray(satur1) - np.asarray(press0) * np.asarray(satur0)
+    return SS * float((vol * d).sum())
 
 
 class ParFlowHost:
@@ -349,6 +372,7 @@ class ParFlowHost:
         self.ic = ("const", self.psi_i)
         self.dt0 = dt0                      # None: first chunk uses dt/5 (the deck's SUBSTEPS rule)
         self.rows, self.attempts, self.dry_out, self.wall = [], [], 0, 0.0
+        self.rej, self.rej_chunk, self.rejected_rows = 0, -1, []   # rejections of chunk rej_chunk (drain policy); rows kept
         self.fbz = None
         f = cfg.fbz_field()
         if f is not None:
@@ -378,11 +402,51 @@ class ParFlowHost:
     def psi_kernel(self, cells):
         return np.array([float(self.press[self.band, j, i].mean()) for (j, i) in cells])
 
+    def top_pressure(self, cells):
+        """Top-cell pressure [m] per cell (the pond when positive; a collapsed cell reads -1e5 .. -1e7 m, H5)."""
+        return np.array([float(self.press[-1, j, i]) for (j, i) in cells])
+
+    def _satur_now(self):
+        """The saturation field of the current state (uniform theta(psi_i)/theta_s before the first chunk)."""
+        if self.satur is not None:
+            return self.satur
+        s = SOILS[self.cfg.soil]
+        return np.full(self.press.shape, self._storage_initial() / (s["theta_s"] * self.cfg.H * self.cfg.L * self.cfg.W))
+
+    # ---- the one-clock / rejection parts of the contract ----
+    @staticmethod
+    def quantize(dt):
+        """The host's clock: every chunk length is a multiple of the base unit (one clock, W4a review finding 2)."""
+        return rnd(dt)
+
+    def snapshot(self):
+        return dict(ic=self.ic, t=self.t, k=self.k, dt0=self.dt0, press=self.press.copy(),
+                    satur=None if self.satur is None else self.satur.copy(), pond=self.pond.copy(),
+                    removed=self.removed.copy(), inflow=self.inflow.copy(), runoff_out=self.runoff_out,
+                    subsurf_out=self.subsurf_out, source_total=self.source_total, source_booked=self.source_booked,
+                    n_rows=len(self.rows), n_attempts=len(self.attempts), dry_out=self.dry_out)
+
+    def restore(self, snap):
+        """Roll the host back to `snap` (a rejected chunk; its run files stay on disk, its row goes to
+        `rejected_rows`); the next run of the same chunk gets a new run name (`c<k>r<n>a<a>`)."""
+        self.rejected_rows.extend((snap["k"], r) for r in self.rows[snap["n_rows"]:])
+        del self.rows[snap["n_rows"]:]
+        del self.attempts[snap["n_attempts"]:]
+        self.ic, self.t, self.k, self.dt0 = snap["ic"], snap["t"], snap["k"], snap["dt0"]
+        self.press, self.satur, self.pond = snap["press"], snap["satur"], snap["pond"]
+        self.removed, self.inflow = snap["removed"], snap["inflow"]
+        self.runoff_out, self.subsurf_out = snap["runoff_out"], snap["subsurf_out"]
+        self.source_total, self.source_booked, self.dry_out = snap["source_total"], snap["source_booked"], snap["dry_out"]
+        self.rej += 1
+
     # ---- one chunk ----
     def run_chunk(self, dt, top_flux, sub_source):
+        if abs(rnd(dt) - dt) > 1e-12:
+            raise ValueError(f"chunk length {dt!r} d is not a multiple of the base unit {BASE} (use host.quantize)")
         from parflow.tools.io import write_pfb
         cfg, wd = self.cfg, self.work_dir
-        dt = rnd(dt)
+        if self.rej_chunk != self.k:                 # a new chunk: its rejection count starts at zero
+            self.rej, self.rej_chunk = 0, self.k
         top = np.asarray(top_flux, float)
         src = np.asarray(sub_source, float)
         base, dev = split_top_flux(top)
@@ -397,10 +461,11 @@ class ParFlowHost:
         dt0 = self.dt0 if self.dt0 is not None else dt / 5.0
         dt0 = min(dt0, dt)
         S_before, P_before = self.storage(), self.pond_volume()
+        p0, s0 = self.press, self._satur_now()
         t0 = time.perf_counter()
         done = None
         for a in range(len(LADDER)):
-            name = f"c{self.k:04d}a{a}"
+            name = f"c{self.k:04d}a{a}" if self.rej == 0 else f"c{self.k:04d}r{self.rej}a{a}"
             d0, tol, mf = ladder_settings(a, dt0, cfg.tol, cfg.maxfail)
             r = build_host_run(name, cfg, wd, ic=self.ic, stop=dt, dump=dt, dt0=d0, max_step=dt,
                                top=("const", -base), evap_pfb=ev, tol=tol, maxfail=mf,
@@ -417,21 +482,28 @@ class ParFlowHost:
             raise RuntimeError(f"chunk {self.k} at t = {self.t:.5f} d stalled on every ladder rung")
         name, a, log = done
         self.attempts.append((self.k, a, LADDER_NAMES[a]))
-        P, S, O, E = read_frame(wd, name, 1)
+        P, S, O, E = read_frame(wd, name, 1, require_overland=True, require_evap=ev is not None)
+        if ev is None:
+            E = None                                  # only the field THIS run wrote is a meter
         self.press, self.satur = P, S
         self.pond = pond_of(P)
-        over = float(O.sum()) if O is not None else 0.0
-        booked = float(E.sum()) if E is not None else 0.0            # raw evaptranssum: nominal-DZ scaled, diagnostic only
-        self.runoff_out += over
+        over = float(O.sum())
         req_src = float(src.sum() * dt)
+        req_field = req_src + float(dev.sum() * dt * self.area)      # everything in the EvapTrans field this chunk
+        booked = applied_source_volume(cfg, E) if E is not None else 0.0   # per-layer corrected: what ParFlow applied
+        if abs(booked - req_field) > 1e-8 * max(1.0, abs(req_field)):
+            raise RuntimeError(f"chunk {self.k}: ParFlow applied {booked!r} m^3 of EvapTrans against {req_field!r} requested")
+        self.runoff_out += over
         self.source_total += req_src
         self.source_booked += booked
+        dS_ss = specific_storage_change(cfg, p0, s0, P, S)
         self.removed[:] = np.maximum(-top, 0.0) * dt * self.area           # what the net negative flux took
         self.inflow[:] = np.maximum(top, 0.0) * dt * self.area
         net_top_in = float(top.sum() * dt * self.area)
         row = ledger_row(net_top_in, req_src, self.storage() - S_before, self.pond_volume() - P_before, over)
         row.update(t0=self.t, dt=dt, attempt=a, source_booked=booked, chunk=self.k, base_rain=base,
-                   deviation_in=float(dev.sum() * dt * self.area))
+                   deviation_in=float(dev.sum() * dt * self.area), dS_ss=dS_ss, resid_ss=row["resid"] - dS_ss,
+                   rejections=self.rej, p_top_min_sump=float(min((P[-1][c] for c in self.sump), default=float("nan"))))
         dry = [c for c in self.sump if top[c] < 0.0 and P[-1][c] <= 1e-9]
         row["dry_out"] = len(dry)
         row["pond_sump"] = [float(self.pond[c]) for c in self.sump]
@@ -445,14 +517,18 @@ class ParFlowHost:
 
     def ledger(self):
         rows = self.rows
-        tot = {k: float(sum(r[k] for r in rows)) for k in ("net_top_in", "source_in", "dS", "dPond", "overland_out", "resid")}
+        tot = {k: float(sum(r[k] for r in rows)) for k in ("net_top_in", "source_in", "dS", "dPond", "overland_out", "resid",
+                                                          "dS_ss", "resid_ss")}
         tot["source_booked"] = float(sum(r["source_booked"] for r in rows))
         tot["chunks"] = len(rows)
         tot["retried"] = int(sum(1 for (_, a, _) in self.attempts if a > 0))
+        tot["rejected"] = len(self.rejected_rows)
         tot["dry_out"] = self.dry_out
+        tot["p_top_min_sump"] = float(min((r["p_top_min_sump"] for r in rows), default=float("nan")))
         tot["wall_s"] = self.wall
         return tot
 
     def save(self, path, **extra):
         np.savez(path, rows=json.dumps(self.rows), attempts=json.dumps(self.attempts), ledger=json.dumps(self.ledger()),
-                 press=self.press, satur=self.satur if self.satur is not None else np.zeros(0), pond=self.pond, **extra)
+                 rejected_rows=json.dumps(self.rejected_rows), press=self.press,
+                 satur=self.satur if self.satur is not None else np.zeros(0), pond=self.pond, **extra)

@@ -111,3 +111,60 @@ def test_two_chunks_close_the_books_on_a_toy(tmp_path):
     assert abs(led["resid"]) / led["net_top_in"] < 1e-3
     assert r2["t0"] == pytest.approx(0.01) and h.k == 2 and h.attempts == [(0, 0, "carried step"), (1, 0, "carried step")]
     assert h.pond_volume() >= 0.0 and h.storage() > 0.0
+
+
+# ---- W4a review response (2026-09-27): the host's clock, state rollback, corrected meters -----------------
+def test_run_chunk_refuses_a_chunk_off_the_host_clock(tmp_path):
+    h = ph.ParFlowHost(cfg(nx=2, ny=2, L=2.0, W=2.0), str(tmp_path), psi_i=-1.0)
+    with pytest.raises(ValueError):
+        h.run_chunk(1 / 144, np.zeros((2, 2)), np.zeros((2, 2)))
+    assert h.quantize(1 / 144) == pytest.approx(0.006944, abs=1e-15)
+    assert h.quantize(0.3) == pytest.approx(0.3, abs=1e-15)
+
+
+def test_applied_source_is_corrected_per_layer_and_the_ss_term_is_parflows():
+    c = cfg(nx=2, ny=2, L=2.0, W=2.0)
+    tk, dz = c.thick_k(), c.H / c.nz
+    E = np.zeros((c.nz, c.ny, c.nx))                    # what ParFlow writes: each layer scaled by DZ_nominal / thick_k
+    E[-1, 0, 0] = (-0.3 * 0.02) * dz / tk[-1]           # a top-cell sink of 0.3 m^3/d over 0.02 d
+    band = c.band_layers()
+    for k in band:
+        E[k, 1, 1] = (1.0 * 0.02 / len(band)) * dz / tk[k]   # a 1 m^3/d band source
+    assert ph.applied_source_volume(c, E) == pytest.approx(-0.006 + 0.02, rel=1e-12)
+    assert abs(E.sum() - (-0.006 + 0.02)) > 0.05       # the raw sum (-0.065) is not a meter (62.5x on the 2 mm cell)
+    p0 = np.full((c.nz, c.ny, c.nx), -1.0); s0 = np.full_like(p0, 0.5)
+    p1, s1 = p0.copy(), s0.copy(); p1[-1, 0, 0], s1[-1, 0, 0] = -1e6, 0.2
+    assert ph.specific_storage_change(c, p0, s0, p1, s1) == pytest.approx(ph.SS * tk[-1] * c.area * ((-1e6 * 0.2) - (-1.0 * 0.5)))
+
+
+def test_snapshot_restore_rolls_back_and_keeps_the_rejected_row(tmp_path):
+    h = ph.ParFlowHost(cfg(nx=2, ny=2, L=2.0, W=2.0), str(tmp_path), psi_i=-1.0)
+    s = h.snapshot()
+    h.t, h.k, h.runoff_out = 0.5, 3, 1.0
+    h.rows.append(dict(x=1)); h.attempts.append((0, 0, "x")); h.pond[0, 0] = 0.1
+    h.restore(s)
+    assert (h.t, h.k, h.runoff_out, h.rows, h.attempts, h.rej, float(h.pond.sum())) == (0.0, 0, 0.0, [], [], 1, 0.0)
+    assert h.rejected_rows == [(0, dict(x=1))]
+
+
+@needs_parflow
+def test_drain_policy_on_the_toy_rejects_the_over_draw(tmp_path):
+    # the 4 x 4 toy with a lined zero-slope pit at (1, 1), the W3 drain (beta = 1) through a rain-off: the chunk
+    # after rain-off asks for Q_hat that no longer arrives, ParFlow's sink collapses the top cell, the policy
+    # rejects and reruns down the ladder; every ACCEPTED chunk keeps its sump top cell above -10 m.
+    from pids_network import Segment, Network, FreeOutfall
+    from pids_network.sidecar.coupler import Coupler
+    c = cfg(nx=4, ny=4, L=4.0, W=4.0, sump_cells=((1, 1),))
+    h = ph.ParFlowHost(c, str(tmp_path), psi_i=-1.0)
+    seg = Segment(sid=0, kind="channel", L=1.0, w=0.3, D=0.3, z_bed=0.0, n_f=0.4, K_f=864.0)
+    net = Network([seg]); net.add_outlet(0, FreeOutfall(z_out=0.0, L_end=1.0, K=8640.0))
+    cp = Coupler(h, net, seg_sump_cells={0: [(1, 1)]}, seg_kernel_cells={0: [(1, 1)]}, z_rim={0: 0.3}, dt_h=0.01,
+                 spill_to={(1, 1): (2, 1)}, d_s=0.05, switch_times=[0.02], drain_q_hat_weight=1.0,
+                 drain_policy=dict(p_trip=-10.0, scales=(1.0, 0.5, 0.0)))
+    res = cp.run(t_end=0.04, rain=lambda t: 1.0 if t < 0.02 - 1e-12 else 0.0)
+    led = h.ledger()
+    assert res.ledger["rejected"] >= 1 and res.ledger["trips_accepted"] == 0 and res.ledger["soil_extraction"] == 0.0
+    assert all(r["p_top_min_sump"] > -10.0 for r in h.rows)
+    assert any(os.path.exists(os.path.join(str(tmp_path), f"c{k:04d}r1a0.out.log")) for k in range(4))
+    assert abs(led["resid"]) < 1e-3 * res.ledger["rain"] and abs(led["resid_ss"]) < 1e-3 * res.ledger["rain"]
+    assert res.ledger["rain"] == pytest.approx(1.0 * 0.02 * 16.0, abs=1e-12)

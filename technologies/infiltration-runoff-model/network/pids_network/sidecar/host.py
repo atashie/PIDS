@@ -14,9 +14,12 @@ import numpy as np
 
 
 class MockHost:
-    def __init__(self, nx, ny, dx, dy, f_inf, s_cap, sump_cells, d_s, psi_kernel=-1.0, route_to=None):
+    def __init__(self, nx, ny, dx, dy, f_inf, s_cap, sump_cells, d_s, psi_kernel=-1.0, route_to=None, quantum=None):
+        """quantum: when set, the host's clock is a multiple of it (`quantize`) and `run_chunk` refuses any other
+        chunk length -- the ParFlow host's 1e-6 d base unit, for the one-clock tests."""
         self.nx, self.ny, self.dx, self.dy = nx, ny, float(dx), float(dy)
         self.area = self.dx * self.dy
+        self.quantum = quantum
         self.f_inf = np.asarray(f_inf, float)
         self.s_cap = np.asarray(s_cap, float)
         self.sump = list(sump_cells)
@@ -49,7 +52,25 @@ class MockHost:
     def psi_kernel(self, cells):
         return np.full(len(cells), self.psi_k)
 
+    # ---- the one-clock / rejection parts of the contract ----
+    def quantize(self, dt):
+        return float(dt) if self.quantum is None else max(round(float(dt) / self.quantum) * self.quantum, self.quantum)
+
+    def top_pressure(self, cells):
+        """The mock has no suction: its top 'pressure' is the pond (never trips a drain policy)."""
+        return np.array([float(self.pond[c]) for c in cells])
+
+    def snapshot(self):
+        return dict(pond=self.pond.copy(), S=self.S.copy(), removed=self.removed.copy(), inflow=self.inflow.copy(),
+                    runoff_out=self.runoff_out, subsurf_out=self.subsurf_out, source_total=self.source_total, t=self.t)
+
+    def restore(self, snap):
+        self.pond[:] = snap["pond"]; self.S[:] = snap["S"]; self.removed[:] = snap["removed"]; self.inflow[:] = snap["inflow"]
+        self.runoff_out, self.subsurf_out, self.source_total, self.t = snap["runoff_out"], snap["subsurf_out"], snap["source_total"], snap["t"]
+
     def run_chunk(self, dt, top_flux, sub_source):
+        if self.quantum is not None and abs(self.quantize(dt) - dt) > 1e-12 * max(1.0, dt):
+            raise ValueError(f"chunk length {dt!r} is not a multiple of the host quantum {self.quantum!r} (use host.quantize)")
         top_flux = np.asarray(top_flux, float)
         src = np.asarray(sub_source, float)
         self.inflow[:] = 0.0

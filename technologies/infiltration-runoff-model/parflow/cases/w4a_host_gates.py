@@ -21,7 +21,7 @@ import pf_logs                                                    # noqa: E402
 from pids_network.sidecar import parflow_host as ph               # noqa: E402
 from pids_network.sidecar.coupler import Coupler                  # noqa: E402
 from pids_network.sidecar.kernel import Kernel                    # noqa: E402
-from pids_network import Segment, Network, Blocked                # noqa: E402
+from pids_network import Segment, Network, Blocked, FreeOutfall  # noqa: E402
 from pids_network.exchange.radial import RadialRichards           # noqa: E402
 from pids_network.exchange.vg import VanGenuchten                 # noqa: E402
 
@@ -147,13 +147,12 @@ def sump_storage(cfg, host):
 def gate_H1(out, h0):
     cfg = ph.HostConfig(soil="loam")
     host, series, res = drive(cfg, fresh(os.path.join(out, "H1")), chunks(N_STORM_1_48, N_REC_1_48))
-    ref = h0 or dict(f_edge=G0_LOAM_A3["f_edge"], f_ident=G0_LOAM_A3["f_ident"], wall_s=float("nan"))
-    res.update(d_edge_vs_H0_pp=100 * (res["f_edge"] - ref["f_edge"]), d_ident_vs_H0_pp=100 * (res["f_ident"] - ref["f_ident"]),
-               overhead_vs_H0=res["wall_s"] / ref["wall_s"] if ref["wall_s"] == ref["wall_s"] else float("nan"),
-               retried_frac=res["retried"] / res["chunks"])
+    if h0 is None:                                                     # review finding 6: no pass without the overhead comparison
+        raise SystemExit("H1 needs H0's summary (H0.json) for the overhead criterion; run H0 first")
+    res.update(d_edge_vs_H0_pp=100 * (res["f_edge"] - h0["f_edge"]), d_ident_vs_H0_pp=100 * (res["f_ident"] - h0["f_ident"]),
+               overhead_vs_H0=res["wall_s"] / h0["wall_s"], retried_frac=res["retried"] / res["chunks"])
     res["pass_"] = bool(abs(res["d_edge_vs_H0_pp"]) <= 0.5 and abs(res["d_ident_vs_H0_pp"]) <= 0.5 and res["books"] <= 0.01
-                        and (not res["overhead_vs_H0"] == res["overhead_vs_H0"] or res["overhead_vs_H0"] <= 3.0)
-                        and res["retried_frac"] <= 0.05)
+                        and res["overhead_vs_H0"] <= 3.0 and res["retried_frac"] <= 0.05)
     host.save(os.path.join(out, "H1.npz"), series=json.dumps(series))
     dump(out, "H1", res)
     return res
@@ -202,15 +201,18 @@ def gate_H3(out, h1, adaptive=None, tag="H3"):
     def dt_h_fn(t):
         k = int(np.searchsorted(bounds, t + 1e-9, side="right") - 1)
         return dts[min(k, len(dts) - 1)]
+    # as run 2026-09-25: the W3 drain (beta = 1), no switch snapping, no policy; the archived H3/H3b are the record.
+    # (the coupler's spill is now taken after the drain -- identical here, the network being full whenever it spilled)
     c = Coupler(host, net, seg_sump_cells={0: list(SUMP)}, seg_kernel_cells={0: list(SUMP)}, z_rim={0: seg.z_bed + seg.D},
-                dt_h=dts[0], spill_to=SPILL_TO, d_s=D_S, dt_h_fn=dt_h_fn, adaptive_ratio=adaptive)
+                dt_h=dts[0], spill_to=SPILL_TO, d_s=D_S, dt_h_fn=dt_h_fn, adaptive_ratio=adaptive, drain_q_hat_weight=1.0)
     t0 = time.perf_counter()
     res_c = c.run(t_end=float(bounds[-1]), rain=rain_of)
     wall = time.perf_counter() - t0
     L = res_c.ledger
     f_edge = L["runoff_out"] / L["rain"]
     pond_peak = max(max(r["pond_sump"]) for r in host.rows)
-    chunk_inflow_max = max(rain_of(0.0) * dts[0], 0.0)           # a lower bound on one chunk's inflow depth (rain only)
+    # the registered bound is d_s + 0.3 d_s (prereg §4); the extra chunk of rain the first version added here was
+    # not registered (review 2026-09-26, finding 1) -- H3/H3b are scored on the registered bound in the record
     res = dict(rain_m3=L["rain"], runoff_m3=L["runoff_out"], f_edge=f_edge, dS_network_m3=L["dS_network"], V_max_m3=seg.V_max,
                spill_m3=L["spill"], return_m3=L["return"], pending_m3=L["pending"], resid_over_rain=L["resid"] / L["rain"],
                pond_peak_m=pond_peak, d_s=D_S, chunks=len(host.rows), retried=host.ledger()["retried"], dry_out=host.dry_out,
@@ -218,7 +220,7 @@ def gate_H3(out, h1, adaptive=None, tag="H3"):
                chunk_min_d=float(min(r["dt"] for r in host.rows)), pond_excess_max_m=pond_peak - D_S,
                d_edge_vs_H1_pp=100 * (f_edge - (h1["f_edge"] if h1 else G0_LOAM_A3["f_edge"])))
     res["pass_"] = bool(abs(res["resid_over_rain"]) <= 0.01 and abs(res["dS_network_m3"] / seg.V_max - 1) <= 0.01
-                        and pond_peak <= D_S + 0.3 * D_S + chunk_inflow_max and abs(res["d_edge_vs_H1_pp"]) <= 1.0 and L["return"] == 0.0)
+                        and pond_peak <= D_S + 0.3 * D_S and abs(res["d_edge_vs_H1_pp"]) <= 1.0 and L["return"] == 0.0)
     host.save(os.path.join(out, f"{tag}.npz"), times=res_c.times, pond_sump=res_c.pond_sump, runoff_rate=res_c.runoff_rate,
               coupler_ledger=json.dumps(L))
     dump(out, tag, res)
@@ -276,6 +278,111 @@ def gate_H4(out):
     return res
 
 
+# ---- H3c / H5b: the post-review confirmation runs (prereg §8, 2026-09-27) ---------------------------------
+DT_STORM, DT_REC = ph.rnd(1 / 144), ph.rnd(1 / 48)                # nominal chunk while raining / dry (quantized)
+POLICY = dict(p_trip=-10.0, scales=(1.0, 0.5, 0.0))                # the registered rejection ladder (C3)
+RAIN_PULSES = ((0.0, 0.3), (0.5, 0.8))                             # H5b: two 0.3 d pulses of RATE, a 0.2 d dry gap
+SWITCH_5B = (0.3, 0.5, 0.8)
+T_END_5B = 1.1
+
+
+def rain_pulses(t):
+    return RATE if any(a - 1e-9 <= t < b - 1e-9 for a, b in RAIN_PULSES) else 0.0
+
+
+def rows_of(out, gate):
+    """The archived host rows of a gate (its .npz)."""
+    z = np.load(os.path.join(out, f"{gate}.npz"), allow_pickle=True)
+    return json.loads(str(z["rows"]))
+
+
+def cum_runoff(rows):
+    """(chunk-end times, cumulative edge runoff) from host rows, starting at (0, 0)."""
+    t = np.array([0.0] + [r["t0"] + r["dt"] for r in rows])
+    v = np.concatenate([[0.0], np.cumsum([r["overland_out"] for r in rows])])
+    return t, v
+
+
+def _confirmation(out, tag, rain, t_end, switches, outlet, h1_rows, nominal_rain):
+    """The common construction of H3c and H5b: G0 loam + the sump, the 3 m segment under it, the coupler with
+    one clock (C1), the schedule snapped to the rain switches and the chunk rule on the extrapolated inflow (C2),
+    the pond-only drain with the rejection ladder armed (C3), the corrected ledger (C4)."""
+    cfg = ph.HostConfig(soil="loam", sump_cells=SUMP)
+    wd = fresh(os.path.join(out, tag))
+    host = ph.ParFlowHost(cfg, wd, psi_i=-150.0)
+    seg = Segment(sid=0, kind="channel", L=3.0, w=0.3, D=0.3, z_bed=0.0, n_f=0.4, K_f=864.0)
+    net = Network([seg]); net.add_outlet(0, outlet)
+    c = Coupler(host, net, seg_sump_cells={0: list(SUMP)}, seg_kernel_cells={0: list(SUMP)}, z_rim={0: seg.z_bed + seg.D},
+                dt_h=DT_STORM, spill_to=SPILL_TO, d_s=D_S, dt_h_fn=lambda t: DT_STORM if rain(t) > 0 else DT_REC,
+                adaptive_ratio=0.3, switch_times=switches, drain_q_hat_weight=0.0, drain_policy=POLICY,
+                chunk_rule_extrapolate=True)
+    t0 = time.perf_counter()
+    res_c = c.run(t_end=t_end, rain=rain)
+    wall = time.perf_counter() - t0
+    L, H = res_c.ledger, host.ledger()
+    f_edge = L["runoff_out"] / L["rain"]
+    res = dict(rain_m3=L["rain"], rain_err_m3=L["rain"] - nominal_rain, runoff_m3=L["runoff_out"], f_edge=f_edge,
+               dS_network_m3=L["dS_network"], V_max_m3=seg.V_max, Q_outlet_m3=L["Q_outlet"], spill_m3=L["spill"],
+               return_m3=L["return"], pending_m3=L["pending"], resid_over_rain=L["resid"] / L["rain"],
+               host_resid_over_rain=H["resid"] / L["rain"], host_resid_ss_over_rain=H["resid_ss"] / L["rain"],
+               ledger_gap_m3=abs(L["resid"] - H["resid"]), t_end_host=host.t, t_end_coupler=float(res_c.times[-1]),
+               pond_peak_m=max(max(r["pond_sump"]) for r in host.rows), d_s=D_S, chunks=len(host.rows),
+               chunk_min_d=float(min(r["dt"] for r in host.rows)), retried=H["retried"], rejected=L["rejected"],
+               trips_accepted=L["trips_accepted"], soil_extraction_m3=L["soil_extraction"], dry_out=host.dry_out,
+               p_top_min_sump=H["p_top_min_sump"], network_full_ever=bool(np.asarray(res_c.network_full).any()),
+               chunk_resid_max_m3=max(abs(r["resid"]) for r in host.rows), wall_s=wall)
+    if h1_rows is not None:
+        t1, v1 = cum_runoff(h1_rows)
+        tc, vc = cum_runoff(host.rows)
+        v_on_1 = np.interp(t1, tc, vc)
+        dv = v_on_1 - v1
+        rate1 = np.diff(v1) / np.diff(t1)
+        ratec = np.diff(v_on_1) / np.diff(t1)
+        res.update(dcum_max_abs_m3=float(np.abs(dv).max()), dcum_min_m3=float(dv.min()), dcum_min_t=float(t1[int(np.argmin(dv))]),
+                   dcum_final_m3=float(dv[-1]), rate_peak_H1_m3_per_d=float(rate1.max()),
+                   rate_peak_on_H1_chunks_m3_per_d=float(ratec.max()), rate_peak_chunk_H1=int(np.argmax(rate1)),
+                   rate_peak_chunk_this=int(np.argmax(ratec)), rate_max_abs_diff_m3_per_d=float(np.abs(ratec - rate1).max()))
+    host.save(os.path.join(out, f"{tag}.npz"), times=res_c.times, pond_sump=res_c.pond_sump, runoff_rate=res_c.runoff_rate,
+              network_inflow=res_c.network_inflow, outlet_rate=res_c.outlet_rate, coupler_ledger=json.dumps(L))
+    return res, seg
+
+
+def gate_H3c(out, h1):
+    """H3c (prereg §8): H3b's construction with C1-C4; the ORIGINAL §4 criteria plus exact forcing, host/coupler
+    agreement, the cumulative-runoff comparison against H1, and the policy never firing."""
+    h1_rows = rows_of(out, "H1")
+    cfg = ph.HostConfig(soil="loam", sump_cells=SUMP)
+    nominal = RATE * STORM * cfg.nx * cfg.ny * cfg.area
+    res, seg = _confirmation(out, "H3c", rain_of, STORM + REC, [STORM], Blocked(), h1_rows, nominal)
+    f_h1 = h1["f_edge"] if h1 else G0_LOAM_A3["f_edge"]
+    res["d_edge_vs_H1_pp"] = 100 * (res["f_edge"] - f_h1)
+    crit = dict(ledger=abs(res["resid_over_rain"]) <= 0.01, v_max=abs(res["dS_network_m3"] / seg.V_max - 1) <= 0.01,
+                pond=res["pond_peak_m"] <= D_S + 0.3 * D_S, f_edge=abs(res["d_edge_vs_H1_pp"]) <= 1.0,
+                ret=res["return_m3"] == 0.0, rain=abs(res["rain_err_m3"]) <= 1e-6, dcum=res["dcum_max_abs_m3"] <= 0.5,
+                gap=res["ledger_gap_m3"] <= 1e-9 * res["rain_m3"] and abs(res["t_end_host"] - res["t_end_coupler"]) <= 1e-12,
+                policy=res["trips_accepted"] == 0 and res["soil_extraction_m3"] == 0.0)
+    res["criteria"] = crit
+    res["pass_"] = bool(all(crit.values()))
+    dump(out, "H3c", res)
+    return res
+
+
+def gate_H5b(out):
+    """H5b (prereg §8): the registered production drain (pond-only, rejection ladder armed) through two rain
+    pulses and two rain-offs, with a free-outfall segment that keeps accepting water."""
+    cfg = ph.HostConfig(soil="loam", sump_cells=SUMP)
+    nominal = RATE * sum(b - a for a, b in RAIN_PULSES) * cfg.nx * cfg.ny * cfg.area
+    res, seg = _confirmation(out, "H5b", rain_pulses, T_END_5B, list(SWITCH_5B), FreeOutfall(z_out=0.0, L_end=1.0), None, nominal)
+    crit = dict(no_accepted_trip=res["trips_accepted"] == 0 and res["p_top_min_sump"] > -10.0,
+                soil=res["soil_extraction_m3"] == 0.0, ledger=abs(res["resid_over_rain"]) <= 0.01,
+                rain=abs(res["rain_err_m3"]) <= 1e-6,
+                gap=res["ledger_gap_m3"] <= 1e-9 * res["rain_m3"] and abs(res["t_end_host"] - res["t_end_coupler"]) <= 1e-12)
+    res["criteria"] = crit
+    res["pass_"] = bool(all(crit.values()))
+    dump(out, "H5b", res)
+    return res
+
+
 def load(out, gate):
     p = os.path.join(out, f"{gate}.json")
     return json.load(open(p)) if os.path.exists(p) else None
@@ -304,6 +411,10 @@ def main():
             gate_H4(a.out)
         elif g == "H5":
             gate_H5(a.out)
+        elif g == "H3c":
+            gate_H3c(a.out, load(a.out, "H1"))
+        elif g == "H5b":
+            gate_H5b(a.out)
         print(f"=== {g} done {time.strftime('%H:%M:%S')} ===", flush=True)
 
 
