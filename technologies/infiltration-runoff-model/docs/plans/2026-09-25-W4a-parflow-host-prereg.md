@@ -208,3 +208,21 @@ intake over 0.6 d of rain — H2 measured 3.06 m³ for one 0.6 d storm); resid_s
 
 Order: H3c then H5b, serial, after this section and the record corrections are committed. Codex reviews the
 results; the W4a gate call is Arik's.
+
+### 8.4 H3d — the chunk rule with a registered margin (registered 2026-09-27 after H3c, before H3d runs)
+
+H3c (record §8) met eight of its nine criteria and missed criterion 3 by **25 µm**: pond peak 0.065025 m at
+chunk 25 (t = 0.172 d, the storm's rising limb, cell i = 5), where the coming chunk's inflow (2.323 m/d) ran
+0.17 % above the extrapolated estimate (2.319). Across chunks 21–27 the excess reads 14.94, 14.99, 14.98,
+14.92, 15.03, 14.99, 14.99 mm: the rule holds 0.3 d_s to ±0.7 % in either direction, which is what a first-order
+predictor of a concave rise does. A LITERAL bound needs a margin in the rule, not a wider criterion. §8.2's
+decision rule applies ("fix, register H3d").
+
+Change C2′: Δt ≤ ratio · d_s / ((1 + m) · q_rule) with **m = 0.05** (`chunk_rule_margin`), q_rule the extrapolated
+inflow of C2. Five per cent is 30× the error H3c measured; it is chosen for W4b's 0.25 m boxes, where the inflow
+varies more within a chunk, at a cost of ≈ 5 % more chunks. H3d = H3c with C2′, everything else identical, in
+`~/parflow-runs/w4a/H3d/`. Criteria: H3c's nine, unchanged (§8.2). Predictions: pond peak 0.0643 ± 0.0002 m
+(excess 0.3 d_s / 1.05 = 14.3 mm, ± the predictor's 0.7 %); return 0; rain 312.000; ≈ 120–125 chunks; the
+cumulative comparison and f_edge within 0.02 m³ / 0.02 pp of H3c's (+0.324 m³ final, +0.104 pp); 0 rejections;
+wall ≈ 55 s. H5b is not re-run: its pond never approached the rim (peak 15.03 mm against a 50 mm rim; no spill)
+and the margin does not touch its criteria; the rule change is noted against its record.

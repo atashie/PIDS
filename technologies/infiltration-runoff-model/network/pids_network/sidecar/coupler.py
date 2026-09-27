@@ -53,7 +53,8 @@ DEFAULT_DRAIN_POLICY = dict(p_trip=-10.0, scales=(1.0, 0.5, 0.0))
 class Coupler:
     def __init__(self, host, net, seg_sump_cells, seg_kernel_cells, z_rim, submodel=None, dt_h=1 / 144,
                  substeps=20, spill_to=None, d_s=None, dt_h_fn=None, adaptive_ratio=None, dt_h_min=1e-4,
-                 switch_times=None, drain_q_hat_weight=0.0, drain_policy=None, chunk_rule_extrapolate=False):
+                 switch_times=None, drain_q_hat_weight=0.0, drain_policy=None, chunk_rule_extrapolate=False,
+                 chunk_rule_margin=0.0):
         """spill_to / d_s (plan §3.4 rev. 3.1): the SIDECAR spills -- at each chunk boundary the pond above the rim
         d_s in a sump cell (after the drain) is moved to spill_to[cell] as a positive top flux over the next chunk
         and removed from the sump by an equal negative flux (a kinematic pit never overtops by itself). dt_h_fn(t)
@@ -63,8 +64,10 @@ class Coupler:
         last, when chunk_rule_extrapolate). switch_times: forcing switches no chunk may cross. drain_q_hat_weight
         (beta): drain = pond/dt + beta * Q_hat; the W3 mock rule was beta = 1, W4a §8 registers beta = 0.
         drain_policy: dict(p_trip, scales) -- the rejection ladder (see the module docstring); None = off.
-        The host must provide quantize(dt) (one clock), and snapshot()/restore()/top_pressure(cells) when
-        drain_policy is on."""
+        chunk_rule_margin (m): the adaptive cap uses (1 + m) * q_rule (W4a prereg §8.4, C2': a first-order
+        predictor of a rising inflow holds ratio * d_s only to a fraction of a percent; the margin makes the
+        bound literal). The host must provide quantize(dt) (one clock), and snapshot()/restore()/top_pressure(cells)
+        when drain_policy is on."""
         self.host, self.net = host, net
         self.spill_to = dict(spill_to) if spill_to else {}
         self.d_s = float(d_s) if d_s is not None else None
@@ -75,6 +78,7 @@ class Coupler:
         self.beta = float(drain_q_hat_weight)
         self.drain_policy = dict(drain_policy) if drain_policy else None
         self.chunk_rule_extrapolate = bool(chunk_rule_extrapolate)
+        self.chunk_rule_margin = float(chunk_rule_margin)
         if self.spill_to:
             sumps = {c for cs in seg_sump_cells.values() for c in cs}
             assert not (set(self.spill_to.values()) & sumps), "spill target must not be a sump cell"
@@ -108,7 +112,7 @@ class Coupler:
             else:
                 q_max = max(q_hat.values())
             if q_max > 0.0:
-                dt = max(min(dt, self.adaptive_ratio * self.d_s / q_max), self.dt_h_min)
+                dt = max(min(dt, self.adaptive_ratio * self.d_s / ((1.0 + self.chunk_rule_margin) * q_max)), self.dt_h_min)
         for ts in self.switch_times:
             if ts > t + 1e-12:
                 dt = min(dt, ts - t)

@@ -287,3 +287,14 @@ def test_chunk_rule_on_the_extrapolated_inflow_holds_the_bound_on_a_rise():
     assert over0 > 0.3 * 0.05 + 1e-6                                    # the measured-inflow rule overshoots on a rise
     assert over1 <= 0.3 * 0.05 + 2e-5                                   # the extrapolated rule holds it (quantization aside)
     assert r1.ledger["resid"] / r1.ledger["rain"] < 1e-10
+    # C2' (prereg §8.4): the margin m makes the bound literal -- the excess sits at ratio d_s / (1 + m)
+    host = MockHost(nx=1, ny=3, dx=1.0, dy=1.0, f_inf=np.zeros((3, 1)), s_cap=np.full((3, 1), 0.2), sump_cells=[(1, 0)],
+                    d_s=np.inf, psi_kernel=-1.0, route_to={(0, 0): (1, 0)}, quantum=1e-6)
+    seg = Segment(sid=0, kind="channel", L=1.0, w=0.3, D=0.3, z_bed=0.0, n_f=0.4, K_f=864.0)
+    net = Network([seg]); net.add_outlet(0, Blocked())
+    c = Coupler(host, net, seg_sump_cells={0: [(1, 0)]}, seg_kernel_cells={0: [(1, 0)]}, z_rim={0: 0.3}, dt_h=1 / 144,
+                spill_to={(1, 0): (2, 0)}, d_s=0.05, adaptive_ratio=0.3, chunk_rule_extrapolate=True, chunk_rule_margin=0.05)
+    r2 = c.run(t_end=0.2, rain=rain)
+    over2 = r2.pond_sump.max() / host.area - 0.05
+    assert over2 <= 0.3 * 0.05 / 1.05 + 2e-5 and over2 > 0.3 * 0.05 / 1.05 - 5e-4
+    assert len(r2.times) > len(r1.times)                                # at the price of more chunks

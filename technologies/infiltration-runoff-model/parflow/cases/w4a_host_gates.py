@@ -303,7 +303,7 @@ def cum_runoff(rows):
     return t, v
 
 
-def _confirmation(out, tag, rain, t_end, switches, outlet, h1_rows, nominal_rain):
+def _confirmation(out, tag, rain, t_end, switches, outlet, h1_rows, nominal_rain, margin=0.0):
     """The common construction of H3c and H5b: G0 loam + the sump, the 3 m segment under it, the coupler with
     one clock (C1), the schedule snapped to the rain switches and the chunk rule on the extrapolated inflow (C2),
     the pond-only drain with the rejection ladder armed (C3), the corrected ledger (C4)."""
@@ -315,7 +315,7 @@ def _confirmation(out, tag, rain, t_end, switches, outlet, h1_rows, nominal_rain
     c = Coupler(host, net, seg_sump_cells={0: list(SUMP)}, seg_kernel_cells={0: list(SUMP)}, z_rim={0: seg.z_bed + seg.D},
                 dt_h=DT_STORM, spill_to=SPILL_TO, d_s=D_S, dt_h_fn=lambda t: DT_STORM if rain(t) > 0 else DT_REC,
                 adaptive_ratio=0.3, switch_times=switches, drain_q_hat_weight=0.0, drain_policy=POLICY,
-                chunk_rule_extrapolate=True)
+                chunk_rule_extrapolate=True, chunk_rule_margin=margin)
     t0 = time.perf_counter()
     res_c = c.run(t_end=t_end, rain=rain)
     wall = time.perf_counter() - t0
@@ -347,13 +347,15 @@ def _confirmation(out, tag, rain, t_end, switches, outlet, h1_rows, nominal_rain
     return res, seg
 
 
-def gate_H3c(out, h1):
-    """H3c (prereg §8): H3b's construction with C1-C4; the ORIGINAL §4 criteria plus exact forcing, host/coupler
-    agreement, the cumulative-runoff comparison against H1, and the policy never firing."""
+def gate_H3c(out, h1, tag="H3c", margin=0.0):
+    """H3c (prereg §8.2): H3b's construction with C1-C4; the ORIGINAL §4 criteria plus exact forcing, host/coupler
+    agreement, the cumulative-runoff comparison against H1, and the policy never firing.
+    H3d (prereg §8.4): the same with the chunk-rule margin C2' (margin = 0.05)."""
     h1_rows = rows_of(out, "H1")
     cfg = ph.HostConfig(soil="loam", sump_cells=SUMP)
     nominal = RATE * STORM * cfg.nx * cfg.ny * cfg.area
-    res, seg = _confirmation(out, "H3c", rain_of, STORM + REC, [STORM], Blocked(), h1_rows, nominal)
+    res, seg = _confirmation(out, tag, rain_of, STORM + REC, [STORM], Blocked(), h1_rows, nominal, margin=margin)
+    res["chunk_rule_margin"] = margin
     f_h1 = h1["f_edge"] if h1 else G0_LOAM_A3["f_edge"]
     res["d_edge_vs_H1_pp"] = 100 * (res["f_edge"] - f_h1)
     crit = dict(ledger=abs(res["resid_over_rain"]) <= 0.01, v_max=abs(res["dS_network_m3"] / seg.V_max - 1) <= 0.01,
@@ -363,7 +365,7 @@ def gate_H3c(out, h1):
                 policy=res["trips_accepted"] == 0 and res["soil_extraction_m3"] == 0.0)
     res["criteria"] = crit
     res["pass_"] = bool(all(crit.values()))
-    dump(out, "H3c", res)
+    dump(out, tag, res)
     return res
 
 
@@ -413,6 +415,8 @@ def main():
             gate_H5(a.out)
         elif g == "H3c":
             gate_H3c(a.out, load(a.out, "H1"))
+        elif g == "H3d":
+            gate_H3c(a.out, load(a.out, "H1"), tag="H3d", margin=0.05)
         elif g == "H5b":
             gate_H5b(a.out)
         print(f"=== {g} done {time.strftime('%H:%M:%S')} ===", flush=True)
