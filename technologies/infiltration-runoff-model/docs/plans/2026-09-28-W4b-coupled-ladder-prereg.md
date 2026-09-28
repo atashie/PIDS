@@ -270,3 +270,16 @@ the whole retry ladder stops the rung (as W4a).
    grow rules unchanged). The dumped state now marches its chunk in 78 steps with no failure. Every accepted step is
    the same backward-Euler step as before, so the converged physics is unchanged. The V2 / V2b runs restarted from
    scratch (the §7-4 reruns in `~/parflow-runs/w4b_r4/` are kept as the crash evidence only).
+6. **2026-09-28, from the ledger of the completed §7-4 V2 rerun (`w4b_r4`, kept as evidence; no criterion read as
+   a result): the overflow return's bookkeeping.** The coupler's and the host's residuals differed by 2.3e-5 m³
+   (5e-6 of rain; the interface criterion is 1e-9): the network booked 0.894401 m³ of overflow but the host was
+   handed 0.894378 — the coupler returned a segment's overflow only if the segment still stood at its rim at the
+   END of the chunk, so overflow booked during a chunk whose segment then drained (the wet wall) was dropped. Fix:
+   every booked overflow returns. Also, from the same post-mortems: (i) a sub-model step cut short to land on the
+   chunk's end no longer sets the carried step (a rounding-level final step would start the next chunk at 1e-15 d,
+   where the saturated cells' Jacobian is degenerate); the march stops within 1e-12 of its target and lands on it;
+   (ii) the exchange correction's re-advance touches the flagged segments only (it re-advanced every segment's
+   models a second time whenever any segment was flagged — inert so far, the cap never bound on any run); (iii)
+   the sub-model keeps the last 400 steps of its march for the crash dump. The V2/V2b reruns under §7-5 collapsed
+   again (0.776 / 0.862 d, one failure each, a 7e-15 d step 0.007 d into the chunk with no prior failure — the
+   offline march from the dumped state succeeds from any start); the instrumented reruns will show the sequence.

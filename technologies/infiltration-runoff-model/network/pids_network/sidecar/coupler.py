@@ -159,11 +159,12 @@ class Coupler:
         st = getattr(err, "state", {})
         subs = {f"wet_{sid}": m.psi for sid, m in self.subs.items()}
         subs.update({f"dry_{sid}": m.psi for sid, m in self.dry.items()})
-        np.savez(os.path.join(wd, "crash.npz"), t=t, dt=dt, V=V, psi_far=psi_far, times=np.array(times), V_seg=np.array(Vs),
+        hist = np.array(st.get("history", []), dtype=object)
+        np.savez(os.path.join(wd, "crash.npz"), t=t, dt=dt, V=V, psi_far=psi_far, times=np.array(times), V_seg=np.array(Vs), history=hist,
                  return_seg=np.array(rseg), exchange_wet=np.array(ews), exchange_dry=np.array(eds), far_rate=np.array(fars),
                  spill=np.array(spills), network_inflow=np.array(infl), pond_sump=np.array(ponds),
                  fail_psi=st.get("psi", np.zeros(0)), fail_info=json.dumps({k: (v if not hasattr(v, "tolist") else v.tolist())
-                                                                             for k, v in st.items() if k != "psi"}, default=str),
+                                                                             for k, v in st.items() if k not in ("psi", "history")}, default=str),
                  message=str(err), **subs)
         saver = getattr(self.host, "save", None)
         if saver is not None:
@@ -216,8 +217,8 @@ class Coupler:
         E, Ew, Ed, F = np.zeros(n), np.zeros(n), np.zeros(n), np.zeros(n)
         states, wets = {}, np.zeros(n)
         for k, s in enumerate(net.segments):
-            if s.sid not in self.subs:
-                continue
+            if s.sid not in self.subs or (wet_only_flux is not None and k not in wet_only_flux):
+                continue                                   # a re-advance touches the flagged segments only
             m = self.subs[s.sid]
             bc, wet = self._wall_bc(s, V[k])
             wets[k] = wet
@@ -334,7 +335,7 @@ class Coupler:
                     cap = ((s.V_max - V[k]) / dt + q_out_seg) / (len(cs) * area)          # m/d per cell
                     for c in cs:
                         drain_req[c] = min(drain_req[c], max(cap, 0.0))
-                if h_now[k] > self.z_rim[s.sid] - 1e-12 and overflow_rate[k] > 0:
+                if overflow_rate[k] > 0:                    # every overflow the network booked returns to the host (prereg §7-6)
                     tgt = self.return_to.get(s.sid)
                     if tgt is not None:                                              # W4b prereg §7-4: to the exit cell, like the spill
                         extra[tgt] = extra.get(tgt, 0.0) + overflow_rate[k] / area

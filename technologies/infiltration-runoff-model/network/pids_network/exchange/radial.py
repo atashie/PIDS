@@ -48,6 +48,7 @@ class RadialRichards:
         self.dt = dt0
         self.n_steps = 0
         self.n_fail = 0
+        self.history = []                                                # the last 400 (t, h, ok, it) of the march (post-mortems)
 
     # ---- state ----
     def set_initial(self, psi_i):
@@ -196,11 +197,19 @@ class RadialRichards:
         Jacobian entries vanish, the banded solve degrades, the count climbs, the step shrinks further -- and
         collapsed a dry-wall model whose far boundary had dropped 0.3 m between two recession chunks.)"""
         dt_cap = (t_target - self.t) * dt_max_frac
-        while self.t < t_target - 1e-15:
-            h = min(self.dt, t_target - self.t, dt_cap)
+        eps = 1e-12 * max(1.0, abs(t_target))
+        while self.t < t_target - eps:
+            h_nat = min(self.dt, dt_cap)
+            h = min(h_nat, t_target - self.t)
+            truncated = h < h_nat
             ok, it = self.step(h, wall, far)
+            self.history.append((self.t, h, ok, it))
+            if len(self.history) > 400:
+                del self.history[:-400]
             if ok:
-                if it <= 3:
+                if truncated:
+                    pass                                                 # a step cut to land on t_target says nothing about the march
+                elif it <= 3:
                     self.dt = h * 2.0
                 elif it <= 5:
                     self.dt = h * 1.5
@@ -212,6 +221,8 @@ class RadialRichards:
                 if self.dt < 1e-14:
                     err = RuntimeError(f"dt collapse at t={self.t:.3e} (wall {wall}, far {far}, target {t_target})")
                     err.state = dict(psi=self.psi.copy(), t=self.t, dt_last=h, wall=wall, far=far, t_target=t_target,
-                                     I_wall=self.I_wall, I_far=self.I_far, n_steps=self.n_steps, n_fail=self.n_fail)
+                                     I_wall=self.I_wall, I_far=self.I_far, n_steps=self.n_steps, n_fail=self.n_fail,
+                                     history=list(self.history))
                     raise err
+        self.t = t_target                                                # land exactly (the loop stops within eps)
         return self
