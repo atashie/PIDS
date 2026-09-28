@@ -232,3 +232,19 @@ the whole retry ladder stops the rung (as W4a).
    old controller merely took ≈ 25× more, smaller, steps); sub-model closure and the W2/W4b tests are unchanged. The
    three rungs in flight (15 chunks each, no result read) were killed and restarted so every coupled realization runs
    the same controller. Registered before any coupled result is evaluated.
+3. **2026-09-28, after the restarted V2 / V2b / V3 died at chunks 64 / 76 / 33 ("stalled on every ladder rung"; no
+   result read): the completion guard on a steady state.** Every attempt of those chunks reached the chunk's end, and
+   every KINSOL block in them shows zero nonlinear iterations and zero function evaluations with NO `KINSol return
+   value` line. Cause (ParFlow's bundled `kinsol.c`, `KINSol` → `KINSolInit` → `KINInitialStop`, line 640): when the
+   old pressure already satisfies the step's equations to 0.01 × fnormtol, KINSOL returns `KINSOL_INITIAL_GUESS_OK`
+   (= 2) BEFORE its main loop and before the return-value print, and ParFlow's wrapper accepts the step
+   (`kinsol_nonlin_solver.c`: success or initial-guess-OK → 0). On these shallow-water-table boxes the whole domain
+   is saturated by t ≈ 0.06–0.1 d (B0's box-limited regime) and the ponds, sinks and edge outflow are steady, so
+   every substep of a chunk is such a step; the G0/W4a guard (`pf_logs.phase_complete` = table time AND a successful
+   final return line) read the silence as "no proof" and the retry ladder exhausted itself on four identical,
+   correct runs (isolated reruns of V3's chunk 33: halving the source, dropping its top or band part, or dropping the
+   rain each yields an ordinary 2-iteration solve; the exact steady state yields the silent accept with the
+   pressure unchanged). Fix: `pf_logs.kinsol_returns` books a header block with a zero-iteration stats table and no
+   return line as code 2 (`KINSOL_INITIAL_GUESS_OK`, already in `KINSOL_OK`); header-less logs are parsed as before;
+   the G0/W4a verdicts are unchanged (every completed phase there ended on a printed success). The three rungs
+   restarted from scratch. Registered before any coupled result is evaluated.

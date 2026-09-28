@@ -89,3 +89,24 @@ def test_config_string_is_sorted_and_excludes_topology_paths_and_naming():
     assert pf_logs.config_string(env) == "PF_NOGW=1 PF_STORM_FROM=loam_base_nogw_dzA2_h3_g104x160x24 PF_SUBSTEPS=20"
     assert pf_logs.config_string(dict(env, PF_P="1")) == pf_logs.config_string(env)
     assert pf_logs.config_string(dict(env, PF_SUBSTEPS="5")) != pf_logs.config_string(env)
+
+
+def test_initial_guess_ok_blocks_count_as_accepted_solves(tmp_path):
+    # W4b 2026-09-28: a steady-state step returns KINSOL_INITIAL_GUESS_OK before the return-value print; the
+    # stats table then shows zero nonlinear iterations. Such a block is an accepted solve (code 2), not silence.
+    log = tmp_path / "x.out.kinsol.log"
+    log.write_text(
+        "\nKINSOL starting step for time 0.001\nscsteptol used: 1e-16\nfnormtol  used: 1e-06\n"
+        "KINSolInit nni=    0  fnorm= 7e-07  nfe= 1\nKINSol nni= 1 fnorm= 7e-09 nfe= 2\nKINSol return value 1\n---KINSOL_SUCCESS\n"
+        "-----\n                    Iteration             Total\nNonlin. Its.:               1                 1\n-----\n"
+        "\nKINSOL starting step for time 0.002\nscsteptol used: 1e-16\nfnormtol  used: 1e-06\n"
+        "-----\n                    Iteration             Total\nNonlin. Its.:               0                 1\nFunc. Evals.:               0                 2\n-----\n"
+        "\nKINSOL starting step for time 0.003\nscsteptol used: 1e-16\nfnormtol  used: 1e-06\n"
+        "KINSolInit nni=    0  fnorm= 2e-03  nfe= 1\nKINSol return value 3\n"
+        "-----\n                    Iteration             Total\nNonlin. Its.:               0                 1\n-----\n")
+    assert pf_logs.kinsol_returns(str(log)) == [1, 2, 3]
+    s = pf_logs.kinsol_summary(str(log))
+    assert s["n"] == 3 and s["failed"] == 1 and s["last"] == 3
+    assert pf_logs.last_solve_ok(str(log)) is False
+    log.write_text(log.read_text().split("KINSOL starting step for time 0.003")[0])
+    assert pf_logs.kinsol_returns(str(log)) == [1, 2] and pf_logs.last_solve_ok(str(log)) is True

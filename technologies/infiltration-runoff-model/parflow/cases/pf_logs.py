@@ -67,12 +67,35 @@ def kinsol_log_for(log_path):
     return re.sub(r"\.out\.log$", ".out.kinsol.log", log_path)
 
 
+KINSOL_INITIAL_GUESS_OK = 2      # kinsol.h: KINSOL_SUCCESS = 1, KINSOL_INITIAL_GUESS_OK = 2
+
+
 def kinsol_returns(kinsol_log_path):
-    """Every `KINSol return value <n>` in order ([] if there is no log). Read the numeric code, not the
-    `---KINSOL_*` label: return code 7 is logged without a label in this build (Codex G0-S2-04)."""
+    """Every solve's return code in order ([] if there is no log): the numeric `KINSol return value <n>` (not the
+    `---KINSOL_*` label: return code 7 is logged without a label in this build, Codex G0-S2-04), and, for a
+    `KINSOL starting step` block that has NO return line and a final-stats table with zero nonlinear
+    iterations, the code 2 = KINSOL_INITIAL_GUESS_OK: the bundled KINSOL (kinsol.c, `KINSolInit` ->
+    `KINInitialStop`) returns before its main loop -- and before the return-value print -- when the old
+    pressure already satisfies the step's equations to 0.01 x fnormtol, and ParFlow's wrapper accepts the
+    step (kinsol_nonlin_solver.c: `ret == KINSOL_SUCCESS || ret == KINSOL_INITIAL_GUESS_OK`). A steady
+    state (W4b 2026-09-28: the fully saturated reference boxes from t ~ 0.1 d) is such a step on every
+    substep; reading the silence as 'no proof' declared false stalls on every ladder rung."""
     if not os.path.exists(kinsol_log_path):
         return []
-    return [int(m) for m in re.findall(r"KINSol return value\s+(-?\d+)", open(kinsol_log_path, errors="ignore").read())]
+    text = open(kinsol_log_path, errors="ignore").read()
+    codes = []
+    blocks = re.split(r"KINSOL starting step for time", text)
+    if len(blocks) == 1:                                  # no step headers (older / synthetic logs): the return lines only
+        return [int(m) for m in re.findall(r"KINSol return value\s+(-?\d+)", text)]
+    for blk in blocks[1:]:
+        m = re.search(r"KINSol return value\s+(-?\d+)", blk)
+        if m:
+            codes.append(int(m.group(1)))
+            continue
+        its = re.search(r"Nonlin\. Its\.:\s+(\d+)", blk)
+        if its and int(its.group(1)) == 0:
+            codes.append(KINSOL_INITIAL_GUESS_OK)
+    return codes
 
 
 def kinsol_summary(kinsol_log_path):
