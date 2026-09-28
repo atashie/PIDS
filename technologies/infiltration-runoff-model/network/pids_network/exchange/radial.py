@@ -190,8 +190,11 @@ class RadialRichards:
         return True, it
 
     def advance_to(self, t_target, wall, far, dt_max_frac=1.0 / 64):
-        """Adaptive march to t_target: grow x2 on <= 3 Newton updates, x1.5 on <= 5, x0.7 on >= 8,
-        halve on failure; every step capped at dt_max_frac x the interval (temporal resolution)."""
+        """Adaptive march to t_target: grow x2 on <= 3 Newton updates, x1.5 on <= 5, keep otherwise, halve on a
+        FAILED step; every step capped at dt_max_frac x the interval (temporal resolution). (W4b 2026-09-28, prereg
+        §7-5: the former x0.7 on >= 8 updates of an ACCEPTED step ran away -- at a tiny step the saturated cells'
+        Jacobian entries vanish, the banded solve degrades, the count climbs, the step shrinks further -- and
+        collapsed a dry-wall model whose far boundary had dropped 0.3 m between two recession chunks.)"""
         dt_cap = (t_target - self.t) * dt_max_frac
         while self.t < t_target - 1e-15:
             h = min(self.dt, t_target - self.t, dt_cap)
@@ -201,8 +204,6 @@ class RadialRichards:
                     self.dt = h * 2.0
                 elif it <= 5:
                     self.dt = h * 1.5
-                elif it >= 8:
-                    self.dt = h * 0.7
                 else:
                     self.dt = h
             else:

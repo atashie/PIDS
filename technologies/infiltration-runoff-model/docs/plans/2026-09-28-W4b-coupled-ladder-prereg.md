@@ -259,3 +259,14 @@ the whole retry ladder stops the rung (as W4a).
    excess of a full trench runs along the trough within a chunk (the §0.1-3 argument). Mass-neutral (the
    return reaches the same exit cell, one chunk earlier); it changes the chunk schedule and removes the one-chunk
    pit residence. V3 is unaffected (its return was 0). Registered before any V2 / V2b result is evaluated.
+5. **2026-09-28, from the crash dump of the V2b rerun under §7-4 (died at 0.86 d, chunk 247; no result read): the
+   sub-model's step controller ran away.** The dumped dry-wall model of segment 17 had its far boundary drop 0.30 m
+   between two 30-min recession chunks (the host's ring band draining after rain-off: 0.42 → 0.12 m). At the chunk's
+   normal sub-step (dt/64) the Newton absorbs the jump in 5 updates; after two ordinary failed steps the controller's
+   "×0.7 on ≥ 8 updates of an accepted step" rule fed on itself — at a tiny step the saturated cells' Jacobian
+   entries (dt × conductance, no storage term) vanish, the banded solve degrades, the line search crawls at 6–8
+   updates, the step shrinks by 0.7 per step — until the 1e-14 d collapse guard fired (two failures in 16,378
+   steps; the other 90 shrinks were on accepted steps). Fix: the step shrinks only on a FAILED step (halving; the
+   grow rules unchanged). The dumped state now marches its chunk in 78 steps with no failure. Every accepted step is
+   the same backward-Euler step as before, so the converged physics is unchanged. The V2 / V2b runs restarted from
+   scratch (the §7-4 reruns in `~/parflow-runs/w4b_r4/` are kept as the crash evidence only).

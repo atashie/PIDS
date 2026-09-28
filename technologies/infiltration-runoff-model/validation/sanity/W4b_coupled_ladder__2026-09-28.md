@@ -159,4 +159,35 @@ state, or reading the reference's plateau as drainable-plus-retained — is a pl
 
 ## 7. Standing diagnostics, cost, deviations
 
-(pending)
+### 7.1 Deviations (prereg §7; each logged before the affected result was read)
+
+| # | When | What | Effect on results |
+|---|---|---|---|
+| 1 | before B0a | the rim rule's trigger: rim 0 where the drain is capacity-capped (not "once full") | the intended dense-mode physics; coincides with the draft wording except on a nearly full trench |
+| 2 | after B0a/B0b, 15 chunks of V2/V2b/V3 (killed) | the seepage wall's step controller summed both Newton solves' counts → 14,568 steps per model per nine chunks; the accepted solve's count only | none on the converged physics (closure unchanged); 12.5× faster |
+| 3 | after V2/V2b/V3 died at chunks 64/76/33 | the completion guard read KINSOL's silent `INITIAL_GUESS_OK` (a steady state: zero iterations, no return line) as "no proof" → false stalls on every ladder rung; `pf_logs` books such blocks as code 2 | none on any G0/W4a verdict (those phases ended on printed successes); the rungs restarted |
+| 4 | after V2/V2b died in the recession (the crash dumps) | a full segment's return goes to the exit cell like the spill: the links convey ≈ 2.8 m³/d down the blocked chain's 2 % bed, the lowest segments overflow, and the return in their pits was read by the chunk rule as 54 m/d of intake (22.6-s chunks, 3,400 per storm) | mass-neutral (same exit cell, one chunk earlier); V3 unaffected (return 0) |
+
+### 7.2 Cost (wall, this Mac, serial per run; prereg §6 predicted ≤ 5 min per box run)
+
+| Run | Chunks | Wall | Notes |
+|---|---|---|---|
+| B0a pad / fo8 (48 × 24 / 20 × 16, monolithic) | 2 phases | 63 s / 37 s | the WSL references took 4–8 min |
+| B0b pad / fo8 / pad A3 (12 × 24 / 20 × 16) | 2 phases | 19 / 11 / 33 s | storms on ss20 (ss5 stalled at 0.04–0.05 d) |
+| V3 coupled / control | 252 | 107 s / 41 s | 0.43 s per coupled chunk: sub-models ≈ 0.3 s (38 models, N 96), host ≈ 0.12 s |
+| V2 / V2b | (pending) | | |
+
+The coupler's stage timers (`Coupler.timing`) are in every coupled run's summary. Before deviation 2 a coupled chunk
+cost ≈ 14 s (103 of 104 s in the dry-wall sub-models); after it ≈ 0.9 s on the pad box, 0.43 s on the FO box.
+
+### 7.3 Standing diagnostics (prereg §5), every coupled run
+
+(pending: the table over V2, V2b, V3 — books, Ss term, literal pond, rejections/trips/`over_pond_on_trip`, sump
+top-cell minimum, retries, far-field share, closure, exchange proposed/accepted/gap, control identity, interface gaps)
+
+### 7.4 B0b chunked = the matched controls
+
+| Box | Monolithic (B0b) | Chunked control | Δ (pp of rain) |
+|---|---|---|---|
+| fo8 q_edge | 3.4228 m³ | 3.4226 (V3's 252 chunks) | −0.006 pp |
+| pad clay Q_gap | 3.6710 m³ | (V2's control, pending) | |
