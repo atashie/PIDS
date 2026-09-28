@@ -1,13 +1,13 @@
-# W4b — the coupled validation ladder (V2, V2b, V3, V5, V8, V4) on the reference boxes — PRE-REGISTRATION (2026-09-28, DRAFT)
+# W4b — the coupled validation ladder (V2, V2b, V3, V5, V8, V4) on the reference boxes — PRE-REGISTRATION (2026-09-28, FINAL for W4b-1)
 
 **Parent:** represented-network plan rev. 3.2 (§5 ladder, §3.3–3.6, §9.1) after the W4a gate (CLOSED 2026-09-28 as a
-scoped host/sump mechanics gate; record §6/§9 list what carries here). **Status:** DRAFT for Arik's review —
-four construction decisions (§0) change what runs; nothing runs before they are taken and this file is
-committed. **Runs on:** this Mac, native ParFlow v3.15.0, serial. **Vehicle:** `ParFlowHost` + `Coupler`
+scoped host/sump mechanics gate; record §6/§9 list what carries here). **Status:** FINAL for W4b-1 (Arik, 2026-09-28: "Finalize the file, build the extensions with tests, and run
+W4b-1" — the four decisions of §0 taken as recommended; §0.1 lists the construction corrections made at
+finalization, before any run). **Runs on:** this Mac, native ParFlow v3.15.0, serial. **Vehicle:** `ParFlowHost` + `Coupler`
 (W4a) extended per §3. **Record:** `validation/sanity/W4b_coupled_ladder__<date>.md`. **Reviewer:** Codex on the
 record (and on this file if Arik wants it reviewed before the runs).
 
-## 0. Decisions for Arik (each changes the construction; my recommendation first)
+## 0. Decisions (taken by Arik 2026-09-28 as recommended; the recommendation text is kept as written)
 
 - **D1 — the liner in dense mode.** Plan §3.4/§9.1 (rev. 3.1) drop the liner at DX ≈ w ("the column is mostly
   soil and its bottom exchange is the network's wall exchange"). For the pad trenches (V2, V2b, V8) the column
@@ -35,6 +35,46 @@ record (and on this file if Arik wants it reviewed before the runs).
   V8 (two storms) and V4 (the drywell, which needs a new segment kind, M5). The plan's W4 row budgets 6–10 d for
   the whole ladder; the split keeps each review under a week of work.
 
+### 0.1 Finalization corrections (2026-09-28, before any run; each checked against the code and the reference metadata)
+
+1. **Kernel footprint at DX 0.25.** The draft's "five columns" for the pad channels was wrong: 2 r_eq = 2 × (2 × 0.65 +
+   0.25)/2π = 0.493 m < 0.5 m, so the kernel (centres within ρ) is the sump column and its two neighbours (i = 5, 6, 7)
+   for EVERY channel here (D 0.3: ρ = max(0.25, 0.27) = 0.27 → the same three columns). The far-field ring one cell
+   beyond ρ is the two flanking columns (i = 4, 8) at 0.5 m from the axis → **R_out = 0.5 m for every sub-model**, and
+   N = 96 gives a first cell of 1.82 mm (r_eq 0.247) / 1.86 mm (r_eq 0.135) ≤ 2 mm. Sensitivity (c) "R_out doubled" =
+   the far field sampled at the columns 1.0 m from the axis (i = 2, 10) with R_out = 1.0 m.
+2. **The network is the V1a chain, not one segment.** One channel segment per sump row (DY 0.2), linked head-driven
+   (K_f 864, link length DY), as W1 validated on fo7 (V1a +6 %). V2/V2b: 18 segments of 0.2 m (rows 0–17) plus one
+   of 0.6 m (rows 18–20: the fill's diversion/berm reach, no sump) = the 4.2 m footprint; V_max per segment ∝ L with
+   Σ V_max = S_drain (n_f,eff = 0.210/(0.25 × 0.65 × 4.2) = 0.308). V3: 19 segments of 0.2 m (rows 0–18) and the
+   toe outfall over the dropped row (z_out = the toe row's bed, L_end = DY, K = K_f — V1a's outfall). A single
+   segment cannot carry the along-fill conveyance limit that sets fo6's plateau.
+3. **The sump line and its exit.** Sump cells = the apex column over the CATCHMENT rows (0–18) only. The two fill
+   rows on the diversion/berm strips (19–20) stay ordinary host cells (their own rain, ≤ 0.03 m³ over the storm, of
+   which the reference's fill captures only the pre-fill fraction ≈ 0.004 m³). **Every sump spills to the one exit
+   cell beyond the line** — V2/V2b: the diversion cell (19, 6), which routes to the spillway gap as in the
+   reference; V3: the toe cell (19, 6) — not to the next sump: the trough conveys a surface excess to its end in
+   seconds (Manning at 2 %: 4 m in ≈ 40 s ≪ a chunk), and a hop-by-hop chain would hold ≈ 0.2 m³ in transit at
+   rain-off. A segment without sump cells returns its overflow to the exit cell.
+4. **Dense-mode rim rule (a registered change to the W4a spill contract, for this package).** The rim is d_s
+   (0.05 m) while the segment under a sump cell has capacity, and **0 once that segment is full**: a full trench is
+   not a pit — in the reference the full fill's top is the sloped surface and the excess runs off. Under the W4a
+   rule the 19-cell line would retain 19 × 0.05 m × 0.05 m² = 0.0475 m³ at rain-off (23 % of S_drain, 2.3 × V2's
+   tolerance) that the reference delivers to the gap. Prediction: the coupled runs end with ≤ 0.002 m³ in the sump
+   ponds. The chunk rule keeps its d_s = 0.05 m (the pit's capture capacity within a chunk is unchanged).
+5. **The exchange band starts below the host's top cell** (the pond/liner cell): layers with centres in
+   (t_top, D_wet]; on the uniform grid 0.0625–0.65 m = 9 layers for the pad channels, 0.0625–0.30 m = 4 layers for
+   D 0.3. A source into the lined top cell would pond and be re-captured.
+6. **Meters.** The host's Q_gap / q_edge = ParFlow's `overlandsum` at the edge row summed over the lane's columns per
+   chunk (exact interval sums; the gap lane = the 0.5 m spillway = columns 0–1 at DX 0.25, 0–7 at 0.0625). B0a
+   also computes the references' own meter (the Manning reconstruction on the saved frames,
+   `feature_analysis.lane_edge_flux` / `overland_edge_flux`) and reports both against the banked numbers.
+7. **B0b chunked** = the matched featureless controls of V2 (pad clay) and V3 (fo8 box) — the same runs, no
+   separate rung. B0b monolithic and the A3-skin sensitivity run on their own.
+8. **The unlined counterfactual's flux balance** (D1) = the sump columns' soil-water gain per chunk (Σ over their
+   layers) beside the drain, for the lined and the unlined run.
+9. **Sensitivity (b)** (uniform layer weights) is a null on the uniform grid of D2; it is run once for the record.
+
 ## 1. Questions
 
 1. Does the represented trench in a coarse host (DX = w = 0.25 m) reproduce the banked feature effects of the
@@ -60,17 +100,17 @@ record (and on this file if Arik wants it reviewed before the runs).
 | Soils | clay θr 0.098 θs 0.459 α 1.5 n 1.25 Ks 0.148; loam 0.078 0.43 3.6 1.56 0.25 (m/d) | the references |
 | Solver | Ss 1e-6, analytic Jacobian, tol 1e-6, EtaConstant 1e-3, PFMG, Krylov 20/2, NL MaxIter 200, Growth 1.3; W4a's per-chunk retry ladder; base unit 1e-6 d | the references + W4a |
 | Storms | pad/FO: 0.5 m/d × 0.6 d + 0.3 d recession (rain 3.6 m³ FO, 4.32 pad); fo7-type 0.3 + 0.2 d; RC ref 0.6 + 0.3, long 1.2 + 0.3; two-storm 0.5 m/d on [0, 0.3) and [0.5, 0.8) d to 1.1 d; every switch on the 1e-6 d clock | the references |
-| Sump | the trench column i = 6 over the trench's rows (sb3: y 0–4.2 = rows 0–20; sb1: 0–4.6 = rows 0–22; FO/RC channel: rows 0–19), zero slope both ways, Manning 1.0 s m^-1/3, **liner FBz 1e-6 under the top cell (D1)**, d_s 0.05 m, spill to (j + 1, i); the last sump row spills to the row beyond it (berm / toe) | plan §3.4; W4a |
+| Sump | the trench column i = 6 over the CATCHMENT rows (0–18; §0.1-3), zero slope both ways, Manning 1.0 s m^-1/3, **liner FBz 1e-6 under the top cell (D1)**, d_s 0.05 m while the segment has capacity and 0 once it is full (§0.1-4); every sump spills to the exit cell (19, 6) (the diversion cell for the pad; the toe cell for FO) | plan §3.4; W4a; §0.1 |
 | Chunking | nominal 5 min while raining, 30 min dry; adaptive Δt ≤ 0.3 d_s / (1.05 · q_rule) on the extrapolated inflow; snapped to every rain switch; one clock; rejection ladder armed (p_trip −10 m, 1 → 0.5 → 0); pond-only drain (β = 0) | W4a C1–C3, C2′; at DX 0.25 the sump cell's intake ≈ 0.5 × 1.5/0.25 + 0.5 ≈ 3.5 m/d → 5 min |
 
 ### 2.2 The network per case (storage is a VOLUME — plan §1: S_drain is taken from the reference's own vessel)
 
 | Case | Segments | V_max per segment | Outlet | Rim |
 |---|---|---|---|---|
-| V2 clay / V2b loam (sb3 amputated) | one channel, L 4.2 m, w 0.25 (grid-effective), D_eff 0.65 m (above the water table; the fill below it is host saturated zone), n_f,eff = S_drain / (w D_eff L) = 0.21 / 0.6825 = 0.31, K_f 864 m/d | 0.210 m³ (bp0_clay_amp8.64: 0.2101; a2_sb3_amp864: 0.2098) | Blocked | surface |
+| V2 clay / V2b loam (sb3 amputated) | the chain (§0.1-2): 18 × 0.2 m + 1 × 0.6 m = 4.2 m, w 0.25 (grid-effective), D_eff 0.65 m (above the water table; the fill below it is host saturated zone), n_f,eff = S_drain / (w D_eff L) = 0.210 / 0.6825 = 0.308, K_f 864 m/d, bed = local surface − 0.65 | Σ 0.210 m³ (bp0_clay_amp8.64: 0.2101; a2_sb3_amp864: 0.2098; loam: 0.2101 / 0.2098) | Blocked | local surface |
 | V8 open (sb1) | the same, L 4.6 m, daylighting on the pad: FreeOutfall at the pad end (z_out = the pad surface at the trench end; L_end = DY) | 0.230 (scaled by L) | FreeOutfall | surface |
 | V8 amputated | as V2 | 0.210 | Blocked | surface |
-| V3 (fo6, clay, toe drop) | one channel, L 4.0 m, w 0.25, D 0.3, n_f,eff = S_drain / (w D L) = 0.114 / 0.30 = 0.38, K_f 864 | 0.114 (fo6 S_drain) | FreeOutfall at the toe (z_out = bed at the toe; L_end and K as validated in V1a, W1 record) | surface |
+| V3 (fo6, clay, toe drop) | the chain: 19 × 0.2 m (rows 0–18), w 0.25, D 0.3, n_f,eff = S_drain / (w D L) = 0.114 / (0.25 × 0.3 × 3.8) = 0.400, K_f 864, bed = local surface − 0.3 | Σ 0.114 (fo6 S_drain) | FreeOutfall over the dropped row (z_out = the toe row's bed, L_end = DY, K = K_f — V1a) | local surface |
 | V5 (fo1, clay, natural daylight) | **8 segments of 0.5 m** along y, linked head-driven (K_f 864), each with its own rim = the local surface (TFG) and its own sump cells (2 rows each); no outlet | 0.116 total (fo1) | none (return by overflow above each local rim) | local surface |
 | V4 (RC) | channel L 4 m, w 0.25, D 0.3 at the top (z 2.7–3.0) + a **drywell** segment (M5: a vertical segment, plan area 0.25 × 0.2, depth 2.7 m, the same fill) at y 3.8–4.0, linked to the channel's end | channel from the RC vessel; drywell n_f 0.43 × 0.25 × 0.2 × 2.7 = 0.058 | none (closed box) | surface |
 
@@ -78,19 +118,20 @@ record (and on this file if Arik wants it reviewed before the runs).
 
 - One cylindrical `RadialRichards` per segment at r_eq = (2D + w)/2π (channels); for the drywell a **stack of
   radial slices** by depth band (M5), each at r_eq of the plan section, wall head hydrostatic in the fill.
-- **N for a first cell ≤ 2 mm** (plan §3.5): D 0.3 channels r_eq 0.143, R_out 0.5 m → **N 96**; the pad
-  channels r_eq (2 × 0.65 + 0.25)/2π = 0.247 (D_eff) → R_out 0.75 → **N 128**; drywell slices r_eq
-  = √(0.05/π) = 0.126, R_out 0.5 → N 96. Soil = the host's soil, h_s = 0 (as the host). Sub-model closure and
-  ΔS = wall − far printed per chunk.
-- **Kernel** ρ = max(DX, 2 r_eq): 0.286 m (D 0.3) → the sump column and its two neighbours; 0.49 m (pad) → five
-  columns. The exchange is spread uniformly over the layers whose centres lie in the segment's wetted depth
-  band (V2: the whole fill depth above the water table; V3/V5: the top 0.3 m).
+- **N for a first cell ≤ 2 mm** (plan §3.5): D 0.3 channels r_eq (2 × 0.3 + 0.25)/2π = 0.135, R_out 0.5 m →
+  **N 96** (1.86 mm); the pad channels r_eq (2 × 0.65 + 0.25)/2π = 0.247 (D_eff), R_out 0.5 → **N 96** (1.82 mm);
+  drywell slices r_eq = √(0.05/π) = 0.126, R_out 0.5 → N 96 (§0.1-1 corrects the draft's 0.75 m / N 128). Soil = the
+  host's soil, h_s = 0 (as the host). Sub-model closure and ΔS = wall − far printed per chunk.
+- **Kernel** ρ = max(DX, 2 r_eq): 0.27 m (D 0.3) and 0.493 m (pad) → in both cases the sump column and its two
+  neighbours (§0.1-1). The exchange is spread uniformly over the layers whose centres lie in the segment's wetted
+  depth band below the top cell (§0.1-5; V2: 0.0625–0.65 m; V3/V5: 0.0625–0.30 m).
 - **Far-field rule, FROZEN (question 2):** Dirichlet at the **thickness-weighted mean pressure over the band in
-  the RING of cells one cell beyond ρ** (centres between ρ and ρ + DX from the axis), sampled at the chunk
-  start; **R_out = the ring distance** (0.5 m for D 0.3; 0.75 m for the pad channels), which satisfies W2's
-  "R_out ≥ 0.5 m". Registered sensitivities, run on V2b ONLY (the exchange-sensitive rung) after its primary
-  result is recorded: (a) kernel-cell mean instead of the ring; (b) uniform layer weights instead of thickness;
-  (c) R_out doubled. Selection criterion: the primary rule stands unless a sensitivity moves V2b's deficit by
+  the RING of cells one cell beyond ρ** (centres between ρ and ρ + DX from the axis: columns 4 and 8 of the
+  segment's rows), sampled at the chunk start; **R_out = the ring distance = 0.5 m** for every channel here
+  (§0.1-1), which satisfies W2's "R_out ≥ 0.5 m". Registered sensitivities, run on V2b ONLY (the
+  exchange-sensitive rung) after its primary result is recorded: (a) kernel-cell mean instead of the ring;
+  (b) uniform layer weights instead of thickness (a null on the uniform grid, §0.1-9); (c) the far field at
+  1.0 m (columns 2 and 10) with R_out = 1.0 m. Selection criterion: the primary rule stands unless a sensitivity moves V2b's deficit by
   > 2 pp of S_drain (plan §4: "delta moves < 2 pp across the range"); if it does, the rule is NOT switched — the
   sensitivity is a finding and the rung is scored on the primary rule. Held-out check: V3 and V8 are scored on
   the primary rule only, never used to choose it.
@@ -117,13 +158,16 @@ control with the nominal chunk halved (2.5 / 15 min); the change in ΔQ_gap is r
 
 - **M1 host builder:** `HostConfig` gains the reference-box options — terrain-following grid, hydrostatic IC
   (water table), y_upper face type, toe drop, pad strips (via `pad_geometry.py`), explicit uniform `thick`,
-  `band_depth` from the segment; `_storage_initial` from the actual IC field. Test: the featureless box at DX
+  `band_depth` from the segment; the initial storage from the actual IC field (checked against ParFlow's frame 0);
+  per-chunk edge-row `overlandsum` and sump-column soil water in the rows. Test: the featureless box at DX
   0.0625 built by `build_host_run` reproduces the reference deck's baseline numbers (B0a below) — the builder
   equivalence check, as W4a H0 did for G0.
 - **M2 entry gate in the coupler:** two-part wall (`_wall_bc` → wet + dry sub-models); mock tests: a dry fill in
   a wet loam host gains water through the dry wall only where ψ_wall ≥ h_ae,f; a full fill loses it; books close.
-- **M3 exchange gap:** ledger terms `exchange_proposed`, `exchange_accepted`, `exchange_gap`; the Neumann
-  re-advance when the cap binds; mock test with a nearly full segment.
+- **M3 exchange gap:** ledger terms `exchange_proposed`, `exchange_accepted`, `exchange_gap` (uncorrected) and
+  `exchange_gap_after`; the flux-wall re-advance of the wet sub-model when the cap binds (`RadialRichards` gains a
+  ('flux', q) wall condition and state save/restore); mock test with a nearly empty segment. **Coupler dense-mode
+  options:** `d_s_full` (§0.1-4), `return_to` for sump-less segments (§0.1-3), the far-field option table (M4).
 - **M4 far-field ring rule:** `Kernel.ring_cells(ρ, DX)`; thickness-weighted `psi_far`; an option table for the
   three sensitivities. Test: on a synthetic field the ring mean ignores the kernel cells.
 - **M5 drywell segment** (W4b-2): kind `drywell` in `geometry.py` (V_max = n_f × plan area × depth; wetted wall
@@ -137,7 +181,7 @@ control with the nominal chunk halved (2.5 / 15 min); the change in ΔQ_gap is r
 | Gate | Run | Criteria | Registered prediction |
 |---|---|---|---|
 | **B0a builder equivalence** | the featureless pad (clay) and fo8 boxes at the references' own DX 0.0625 through `build_host_run`, monolithic | Q_gap = 3.708 and q_edge = 3.456 m³ within **0.5 %**; books ≤ 0.5 % | within 0.1 % (only the base unit and run names differ) |
-| **B0b the host at DX 0.25** | the same two boxes at DX 0.25 (NZ 16 uniform), monolithic and chunked (the V2 schedule) | informative: Q_gap and q_edge vs 0.0625 reported; chunked = monolithic within 0.5 %; books ≤ 0.5 % of rain (plan §7) | DX effect ≤ 5 % on Q_gap (the gap is two cells at 0.25) and ≤ 3 % on q_edge; A3-skin sensitivity (D2) +2–4 pp on the partition, informative |
+| **B0b the host at DX 0.25** | the same two boxes at DX 0.25 (NZ 16 uniform), monolithic; chunked = the V2 / V3 matched controls (§0.1-7) | informative: Q_gap and q_edge vs 0.0625 reported; chunked = monolithic within 0.5 % of rain; books ≤ 0.5 % of rain (plan §7) | DX effect ≤ 5 % on Q_gap (the gap is two cells at 0.25) and ≤ 3 % on q_edge; A3-skin sensitivity (D2) +2–4 pp on the partition, informative |
 | **V2** clay amputated trench | pad sb3, clay, the storm; coupled vs its matched control | **ΔQ_gap ≈ S_drain (3–7 %), ± 10 %** (plan §5): ΔQ_gap ∈ [0.189, 0.231] m³ against the reference's 0.217 / 0.223; the network holds V_max to 1 %; books ≤ 0.5 %; pond ≤ 0.065 m literal; no accepted trip; exchange gap ≤ 1 % | ΔQ_gap 0.21–0.225 m³ (the identity is built in; the clay wall takes 0–7 %); the unlined counterfactual (D1) +0.05–0.09 m³, informative |
 | **V2b** loam amputated trench | pad sb3, loam; the entry gate live | **arrest = 0.77 × S_drain, ± 10 % of the deficit**: arrest ∈ [0.747, 0.793] × 0.210 = [0.157, 0.167] m³ against the reference's 0.16 (deficit 22.7–23.4 %) | deficit 15–30 %: the dry-wall leg is the first exercised soil→fill flux; a miss on the LOW side (deficit < 15 %) means the gate's C_d = K_s Ω/ℓ is too small; the three far-field sensitivities run here |
 | **V3** fo6 toe drop, clay | FO box, toe drop, FreeOutfall; coupled vs control | **CQ = 2.83 m³ (24.8 × S_drain) ± 20 %**: [2.27, 3.40]; **vessel plateau ~74 % in recession, within 15 pp**: V/S_drain at 0.9 d ∈ [0.59, 0.89]; books; pond; gap | CQ 2.4–3.1 (V1a's conveyance +6 %); plateau 0.70–0.80 |
