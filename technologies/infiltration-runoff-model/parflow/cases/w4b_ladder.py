@@ -1,0 +1,495 @@
+#!/usr/bin/env python3
+"""W4b-1 gates (docs/plans/2026-09-28-W4b-coupled-ladder-prereg.md, FINAL 2026-09-28): the coupled ladder on the
+reference boxes at host DX 0.25 m -- B0a (builder equivalence at the references' own 0.0625 m), B0b (the boxes at
+0.25 m, monolithic; chunked = the V2/V3 matched controls), V2 (clay amputated trench), V2b (loam amputated trench,
+the entry gate), V3 (fo6 toe drop, clay). Serial, native ParFlow. Each run in its own directory under --out;
+<gate>.json holds the registered numbers, <gate>[_<variant>].npz the series and final fields.
+
+    PARFLOW_DIR=~/parflow/install ../../.venv/bin/python w4b_ladder.py --gates B0a,B0b,V2,V2b,V3
+"""
+import argparse
+import json
+import os
+import shutil
+import sys
+import time
+
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.normpath(os.path.join(HERE, "..", "..", "network")))
+import pf_logs                                                    # noqa: E402
+import feature_analysis as fa                                     # noqa: E402  (the references' own meters, B0a)
+import g0_profiles                                                # noqa: E402
+import pad_geometry                                               # noqa: E402
+from pids_network.sidecar import parflow_host as ph               # noqa: E402
+from pids_network.sidecar.coupler import Coupler                  # noqa: E402
+from pids_network import Segment, Network, Blocked, FreeOutfall  # noqa: E402
+
+# ---- the registered construction (prereg §2) ---------------------------------------------------------------
+RATE, STORM, REC = 0.5, 0.6, 0.3                                  # the references' storm: 0.5 m/d x 0.6 d + 0.3 d
+T_END = STORM + REC
+Z_WT = 0.35                                                       # hydrostatic water table above z_lower (every reference here)
+DT_STORM, DT_REC = ph.rnd(1 / 288), ph.rnd(1 / 48)                # nominal chunk: 5 min raining, 30 min dry
+POLICY = dict(p_trip=-10.0, scales=(1.0, 0.5, 0.0))               # the W4a rejection ladder
+D_S = 0.05                                                        # the pit rim while the drain takes the pond; 0 once capped
+K_F = 864.0                                                       # the fill
+N_SUB, R_OUT = 96, 0.5                                            # sub-model nodes (first cell <= 2 mm), the ring distance
+PAD = dict(pad_len=0.6, berm_sy=0.05, pad_sy=0.1, gap_side="left")   # the A2/B' construction (_pad_ps0.1)
+SUMP_COL = 6                                                      # the apex column at DX 0.25 (x 1.5-1.75; D3)
+SUMP_ROWS = tuple(range(19))                                      # the catchment rows (prereg §0.1-3)
+EXIT = (19, SUMP_COL)                                             # the exit cell beyond the line (diversion / toe)
+KERNEL_COLS, RING_COLS, RING_1M_COLS = (5, 6, 7), (4, 8), (2, 10)
+REF = dict(                                                       # banked targets (validation/sanity/reference_series; prereg §4)
+    b0a_q_gap_banked=3.708, b0a_q_gap_series=3.7045, b0a_q_edge_banked=3.456, b0a_q_edge_series=3.4563,
+    v2_s_drain=0.210, v2_dq_ref=(0.2170, 0.2234), v2_band=(0.189, 0.231),
+    v2b_s_drain=0.210, v2b_arrest_ref=0.16, v2b_band=(0.157, 0.167),
+    v3_s_drain=0.114, v3_cq=2.838, v3_band=(2.27, 3.40), v3_plateau=(0.59, 0.89))
+
+
+def rain_of(t):
+    return RATE if t < STORM - 1e-9 else 0.0
+
+
+def a3_profile():
+    """The A3-like skin at H = 1 m (D2 sensitivity): 2 mm top, growth 1.5, capped, NZ 16."""
+    return g0_profiles.dz_profile(t_top=0.002, g=1.5, dz_max=0.3, H=1.0, NZ=16)
+
+
+def box(kind, soil, dx, sumps=False, liner=True, skin=False):
+    """The reference box as a HostConfig: kind 'pad' (3 x 4.8 m, the A0 strips, closed faces) or 'fo' (3 x 4 m,
+    SeepageFace toe face, 0.35 m toe drop); uniform 62.5 mm layers (D2) or the A3-like skin."""
+    nx = int(round(3.0 / dx))
+    thick = a3_profile() if skin else [0.0625] * 16
+    if kind == "pad":
+        ny, W, kw = 24, 4.8, dict(pad=dict(PAD), y_upper="flux0")
+    else:
+        ny, W, kw = 20, 4.0, dict(y_upper="seepage", toe_drop=0.35)
+    if sumps and abs(dx - 0.25) > 1e-12:
+        raise ValueError("the sump line is defined at DX 0.25")
+    cells = tuple((j, SUMP_COL) for j in SUMP_ROWS) if sumps else ()
+    depth = 0.65 if kind == "pad" else 0.30
+    return ph.HostConfig(soil=soil, nx=nx, ny=ny, nz=16, L=3.0, W=W, H=1.0, thick=thick, tfg=True, sump_cells=cells,
+                         liner=liner, band_depth=(thick[0], depth), **kw)
+
+
+def lanes(cfg, kind):
+    """Edge-row lanes by column: the spillway gap (pad), the trench lane, the rest; the whole row for FO."""
+    if kind == "pad":
+        gap = [int(i) for i in cfg.geo["gap_cols"]]
+        trench = [int(i) for i in pad_geometry.cols_in(1.35, 1.65, cfg.nx, cfg.dx)] if cfg.nx == 48 else [SUMP_COL]
+        rest = [i for i in range(cfg.nx) if i not in gap and i not in trench]
+        return dict(gap=gap, trench=trench, monitor=rest, all=list(range(cfg.nx)))
+    return dict(all=list(range(cfg.nx)), trench=[SUMP_COL])
+
+
+def fresh(d):
+    shutil.rmtree(d, ignore_errors=True); os.makedirs(d)
+    return d
+
+
+def dump(out, gate, data):
+    with open(os.path.join(out, f"{gate}.json"), "w") as f:
+        json.dump(data, f, indent=1, default=float)
+    flat = {k: v for k, v in data.items() if not isinstance(v, (list, dict))}
+    print(f"[{gate}] " + json.dumps(flat, default=float), flush=True)
+
+
+def load(out, gate):
+    p = os.path.join(out, f"{gate}.json")
+    return json.load(open(p)) if os.path.exists(p) else None
+
+
+# ---- monolithic runs (B0a, B0b): the references' two phases through the builder ---------------------------------
+MONO_LADDER = ((5, None), (20, None), (20, "SMG"))          # the reference decks' realization ladder: ss5 -> ss20 -> ss20 + SMG
+MONO_NAMES = ("ss5", "ss20", "ss20_smg")
+
+
+def _run_phase(cfg, wd, base, ic, stop, dump, top, script):
+    """One phase down the decks' ladder; each attempt is its own run name (no splice, G0-2); returns the name
+    that completed and the lever index (raise if none)."""
+    for lever, (ss, pc) in enumerate(MONO_LADDER):
+        name = base if lever == 0 else f"{base}_{MONO_NAMES[lever]}"
+        c = cfg if pc is None else _with_precond(cfg, pc)
+        r = ph.build_host_run(name, c, wd, ic=ic, stop=stop, dump=dump, dt0=dump / ss, max_step=dump, top=top, script=script)
+        with ph._clean_argv(script):
+            r.run(working_directory=wd)
+        if pf_logs.phase_complete(os.path.join(wd, f"{name}.out.log"), stop):
+            return name, lever
+        print(f"    {wd}: {name} stalled at {pf_logs.reached(os.path.join(wd, name + '.out.log')):.4f} of {stop:.4f} d "
+              f"-> next lever", flush=True)
+    raise RuntimeError(f"{wd}: {base} incomplete on every ladder lever")
+
+
+def _with_precond(cfg, pc):
+    import dataclasses
+    return dataclasses.replace(cfg, precond=pc)
+
+
+def run_monolithic(cfg, kind, wd, nframes=40, script=__file__):
+    """Storm (40 dumps) + recession (40 dumps) as two ParFlow runs restarted from the storm's last frame, exactly
+    the reference decks' phase loop and realization ladder (ss5 -> ss20 -> SMG; a stalled attempt stays on disk under
+    its own name); returns the lane meters on BOTH meters (overlandsum lane sums; the references' Manning
+    reconstruction on the saved frames), the books, the solver summary and the lever each phase completed on."""
+    ln = lanes(cfg, kind)
+    t0 = time.perf_counter()
+    storm_name, lever_s = _run_phase(cfg, wd, "storm", ("hydrostatic", Z_WT), STORM, STORM / nframes, ("const", -RATE), script)
+    rec_name, lever_r = _run_phase(cfg, wd, "rec", ("pfb", f"{storm_name}.out.press.{nframes:05d}.pfb"), REC, REC / nframes,
+                                   ("const", 0.0), script)
+    names = dict(storm=storm_name, rec=rec_name)
+    levers = dict(storm=MONO_NAMES[lever_s], rec=MONO_NAMES[lever_r])
+    wall = time.perf_counter() - t0
+    times, press, osum = [], [], []
+    for phase, t_off, dur in (("storm", 0.0, STORM), ("rec", STORM, REC)):
+        name = names[phase]
+        for i in range(0, nframes + 1):
+            if phase == "rec" and i == 0:
+                continue
+            P, S, O, _ = ph.read_frame(wd, name, i, require_overland=(i > 0))
+            times.append(t_off + i * dur / nframes); press.append(P)
+            osum.append(np.zeros((cfg.ny, cfg.nx)) if O is None else O[0])
+            if phase == "storm" and i == 0:
+                S0, P0 = ph.storage_of(cfg, S), float(ph.pond_of(P).sum() * cfg.area)
+            if phase == "rec" and i == nframes:
+                S1, P1 = ph.storage_of(cfg, S), float(ph.pond_of(P).sum() * cfg.area)
+    times, press, osum = np.array(times), np.array(press), np.array(osum)
+    rain = RATE * STORM * cfg.L * cfg.W
+    over_total = float(osum.sum())
+    edge_rows = osum[:, -1, :]                                          # the y = W edge row per frame
+    other = over_total - float(edge_rows.sum())                          # outflow through any other boundary cell (must be ~0)
+    res = dict(rain_m3=rain, wall_s=wall, over_total_m3=over_total, over_not_edge_m3=other,
+               books_resid_m3=rain - (S1 - S0) - (P1 - P0) - over_total, storm_end_out_m3=float(osum[: nframes + 1].sum()),
+               dS_m3=S1 - S0, dPond_m3=P1 - P0, pond_peak_m=float(np.maximum(press[:, -1], 0).max()))
+    res["books_over_rain"] = res["books_resid_m3"] / rain
+    n_man_si = cfg.n_man * 86400.0
+    if kind == "pad":
+        sy = PAD["pad_sy"]
+        for lane, cols in ln.items():
+            res[f"{lane}_osum_m3"] = float(edge_rows[:, cols].sum())
+            res[f"{lane}_manning_m3"] = float(fa.lane_edge_flux(times, press, cols, sy, n_man_si, cfg.dx)[-1])
+        res["q_gap_m3"], res["q_gap_manning_m3"] = res["gap_osum_m3"], res["gap_manning_m3"]
+    else:
+        edge_sy = cfg.toe_drop / (cfg.toe_rows * cfg.dy)
+        res["all_osum_m3"] = float(edge_rows.sum())
+        res["all_manning_m3"] = float(fa.overland_edge_flux(times, press, edge_sy, n_man_si, cfg.dx)[-1])
+        res["q_edge_m3"], res["q_edge_manning_m3"] = res["all_osum_m3"], res["all_manning_m3"]
+    kin = {}
+    for phase, name in names.items():
+        ks = pf_logs.kinsol_summary(pf_logs.kinsol_log_for(os.path.join(wd, f"{name}.out.log")))
+        kin[phase] = dict(solves=ks["n"], failed=ks["failed"], longest_failed=ks["longest_failed"], last=ks["last"], run=name)
+    res["kinsol"], res["levers"] = kin, levers
+    np.savez(os.path.join(wd, "series.npz"), times=times, edge_rows=edge_rows, press_top_end=press[-1, -1],
+             pond_top=np.maximum(press[:, -1], 0.0))
+    return res
+
+
+# ---- the network chain (prereg §0.1-2) ------------------------------------------------------------------------
+def chain(cfg, kind, S_drain, r_out=R_OUT, far="ring"):
+    """The V1a chain on the sump line: one segment per sump row (the pad's last segment covers the diversion/berm
+    fill rows 18-20); Σ V_max = S_drain; beds from the host's surface profile; the kernel/ring cells per segment."""
+    z = cfg.surface_profile()
+    if kind == "pad":
+        rows_seg = [[j] for j in range(18)] + [[18, 19, 20]]
+        D, L_tot = 0.65, 4.2
+    else:
+        rows_seg = [[j] for j in range(19)]
+        D, L_tot = 0.30, 3.8
+    w = cfg.dx
+    n_f = S_drain / (w * D * L_tot)
+    segs, seg_sump, seg_kernel, seg_ring, z_rim = [], {}, {}, {}, {}
+    ring_cols = RING_1M_COLS if far == "ring_1m" else RING_COLS
+    for k, rows in enumerate(rows_seg):
+        L = len(rows) * cfg.dy
+        zs = float(np.mean(z[rows]))
+        segs.append(Segment(sid=k, kind="channel", L=L, w=w, D=D, z_bed=zs - D, n_f=n_f, K_f=K_F))
+        seg_sump[k] = [(j, SUMP_COL) for j in rows if j in SUMP_ROWS]
+        seg_kernel[k] = [(j, i) for j in rows for i in KERNEL_COLS]
+        seg_ring[k] = [(j, i) for j in rows for i in ring_cols]
+        z_rim[k] = zs
+    net = Network(segs)
+    for a, b in zip(range(len(segs) - 1), range(1, len(segs))):
+        net.connect(a, b)
+    if kind == "pad":
+        net.add_outlet(len(segs) - 1, Blocked())
+        outlet = dict(kind="Blocked")
+    else:
+        z_out = float(z[cfg.ny - 1]) - D
+        net.add_outlet(len(segs) - 1, FreeOutfall(z_out=z_out, L_end=cfg.dy))
+        outlet = dict(kind="FreeOutfall", z_out=z_out, L_end=cfg.dy, K=K_F)
+    spill_to = {c: EXIT for cs in seg_sump.values() for c in cs}
+    far_field = None if far == "kernel" else dict(cells=seg_ring, weights="uniform" if far == "ring_uniform" else "thickness")
+    info = dict(n_segments=len(segs), n_f_eff=n_f, D=D, L_total=L_tot, V_max_total=float(net.V_max().sum()), outlet=outlet,
+                far=far, r_out=r_out, ring_cols=list(ring_cols), kernel_cols=list(KERNEL_COLS))
+    return net, seg_sump, seg_kernel, z_rim, spill_to, far_field, info
+
+
+def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, entry_gate=True, log=None):
+    """One coupled run (prereg §2): the pond-only drain with the ladder, the adaptive chunk on the extrapolated
+    inflow with the 5 % margin, snapped to the rain switch, one clock; the chain with the two-part wall and the
+    exchange correction; the far-field option `far` (ring | kernel | ring_uniform | ring_1m). `refine` scales the
+    nominal chunks AND the adaptive ratio (the rain-off refinement check, §2.4)."""
+    host = ph.ParFlowHost(cfg, wd, ic=("hydrostatic", Z_WT))
+    net, seg_sump, seg_kernel, z_rim, spill_to, far_field, info = chain(cfg, kind, S_drain, r_out=r_out, far=far)
+    sub = dict(soil=ph.vg_of(cfg), n=N_SUB, r_out=r_out)
+    c = Coupler(host, net, seg_sump, seg_kernel, z_rim, submodel=sub, dt_h=ph.rnd(DT_STORM * refine), spill_to=spill_to,
+                d_s=D_S, dt_h_fn=lambda t: ph.rnd((DT_STORM if rain_of(t) > 0 else DT_REC) * refine),
+                adaptive_ratio=0.3 * refine, switch_times=[STORM], drain_q_hat_weight=0.0, drain_policy=POLICY,
+                chunk_rule_extrapolate=True, chunk_rule_margin=0.05, d_s_full=0.0, far_field=far_field,
+                entry_gate=entry_gate, exchange_correction=True)
+    t0 = time.perf_counter()
+    res = c.run(t_end=T_END, rain=rain_of)
+    wall = time.perf_counter() - t0
+    L, H = res.ledger, host.ledger()
+    ln = lanes(cfg, kind)
+    rows = host.rows
+    out = dict(construction=info, rain_m3=L["rain"], rain_err_m3=L["rain"] - RATE * STORM * cfg.L * cfg.W, wall_s=wall,
+               chunks=len(rows), chunk_min_d=float(min(r["dt"] for r in rows)), chunk_max_d=float(max(r["dt"] for r in rows)),
+               retried=H["retried"], retried_frac=H["retried"] / len(rows), rejected=L["rejected"], trips_accepted=L["trips_accepted"],
+               over_pond_on_trip_m3=L["over_pond_on_trip"], p_top_min_sump=H["p_top_min_sump"], dry_out=host.dry_out,
+               pond_peak_m=float(max(max(r["pond_sump"]) for r in rows)), pond_sump_end_m3=float(res.pond_sump[-1]),
+               resid_over_rain=L["resid"] / L["rain"], host_resid_over_rain=H["resid"] / L["rain"],
+               host_resid_ss_over_rain=H["resid_ss"] / L["rain"], ledger_gap_m3=abs(L["resid"] - H["resid"]),
+               t_end_host=host.t, t_end_coupler=float(res.times[-1]),
+               dS_network_m3=L["dS_network"], V_max_total_m3=info["V_max_total"], network_fill=L["dS_network"] / info["V_max_total"],
+               Q_outlet_m3=L["Q_outlet"], spill_m3=L["spill"], return_m3=L["return"], pending_m3=L["pending"],
+               exchange_m3=L["exchange"], exchange_wet_m3=L["exchange_wet"], exchange_dry_m3=L["exchange_dry"],
+               exchange_proposed_m3=L["exchange_proposed"], exchange_gap_m3=L["exchange_gap"], exchange_gap_after_m3=L["exchange_gap_after"],
+               exchange_gap_over_exchange=L["exchange_gap"] / max(abs(L["exchange"]), 1e-30),
+               exchange_gap_after_over_exchange=L["exchange_gap_after"] / max(abs(L["exchange"]), 1e-30),
+               far_field_m3=L["far_field"], far_over_wall=L["far_field"] / max(abs(L["exchange_wet"] + L["exchange_dry"]), 1e-30),
+               submodel_closure=res.submodel_closure, dS_sump_soil_m3=H["dS_sump_soil"], dS_host_m3=L["dS_host"],
+               runoff_m3=L["runoff_out"], ic_check=host.ic_check, first_cell_mm=1000 * 2 * (c.subs[0].r_c[0] - c.subs[0].r_w),
+               V_end_by_segment=[float(v) for v in res.V_seg[-1]], t_full_first=res.first_time(res.network_full),
+               network_full_end=bool(res.network_full[-1]))
+    for lane, cols in ln.items():
+        out[f"{lane}_m3"] = ph.lane_sum(rows, cols)
+    out["over_not_edge_m3"] = float(sum(r["over_total"] for r in rows)) - out["all_m3"]
+    if kind == "fo":
+        idx = int(np.argmin(np.abs(res.times - T_END)))
+        out["vessel_fill_end"] = float(res.V_seg[idx].sum() / info["V_max_total"])
+        out["vessel_fill_storm_end"] = float(res.V_seg[int(np.argmin(np.abs(res.times - STORM)))].sum() / info["V_max_total"])
+        out["vessel_fill_min_recession"] = float(res.V_seg[res.times >= STORM - 1e-9].sum(axis=1).min() / info["V_max_total"])
+    host.save(os.path.join(wd, "coupled.npz"), times=res.times, pond_sump=res.pond_sump, runoff_rate=res.runoff_rate,
+              outlet_rate=res.outlet_rate, exchange_rate=res.exchange_rate, exchange_wet=res.exchange_wet, exchange_dry=res.exchange_dry,
+              far_rate=res.far_rate, exchange_gap=res.exchange_gap, V_seg=res.V_seg, spill=res.spill, return_seg=res.return_seg,
+              network_inflow=res.network_inflow, network_full=res.network_full, coupler_ledger=json.dumps(L),
+              lane_gap=np.array(ph.lane_series(rows, ln.get("gap", ln["all"]))), lane_all=np.array(ph.lane_series(rows, ln["all"])))
+    if log is not None:
+        log(f"    coupled {os.path.basename(wd)}: {len(rows)} chunks, {wall:.0f} s, fill {out['network_fill']:.4f}, pond {out['pond_peak_m']:.4f}, "
+            f"rej {L['rejected']}, trips {L['trips_accepted']}, gap {out['exchange_gap_over_exchange']:.4f} -> {out['exchange_gap_after_over_exchange']:.2e}")
+    return out, res, host
+
+
+def run_control(cfg_featureless, kind, wd, times, log=None):
+    """The matched featureless control: the same host without the sump line, replaying the coupled run's chunks."""
+    host = ph.ParFlowHost(cfg_featureless, wd, ic=("hydrostatic", Z_WT))
+    t0 = time.perf_counter()
+    rows = ph.drive_schedule(host, times, rain_of)
+    wall = time.perf_counter() - t0
+    H = host.ledger()
+    ln = lanes(cfg_featureless, kind)
+    rain = RATE * STORM * cfg_featureless.L * cfg_featureless.W
+    out = dict(wall_s=wall, chunks=len(rows), retried=H["retried"], resid_over_rain=H["resid"] / rain, rain_m3=rain,
+               schedule_identity=bool(np.allclose([r["t0"] + r["dt"] for r in rows], np.asarray(times)[1:], atol=1e-9)),
+               pond_peak_m=float(max(max(r["pond_sump"]) if r["pond_sump"] else 0.0 for r in rows)), ic_check=host.ic_check,
+               runoff_m3=host.runoff_out)
+    for lane, cols in ln.items():
+        out[f"{lane}_m3"] = ph.lane_sum(rows, cols)
+    host.save(os.path.join(wd, "control.npz"), times=np.asarray(times),
+              lane_gap=np.array(ph.lane_series(rows, ln.get("gap", ln["all"]))), lane_all=np.array(ph.lane_series(rows, ln["all"])))
+    if log is not None:
+        log(f"    control {os.path.basename(wd)}: {len(rows)} chunks, {wall:.0f} s, identity {out['schedule_identity']}")
+    return out
+
+
+def pair(out, tag, cfg, kind, S_drain, log, **kw):
+    """A coupled run and its matched control, side by side; returns the merged dict with the deltas."""
+    cpl, res, _host = run_coupled(cfg, kind, S_drain, fresh(os.path.join(out, tag)), log=log, **kw)
+    cfg_ctl = box(kind, cfg.soil, cfg.dx, sumps=False, liner=True, skin=(cfg.thick[0] < 0.01))
+    ctl = run_control(cfg_ctl, kind, fresh(os.path.join(out, tag + "_ctl")), res.times, log=log)
+    d = dict(coupled=cpl, control=ctl)
+    if kind == "pad":
+        d["dQ_gap_m3"] = ctl["gap_m3"] - cpl["gap_m3"]
+        d["dQ_all_m3"] = ctl["all_m3"] - cpl["all_m3"]
+        d["dQ_gap_over_S_drain"] = d["dQ_gap_m3"] / S_drain
+    else:
+        d["dQ_edge_m3"] = ctl["all_m3"] - cpl["all_m3"]
+    return d
+
+
+# ---- gates -------------------------------------------------------------------------------------------------------
+def gate_B0a(out):
+    res = {}
+    for key, kind in (("pad_clay", "pad"), ("fo8", "fo")):
+        cfg = box(kind, "clay", 0.0625)
+        r = run_monolithic(cfg, kind, fresh(os.path.join(out, f"B0a_{key}")))
+        res[key] = r
+    pad, fo = res["pad_clay"], res["fo8"]
+    res.update(q_gap_m3=pad["q_gap_m3"], q_gap_manning_m3=pad["q_gap_manning_m3"], q_edge_m3=fo["q_edge_m3"], q_edge_manning_m3=fo["q_edge_manning_m3"],
+               q_gap_vs_banked_pct=100 * (pad["q_gap_manning_m3"] / REF["b0a_q_gap_banked"] - 1),
+               q_gap_vs_series_pct=100 * (pad["q_gap_manning_m3"] / REF["b0a_q_gap_series"] - 1),
+               q_gap_osum_vs_manning_pct=100 * (pad["q_gap_m3"] / pad["q_gap_manning_m3"] - 1),
+               q_edge_vs_banked_pct=100 * (fo["q_edge_manning_m3"] / REF["b0a_q_edge_banked"] - 1),
+               q_edge_vs_series_pct=100 * (fo["q_edge_manning_m3"] / REF["b0a_q_edge_series"] - 1),
+               q_edge_osum_vs_manning_pct=100 * (fo["q_edge_m3"] / fo["q_edge_manning_m3"] - 1),
+               books_pad=pad["books_over_rain"], books_fo=fo["books_over_rain"], wall_s=pad["wall_s"] + fo["wall_s"])
+    crit = dict(q_gap=abs(res["q_gap_vs_banked_pct"]) <= 0.5, q_edge=abs(res["q_edge_vs_banked_pct"]) <= 0.5,
+                books=abs(res["books_pad"]) <= 0.005 and abs(res["books_fo"]) <= 0.005)
+    res["criteria"], res["pass_"] = crit, bool(all(crit.values()))
+    dump(out, "B0a", res)
+    return res
+
+
+def gate_B0b(out):
+    res = {}
+    for key, kind, skin in (("pad_clay", "pad", False), ("fo8", "fo", False), ("pad_clay_A3", "pad", True)):
+        cfg = box(kind, "clay", 0.25, skin=skin)
+        res[key] = run_monolithic(cfg, kind, fresh(os.path.join(out, f"B0b_{key}")))
+    pad, fo, a3 = res["pad_clay"], res["fo8"], res["pad_clay_A3"]
+    b0a = load(out, "B0a")                                              # read after the runs (B0a may run concurrently)
+    ref_gap = b0a["q_gap_m3"] if b0a else float("nan")
+    ref_edge = b0a["q_edge_m3"] if b0a else float("nan")
+    res.update(q_gap_m3=pad["q_gap_m3"], q_edge_m3=fo["q_edge_m3"], q_gap_A3_m3=a3["q_gap_m3"],
+               q_gap_dx_effect_pct=100 * (pad["q_gap_m3"] / ref_gap - 1), q_edge_dx_effect_pct=100 * (fo["q_edge_m3"] / ref_edge - 1),
+               q_gap_A3_vs_uniform_pp=100 * (a3["q_gap_m3"] - pad["q_gap_m3"]) / pad["rain_m3"],
+               books_pad=pad["books_over_rain"], books_fo=fo["books_over_rain"], books_A3=a3["books_over_rain"],
+               wall_s=pad["wall_s"] + fo["wall_s"] + a3["wall_s"], informative_only=True)
+    crit = dict(books=max(abs(res["books_pad"]), abs(res["books_fo"]), abs(res["books_A3"])) <= 0.005)
+    res["criteria"] = crit
+    dump(out, "B0b", res)
+    return res
+
+
+def gate_B0b_chunked(out):
+    """B0b's chunked part = the V2 / V3 matched controls against B0b's monolithic boxes (prereg §0.1-7)."""
+    b0b, v2, v3 = load(out, "B0b"), load(out, "V2"), load(out, "V3")
+    res = dict(informative_only=True)
+    if b0b and v2:
+        rain = v2["primary"]["control"]["rain_m3"]
+        res["q_gap_chunked_m3"] = v2["primary"]["control"]["gap_m3"]
+        res["q_gap_chunked_minus_monolithic_pp"] = 100 * (res["q_gap_chunked_m3"] - b0b["q_gap_m3"]) / rain
+        res["pad_chunks"] = v2["primary"]["control"]["chunks"]
+    if b0b and v3:
+        rain = v3["primary"]["control"]["rain_m3"]
+        res["q_edge_chunked_m3"] = v3["primary"]["control"]["all_m3"]
+        res["q_edge_chunked_minus_monolithic_pp"] = 100 * (res["q_edge_chunked_m3"] - b0b["q_edge_m3"]) / rain
+        res["fo_chunks"] = v3["primary"]["control"]["chunks"]
+    res["criteria"] = dict(chunked_vs_monolithic=all(abs(res.get(k, 0.0)) <= 0.5 for k in
+                                                     ("q_gap_chunked_minus_monolithic_pp", "q_edge_chunked_minus_monolithic_pp")))
+    dump(out, "B0b_chunked", res)
+    return res
+
+
+def _coupled_criteria(d, band, key="dQ_gap_m3"):
+    c = d["coupled"]
+    return dict(target=band[0] <= d[key] <= band[1], v_max=abs(c["network_fill"] - 1) <= 0.01,
+                books=abs(c["resid_over_rain"]) <= 0.005 and abs(c["host_resid_over_rain"]) <= 0.005,
+                pond=c["pond_peak_m"] <= 0.065, no_trip=c["trips_accepted"] == 0,
+                gap=c["exchange_gap_after_over_exchange"] <= 0.01, rain=abs(c["rain_err_m3"]) <= 1e-6,
+                interface=c["ledger_gap_m3"] <= 1e-9 * c["rain_m3"] and abs(c["t_end_host"] - c["t_end_coupler"]) <= 1e-12,
+                control_identity=d["control"]["schedule_identity"], control_books=abs(d["control"]["resid_over_rain"]) <= 0.005,
+                closure=c["submodel_closure"] <= 1e-8)
+
+
+def gate_V2(out, variants=("primary", "unlined", "refine", "A3")):
+    S = REF["v2_s_drain"]
+    log = lambda m: print(m, flush=True)
+    res = load(out, "V2") or {}
+    if "primary" in variants:
+        res["primary"] = pair(out, "V2", box("pad", "clay", 0.25, sumps=True), "pad", S, log)
+        res["primary"]["criteria"] = _coupled_criteria(res["primary"], REF["v2_band"])
+        res["pass_"] = bool(all(res["primary"]["criteria"].values()))
+        res["dQ_gap_m3"] = res["primary"]["dQ_gap_m3"]
+        dump(out, "V2", res)
+    if "unlined" in variants:
+        res["unlined"] = pair(out, "V2_unlined", box("pad", "clay", 0.25, sumps=True, liner=False), "pad", S, log)
+        res["unlined"]["dQ_gap_minus_primary_m3"] = res["unlined"]["dQ_gap_m3"] - res["primary"]["dQ_gap_m3"]
+        res["unlined"]["sump_soil_gain_lined_m3"] = res["primary"]["coupled"]["dS_sump_soil_m3"]
+        res["unlined"]["sump_soil_gain_unlined_m3"] = res["unlined"]["coupled"]["dS_sump_soil_m3"]
+        dump(out, "V2", res)
+    if "refine" in variants:
+        res["refine"] = pair(out, "V2_refine", box("pad", "clay", 0.25, sumps=True), "pad", S, log, refine=0.5)
+        res["refine"]["dQ_gap_minus_primary_m3"] = res["refine"]["dQ_gap_m3"] - res["primary"]["dQ_gap_m3"]
+        res["refine"]["within_prediction_0.02"] = abs(res["refine"]["dQ_gap_minus_primary_m3"]) <= 0.02
+        dump(out, "V2", res)
+    if "A3" in variants:
+        res["A3"] = pair(out, "V2_A3", box("pad", "clay", 0.25, sumps=True, skin=True), "pad", S, log)
+        res["A3"]["dQ_gap_minus_primary_m3"] = res["A3"]["dQ_gap_m3"] - res["primary"]["dQ_gap_m3"]
+        res["A3"]["control_gap_minus_uniform_pp"] = 100 * (res["A3"]["control"]["gap_m3"] - res["primary"]["control"]["gap_m3"]) / res["primary"]["control"]["rain_m3"]
+        dump(out, "V2", res)
+    return res
+
+
+def gate_V2b(out, variants=("primary", "a_kernel", "b_uniform", "c_1m")):
+    S = REF["v2b_s_drain"]
+    log = lambda m: print(m, flush=True)
+    res = load(out, "V2b") or {}
+    cfgf = lambda: box("pad", "loam", 0.25, sumps=True)
+    if "primary" in variants:
+        res["primary"] = pair(out, "V2b", cfgf(), "pad", S, log)
+        res["primary"]["criteria"] = _coupled_criteria(res["primary"], REF["v2b_band"])
+        res["primary"]["arrest_over_S_drain"] = res["primary"]["dQ_gap_m3"] / S
+        res["primary"]["deficit_pct"] = 100 * (1 - res["primary"]["dQ_gap_m3"] / S)
+        res["pass_"] = bool(all(res["primary"]["criteria"].values()))
+        res["dQ_gap_m3"] = res["primary"]["dQ_gap_m3"]
+        dump(out, "V2b", res)
+    for tag, far, r_out in (("a_kernel", "kernel", R_OUT), ("b_uniform", "ring_uniform", R_OUT), ("c_1m", "ring_1m", 1.0)):
+        if tag in variants:
+            res[tag] = pair(out, f"V2b_{tag}", cfgf(), "pad", S, log, far=far, r_out=r_out)
+            res[tag]["deficit_pct"] = 100 * (1 - res[tag]["dQ_gap_m3"] / S)
+            res[tag]["deficit_minus_primary_pp_of_S_drain"] = res[tag]["deficit_pct"] - res["primary"]["deficit_pct"]
+            res[tag]["moves_more_than_2pp"] = abs(res[tag]["deficit_minus_primary_pp_of_S_drain"]) > 2.0
+            dump(out, "V2b", res)
+    return res
+
+
+def gate_V3(out):
+    S = REF["v3_s_drain"]
+    log = lambda m: print(m, flush=True)
+    res = load(out, "V3") or {}
+    res["primary"] = pair(out, "V3", box("fo", "clay", 0.25, sumps=True), "fo", S, log)
+    c = res["primary"]["coupled"]
+    res["primary"]["CQ_m3"] = res["CQ_m3"] = c["Q_outlet_m3"]
+    res["CQ_over_S_drain"] = c["Q_outlet_m3"] / S
+    res["CQ_vs_ref_pct"] = 100 * (c["Q_outlet_m3"] / REF["v3_cq"] - 1)
+    res["plateau_end"] = c["vessel_fill_end"]
+    crit = _coupled_criteria(res["primary"], REF["v3_band"], key="CQ_m3")
+    crit["plateau"] = REF["v3_plateau"][0] <= res["plateau_end"] <= REF["v3_plateau"][1]
+    crit.pop("v_max", None)                                        # an open trench does not have to sit at V_max
+    res["primary"]["criteria"] = crit
+    res["pass_"] = bool(all(crit.values()))
+    dump(out, "V3", res)
+    return res
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--gates", default="B0a,B0b,V2,V2b,V3,B0b_chunked")
+    ap.add_argument("--out", default=os.path.expanduser("~/parflow-runs/w4b"))
+    ap.add_argument("--variants", default="", help="comma list restricting V2 / V2b variants (default: all registered)")
+    a = ap.parse_args()
+    os.makedirs(a.out, exist_ok=True)
+    variants = tuple(v for v in a.variants.split(",") if v)
+    for g in a.gates.split(","):
+        g = g.strip()
+        print(f"=== {g} start {time.strftime('%H:%M:%S')} ===", flush=True)
+        if g == "B0a":
+            gate_B0a(a.out)
+        elif g == "B0b":
+            gate_B0b(a.out)
+        elif g == "V2":
+            gate_V2(a.out, variants or ("primary", "unlined", "refine", "A3"))
+        elif g == "V2b":
+            gate_V2b(a.out, variants or ("primary", "a_kernel", "b_uniform", "c_1m"))
+        elif g == "V3":
+            gate_V3(a.out)
+        elif g == "B0b_chunked":
+            gate_B0b_chunked(a.out)
+        else:
+            raise SystemExit(f"unknown gate {g}")
+        print(f"=== {g} done {time.strftime('%H:%M:%S')} ===", flush=True)
+
+
+if __name__ == "__main__":
+    main()
