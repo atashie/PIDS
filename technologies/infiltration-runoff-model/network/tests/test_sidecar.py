@@ -264,7 +264,7 @@ def test_drain_policy_rejects_an_over_draw_and_reruns_down_the_ladder():
     assert h0.n_collapsed >= 1 and r0.ledger["rejected"] == 0          # the failure mode exists and goes unnoticed
     r1, h1, _ = _pit(quantum=1e-6, rain=rain, t_end=0.2, beta=1.0, blocked=False, switch_times=[0.1],
                      host_cls=TrippingMockHost, policy=dict(p_trip=-10.0, scales=(1.0, 0.5, 0.0)))
-    assert r1.ledger["rejected"] >= 1 and r1.ledger["trips_accepted"] == 0 and r1.ledger["soil_extraction"] == 0.0
+    assert r1.ledger["rejected"] >= 1 and r1.ledger["trips_accepted"] == 0 and r1.ledger["over_pond_on_trip"] == 0.0
     assert h1.n_collapsed == r1.ledger["rejected"]                      # every rejected attempt collapsed; no accepted one did
     assert np.all(r1.network_inflow >= 0.0)
     water_in = r1.ledger["rain"] * 2 / 3                                # rain on the upslope cell + the sump (2 of 3 cells)
@@ -298,3 +298,15 @@ def test_chunk_rule_on_the_extrapolated_inflow_holds_the_bound_on_a_rise():
     over2 = r2.pond_sump.max() / host.area - 0.05
     assert over2 <= 0.3 * 0.05 / 1.05 + 2e-5 and over2 > 0.3 * 0.05 / 1.05 - 5e-4
     assert len(r2.times) > len(r1.times)                                # at the price of more chunks
+
+
+def test_switch_times_and_t_end_must_lie_on_the_host_clock():
+    # confirmation review (2026-09-28) finding 5: clipping at a switch and then rounding to the nearest quantum
+    # would step across a switch that is not itself on the clock (0.0250004 d -> a chunk 0.025000..0.025001 with
+    # rain still on); the coupler refuses such inputs instead of silently crossing the event
+    with pytest.raises(ValueError):
+        _pit(quantum=1e-6, rain=lambda t: 0.5, t_end=0.05, switch_times=[0.0250004])
+    with pytest.raises(ValueError):
+        _pit(quantum=1e-6, rain=lambda t: 0.5, t_end=0.0500004)
+    res, host, _ = _pit(quantum=1e-6, rain=lambda t: 0.5 if t < 0.025 - 1e-12 else 0.0, t_end=0.05, switch_times=[0.025])
+    assert res.ledger["rain"] == pytest.approx(0.5 * 0.025 * 3 * host.area, abs=1e-12)

@@ -328,7 +328,7 @@ def _confirmation(out, tag, rain, t_end, switches, outlet, h1_rows, nominal_rain
                ledger_gap_m3=abs(L["resid"] - H["resid"]), t_end_host=host.t, t_end_coupler=float(res_c.times[-1]),
                pond_peak_m=max(max(r["pond_sump"]) for r in host.rows), d_s=D_S, chunks=len(host.rows),
                chunk_min_d=float(min(r["dt"] for r in host.rows)), retried=H["retried"], rejected=L["rejected"],
-               trips_accepted=L["trips_accepted"], soil_extraction_m3=L["soil_extraction"], dry_out=host.dry_out,
+               trips_accepted=L["trips_accepted"], over_pond_on_trip_m3=L["over_pond_on_trip"], dry_out=host.dry_out,
                p_top_min_sump=H["p_top_min_sump"], network_full_ever=bool(np.asarray(res_c.network_full).any()),
                chunk_resid_max_m3=max(abs(r["resid"]) for r in host.rows), wall_s=wall)
     if h1_rows is not None:
@@ -362,7 +362,7 @@ def gate_H3c(out, h1, tag="H3c", margin=0.0):
                 pond=res["pond_peak_m"] <= D_S + 0.3 * D_S, f_edge=abs(res["d_edge_vs_H1_pp"]) <= 1.0,
                 ret=res["return_m3"] == 0.0, rain=abs(res["rain_err_m3"]) <= 1e-6, dcum=res["dcum_max_abs_m3"] <= 0.5,
                 gap=res["ledger_gap_m3"] <= 1e-9 * res["rain_m3"] and abs(res["t_end_host"] - res["t_end_coupler"]) <= 1e-12,
-                policy=res["trips_accepted"] == 0 and res["soil_extraction_m3"] == 0.0)
+                policy=res["trips_accepted"] == 0 and res["over_pond_on_trip_m3"] == 0.0)
     res["criteria"] = crit
     res["pass_"] = bool(all(crit.values()))
     dump(out, tag, res)
@@ -376,7 +376,7 @@ def gate_H5b(out):
     nominal = RATE * sum(b - a for a, b in RAIN_PULSES) * cfg.nx * cfg.ny * cfg.area
     res, seg = _confirmation(out, "H5b", rain_pulses, T_END_5B, list(SWITCH_5B), FreeOutfall(z_out=0.0, L_end=1.0), None, nominal)
     crit = dict(no_accepted_trip=res["trips_accepted"] == 0 and res["p_top_min_sump"] > -10.0,
-                soil=res["soil_extraction_m3"] == 0.0, ledger=abs(res["resid_over_rain"]) <= 0.01,
+                over_pond=res["over_pond_on_trip_m3"] == 0.0, ledger=abs(res["resid_over_rain"]) <= 0.01,
                 rain=abs(res["rain_err_m3"]) <= 1e-6,
                 gap=res["ledger_gap_m3"] <= 1e-9 * res["rain_m3"] and abs(res["t_end_host"] - res["t_end_coupler"]) <= 1e-12)
     res["criteria"] = crit

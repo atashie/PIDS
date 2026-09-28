@@ -456,7 +456,7 @@ class ParFlowHost:
             sf = surface_deviation_field(cfg, dev)
             field = sf if field is None else field + sf
         if field is not None:
-            ev = f"src{self.k:04d}.pfb"
+            ev = f"src{self.k:04d}.pfb" if self.rej == 0 else f"src{self.k:04d}r{self.rej}.pfb"   # one input per rejection (provenance)
             write_pfb(os.path.join(wd, ev), field, dx=cfg.dx, dy=cfg.dy, dz=cfg.H / cfg.nz)
         dt0 = self.dt0 if self.dt0 is not None else dt / 5.0
         dt0 = min(dt0, dt)
@@ -501,7 +501,7 @@ class ParFlowHost:
         self.inflow[:] = np.maximum(top, 0.0) * dt * self.area
         net_top_in = float(top.sum() * dt * self.area)
         row = ledger_row(net_top_in, req_src, self.storage() - S_before, self.pond_volume() - P_before, over)
-        row.update(t0=self.t, dt=dt, attempt=a, source_booked=booked, chunk=self.k, base_rain=base,
+        row.update(t0=self.t, dt=dt, attempt=a, source_booked=booked, chunk=self.k, base_rain=base, source_file=ev,
                    deviation_in=float(dev.sum() * dt * self.area), dS_ss=dS_ss, resid_ss=row["resid"] - dS_ss,
                    rejections=self.rej, p_top_min_sump=float(min((P[-1][c] for c in self.sump), default=float("nan"))))
         dry = [c for c in self.sump if top[c] < 0.0 and P[-1][c] <= 1e-9]

@@ -163,8 +163,13 @@ def test_drain_policy_on_the_toy_rejects_the_over_draw(tmp_path):
                  drain_policy=dict(p_trip=-10.0, scales=(1.0, 0.5, 0.0)))
     res = cp.run(t_end=0.04, rain=lambda t: 1.0 if t < 0.02 - 1e-12 else 0.0)
     led = h.ledger()
-    assert res.ledger["rejected"] >= 1 and res.ledger["trips_accepted"] == 0 and res.ledger["soil_extraction"] == 0.0
+    assert res.ledger["rejected"] >= 1 and res.ledger["trips_accepted"] == 0 and res.ledger["over_pond_on_trip"] == 0.0
     assert all(r["p_top_min_sump"] > -10.0 for r in h.rows)
     assert any(os.path.exists(os.path.join(str(tmp_path), f"c{k:04d}r1a0.out.log")) for k in range(4))
+    # provenance (confirmation review finding 4): every rejection keeps its own source input, and each row names its file
+    kr = next(k for k in range(4) if os.path.exists(os.path.join(str(tmp_path), f"c{k:04d}r1a0.out.log")))
+    assert os.path.exists(os.path.join(str(tmp_path), f"src{kr:04d}.pfb")) and os.path.exists(os.path.join(str(tmp_path), f"src{kr:04d}r1.pfb"))
+    assert {r["source_file"] for _, r in h.rejected_rows} <= {f"src{kr:04d}.pfb", f"src{kr:04d}r1.pfb"}
+    assert all("source_file" in r for r in h.rows)
     assert abs(led["resid"]) < 1e-3 * res.ledger["rain"] and abs(led["resid_ss"]) < 1e-3 * res.ledger["rain"]
     assert res.ledger["rain"] == pytest.approx(1.0 * 0.02 * 16.0, abs=1e-12)

@@ -226,3 +226,17 @@ varies more within a chunk, at a cost of ≈ 5 % more chunks. H3d = H3c with C2�
 cumulative comparison and f_edge within 0.02 m³ / 0.02 pp of H3c's (+0.324 m³ final, +0.104 pp); 0 rejections;
 wall ≈ 55 s. H5b is not re-run: its pond never approached the rim (peak 15.03 mm against a 50 mm rim; no spill)
 and the margin does not touch its criteria; the rule change is noted against its record.
+
+### 8.5 Post-run notes (2026-09-28, after Codex's confirmation review; no new registration)
+
+- The §8.1 C3 term "soil extraction" is a POLICY diagnostic — the requested drain beyond the starting pond on
+  an accepted trip, zero by construction for the pond-only drain — and is renamed `over_pond_on_trip` in the
+  coupler; it does not measure soil water taken (H5b's dry-out chunks moved 25 mL of top-cell soil water while
+  it read zero; record §9 finding 1). H5b's criterion 2 stands as registered under that definition.
+- The §8.4 margin m = 0.05 was selected from H3c and confirmed by H3d at 1 m; it is an empirical reserve, not
+  an enforcement of the pond bound (no rejection on a violation; the predictor uses chunk-average rates of
+  unequal duration; the minimum-duration floor can exceed the cap). W4b keeps the literal pond diagnostic.
+- Provenance: rejected chunks now keep their own source input (`src<k>r<n>.pfb`) and every row names its file.
+  Clock contract: `switch_times` and `t_end` must lie on the host quantum (the coupler refuses others).
+- The ±0.05 pp / ±0.12 m³ schedule spread of record §8 is descriptive; matched featureless controls on the
+  represented run's exact chunk schedule are a W4b/W5 prerequisite (record §9 finding 2).

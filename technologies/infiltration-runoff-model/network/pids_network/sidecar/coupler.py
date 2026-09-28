@@ -16,7 +16,9 @@ Per chunk [t, t + dt]:
      is what the drain leaves above the rim d_s (moved to the neighbour, plan §3.4 rev. 3.1), and return =
      overflow of full segments. With `drain_policy` a chunk whose drained sump top cell ends below p_trip is
      rejected (host state restored) and rerun with the drain scaled down the registered ladder; a trip that
-     survives the ladder is accepted and its possible soil-water extraction booked in its own ledger term;
+     survives the ladder is accepted and `over_pond_on_trip` books the requested drain beyond the starting
+     pond on that chunk -- a POLICY diagnostic (zero by construction for the pond-only drain), not a measure
+     of soil water taken, which needs a local flux balance (W4a confirmation review 2026-09-28, finding 1);
   3. read the host: removed volumes, ponds, kernel pressures. Interface checks every chunk: the host's clock
      equals the coupler's, the host removed no more than requested, capture is non-negative.
 Ledger: rain = dS_host + dS_pond + dS_network + runoff_out + subsurf_out + Q_outlet + pending + resid,
@@ -75,6 +77,11 @@ class Coupler:
         self.adaptive_ratio = adaptive_ratio
         self.dt_h_min = float(dt_h_min)
         self.switch_times = sorted(float(x) for x in (switch_times or ()))
+        quantize = getattr(host, "quantize", None)
+        if quantize is not None:                     # a switch off the host clock would be crossed by nearest rounding
+            bad = [ts for ts in self.switch_times if abs(float(quantize(ts)) - ts) > 1e-12]
+            if bad:
+                raise ValueError(f"switch_times not on the host clock: {bad} (quantize them first)")
         self.beta = float(drain_q_hat_weight)
         self.drain_policy = dict(drain_policy) if drain_policy else None
         self.chunk_rule_extrapolate = bool(chunk_rule_extrapolate)
@@ -139,8 +146,11 @@ class Coupler:
         exchange_cum = 0.0
         return_cum = 0.0
         spill_cum = 0.0
-        soil_cum = 0.0
+        over_pond_cum = 0.0
         rejected = trips_accepted = 0
+        quantize = getattr(host, "quantize", None)
+        if quantize is not None and abs(float(quantize(t_end)) - t_end) > 1e-12:
+            raise ValueError(f"t_end {t_end!r} is not on the host clock (quantize it first)")
         sump_pond = lambda: float(sum(host.pond[c] for c in cells_all) * area)      # the SUMP cells' pond (not the whole host)
         times, ponds, fulls, rets, runs, outs, exs, infl = [0.0], [sump_pond()], [False], [0.0], [0.0], [0.0], [0.0], [0.0]
         t = 0.0
@@ -220,7 +230,7 @@ class Coupler:
                     rejected += 1
                 else:
                     trips_accepted += 1
-                    soil_cum += float(sum(max(drain[c] * dt * area - P_before[c] * area, 0.0) for c in tripped))
+                    over_pond_cum += float(sum(max(drain[c] * dt * area - P_before[c] * area, 0.0) for c in tripped))
             # ---- 3. read back: the drain captured what the host removed from the pond PLUS the part of
             # the positive top flux (rain + return) it consumed before that water reached the pond ----
             if abs(host.t - (t + dt)) > 1e-9:
@@ -257,7 +267,7 @@ class Coupler:
         led = dict(rain=rain_cum, dS_host=host.storage() - S_host0, dS_pond=host.pond_volume() - P0,
                    dS_network=float(V.sum()), runoff_out=host.runoff_out, subsurf_out=host.subsurf_out,
                    Q_outlet=outlet_cum, pending=pending, exchange=exchange_cum, spill=spill_cum, **{"return": return_cum},
-                   soil_extraction=soil_cum, rejected=rejected, trips_accepted=trips_accepted, t_end=t)
+                   over_pond_on_trip=over_pond_cum, rejected=rejected, trips_accepted=trips_accepted, t_end=t)
         led["resid"] = (led["rain"] - led["dS_host"] - led["dS_pond"] - led["dS_network"] - led["runoff_out"]
                         - led["subsurf_out"] - led["Q_outlet"] - led["pending"])
         closure = max((m.ledger_closure for m in self.subs.values()), default=float("nan"))
