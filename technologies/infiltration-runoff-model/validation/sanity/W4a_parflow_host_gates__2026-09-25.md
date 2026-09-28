@@ -1,4 +1,4 @@
-# W4a — ParFlow host adapter, sump capture / spill, dry-clay kernel handoff — RECORD (2026-09-25; corrected 2026-09-27 after the Codex review; **OPEN**: H0, H1, H2, H4 PASS; H3 and H3b FAIL as registered; confirmation runs H3c / H5b registered in prereg §8 — results in §8 of this record)
+# W4a — ParFlow host adapter, sump capture / spill, dry-clay kernel handoff — RECORD (2026-09-25; corrected 2026-09-27 after the Codex review; confirmation runs 2026-09-27: **H3d PASS on §4's literal criteria, H5b PASS**, H3c eight of nine; H0, H1, H2, H4 PASS; H3 and H3b FAIL as registered. **OPEN** until Codex reviews §8 and Arik calls the gate)
 
 **Pre-registration:** `docs/plans/2026-09-25-W4a-parflow-host-prereg.md` (criteria and predictions fixed before
 the first run; committed `86cfc3f`; deviations 1–2 in §7; the post-review confirmation runs in §8). **Code:**
@@ -22,8 +22,9 @@ the first run; committed `86cfc3f`; deviations 1–2 in §7; the post-review con
 | H3b spill delivery, adaptive chunk (deviation 2) | the same five with the pond bound deviation 2 registered (≤ 0.0685 m); minimum chunk reported; the same forcing as H3 | −4.6e-5; V_max to 1e-9; pond 0.0653 m (passes deviation 2's bound; **0.33 mm over §4's 0.065**); +0.185 pp; **return 4.8e-5 m³ — an accounting artefact of two clocks** (§7, finding 2); **rain 314.9 m³, 0.93 % over the registered 312** (finding 3); min chunk 8.06 min | **FAIL** on the return criterion, and the forcing was not the registered storm; its delivery and conservation numbers stand as measured for THAT forcing |
 | H4 dry-clay kernel handoff | every chunk completes, ≤ 10 % retried; host resid ≤ 1 % of the source; kernel pressure rises monotonically and day-2 exchange < day-1; far-field share and closure reported; no kernel cell > +0.1 m | 96 of 96, 0 retried, 20 s; resid −0.05 %; −150 → −0.73 m monotone (the last chunk's start; the final field reads −0.72 unweighted / −0.92 thickness-weighted), 1.072 → 0.665 m³; far/wall −0.20, closure 1e-13; max +(−0.21) m | **PASS** (the far-field share is the finding, §5; limits in §7, finding 5) |
 | H5 over-draw (informative) | reported: dry-outs, sump-column ΔS, resid, stalls | 30 cell dry-outs on 10 over-drawn chunks; top cell to **−130 … −1.2e7 m** at residual water; neighbours' top cells drawn to −0.9/−1.7 m; residual alternates ±0.004–0.009 m³ (ParFlow's specific-storage term Ss V Δ(pS)); no stall | reported (§4); the booking it exposes → prereg §8 C3 |
-| H3c (prereg §8.2) | §4's five as written + exact forcing + cumulative runoff vs H1 ≤ 0.5 m³ + host/coupler agreement + no accepted trip | pending | pending |
-| H5b (prereg §8.3) | no accepted chunk below −10 m; soil extraction 0; ledger ≤ 1 %; exact forcing; host/coupler agreement | pending | pending |
+| H3c (prereg §8.2): the spill gate with C1–C4 | §4's five as written (pond ≤ 0.065 m; return = 0) + rain = 312.000 + cumulative runoff vs H1 ≤ 0.5 m³ at every H1 chunk end + host/coupler ledgers agree + no accepted trip | −3.5e-5; V_max to 1e-9; **pond 0.065025 m**; +0.104 pp; return 0; rain 312.000; max \|ΔV\| 0.324 m³; gap 4e-14 m³; 0 trips | **FAIL on the pond bound by 25 µm**; the other eight PASS (§8) |
+| H3d (prereg §8.4): H3c with the 5 % chunk-rule margin | H3c's nine, unchanged | −2.2e-5; V_max to 1e-9; **pond 0.064304 m**; +0.065 pp; return 0; rain 312.000; max \|ΔV\| 0.247 m³; gap 1e-14 m³; 0 trips | **PASS on all nine** (§8) |
+| H5b (prereg §8.3): the production drain through two pulses and two rain-offs | no accepted chunk with a sump top cell below −10 m; soil extraction 0; ledger ≤ 1 %; rain = 312.000; host/coupler ledgers agree | 0 trips, min top pressure −0.082 m; 0; −6.3e-5; 312.000; gap 2e-11 m³ | **PASS on all five** (§8) |
 
 ## 2. Construction as run (prereg §2 with deviation 1; checked against the code at `65dedfb`/`009d50f`)
 
@@ -236,10 +237,10 @@ refilled the pond. Every over-drawn chunk dried all three sump cells (30 cell dr
 −0.86 / −1.74 m. No chunk stalled (0 retries). The identity residual alternates ±0.004–0.009 m³ between an
 over-drawn chunk and the next: ParFlow's specific-storage term is Ss · V · Δ(p · S) [corrected: the first
 version wrote Ss · |ψ| · V, without the saturation] — on chunk 1 the residual is −0.0018396 m³ and that term
-−0.0018397 m³ (Codex's recomputation from the saved fields; difference 1.1e-7) — it releases fictitious water
-under the sink and takes it back when the cell re-wets, which is why the books close over pairs of chunks. Over
-all 30 chunks the residual with the term included is −0.0048 m³ (Codex): the term explains the alternation, not
-every last residual. Reading: ParFlow applies an EvapTrans sink regardless of what the cell holds; an over-draw of
+−0.0018397 m³ (recomputed from the saved fields 2026-09-27, as Codex had; difference 1.1e-7) — it releases
+fictitious water under the sink and takes it back when the cell re-wets, which is why the books close over pairs
+of chunks. Over all 30 chunks the residual with the term included is −0.004776 m³ (reproduced; the plain sum is
++0.006937): the term explains the alternation, not every last residual. Reading: ParFlow applies an EvapTrans sink regardless of what the cell holds; an over-draw of
 one chunk is absorbed by the compressibility term and the neighbours' top cells rather than by a solver failure,
 so nothing in the solver would warn.
 
@@ -297,10 +298,13 @@ largely off, so no run here exercised sustained drainage through a rain-off unde
 
 ## 6. Consequence for the plan (2026-09-27)
 
-- **W4a is OPEN.** H0, H1, H2, H4 PASS on every registered criterion; H3 fails the pond bound (3.7 mm) and H3b
-  fails the return criterion under a forcing that was not the registered storm. The spill gate is re-run as H3c
-  and the production drain is exercised as H5b (prereg §8, registered before either run); the gate call is
-  Arik's after Codex reviews their results.
+- **W4a is OPEN for the gate call.** H0, H1, H2, H4 PASS on every registered criterion; H3 fails the pond bound
+  (3.7 mm) and H3b fails the return criterion under a forcing that was not the registered storm. The spill gate
+  re-run as H3c (prereg §8.2) met eight of nine and missed the literal pond bound by 25 µm; H3d (prereg §8.4,
+  the chunk rule with a 5 % margin) meets all nine, including §4's five as written; H5b (prereg §8.3) meets all
+  five: the pond-only drain with the rejection ladder armed went through two rain-offs without a trip. Codex
+  reviews §8; the gate call is Arik's. One finding for the plan's spill-lag risk row (§7): the featureless
+  comparison carries ±0.05 pp / ±0.12 m³ of chunk-schedule noise made in the first chunk after rain-off (§8).
 - **The ParFlow host adapter is the W4b vehicle**: `ParFlowHost` + `Coupler(spill_to, d_s, adaptive_ratio,
   switch_times, drain_policy)` on the 3 × 4 m reference boxes at DX 0.25 m (plan §5: V2, V2b, V3, V4, V5, V8), with
   the retry ladder, the rejection ladder, the dry-out counter, the top-cell pressure, the corrected applied-source
@@ -323,7 +327,7 @@ Every number below was recomputed from the archived outputs on 2026-09-27 withou
 | 1 | H3's registered pond bound was 65 mm, not 68.5; the miss is 3.7 mm; H3b passes the amended bound but is 0.33 mm over the original; both `pass_` false | prereg §4 at `86cfc3f` and today; `H3.json`, `H3b.json` | Conceded in full. §1, §4 rescored; the driver's bound is the registered one; deviation 2 annotated; H3c registered on §4's literal bound (prereg §8.2). |
 | 2 | Two simulation clocks: the host rounds dt to 1e-6 d, the coupler keeps the float → false capture ± and the 48 mL return | replayed H3b's archived ponds and increments through the coupler: return 4.813584690732675e-5 m³ exactly, 40 overflow chunks, 29 negative-inflow chunks (−3.05e-5 m³); with one clock 0 and −1.9e-17; ledgers differ by 0.00103 m³, end times 0.900030 vs 0.900028 d | Conceded; the record's explanation of the return withdrawn. C1: the host quantizes the one chunk length before anything advances; interface assertions every chunk; tests with a quantizing mock. |
 | 3 | H3b is not a controlled comparison with H1: the storm-crossing chunk held rain 8.03 min past the switch, 314.898 vs 312 m³ | chunk 99 of the host rows: 0.599979 → 0.605575 d, base rain 0.5; Σ rain 314.899 (host) / 314.898 (coupler) | Conceded. C2: chunks snapped to forcing switches; forcing exactness a criterion of H3c/H5b. |
-| 4 | H5 shows a failure mechanism, not a safe production drain: requested removal booked unconditionally; MockHost caps at the pond; zeroing Q̂ is not a recovery rule; the Ss formula omits saturation | `parflow_host.py` (`removed = max(−top, 0)·dt·area`), `host.py` (`min(req, pond)`), `nl_function_eval.c:471` (`ss·vol·z_mult·(p·s·ρ − p_old·s_old·ρ_old)`) | Conceded. C3: pond-only drain, spill after the drain, rejection ladder with restore, soil extraction booked; C4: Ss V Δ(pS) as a ledger column; H5b registered (prereg §8.3). Codex's −0.0048 m³ over all H5 chunks is quoted, not recomputed. |
+| 4 | H5 shows a failure mechanism, not a safe production drain: requested removal booked unconditionally; MockHost caps at the pond; zeroing Q̂ is not a recovery rule; the Ss formula omits saturation | `parflow_host.py` (`removed = max(−top, 0)·dt·area`), `host.py` (`min(req, pond)`), `nl_function_eval.c:471` (`ss·vol·z_mult·(p·s·ρ − p_old·s_old·ρ_old)`) | Conceded. C3: pond-only drain, spill after the drain, rejection ladder with restore, soil extraction booked; C4: Ss V Δ(pS) as a ledger column; H5b registered (prereg §8.3) and passed (§8). Codex's −0.004776 m³ over all H5 chunks reproduced from the saved fields. |
 | 5 | H4 passes its handoff test; the far-field influx ≈ 0.35 m³ is state feedback, not a leak; H4 has no network cap; the sampling is unweighted over unequal layers (−0.7216 vs −0.9190 m), the band is 0.515 m, the first cell 2.047 mm; freeze the rule and a selection criterion before W4b | final H4 field: unweighted −0.72155, weighted −0.91903 m; band 0.514985 m (12 layers, 0.173 → 0.002 m); `first_cell_mm` 2.0474; series[-1] is the last chunk's start (−0.7309) | Conceded. §2/§4 corrected; the sampling rule, the exchange gap and N ≤ 2 mm are W4b pre-registration items (§6). |
 | 6 | A missing `overlandsum` reads as zero; H1 can pass without a finite H0 overhead; the per-layer EvapTrans correction works; §2 still described the void construction | `read_frame` / `run_chunk`; per-layer corrected sums: H3 −0.108000, H3b −0.107994, H4 +1.736486, H5 −0.729866 m³ = the requests to 1e-9; 484 of 484 accepted chunks have the meter | Conceded. C4: required meters raise; the corrected applied volume is checked every chunk; H1 requires H0; §2 rewritten. |
 | 7 | H2's ratio is not "84 % capture"; the fraction comparison is not a hydrograph comparison; runtime causality overstated; H1 max residual 0.002001; H5 range −1.1675e7 … −129.93 m; H4 end mean; 2.047 mm; deviation timestamps; the code list | H2 balance closes exactly (2.5812 + 0.4591 + 0.0062 + 0.0161 = 3.0627); H1 max 0.002001, H2 0.002936, H3 0.001646, H3b 0.003226 m³; H5 dry cells −1.1675e7 … −129.93 m; git: `65dedfb` 18:41:03 / H1 18:42:48, `009d50f` 18:51:27 / H3b 18:52:22 | Conceded on every item; corrected in place with the originals noted; H3c carries a cumulative-runoff comparison. |
@@ -331,6 +335,119 @@ Every number below was recomputed from the archived outputs on 2026-09-27 withou
 Checks Codex performed that this record relies on: all 484 accepted chunk logs of H1/H2/H3/H3b/H4/H5 pass
 `phase_complete`; H0's fractions recomputed from its outputs; the targeted host/sidecar suite (16 tests) green.
 
-## 8. Confirmation runs H3c and H5b (prereg §8; pending)
+## 8. Confirmation runs H3c, H3d, H5b (prereg §8; run 2026-09-27 11:32–11:40 after commits `4b93732` and `ccbc576`)
 
-To be filled after the runs.
+All three on this Mac, serial, from the same construction (§2 with C1–C4: one clock, the schedule snapped to
+the rain switches, the chunk rule on the extrapolated inflow, the pond-only drain with the rejection ladder
+armed, the corrected ledger). Directories `~/parflow-runs/w4a/H3c/`, `H3d/`, `H5b/`; every chunk's row, the
+coupler ledger and the network inflow series in the `.npz`.
+
+### H3c — the spill gate re-run as registered (prereg §8.2): eight of nine; the pond bound missed by 25 µm
+
+| # | criterion | registered | result |
+|---|---|---|---|
+| 1 | full ledger residual | ≤ 1 % of rain | −3.5e-5 |
+| 2 | network holds V_max | to 1 % | 0.1080 m³ = V_max to 1e-9 |
+| 3 | pond peak | ≤ d_s + 0.3 d_s = 0.065 m | **0.065025 m** — 25 µm over, at chunk 25 (t = 0.172 d, the rising limb), cell i = 5 |
+| 4 | f_edge vs H1 | ≤ 1.0 pp | 0.394145 vs 0.393101: +0.104 pp |
+| 5 | return | 0 exactly | 0 |
+| 6 | rain | 312.000 ± 1e-6 m³ | 312.000 (−6e-14) |
+| 7 | cumulative edge runoff vs H1 at every H1 chunk end | max \|ΔV\| ≤ 0.5 m³ | **0.324 m³**: minimum −0.247 at t = 0.124 d, zero crossing at 0.50 d, final +0.324 |
+| 8 | host and coupler ledgers | \|Δresid\| ≤ 1e-9 × rain; equal end times | 4e-14 m³; 0.9 = 0.9 d |
+| 9 | the policy | no accepted trip; soil extraction 0 | 0 rejections, 0 trips, 0 m³ |
+
+Reported: 116 chunks (100 in the storm, median 8.25 min; the 2.77-min minimum is the chunk clipped at the
+switch — a chunk ends at 0.6 d exactly), 0 retried, 0 dry-outs, minimum sump top pressure +2.7 mm (never dry),
+largest chunk residual 0.0023 m³, resid_ss −1.3e-4 of rain, 55 s. Rates on H1's chunks: peak 257.7 vs H1's
+256.9 m³/d in the same chunk (28); the largest difference, 11.2 m³/d, is the first recession chunk
+(0.600–0.621 d: 0.491 vs 0.252 m³ — below). Predictions: chunks 115–130 ✓, rejections 0 ✓, ledger gap ✓, wall ✓;
+pond 0.060–0.065 ✗ (25 µm over); Δf +0.02 to +0.08 pp ✗ (+0.104); ΔV minimum −0.20 to −0.35 m³ ✓ in size but at
+t = 0.124 d, not near the end of the storm ✗; final ΔV +0.10 to +0.20 ✗ (+0.324).
+
+The miss: over chunks 21–27 the excess above the rim reads 14.94, 14.99, 14.98, 14.92, **15.03**, 14.99, 14.99 mm
+against the rule's 15.00 — the coming chunk's inflow (2.323 m/d at chunk 25) ran 0.17 % above the extrapolated
+estimate (2.319). A first-order predictor of a concave rise holds the target to ±0.7 %; a literal bound needs a
+margin in the rule. Prereg §8.2's decision rule ("fix, register H3d") applied: §8.4 registered a 5 % margin
+(C2′) before H3d ran.
+
+### H3d — H3c with the 5 % chunk-rule margin (prereg §8.4): PASS on all nine
+
+| # | criterion | registered | result |
+|---|---|---|---|
+| 1 | full ledger residual | ≤ 1 % of rain | −2.2e-5 |
+| 2 | network holds V_max | to 1 % | 0.1080 = V_max to 1e-9 |
+| 3 | pond peak | ≤ 0.065 m | **0.064304 m** at chunk 32 (t = 0.213 d) — predicted 0.0643 ± 0.0002 ✓; no chunk above 15.0 mm, 31 of 120 above 14.3 |
+| 4 | f_edge vs H1 | ≤ 1.0 pp | 0.393750 vs 0.393101: +0.065 pp |
+| 5 | return | 0 exactly | 0 |
+| 6 | rain | 312.000 ± 1e-6 | 312.000 (0.0) |
+| 7 | cumulative vs H1 | ≤ 0.5 m³ | **0.247 m³**: minimum −0.247 at 0.124 d, final +0.200 |
+| 8 | ledgers | ≤ 1e-9 × rain; equal ends | 1e-14 m³; 0.9 = 0.9 |
+| 9 | the policy | no trip; soil 0 | 0 / 0 / 0 |
+
+Reported: 120 chunks (104 in the storm, median 7.86 min), 0 retried, 0 dry-outs, min top pressure +2.7 mm,
+largest chunk residual 0.0035 m³, resid_ss −1.2e-4 of rain, 55 s; rates: peak 257.9 vs 256.9 m³/d, same chunk;
+largest difference 7.7 m³/d in the first recession chunk (0.350 vs 0.252 m³). Predictions: pond ✓, return ✓,
+rain ✓, chunks 120–125 ✓ (120), rejections ✓, wall ✓; **f_edge within 0.02 pp of H3c's ✗** (+0.065 vs +0.104);
+**final ΔV within 0.02 m³ of H3c's ✗** (+0.200 vs +0.324).
+
+**The schedule sensitivity behind those two misses (a finding, not a criterion).** Cumulative edge runoff minus
+H1's, in m³, at fixed times, for the three spill runs (H3: fixed 10-min chunks, β = 1; H3c; H3d):
+
+| t [d] | 0.05 | 0.10 | 0.124 | 0.20 | 0.30 | 0.40 | 0.50 | 0.58 | **0.60** | **0.621** | 0.65 | 0.90 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| H3 | −0.005 | −0.258 | −0.258 | −0.216 | −0.135 | −0.065 | +0.005 | +0.062 | +0.076 | +0.152 | +0.152 | +0.152 |
+| H3c | −0.005 | −0.253 | −0.248 | −0.213 | −0.133 | −0.062 | +0.007 | +0.064 | +0.082 | +0.320 | +0.324 | +0.324 |
+| H3d | −0.005 | −0.253 | −0.248 | −0.207 | −0.124 | −0.055 | +0.015 | +0.072 | +0.094 | +0.191 | +0.200 | +0.200 |
+
+Through the whole storm the three agree within 0.02 m³: the pit takes its 0.25 m³ early (the network's 0.108
+plus the ponds plus one chunk of spill lag: the minimum at 0.124 d), and the liner's 3 m² and the spill's
+concentrated delivery bring the curve back through zero at 0.50 d. The entire spread between the runs is made
+in the FIRST CHUNK AFTER RAIN-OFF (0.600–0.621 d: +0.076, +0.239, +0.098 m³ over H1's 0.252) and is constant
+afterwards — the recession tails are identical. Under the same construction the recession-onset chunk delivers
+0.08–0.24 m³ more than the featureless case depending on the chunk schedule, with no monotone dependence on
+the chunk length (10.0 / 8.25 / 7.86 min median). Mechanism not isolated; the candidates are the one-chunk spill
+lag interacting with the switch chunk (the last storm chunk's excess and the first recession chunk's arrivals
+are relayed downstream as a 3-cell source at a moment when the featureless fan is already draining) and the
+concentrated spill stream infiltrating less than the sheet-flow fan during recession. Consequence: the
+featureless-vs-represented comparison at this sump carries about ±0.05 pp / ±0.12 m³ of chunk-schedule noise
+from the rain-off chunk, well inside the 1 pp criterion, and the storm-time delivery is robust to 0.02 m³. This
+goes to plan §7's spill-lag risk row and to W5's featureless-vs-represented comparisons as a stated uncertainty.
+
+### H5b — the production drain through two pulses and two rain-offs (prereg §8.3): PASS on all five
+
+| # | criterion | registered | result |
+|---|---|---|---|
+| 1 | no accepted chunk with a sump top cell below −10 m | trips 0; min top pressure > −10 m | 0 trips; **−0.082 m** minimum over accepted chunks |
+| 2 | soil extraction | 0 | 0 |
+| 3 | physical ledger residual | ≤ 1 % of rain | −6.3e-5 |
+| 4 | rain | 312.000 ± 1e-6 | 312.000 (−6e-14) |
+| 5 | ledgers | ≤ 1e-9 × rain; equal ends | 2e-11 m³ (6e-14 of rain); 1.1 = 1.1 d |
+
+Reported against the predictions: **rejections 0 ✓** — the pond-only drain never over-drew through either
+rain-off; dry-out counts **6 ✗ against "≤ 3"** as cell-counts, 2 events: chunk 48 (t = 0.306 d) and chunk 112
+(t = 0.806 d), the second 30-min chunk after each rain-off, all three cells, top cells at −2.2 / −2.1 cm with
+the pond exactly consumed — the benign case, 2 orders of magnitude from the −10 m trip and the −1e6 m
+collapse of H5; pond peak 15.03 mm ✓ (predicted ≤ 20 mm; no spill, the 50 mm rim never approached; the
+0.3 d_s excess of the un-margined rule C2 shows again as 15.03 vs 15.00); network never full ✓; Q_outlet
+2.987 m³ ✓ (predicted 2.5–3.5; network inflow 2.989, 0.0017 m³ left in the segment at the end); 127 chunks
+(predicted ≈ 140; the 1.51-min minimum is the clip at the 0.3 d switch), 0 retried, largest chunk residual
+0.0026 m³, resid_ss −1.6e-4 of rain, 64 s (predicted 90). f_edge 0.371 under the two-pulse forcing has no
+registered comparison. H5b ran before the margin C2′ existed; the margin does not touch its criteria (prereg
+§8.4). The 6 cell-counts are the dry-out counter doing what it was built for: flagging exact consumption, which
+the top-cell pressure column then shows to be harmless.
+
+### What §8 establishes
+
+- **The spill gate passes as written** (H3d): with one clock, the schedule snapped to the rain switch and a 5 %
+  margin on the extrapolated chunk rule, the sump pond stays under the rim + 0.3 d_s, the return is exactly
+  zero, the forcing is exact, the network holds V_max, the host and coupler ledgers agree to 1e-14 m³, and the
+  total runoff fraction is within 0.07 pp of the featureless case with the cumulative curve never more than
+  0.25 m³ away from it. The three spill runs agree within 0.02 m³ through the storm.
+- **The production drain is safe on ParFlow through rain-off** (H5b): the pond-only drain with the rejection
+  ladder armed took 3.0 m³ through a free-outfall segment across two pulses without a trip, a rejection or a
+  soil-water booking; the only dry-outs are exact consumptions at −2 cm.
+- **Two prediction misses are the same finding**: the represented case's extra delivery after rain-off is
+  schedule-sensitive at the 0.1 m³ level (table above); to be carried as an uncertainty, and a candidate for a
+  registered chunk-schedule sensitivity when W5 compares seasons.
+- **Cost:** 55 s for 120 chunks (H3d), 64 s for 127 (H5b) — the confirmation runs are cheaper than the plan's
+  W4a budget by an order of magnitude.
