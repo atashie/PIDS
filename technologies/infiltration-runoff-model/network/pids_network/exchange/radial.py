@@ -209,5 +209,8 @@ class RadialRichards:
                 self.n_fail += 1
                 self.dt = h * 0.5
                 if self.dt < 1e-14:
-                    raise RuntimeError(f"dt collapse at t={self.t:.3e}")
+                    err = RuntimeError(f"dt collapse at t={self.t:.3e} (wall {wall}, far {far}, target {t_target})")
+                    err.state = dict(psi=self.psi.copy(), t=self.t, dt_last=h, wall=wall, far=far, t_target=t_target,
+                                     I_wall=self.I_wall, I_far=self.I_far, n_steps=self.n_steps, n_fail=self.n_fail)
+                    raise err
         return self

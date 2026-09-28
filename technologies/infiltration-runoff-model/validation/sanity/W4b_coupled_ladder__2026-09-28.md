@@ -98,9 +98,64 @@ The chunked part of B0b (the V2 / V3 controls against these monolithic values) i
 
 (pending)
 
-## 6. V3 — fo6 toe drop, clay (intake + conveyance + re-feed)
+## 6. V3 — fo6 toe drop, clay (intake + conveyance + re-feed): delivery PASS, vessel plateau FAIL as registered
 
-(pending)
+Run dirs `V3` (coupled) and `V3_ctl` (the fo8 box, featureless, on V3's 252 chunk boundaries). Coupled 107 s,
+control 41 s (the whole pair in 2.5 min; prereg §6 predicted ≤ 5 min per box run).
+
+| Criterion (prereg §4) | Value | Bound | Verdict |
+|---|---|---|---|
+| **CQ = network delivery through the toe outfall** | **2.8617 m³** = 25.1 × S_drain | 2.83 m³ (24.8 ×) ± 20 % → [2.27, 3.40] | **PASS (+0.83 % vs the banked 2.838)** |
+| **vessel plateau in the recession**: V/S_drain at 0.9 d | **0.006** | ~0.74 ± 15 pp → [0.59, 0.89] | **FAIL** (representation finding, §6.1) |
+| books (coupler / host, over rain) | 9.2e-5 / 9.2e-5 (Ss term 9.0e-5) | ≤ 0.5 % | PASS |
+| literal pond peak (sump cells) | 0.0153 m | ≤ 0.065 | PASS |
+| accepted trips / rejections / retries | 0 / 0 / 0 | 0 trips | PASS |
+| exchange gap after the correction | 4.3e-16 of the exchange (the cap never bound) | ≤ 1 % | PASS |
+| rain error / interface gap / clocks | 6e-15 m³ / 1.9e-10 m³ / equal | 1e-6 / 1e-9 rain | PASS |
+| control: schedule identity / books | True / 1.2e-4 | — | PASS |
+| sub-model closure | 1.8e-9 | ≤ 1e-8 | PASS |
+
+Other numbers: chunks 252 (236 in the storm; storm chunk 0.68 min–3.6 min, median 3.6 min; recession 30 min);
+first sub-model cell 1.85 mm; initial state = ParFlow's frame 0 (5.3264 m³ both); the sump top cell's minimum
+pressure −0.22 m (one dry-out chunk at the start, before any pond); rain 3.600 m³. Edge outflow: control 3.4226 m³
+(B0b monolithic 3.4228: the chunked control reproduces the monolithic box to +0.006 pp of rain — B0b's chunked
+part for the FO box, §7), coupled 0.5731 m³ (the apex lane 0.0313), so the line diverted ΔQ_edge = 2.8496 m³ of
+surface flow, which left through the outfall as CQ = 2.8617 (the difference, 0.012 m³, is the net wall gain
+0.1105 less the vessel's residual and pending, all in the ledger). Wall exchange: −0.1105 m³ net INTO the fill
+(submerged wall −0.032, dry wall −0.078: the saturated host feeds the fill; the fill lost 0.0155 into the still
+dry soil in the first 0.1 d), far field −0.19 m³ (the ring feeding the kernel band), sump-column soil gain 0.013 m³.
+
+**Delivery in time** (network Q_outlet, cumulative, vs the reference's `cq_cum`): 0.1 d 0.25 vs 0.27; 0.3 d
+1.25 vs 1.26; 0.6 d 2.78 vs 2.78; 0.9 d 2.862 vs 2.837 — the two curves agree to ≤ 0.03 m³ at every checkpoint,
+and the recession delivery is 0.077 vs 0.054 m³. Outlet rate 5.0 m³/d at 0.3 d, 7.5 at the storm end, 0.5 at
+0.65 d, 0.02 at 0.9 d.
+
+### 6.1 The plateau: what the reference's 74 % is, and why a drainable-storage vessel cannot show it
+
+The reference's vessel (fo6 series, `vessel_V` = the θ-rise of the fill cells from t = 0) reaches 100 % of
+S_drain at 0.105 d and holds it through the storm (mean fill saturation 0.989); at rain-off it drops to 82 % in
+0.015 d, 76 % by 0.65 d and 74 % at 0.9 d, while the toe delivers only 0.054 m³ and the soil loses 0.044 m³ in
+the whole recession. So the reference fill releases 0.030 m³ of its 0.114 and KEEPS 0.084 m³ with a mean
+saturation of 0.77. The Carsel–Parrish sand of the fill (α 14.5, n 2.68) holds S ≈ 0.77 at ψ ≈ −0.05 m, and the
+host at the end of the run is that wet: the coupled host's kernel band ends at ψ −0.016 … −0.023 m (the box stays
+near-saturated — the FO record's "box-limited" regime, B0b §3). The 74 % is therefore the fill's CAPILLARY
+equilibrium with a nearly saturated host, plus the toe row's fill below the toe column's water table, not free
+water the vessel would deliver if the toe stayed open — the FO record itself could not separate "matrix re-feed"
+from "re-equilibration" and left the plateau as a registered FAIL of its own drain-down gate.
+
+The represented vessel holds DRAINABLE water above its bed with a free surface (plan §3.2); its walls DO re-feed
+it in the recession (dry-wall gain 0.066 m³/d at 0.7 d, 0.03 at 0.85 d — the same host-to-fill leg), but the toe
+outfall over the 0.35 m drop passes 0.5 m³/d at 0.65 d against that 0.07, so the free water drains: 64.5 % at
+0.6 d → 30 % at 0.62 → 15 % at 0.65 → 6 % at 0.7 → 0.6 % at 0.9. The recession budget is consistent: ΔV −0.073 =
+inflow 0.017 − outfall 0.078 + wall gain 0.018. A second difference of the same kind is the STORM level: the
+reference fill is saturated (pressurized under its ponded surface, conveying with its whole cross-section) while
+the chain conveys with a free-surface profile (segment fill 0.73 at the head → 0.06 at the toe at 0.6 d, 58 %
+overall at 0.1–0.4 d, 64.5 % at 0.6 d); delivery matches because the intake, not the conveyance, limits CQ
+(V1a's finding). **Reading:** the delivery target (the plan §5 number) is met to 0.8 %; the plateau target
+measures the fill's retained saturation, which a drainable-storage vessel does not represent by construction.
+No re-run: a representation finding under the prereg's rule (§4: "failing on its banked target is a
+representation finding"). What it would take to represent it — a fill retention curve on top of the drainable
+state, or reading the reference's plateau as drainable-plus-retained — is a plan-level decision (W5), not a W4b fix.
 
 ## 7. Standing diagnostics, cost, deviations
 

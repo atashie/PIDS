@@ -153,6 +153,24 @@ class Coupler:
         elif self.entry_gate or self.exchange_correction:
             raise ValueError("entry_gate / exchange_correction need a submodel")
 
+    def _crash_dump(self, err, t, dt, V, psi_far, times, Vs, rseg, ews, eds, fars, spills, infl, ponds):
+        wd = getattr(self.host, "work_dir", None)
+        if wd is None:
+            return
+        import json, os
+        st = getattr(err, "state", {})
+        subs = {f"wet_{sid}": m.psi for sid, m in self.subs.items()}
+        subs.update({f"dry_{sid}": m.psi for sid, m in self.dry.items()})
+        np.savez(os.path.join(wd, "crash.npz"), t=t, dt=dt, V=V, psi_far=psi_far, times=np.array(times), V_seg=np.array(Vs),
+                 return_seg=np.array(rseg), exchange_wet=np.array(ews), exchange_dry=np.array(eds), far_rate=np.array(fars),
+                 spill=np.array(spills), network_inflow=np.array(infl), pond_sump=np.array(ponds),
+                 fail_psi=st.get("psi", np.zeros(0)), fail_info=json.dumps({k: (v if not hasattr(v, "tolist") else v.tolist())
+                                                                             for k, v in st.items() if k != "psi"}, default=str),
+                 message=str(err), **subs)
+        saver = getattr(self.host, "save", None)
+        if saver is not None:
+            saver(os.path.join(wd, "crash_host.npz"))
+
     def _psi_far(self, sid):
         """The sub-model's far-field pressure for segment sid at the chunk start (module docstring, item 1)."""
         host = self.host
@@ -262,7 +280,11 @@ class Coupler:
             inflow = np.array([removed_prev.get(s.sid, 0.0) / dt for s in net.segments])
             psi_far = np.array([self._psi_far(s.sid) if s.sid in self.subs else 0.0 for s in net.segments])
             tw = time.perf_counter()
-            E, Ew, Ed, F, states, wets = self._advance_submodels(dt, V, psi_far)
+            try:
+                E, Ew, Ed, F, states, wets = self._advance_submodels(dt, V, psi_far)
+            except RuntimeError as err:                      # a sub-model collapse: keep everything for the post-mortem, then fail loudly
+                self._crash_dump(err, t, dt, V, psi_far, times, Vs, rseg, ews, eds, fars, spills, infl, ponds)
+                raise
             self.timing["submodels"] += time.perf_counter() - tw; tw = time.perf_counter()
             res = self.solver.run(V, t_end=dt, dt=dt / self.substeps, inflow=lambda tt: inflow,
                                   exchange=lambda tt, h: E)
