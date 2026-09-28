@@ -35,6 +35,7 @@ Per chunk [t, t + dt]:
      equals the coupler's, the host removed no more than requested, capture is non-negative.
 Ledger: rain = dS_host + dS_pond + dS_network + runoff_out + subsurf_out + Q_outlet + pending + resid,
 pending = the last chunk's removed volume not yet handed to the network."""
+import time
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -134,6 +135,7 @@ class Coupler:
         self.exchange_correction = bool(exchange_correction)
         self.dt_h = float(dt_h)
         self.substeps = int(substeps)
+        self.timing = dict(submodels=0.0, correction=0.0, network=0.0, host=0.0, chunks=0)   # wall seconds per stage (cost record)
         self.solver = NetworkSolver(net)
         self.subs, self.dry = {}, {}
         if submodel is not None:
@@ -259,9 +261,12 @@ class Coupler:
             # ---- 1. network + sub-models over dt ----
             inflow = np.array([removed_prev.get(s.sid, 0.0) / dt for s in net.segments])
             psi_far = np.array([self._psi_far(s.sid) if s.sid in self.subs else 0.0 for s in net.segments])
+            tw = time.perf_counter()
             E, Ew, Ed, F, states, wets = self._advance_submodels(dt, V, psi_far)
+            self.timing["submodels"] += time.perf_counter() - tw; tw = time.perf_counter()
             res = self.solver.run(V, t_end=dt, dt=dt / self.substeps, inflow=lambda tt: inflow,
                                   exchange=lambda tt, h: E)
+            self.timing["network"] += time.perf_counter() - tw; tw = time.perf_counter()
             accepted = res.exchange_cum[-1] / dt                       # what the network actually gave up
             gap = E - accepted                                         # > 0 where the availability cap bound
             gap_chunk = float(np.abs(gap).sum() * dt)
@@ -281,6 +286,7 @@ class Coupler:
                 gap_after = float(np.abs(E - accepted).sum() * dt)
             else:
                 gap_after = gap_chunk
+            self.timing["correction"] += time.perf_counter() - tw
             V = res.V[-1]
             outlet_cum += float(res.outlet_cum[-1].sum())
             overflow_rate = res.overflow_cum[-1] / dt
@@ -342,7 +348,9 @@ class Coupler:
                 for c in cells_all:
                     top[c] = pos[c] - drain[c] - spill[c]   # the host sees ONE net top flux per cell
                 snap = host.snapshot() if policy else None
+                tw = time.perf_counter()
                 host.run_chunk(dt, top, src)
+                self.timing["host"] += time.perf_counter() - tw
                 tripped = []
                 if policy:
                     p_top = host.top_pressure(cells_all)
@@ -381,6 +389,7 @@ class Coupler:
                 q_hat[c] = max((captured_tot[c] + dP) / (dt * area), 0.0) if host.pond[c] > 1e-12 else 0.0
             rain_cum += r * dt * host.nx * host.ny * area
             return_cum += ret_total * dt
+            self.timing["chunks"] += 1
             t += dt
             times.append(t); ponds.append(sump_pond())
             fulls.append(bool(np.any(V >= net.V_max() * (1 - 1e-9))))

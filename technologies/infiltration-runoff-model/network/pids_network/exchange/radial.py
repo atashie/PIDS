@@ -170,9 +170,10 @@ class RadialRichards:
         S_n = float(np.sum(theta_n * self.V))
         psi, Q, it, ok = self._newton(self.psi, theta_n, dt, wall, far)
         if ok and wall[0] == "seepage" and Q[0] > 0.0:
-            # the seepage face would push water INTO the soil: the fill is dry there -> no flow
-            psi, Q, it2, ok = self._newton(self.psi, theta_n, dt, ("noflow", None), far)
-            it += it2
+            # the seepage face would push water INTO the soil: the fill is dry there -> no flow. The step control
+            # sees the ACCEPTED solve's iteration count only (W4b 2026-09-28: summing both solves made `advance_to`
+            # shrink the step on every closed-face step -- 1,600 steps per 5-minute chunk instead of ~70)
+            psi, Q, it, ok = self._newton(self.psi, theta_n, dt, ("noflow", None), far)
         if not ok:
             return False, it
         self.psi = psi

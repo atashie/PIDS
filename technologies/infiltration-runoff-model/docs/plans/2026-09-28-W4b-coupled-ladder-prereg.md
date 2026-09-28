@@ -222,3 +222,13 @@ the whole retry ladder stops the rung (as W4a).
    surface excess that runs along the trough. When the drain takes the whole pond the rim is immaterial (nothing is
    left above it), so the two readings coincide except on the nearly-full trench, where the built rule is the
    intended physics. The chunk rule keeps d_s = 0.05 m. Registered here before B0a.
+2. **2026-09-28, after B0a/B0b and 15 chunks of V2/V2b/V3 (killed, restarted from scratch): the seepage wall's step
+   controller.** Profiling the coupled loop (prereg §6 predicted ≤ 5 min per box run; the first chunks ran at
+   ≈ 14 s each, ≈ 1 h per run): 103 of 104 s over nine chunks were the sub-models, and the DRY (seepage-wall) models
+   took 14,568 steps each against 593 for the submerged ones. Cause: `RadialRichards.step` re-solves a closed seepage
+   face with a no-flow wall and returned the SUM of both solves' Newton counts, which `advance_to` reads as a hard
+   step (≥ 8 → × 0.7) on every closed-face step, so the step never grows. Fix: the step control sees the accepted
+   solve's count only. The converged physics is unchanged (both are backward-Euler steps of the same equations; the
+   old controller merely took ≈ 25× more, smaller, steps); sub-model closure and the W2/W4b tests are unchanged. The
+   three rungs in flight (15 chunks each, no result read) were killed and restarted so every coupled realization runs
+   the same controller. Registered before any coupled result is evaluated.
