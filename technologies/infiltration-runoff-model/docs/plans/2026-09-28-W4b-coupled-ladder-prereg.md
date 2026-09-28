@@ -214,4 +214,11 @@ the whole retry ladder stops the rung (as W4a).
 
 ## 7. Deviations (logged as they happen, before the affected gate is evaluated)
 
-(none yet)
+1. **2026-09-28, before any run (M2–M4 mock tests): the rim rule's trigger.** §0.1-4 says the rim is 0 "once the
+   segment is full". A segment with a live wall exchange is never exactly at V_max at the chunk boundary (it gains or
+   loses within the chunk), so the binary test would leave the W4a rim in place on a nearly full trench. The rule as
+   built: the rim is d_s where the (unscaled) drain takes the whole pond over the chunk, and d_s_full = 0 where the
+   drain is capped by the segment's remaining capacity (`Coupler(d_s_full=0)`): the water the trench cannot take is
+   surface excess that runs along the trough. When the drain takes the whole pond the rim is immaterial (nothing is
+   left above it), so the two readings coincide except on the nearly-full trench, where the built rule is the
+   intended physics. The chunk rule keeps d_s = 0.05 m. Registered here before B0a.

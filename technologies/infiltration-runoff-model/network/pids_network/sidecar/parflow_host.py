@@ -17,6 +17,13 @@ multiplier below the top cell. Every attempt of every chunk is its own ParFlow r
 G0-2); a chunk is complete only when its step table reaches the chunk length AND its final nonlinear solve
 succeeded (`pf_logs.phase_complete`, Codex G0-S2-05); the retry ladder is the registered one.
 
+W4b (prereg 2026-09-28 §3 M1): the reference boxes' constructions -- terrain-following grid, hydrostatic
+initial condition (water table), a SeepageFace down-valley face, the FO toe drop, the A0 pad strips
+(`pad_geometry.build`), an explicit uniform vertical grid -- as `HostConfig` options; the initial storage from
+the actual initial field (checked against ParFlow's own frame 0 on the first chunk); the edge row's
+`overlandsum` and the sump columns' soil water per chunk (the lane meters and the drain-provenance balance);
+`drive_schedule` replays a coupled run's chunk boundaries on a featureless host (the matched control).
+
 `parflow` (pftools) is imported lazily so the pure parts (fields, bands, ledger) are testable anywhere.
 """
 import contextlib
@@ -35,6 +42,7 @@ if _CASES not in sys.path:
     sys.path.insert(0, _CASES)
 import pf_logs                                    # noqa: E402  (the run's own proof of progress)
 import g0_profiles                                # noqa: E402
+import pad_geometry                               # noqa: E402  (the A0 pad strips; W4b M1)
 
 BASE = 1e-6                    # TimingInfo.BaseUnit [d]: every time value is a multiple (W3 keys record)
 SS = 1.0e-6                    # SpecificStorage [1/m] of the deck; ParFlow's term is Ss * V * d(p * S) (nl_function_eval.c)
@@ -89,11 +97,28 @@ class HostConfig:
     liner_mult: float = 1e-6
     band_depth: tuple = (0.0, 0.5)   # subsurface sources are spread over layers whose centres lie in this depth range
     thick: list = field(default_factory=list)   # layer thicknesses top -> bottom (filled from the rung)
+    # ---- W4b M1: the reference boxes' constructions ----
+    tfg: bool = False          # Solver.TerrainFollowingGrid (the references' pad and FO decks)
+    y_upper: str = "flux0"     # the down-valley subsurface face: "flux0" (closed) | "seepage" (SeepageFace, FO)
+    toe_drop: float = 0.0      # FO §7: the last `toe_rows` rows fall `toe_drop` in total (slope override)
+    toe_rows: int = 1
+    pad: dict = None           # pad_geometry.build kwargs (pad_len, berm_sy, pad_sy, gap_side); None = the plain tilted-V
+    geo: dict = field(default=None, init=False, repr=False, compare=False)
 
     def __post_init__(self):
         if not self.thick:
             self.thick = g0_profiles.dz_profile(**g0_profiles.G0_RUNGS[self.rung])
         assert len(self.thick) == self.nz and abs(sum(self.thick) - self.H) < 1e-9
+        if self.y_upper not in ("flux0", "seepage"):
+            raise ValueError(f"y_upper must be flux0|seepage, got {self.y_upper!r}")
+        if self.pad is not None:
+            self.geo = pad_geometry.build(nx=self.nx, dy=self.dy, l=self.L, sx=self.sx, sy=self.sy, pad_on=True, **self.pad)
+            if self.geo["ny_total"] != self.ny or abs(self.geo["w_total"] - self.W) > 1e-9:
+                raise ValueError(f"pad strips need ny = {self.geo['ny_total']}, W = {self.geo['w_total']} (got {self.ny}, {self.W})")
+            if self.toe_drop:
+                raise ValueError("the toe drop belongs to the FO construction, not the pad")
+        if self.toe_drop and self.toe_rows < 1:
+            raise ValueError("toe_rows must be >= 1")
 
     @property
     def dx(self):
@@ -121,6 +146,16 @@ class HostConfig:
         centres = np.cumsum(top_down) - 0.5 * top_down            # top -> bottom
         return centres[::-1]
 
+    def centre_height_k(self):
+        """Height above the column bottom of each layer centre, by k (the hydrostatic IC's coordinate)."""
+        return self.H - self.centre_depth_k()
+
+    @property
+    def uses_pfb_fields(self):
+        """Slopes and Manning go in as PFB fields (not geom constants) whenever the construction has sumps,
+        pad strips or a toe drop."""
+        return bool(self.sump_cells) or self.pad is not None or self.toe_drop > 0
+
     def band_layers(self, z0=None, z1=None):
         """ParFlow layer indices whose centres lie in [z0, z1] below the surface (the source band)."""
         z0 = self.band_depth[0] if z0 is None else z0
@@ -133,13 +168,48 @@ class HostConfig:
 
     # ---- 2-D / 3-D fields ----
     def slope_fields(self):
-        """(slope_x, slope_y) as (1, ny, nx): the tilted-V, zero at the sump cells (kinematic pits)."""
+        """(slope_x, slope_y) as (1, ny, nx): the tilted-V (or the pad strip map, centre-in-box as ParFlow assigns
+        its geoms), the toe rows' drop, zero at the sump cells (kinematic pits)."""
         xcent = (np.arange(self.nx) + 0.5) * self.dx
-        sx = np.where(xcent < self.xc, -self.sx, self.sx)[None, :].repeat(self.ny, axis=0)
-        sy = np.full((self.ny, self.nx), -self.sy)
+        ycent = (np.arange(self.ny) + 0.5) * self.dy
+        if self.geo is not None:
+            sx = np.full((self.ny, self.nx), float(self.geo["default_sx"]))
+            sy = np.full((self.ny, self.nx), float(self.geo["default_sy"]))
+            X, Y = np.meshgrid(xcent, ycent)
+            for fld, boxes in ((sx, self.geo["slope_x_boxes"]), (sy, self.geo["slope_y_boxes"])):
+                for _name, x0, x1, y0, y1, v in boxes:
+                    m = (X >= x0 - 1e-12) & (X <= x1 + 1e-12) & (Y >= y0 - 1e-12) & (Y <= y1 + 1e-12)
+                    fld[m] = v
+        else:
+            sx = np.where(xcent < self.xc, -self.sx, self.sx)[None, :].repeat(self.ny, axis=0)
+            sy = np.full((self.ny, self.nx), -self.sy)
+            if self.toe_drop > 0:
+                sy[self.ny - self.toe_rows:, :] = -(self.toe_drop / (self.toe_rows * self.dy))   # the deck's toe geom
         for (j, i) in self.sump_cells:
             sx[j, i] = 0.0; sy[j, i] = 0.0
         return sx[None], sy[None]
+
+    def surface_profile(self):
+        """Surface elevation [m] at each row's centre along the valley line (the network's bed datum, plan §3.2):
+        the piecewise-planar terrain integrated from y = 0 at z = H, as `pids_network.reference.surface_profile`
+        does for the references; the toe rows are lowered by the full drop (W1's V1a construction)."""
+        ycent = (np.arange(self.ny) + 0.5) * self.dy
+        if self.geo is None:
+            z = self.H - self.sy * ycent
+            if self.toe_drop > 0:
+                for k in range(self.toe_rows):
+                    z[-1 - k] -= self.toe_drop * (self.toe_rows - k) / self.toe_rows
+            return z
+        slopes = {"catchment": -self.sy, "diversion": 0.0, "berm": +float(self.pad.get("berm_sy", 0.05)),
+                  "pad": -float(self.pad.get("pad_sy", 0.02))}
+        z = np.empty(self.ny)
+        zprev, yprev = self.H + 0.5 * self.sy * self.dy, 0.0
+        for j, yj in enumerate(ycent):
+            strip = next((n for n, a, b in self.geo["strips"] if a - 1e-12 <= yj <= b + 1e-12), None)
+            sl = slopes.get(strip, -self.sy)
+            z[j] = zprev + sl * (yj - yprev)
+            zprev, yprev = z[j], yj
+        return z
 
     def manning_field(self):
         m = np.full((1, self.ny, self.nx), self.n_man)
@@ -192,6 +262,37 @@ def storage_of(cfg, satur):
     """Soil water [m^3] from a saturation field (nz, ny, nx)."""
     por = SOILS[cfg.soil]["theta_s"]
     return float((por * satur * cfg.thick_k()[:, None, None]).sum() * cfg.area)
+
+
+def column_storage(cfg, satur, cells):
+    """Soil water [m^3] in the listed columns (j, i) of a saturation field."""
+    por = SOILS[cfg.soil]["theta_s"]
+    tk = cfg.thick_k()
+    return float(sum((por * np.asarray(satur)[:, j, i] * tk).sum() * cfg.area for (j, i) in cells))
+
+
+def vg_of(cfg):
+    from pids_network.exchange.vg import VanGenuchten
+    s = SOILS[cfg.soil]
+    return VanGenuchten(theta_r=s["theta_r"], theta_s=s["theta_s"], alpha=s["alpha"], n=s["n"], Ks=s["Ks"], h_s=0.0)
+
+
+def initial_pressure_field(cfg, ic):
+    """The initial pressure (nz, ny, nx) of `ic` = ('const', psi) | ('hydrostatic', z_wt): the deck's
+    HydroStaticPatch from z_lower puts psi = z_wt - z at every column (under the terrain-following grid z is the
+    height above the column bottom)."""
+    if ic[0] == "const":
+        return np.full((cfg.nz, cfg.ny, cfg.nx), float(ic[1]))
+    if ic[0] == "hydrostatic":
+        psi = float(ic[1]) - cfg.centre_height_k()
+        return np.broadcast_to(psi[:, None, None], (cfg.nz, cfg.ny, cfg.nx)).copy()
+    raise ValueError(f"unsupported initial condition {ic!r}")
+
+
+def saturation_of_pressure(cfg, press):
+    """ParFlow's van Genuchten saturation S = SRes + (1 - SRes) Se(psi) (identical to theta(psi)/theta_s)."""
+    vg = vg_of(cfg)
+    return vg.theta(np.asarray(press, float)) / vg.theta_s
 
 
 def pond_of(press):
@@ -263,12 +364,14 @@ def build_host_run(name, cfg, work_dir, *, ic, stop, dump, dt0, max_step, top=("
     r.BCPressure.PatchNames = "x_lower x_upper y_lower y_upper z_lower z_upper"
     for p in ("x_lower", "x_upper", "y_lower", "y_upper", "z_lower"):      # every subsurface face closed (PF_NOGW)
         r.Patch[p].BCPressure.Type = "FluxConst"; r.Patch[p].BCPressure.Cycle = "constant"; r.Patch[p].BCPressure.alltime.Value = 0.0
+    if cfg.y_upper == "seepage":                                            # the FO construction's free toe face
+        r.Patch.y_upper.BCPressure.Type = "SeepageFace"
     r.Patch.z_upper.BCPressure.Cycle = "constant"
     if top[0] == "const":
         r.Patch.z_upper.BCPressure.Type = "OverlandFlow"; r.Patch.z_upper.BCPressure.alltime.Value = float(top[1])
     else:
         r.Patch.z_upper.BCPressure.Type = "OverlandFlowPFB"; r.Patch.z_upper.BCPressure.alltime.FileName = top[1]
-    if slopes == "const" and not cfg.sump_cells:
+    if slopes == "const" and not cfg.uses_pfb_fields:
         r.TopoSlopesX.Type = "Constant"; r.TopoSlopesX.GeomNames = "left right"
         r.TopoSlopesX.Geom.left.Value = -cfg.sx; r.TopoSlopesX.Geom.right.Value = cfg.sx
         r.TopoSlopesY.Type = "Constant"; r.TopoSlopesY.GeomNames = "domain"; r.TopoSlopesY.Geom.domain.Value = -cfg.sy
@@ -291,6 +394,8 @@ def build_host_run(name, cfg, work_dir, *, ic, stop, dump, dt0, max_step, top=("
     r.ICPressure.GeomNames = "domain"; r.Geom.domain.ICPressure.RefGeom = "domain"
     if ic[0] == "const":
         r.ICPressure.Type = "Constant"; r.Geom.domain.ICPressure.Value = float(ic[1])
+    elif ic[0] == "hydrostatic":                                            # the references' water table (z_wt above z_lower)
+        r.ICPressure.Type = "HydroStaticPatch"; r.Geom.domain.ICPressure.RefPatch = "z_lower"; r.Geom.domain.ICPressure.Value = float(ic[1])
     else:
         r.ICPressure.Type = "PFBFile"; r.Geom.domain.ICPressure.RefPatch = "z_upper"; r.Geom.domain.ICPressure.FileName = ic[1]
     r.KnownSolution = "NoKnownSolution"
@@ -300,6 +405,8 @@ def build_host_run(name, cfg, work_dir, *, ic, stop, dump, dt0, max_step, top=("
     r.TimeStep.Type = "Growth"; r.TimeStep.InitialStep = dt0; r.TimeStep.GrowthFactor = 1.3
     r.TimeStep.MaxStep = max_step; r.TimeStep.MinStep = rnd(dt0 * 1e-3)
     r.Solver = "Richards"
+    if cfg.tfg:
+        r.Solver.TerrainFollowingGrid = True                                # the pad / FO decks' bed gradient
     r.Solver.MaxIter = 25000
     r.Solver.MaxConvergenceFailures = int(cfg.maxfail if maxfail is None else maxfail)
     r.Solver.Nonlinear.MaxIter = 200
@@ -350,7 +457,8 @@ def specific_storage_change(cfg, press0, satur0, press1, satur1):
 class ParFlowHost:
     """The W3 host contract on ParFlow (see the module docstring). One chunk = one ParFlow run."""
 
-    def __init__(self, cfg, work_dir, psi_i=-150.0, dt0=None, keep=True):
+    def __init__(self, cfg, work_dir, psi_i=-150.0, dt0=None, keep=True, ic=None):
+        """ic = ('const', psi) [default: psi_i] | ('hydrostatic', z_wt) (W4b M1: the references' water table)."""
         self.cfg = cfg
         self.nx, self.ny, self.dx, self.dy, self.area = cfg.nx, cfg.ny, cfg.dx, cfg.dy, cfg.area
         self.work_dir = work_dir
@@ -359,8 +467,10 @@ class ParFlowHost:
         self.sump = list(cfg.sump_cells)
         self.band = cfg.band_layers()
         self.pond = np.zeros((cfg.ny, cfg.nx))
-        self.press = np.full((cfg.nz, cfg.ny, cfg.nx), self.psi_i)
+        self.ic0 = tuple(ic) if ic is not None else ("const", self.psi_i)
+        self.press = initial_pressure_field(cfg, self.ic0)
         self.satur = None
+        self.ic_check = None                # analytic initial storage minus ParFlow's frame 0 (first chunk)
         self.removed = np.zeros((cfg.ny, cfg.nx))
         self.inflow = np.zeros((cfg.ny, cfg.nx))
         self.runoff_out = 0.0
@@ -369,7 +479,7 @@ class ParFlowHost:
         self.source_booked = 0.0            # what ParFlow's evaptranssum says arrived
         self.t = 0.0
         self.k = 0
-        self.ic = ("const", self.psi_i)
+        self.ic = self.ic0
         self.dt0 = dt0                      # None: first chunk uses dt/5 (the deck's SUBSTEPS rule)
         self.rows, self.attempts, self.dry_out, self.wall = [], [], 0, 0.0
         self.rej, self.rej_chunk, self.rejected_rows = 0, -1, []   # rejections of chunk rej_chunk (drain policy); rows kept
@@ -389,11 +499,7 @@ class ParFlowHost:
 
     def _storage_initial(self):
         if self._S0 is None:
-            from pids_network.exchange.vg import VanGenuchten
-            s = SOILS[self.cfg.soil]
-            vg = VanGenuchten(theta_r=s["theta_r"], theta_s=s["theta_s"], alpha=s["alpha"], n=s["n"], Ks=s["Ks"], h_s=0.0)
-            th = float(vg.theta(np.array([self.psi_i]))[0])
-            self._S0 = th * self.cfg.H * self.cfg.L * self.cfg.W
+            self._S0 = storage_of(self.cfg, self._satur_now())
         return self._S0
 
     def pond_volume(self):
@@ -402,16 +508,26 @@ class ParFlowHost:
     def psi_kernel(self, cells):
         return np.array([float(self.press[self.band, j, i].mean()) for (j, i) in cells])
 
+    def psi_band(self, cells, weights="thickness"):
+        """Band-mean pressure per cell with thickness or uniform layer weights (W4b M4; the two coincide on a
+        uniform vertical grid)."""
+        w = self.cfg.thick_k()[self.band] if weights == "thickness" else np.ones(self.band.size)
+        w = w / w.sum()
+        return np.array([float((self.press[self.band, j, i] * w).sum()) for (j, i) in cells])
+
+    def sump_soil(self):
+        """Soil water [m^3] in the sump columns (the drain-provenance balance, W4b prereg §0.1-8)."""
+        return column_storage(self.cfg, self._satur_now(), self.sump) if self.sump else 0.0
+
     def top_pressure(self, cells):
         """Top-cell pressure [m] per cell (the pond when positive; a collapsed cell reads -1e5 .. -1e7 m, H5)."""
         return np.array([float(self.press[-1, j, i]) for (j, i) in cells])
 
     def _satur_now(self):
-        """The saturation field of the current state (uniform theta(psi_i)/theta_s before the first chunk)."""
+        """The saturation field of the current state (van Genuchten of the initial pressure before the first chunk)."""
         if self.satur is not None:
             return self.satur
-        s = SOILS[self.cfg.soil]
-        return np.full(self.press.shape, self._storage_initial() / (s["theta_s"] * self.cfg.H * self.cfg.L * self.cfg.W))
+        return saturation_of_pressure(self.cfg, self.press)
 
     # ---- the one-clock / rejection parts of the contract ----
     @staticmethod
@@ -461,6 +577,7 @@ class ParFlowHost:
         dt0 = self.dt0 if self.dt0 is not None else dt / 5.0
         dt0 = min(dt0, dt)
         S_before, P_before = self.storage(), self.pond_volume()
+        Q_before = self.sump_soil()
         p0, s0 = self.press, self._satur_now()
         t0 = time.perf_counter()
         done = None
@@ -469,7 +586,7 @@ class ParFlowHost:
             d0, tol, mf = ladder_settings(a, dt0, cfg.tol, cfg.maxfail)
             r = build_host_run(name, cfg, wd, ic=self.ic, stop=dt, dump=dt, dt0=d0, max_step=dt,
                                top=("const", -base), evap_pfb=ev, tol=tol, maxfail=mf,
-                               slopes="pfb" if self.sump else "const", manning="pfb" if self.sump else "const",
+                               slopes="pfb" if cfg.uses_pfb_fields else "const", manning="pfb" if self.sump else "const",
                                fbz_pfb=self.fbz)
             with _clean_argv(__file__):
                 r.run(working_directory=wd)
@@ -482,6 +599,14 @@ class ParFlowHost:
             raise RuntimeError(f"chunk {self.k} at t = {self.t:.5f} d stalled on every ladder rung")
         name, a, log = done
         self.attempts.append((self.k, a, LADDER_NAMES[a]))
+        if self.satur is None:
+            # the first chunk: ParFlow's own frame 0 is the initial state; the analytic one must agree (M1)
+            P0f, S0f, _, _ = read_frame(wd, name, 0)
+            S_frame0, P_frame0 = storage_of(cfg, S0f), float(pond_of(P0f).sum() * self.area)
+            self.ic_check = dict(storage_analytic=S_before, storage_frame0=S_frame0, pond_analytic=P_before, pond_frame0=P_frame0)
+            if abs(S_frame0 - S_before) > 1e-6 * max(S_before, 1.0) or abs(P_frame0 - P_before) > 1e-9:
+                raise RuntimeError(f"initial state: analytic storage {S_before!r} / pond {P_before!r} vs ParFlow frame 0 "
+                                   f"{S_frame0!r} / {P_frame0!r}")
         P, S, O, E = read_frame(wd, name, 1, require_overland=True, require_evap=ev is not None)
         if ev is None:
             E = None                                  # only the field THIS run wrote is a meter
@@ -507,6 +632,10 @@ class ParFlowHost:
         dry = [c for c in self.sump if top[c] < 0.0 and P[-1][c] <= 1e-9]
         row["dry_out"] = len(dry)
         row["pond_sump"] = [float(self.pond[c]) for c in self.sump]
+        row["edge_out"] = [float(v) for v in O[0, -1, :]]                   # the y = W edge row per column (the lane meters)
+        row["over_total"] = over
+        row["sump_soil"] = self.sump_soil()                                  # soil water in the sump columns after the chunk
+        row["dS_sump_soil"] = row["sump_soil"] - Q_before
         self.dry_out += len(dry)
         self.rows.append(row)
         self.ic = ("pfb", f"{name}.out.press.00001.pfb")
@@ -524,6 +653,7 @@ class ParFlowHost:
         tot["retried"] = int(sum(1 for (_, a, _) in self.attempts if a > 0))
         tot["rejected"] = len(self.rejected_rows)
         tot["dry_out"] = self.dry_out
+        tot["dS_sump_soil"] = float(sum(r["dS_sump_soil"] for r in rows))
         tot["p_top_min_sump"] = float(min((r["p_top_min_sump"] for r in rows), default=float("nan")))
         tot["wall_s"] = self.wall
         return tot
@@ -532,3 +662,37 @@ class ParFlowHost:
         np.savez(path, rows=json.dumps(self.rows), attempts=json.dumps(self.attempts), ledger=json.dumps(self.ledger()),
                  rejected_rows=json.dumps(self.rejected_rows), press=self.press,
                  satur=self.satur if self.satur is not None else np.zeros(0), pond=self.pond, **extra)
+
+
+# ---- W4b M1: matched featureless controls and lane meters ---------------------------------------------
+
+def drive_schedule(host, times, rain, sub_source=None):
+    """Replay chunk boundaries `times` (the coupled run's `CouplerResult.times`) on `host` with the uniform rain
+    `rain(t)` and no sump: the matched control (W4b prereg §2.4). Every chunk length is quantized by the host;
+    the replayed boundaries must coincide with the originals to 1e-9 d (raise otherwise)."""
+    times = np.asarray(times, float)
+    if abs(host.t - times[0]) > 1e-12:
+        raise ValueError(f"host at t = {host.t!r}, schedule starts at {times[0]!r}")
+    rows = []
+    for t0, t1 in zip(times[:-1], times[1:]):
+        dt = host.quantize(t1 - t0)
+        if abs((host.t + dt) - t1) > 1e-9:
+            raise ValueError(f"schedule boundary {t1!r} not reproducible from {host.t!r} + {dt!r}")
+        top = np.full((host.ny, host.nx), float(rain(host.t)))
+        src = np.zeros((host.ny, host.nx)) if sub_source is None else sub_source(host.t)
+        rows.append(host.run_chunk(dt, top, src))
+    return rows
+
+
+def lane_sum(rows, cols):
+    """Cumulative edge-row overland outflow [m^3] over the listed columns from chunk rows (`edge_out`)."""
+    cols = np.asarray(cols, int)
+    return float(sum(sum(r["edge_out"][i] for i in cols) for r in rows))
+
+
+def lane_series(rows, cols):
+    """(chunk-end times, cumulative lane outflow) from chunk rows, starting at (0, 0)."""
+    cols = np.asarray(cols, int)
+    t = np.array([0.0] + [r["t0"] + r["dt"] for r in rows])
+    v = np.concatenate([[0.0], np.cumsum([sum(r["edge_out"][i] for i in cols) for r in rows])])
+    return t, v

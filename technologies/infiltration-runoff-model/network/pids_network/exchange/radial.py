@@ -7,8 +7,11 @@ wall, volumes per unit wall area. Cell-centred finite volume on a log-graded gri
 Inter-cell flux uses the KIRCHHOFF MEAN conductivity: Q = -A [Phi(psi_j) - Phi(psi_i)] / dr, exact for
 1-D steady flow between the two states, so dQ/dpsi_i = A K(psi_i)/dr -- the Jacobian needs no dK/dpsi.
 Gravity (optional, 'gravity_sign') is added as an upwind K term with a lagged Jacobian (Picard); the W2
-legs are gravity-free. Wall BC: ('head', psi_w) | ('seepage', h_ae) [soil->wall only] | ('noflow', None).
-Far BC: ('dirichlet', psi_far) [host-slaved] | ('noflow', None) [closed box].
+legs are gravity-free. Wall BC: ('head', psi_w) | ('seepage', h_ae) [soil->wall only] | ('noflow', None) |
+('flux', q) [W4b M3: a prescribed face volume rate in +r per unit axial length (cylindrical) / per unit wall
+area (planar) -- the coupler re-advances a chunk with the exchange the network ACCEPTED so the sub-model's
+state and the network agree]. Far BC: ('dirichlet', psi_far) [host-slaved] | ('noflow', None) [closed box].
+`state()` / `restore(state)` snapshot the march for that re-advance.
 
 Ledger per step: dS = dt (Q_wall - Q_far) to Newton tolerance; I_wall / I_far are cumulative volumes per
 unit wall area (positive = into the soil / out through the far boundary)."""
@@ -53,6 +56,16 @@ class RadialRichards:
         self.max_ledger_error = 0.0
         self.S0 = self.storage
 
+    def state(self):
+        """The march's state (for a re-advance of the same chunk under another wall condition)."""
+        return dict(psi=self.psi.copy(), t=self.t, I_wall=self.I_wall, I_far=self.I_far, dt=self.dt,
+                    n_steps=self.n_steps, n_fail=self.n_fail, max_ledger_error=self.max_ledger_error)
+
+    def restore(self, st):
+        self.psi = st["psi"].copy()
+        self.t, self.I_wall, self.I_far, self.dt = st["t"], st["I_wall"], st["I_far"], st["dt"]
+        self.n_steps, self.n_fail, self.max_ledger_error = st["n_steps"], st["n_fail"], st["max_ledger_error"]
+
     @property
     def ledger_closure(self):
         """Cumulative |dS - (I_wall - I_far)| / max(|dS|, |I_wall|): the plan's sub-model diagnostic."""
@@ -86,6 +99,8 @@ class RadialRichards:
         kind, val = wall
         if kind in ("head", "seepage"):
             Q[0] = -self.A_wall * (phi[0] - s.phi(val)) / self.d_w
+        elif kind == "flux":
+            Q[0] = float(val)                                   # prescribed; no Jacobian entry
         fk, fv = far
         if fk == "dirichlet":
             Q[-1] = -self.A_f[-1] * (s.phi(fv) - phi[-1]) / self.d_far

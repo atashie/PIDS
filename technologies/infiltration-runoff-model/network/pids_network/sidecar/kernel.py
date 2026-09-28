@@ -16,13 +16,25 @@ class Kernel:
     def rho(dx, r_w):
         return max(dx, 2.0 * r_w)
 
-    def cells_for_segment(self, x0, y0, x1, y1, rho):
-        """(cells (m, 2) as (j, i), weights (m,)) for the centreline from (x0, y0) to (x1, y1)."""
+    def distance(self, x0, y0, x1, y1):
+        """(ny, nx) distance of every cell centre from the centreline segment (x0, y0) -> (x1, y1)."""
         px, py = self.X - x0, self.Y - y0
         vx, vy = x1 - x0, y1 - y0
         L2 = vx * vx + vy * vy
         t = np.clip((px * vx + py * vy) / L2, 0.0, 1.0) if L2 > 0 else np.zeros_like(px)
-        d = np.hypot(px - t * vx, py - t * vy)
+        return np.hypot(px - t * vx, py - t * vy)
+
+    def ring_cells(self, x0, y0, x1, y1, rho, width=None):
+        """(cells (m, 2), distances (m,)) of the ring one cell beyond rho: rho < d <= rho + width (width defaults
+        to max(dx, dy)). Empty when the ring falls outside the grid."""
+        width = max(self.dx, self.dy) if width is None else float(width)
+        d = self.distance(x0, y0, x1, y1)
+        jj, ii = np.nonzero((d > rho + 1e-12) & (d <= rho + width + 1e-12))
+        return np.column_stack([jj, ii]), d[jj, ii]
+
+    def cells_for_segment(self, x0, y0, x1, y1, rho):
+        """(cells (m, 2) as (j, i), weights (m,)) for the centreline from (x0, y0) to (x1, y1)."""
+        d = self.distance(x0, y0, x1, y1)
         jj, ii = np.nonzero(d <= rho + 1e-12)
         if jj.size == 0:                                        # always at least the nearest cell
             k = np.argmin(d)
