@@ -93,7 +93,8 @@ class Coupler:
         bound literal). The host must provide quantize(dt) (one clock), and snapshot()/restore()/top_pressure(cells)
         when drain_policy is on.
         W4b options: d_s_full = the rim once the segment under the cell is full (None = d_s); return_to = {sid:
-        cell} for segments without sump cells (their overflow goes there); far_field = dict(cells={sid: [cells]},
+        cell}: a segment's overflow goes to that cell (required for a segment without sump cells; for one with sump
+        cells it replaces the return to its own pits -- W4b prereg §7-4); far_field = dict(cells={sid: [cells]},
         weights='thickness'|'uniform') for the sub-models' far boundary (None = the kernel cells, uniform);
         entry_gate = the two-part wall (needs submodel); h_ae_f = the fill's air-entry head [m];
         exchange_correction = re-advance the wet sub-model under the accepted flux when the cap binds."""
@@ -123,10 +124,7 @@ class Coupler:
             assert not (set(self.spill_to.values()) & sumps), "spill target must not be a sump cell"
         assert not (set(self.return_to.values()) & sumps), "return target must not be a sump cell"
         for s in net.segments:
-            if not self.seg_sump.get(s.sid) and s.sid not in self.return_to:
-                self.seg_sump.setdefault(s.sid, [])
-                if s.sid not in self.return_to:
-                    self.return_to[s.sid] = None          # overflow of a sump-less segment without a target is lost (asserted)
+            self.seg_sump.setdefault(s.sid, [])
         self.far_field = dict(far_field) if far_field else None
         if self.far_field is not None:
             self.far_field.setdefault("weights", "thickness")
@@ -337,14 +335,15 @@ class Coupler:
                     for c in cs:
                         drain_req[c] = min(drain_req[c], max(cap, 0.0))
                 if h_now[k] > self.z_rim[s.sid] - 1e-12 and overflow_rate[k] > 0:
-                    if cs:
+                    tgt = self.return_to.get(s.sid)
+                    if tgt is not None:                                              # W4b prereg §7-4: to the exit cell, like the spill
+                        extra[tgt] = extra.get(tgt, 0.0) + overflow_rate[k] / area
+                    elif cs:
                         per_cell = overflow_rate[k] / (len(cs) * area)                   # m/d
                         for c in cs:
                             pos[c] += per_cell
                     else:
-                        tgt = self.return_to.get(s.sid)
-                        assert tgt is not None, f"segment {s.sid} has no sump cells and no return_to target"
-                        extra[tgt] = extra.get(tgt, 0.0) + overflow_rate[k] / area
+                        raise AssertionError(f"segment {s.sid} has no sump cells and no return_to target")
                     ret_total += overflow_rate[k]
                 kc = self.seg_kernel[s.sid]
                 for (j, i) in kc:

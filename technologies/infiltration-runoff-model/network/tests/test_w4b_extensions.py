@@ -267,3 +267,24 @@ def test_reference_box_construction_on_a_toy_and_the_schedule_replay(tmp_path):
     assert ph.lane_sum(rows, [0, 1, 2, 3]) == pytest.approx(hc.runoff_out, rel=1e-9)
     with pytest.raises(ValueError):
         ph.drive_schedule(hc, [0.0, 0.01], lambda t: 0.5)             # the host is at 0.02, not 0
+
+
+def test_return_to_on_a_sump_segment_goes_to_the_exit_not_its_pit():
+    # prereg §7-4: with return_to set for a segment that has sump cells, its overflow lands on the exit cell and the
+    # chunk rule no longer reads the network's own return as sump intake
+    def run(return_to):
+        host = _line_host(0.0)
+        host.psi_k = 0.2                                               # ponded soil feeds the fill through both walls
+        seg = Segment(sid=0, kind="channel", L=1.0, w=0.3, D=0.3, z_bed=0.0, n_f=0.4, K_f=864.0)
+        net = Network([seg]); net.add_outlet(0, Blocked())
+        host.pond[1, 0] = seg.V_max / host.area * 1.2
+        c = Coupler(host, net, seg_sump_cells={0: [(1, 0)]}, seg_kernel_cells={0: [(1, 0)]}, z_rim={0: 0.3}, dt_h=1 / 144,
+                    spill_to={(1, 0): (2, 0)}, d_s=0.05, d_s_full=0.0, return_to=return_to,
+                    submodel={"soil": LOAM, "n": 24, "r_out": 0.5}, entry_gate=True)
+        return c.run(t_end=8 / 144, rain=lambda t: 0.0), host
+    res, host = run(None)
+    assert res.ledger["return"] > 0 and host.pond[1, 0] > 0                    # the last chunk's return sits in the pit
+    res2, host2 = run({0: (2, 0)})
+    assert res2.ledger["return"] > 0 and host2.pond[1, 0] == pytest.approx(0.0)  # nothing returned to the pit
+    assert host2.pond[2, 0] * host2.area == pytest.approx(res2.ledger["spill"] + res2.ledger["return"], rel=1e-9)
+    assert abs(res2.ledger["resid"]) < 1e-12

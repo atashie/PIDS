@@ -218,10 +218,11 @@ def chain(cfg, kind, S_drain, r_out=R_OUT, far="ring"):
         net.add_outlet(len(segs) - 1, FreeOutfall(z_out=z_out, L_end=cfg.dy))
         outlet = dict(kind="FreeOutfall", z_out=z_out, L_end=cfg.dy, K=K_F)
     spill_to = {c: EXIT for cs in seg_sump.values() for c in cs}
+    return_to = {k: EXIT for k in range(len(segs))}                  # prereg §7-4: a full segment's overflow runs to the exit
     far_field = None if far == "kernel" else dict(cells=seg_ring, weights="uniform" if far == "ring_uniform" else "thickness")
     info = dict(n_segments=len(segs), n_f_eff=n_f, D=D, L_total=L_tot, V_max_total=float(net.V_max().sum()), outlet=outlet,
                 far=far, r_out=r_out, ring_cols=list(ring_cols), kernel_cols=list(KERNEL_COLS))
-    return net, seg_sump, seg_kernel, z_rim, spill_to, far_field, info
+    return net, seg_sump, seg_kernel, z_rim, spill_to, far_field, info, return_to
 
 
 def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, entry_gate=True, log=None):
@@ -230,9 +231,9 @@ def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, ent
     exchange correction; the far-field option `far` (ring | kernel | ring_uniform | ring_1m). `refine` scales the
     nominal chunks AND the adaptive ratio (the rain-off refinement check, §2.4)."""
     host = ph.ParFlowHost(cfg, wd, ic=("hydrostatic", Z_WT))
-    net, seg_sump, seg_kernel, z_rim, spill_to, far_field, info = chain(cfg, kind, S_drain, r_out=r_out, far=far)
+    net, seg_sump, seg_kernel, z_rim, spill_to, far_field, info, return_to = chain(cfg, kind, S_drain, r_out=r_out, far=far)
     sub = dict(soil=ph.vg_of(cfg), n=N_SUB, r_out=r_out)
-    c = Coupler(host, net, seg_sump, seg_kernel, z_rim, submodel=sub, dt_h=ph.rnd(DT_STORM * refine), spill_to=spill_to,
+    c = Coupler(host, net, seg_sump, seg_kernel, z_rim, submodel=sub, dt_h=ph.rnd(DT_STORM * refine), spill_to=spill_to, return_to=return_to,
                 d_s=D_S, dt_h_fn=lambda t: ph.rnd((DT_STORM if rain_of(t) > 0 else DT_REC) * refine),
                 adaptive_ratio=0.3 * refine, switch_times=[STORM], drain_q_hat_weight=0.0, drain_policy=POLICY,
                 chunk_rule_extrapolate=True, chunk_rule_margin=0.05, d_s_full=0.0, far_field=far_field,

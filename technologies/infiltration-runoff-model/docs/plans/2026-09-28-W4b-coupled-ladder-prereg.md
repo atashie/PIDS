@@ -248,3 +248,14 @@ the whole retry ladder stops the rung (as W4a).
    return line as code 2 (`KINSOL_INITIAL_GUESS_OK`, already in `KINSOL_OK`); header-less logs are parsed as before;
    the G0/W4a verdicts are unchanged (every completed phase there ended on a printed success). The three rungs
    restarted from scratch. Registered before any coupled result is evaluated.
+4. **2026-09-28, from the archived chunk files of the V2 / V2b runs that died in the recession (no result read): a
+   full segment's overflow goes to the exit cell, like the spill.** On the blocked pad chain the full segments'
+   levels follow the 2 % bed, so the head-driven links convey ≈ 2.8 m³/d down the fill (K_f A_w Δh/L = 864 × 0.1625
+   × 0.004/0.2 — the reference fill does the same under its ponded surface), the lowest two segments overflow at
+   2.4 and 0.2 m³/d, and under the W4a rule that return lands in their sump pits: the chunk rule then reads it as
+   intake (54 m/d at row 17 against ≈ 6 m/d of surface arrival), the chunks lock at 22.6 s (3,400 per storm
+   instead of ≈ 240), and the same water is spilled to the exit one chunk later. Rule as built: `return_to` = the
+   exit cell for every segment (`Coupler(return_to=...)`, previously only for sump-less segments) — the surface
+   excess of a full trench runs along the trough within a chunk (the §0.1-3 argument). Mass-neutral (the
+   return reaches the same exit cell, one chunk earlier); it changes the chunk schedule and removes the one-chunk
+   pit residence. V3 is unaffected (its return was 0). Registered before any V2 / V2b result is evaluated.
