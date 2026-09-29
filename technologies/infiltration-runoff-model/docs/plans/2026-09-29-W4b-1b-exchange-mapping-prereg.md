@@ -120,4 +120,21 @@ coupled run.
 
 ## 6. Deviations (logged as they happen, before the affected gate is evaluated)
 
-(none yet)
+1. **2026-09-29, at E1 before any coupled run: the dry contact and the fill's own capillary fringe.** §2.1 put every
+   band layer above the fill's free surface under the dry contact (seepage at h_ae,f). E1's half-full pad case then
+   gave −0.147 m³/d on the dry contact in a hydrostatic host: the layers within 6.9 cm above the fill's level have
+   host pressures above h_ae,f, so the seepage gate opened — but the FILL there is not dry: it is the sand's own
+   capillary fringe (S ≥ 0.8 within 1/α_f of its water table), saturated fill at hydrostatic pressure p_k > h_ae,f
+   and in pressure continuity with the soil. Construction as built: the wet (head) contact covers the layers with
+   p_k ≥ h_ae,f (the submerged part plus the fringe, with the same s_k weights measured from z_f + h_ae,f), the dry
+   (seepage) contact the layers above it, and the wet wall area follows (2 (d − h_ae,f) + w) L capped at the full
+   wall. In equilibrium every dry layer then has ψ_k = p_k < h_ae,f, so the gate is closed by construction; the
+   submerged+fringe contact has ψ_k = p_k, so its head boundary sees no gradient. For a layer that the fringe's top
+   cuts, each part is read at its own midpoint with the hydrostatic offset from the layer centre on both sides
+   (the layer-centre value alone left −0.006 m³/d on the FO chain's dry sliver, whose centre lies inside the
+   fringe): exact in equilibrium, a within-layer hydrostatic approximation in transients. E1 is read after 60 chunks of
+   fixed boundaries: the test fills the trench instantly while the sub-models start from the whole band's mean (a
+   coupled run starts with an empty fill, where the two coincide), and the dry model's relaxation from that state
+   is the transient E1 must not count (measured: the dry contact's drip decays from −0.12 m³/d to exactly 0 by
+   chunk 39 in loam, from −0.042 to 0 by chunk 29 in clay; the wet contact is 0 from the first chunk). The fringe water is not in the vessel's V (a drainable store) — the
+   storage-contract question of §2.3 in another guise; noted, not changed here.

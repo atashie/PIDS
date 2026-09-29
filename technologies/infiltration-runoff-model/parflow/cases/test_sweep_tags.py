@@ -288,3 +288,10 @@ def test_storm_substeps_tagged_only_under_the_g0_flag():
     env = {"PF_FEATURE": "0", "PF_SUBSTEPS": "20", "PF_TAG_SUBSTEPS": "1", "PF_TOL": "1e-5", "PF_PRECOND": "SMG",
            "PF_REC_SUBSTEPS": "20", "PF_MAXFAIL": "9"}
     assert rs.tag_for(env, G) == "clay_base_tol1e-5_ss20_pcSMG_mf9_g48x20x16"       # _recss20 suppressed (equal), _ss20 kept
+
+
+def test_rec_dur_suffix_w4b1b():
+    # W4b-1b: the recession-length knob is tagged _rd<v>; absent it changes nothing (the fo6 tag stays the banked one)
+    fo6 = {"PF_TRENCH_W": "0.3", "PF_TRENCH_DEPTH": "0.3", "PF_FREE_OUTLET": "1", "PF_TOE_DROP": "0.35", "PF_STORM_DUR": "0.6"}
+    assert rs.tag_for(fo6, G) == "clay_feat_w0.3_td0.3_fo_toe0.35_sd0.6_g48x20x16"
+    assert rs.tag_for({**fo6, "PF_REC_DUR": "1.5"}, G) == "clay_feat_w0.3_td0.3_fo_toe0.35_sd0.6_rd1.5_g48x20x16"

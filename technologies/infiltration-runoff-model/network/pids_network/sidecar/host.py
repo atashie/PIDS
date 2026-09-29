@@ -52,6 +52,10 @@ class MockHost:
     def psi_kernel(self, cells):
         return np.full(len(cells), self.psi_k)
 
+    def psi_layers(self, cells):
+        """The mock has one pressure (no layers): the coupler's layer mapping is not used on it."""
+        return np.full(1, self.psi_k)
+
     # ---- the one-clock / rejection parts of the contract ----
     def quantize(self, dt):
         return float(dt) if self.quantum is None else max(round(float(dt) / self.quantum) * self.quantum, self.quantum)
@@ -93,6 +97,8 @@ class MockHost:
             excess = max(self.pond[j, i] - self.d_s, 0.0)
             self.runoff_out += excess * self.area
             self.pond[j, i] -= excess
+        if src.ndim == 3:
+            src = src.sum(axis=0)
         self.S += src * dt / self.area
         self.source_total += float(src.sum() * dt)
         self.t += dt

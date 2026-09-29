@@ -291,7 +291,7 @@ def test_return_to_on_a_sump_segment_goes_to_the_exit_not_its_pit():
 
 
 class HydrostaticHost:
-    """A pressure reader for a flat, hydrostatic host: psi = z_wt_depth - depth at every layer centre."""
+    """A pressure reader for a flat, hydrostatic host: psi = depth - wt_depth at every layer centre."""
     def __init__(self, cfg, wt_depth):
         self.cfg, self.band = cfg, cfg.band_layers()
         self.press = np.broadcast_to((cfg.centre_depth_k() - wt_depth)[:, None, None], (cfg.nz, cfg.ny, cfg.nx)).copy()
@@ -305,40 +305,135 @@ class HydrostaticHost:
         w = w / w.sum()
         return np.array([float((self.press[self.band, j, i] * w).sum()) for (j, i) in cells])
 
+    def psi_layers(self, cells):
+        return np.array([self.press[self.band, j, i] for (j, i) in cells]).mean(axis=0)
 
-def _equilibrium_exchange(fill_fraction, wt_depth):
-    """The wall exchange the coupler's mapping produces on the W4b pad chain in a hydrostatic host whose water table
-    stands at `wt_depth` below the surface, with every segment at `fill_fraction` of V_max (its own water level at
-    depth D (1 - f)). Returns (Ew, Ed) summed over the chain [m^3/d]."""
+
+def _chain_on_hydrostatic_host(kind, soil, wt_depth, S_drain, mapping, n=96):
     import sys, os
     sys.path.insert(0, os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "..", "parflow", "cases")))
     import w4b_ladder as w
     from dataclasses import replace
-    cfg = replace(w.box("pad", "loam", 0.25, sumps=True), sx=0.0, sy=0.0, pad=None)
+    base = w.box(kind, soil, 0.25, sumps=True)
+    cfg = replace(base, sx=0.0, sy=0.0, pad=None) if kind == "pad" else replace(base, sx=0.0, sy=0.0, toe_drop=0.0)
     host = HydrostaticHost(cfg, wt_depth)
-    net, ss, sk, zr, sp, ff, info, rt = w.chain(cfg, "pad", 0.21)
-    c = Coupler(host, net, ss, sk, zr, submodel=dict(soil=ph.vg_of(cfg), n=96, r_out=0.5), far_field=ff, entry_gate=True)
+    net, ss, sk, zr, sp, ff, info, rt = w.chain(cfg, kind, S_drain)
+    c = Coupler(host, net, ss, sk, zr, submodel=dict(soil=ph.vg_of(cfg), n=n, r_out=0.5), far_field=ff, entry_gate=True, mapping=mapping)
+    return c, net, cfg
+
+
+def _equilibrium_exchange(fill_fraction, wt_depth, mapping="band", kind="pad", soil="loam", chunks=1):
+    """The wall exchange the coupler's mapping produces on the W4b chain in a hydrostatic host whose water table
+    stands at `wt_depth` below the surface, with every segment at `fill_fraction` of V_max. Returns (Ew, Ed) summed
+    over the chain [m^3/d] after `chunks` chunks of fixed boundaries."""
+    c, net, cfg = _chain_on_hydrostatic_host(kind, soil, wt_depth, 0.21 if kind == "pad" else 0.114, mapping)
     V = net.V_max() * fill_fraction
-    pf = np.array([c._psi_far(s.sid) for s in net.segments])
-    E, Ew, Ed, F, *_ = c._advance_submodels(0.003472, V, pf)
+    for _ in range(chunks):
+        cts = c.contacts(V)
+        E, Ew, Ed, F, *_ = c._advance_submodels(0.003472, V, cts)
     return float(Ew.sum()), float(Ed.sum())
 
 
-@pytest.mark.xfail(strict=True, reason="Codex W4b review 2026-09-29 finding 1: the registered wall mapping (fill head D/2 vs the host's "
-                                       "fixed band mean) is not equilibrium-preserving; a corrected mapping must turn this into a pass")
-def test_wall_mapping_preserves_hydrostatic_equilibrium():
-    # a full trench under a water table at the surface: no transverse gradient anywhere -> no exchange
-    Ew, Ed = _equilibrium_exchange(1.0, 0.0)
+@pytest.mark.xfail(strict=True, reason="Codex W4b review 2026-09-29 finding 1: the W4b-1 'band' mapping (fill head D/2 vs the host's "
+                                       "fixed band mean) is not equilibrium-preserving; kept as the documented defect")
+def test_band_mapping_preserves_hydrostatic_equilibrium():
+    Ew, Ed = _equilibrium_exchange(1.0, 0.0, "band")
     assert abs(Ew) < 1e-3 and abs(Ed) < 1e-3, (Ew, Ed)
-    # half full with the water table at the fill's own level (0.325 m deep): still hydrostatic on both sides
-    Ew, Ed = _equilibrium_exchange(0.5, 0.325)
+    Ew, Ed = _equilibrium_exchange(0.5, 0.325, "band")
     assert abs(Ew) < 1e-3 and abs(Ed) < 1e-3, (Ew, Ed)
 
 
-def test_wall_mapping_defect_magnitude_is_the_reviewed_one():
-    # the characterization of the defect as reviewed (the numbers Codex reported, reproduced): kept so a change to the
-    # mapping is visible in the suite as a change of these values
-    Ew, Ed = _equilibrium_exchange(1.0, 0.0)
+def test_band_mapping_defect_magnitude_is_the_reviewed_one():
+    Ew, Ed = _equilibrium_exchange(1.0, 0.0, "band")
     assert Ew == pytest.approx(-0.17509, abs=2e-3) and Ed == 0.0
-    Ew, Ed = _equilibrium_exchange(0.5, 0.325)
+    Ew, Ed = _equilibrium_exchange(0.5, 0.325, "band")
     assert Ew == pytest.approx(0.779, abs=0.02) and Ed == pytest.approx(-0.519, abs=0.02)
+
+
+# ---- W4b-1b E1: the layer mapping exchanges nothing in hydrostatic equilibrium, at any fill level -----------
+@pytest.mark.parametrize("fill,wt,kind", [(1.0, 0.0, "pad"), (0.5, 0.325, "pad"), (0.25, 0.4875, "pad"), (0.5, 0.15, "fo")])
+def test_layer_mapping_preserves_hydrostatic_equilibrium(fill, wt, kind):
+    # the sub-models start from the whole band's mean (the coupled run's t = 0 state, an empty fill); the test fills the
+    # trench instantly, so the dry contact relaxes over fixed boundaries (loam: exactly zero by chunk 39, clay by 29)
+    # before the equilibrium is read
+    Ew, Ed = _equilibrium_exchange(fill, wt, "layers", kind=kind, chunks=60)
+    assert abs(Ew) < 1e-3 and abs(Ed) < 1e-3, (Ew, Ed)
+
+
+# ---- E2: a level difference drives a flux of the right sign, of the right order ------------------------------
+def test_layer_mapping_sign_and_order_for_a_level_offset():
+    c, net, cfg = _chain_on_hydrostatic_host("pad", "loam", 0.325 + 0.05, 0.21, "layers")     # table 5 cm BELOW the fill level
+    V = net.V_max() * 0.5
+    for _ in range(20):
+        E, Ew, Ed, F, *_ = c._advance_submodels(0.003472, V, c.contacts(V))
+    loss = float(Ew.sum())
+    c2, net2, _ = _chain_on_hydrostatic_host("pad", "loam", 0.325 - 0.05, 0.21, "layers")   # 5 cm ABOVE
+    for _ in range(20):
+        E2, Ew2, Ed2, F2, *_ = c2._advance_submodels(0.003472, V, c2.contacts(V))
+    gain = float(Ew2.sum())
+    assert loss > 0 > gain
+    seg = net.segments[0]; r_eq = (2 * seg.D + seg.w) / (2 * np.pi)
+    wet = c._wall_bc(seg, V[0])[1]
+    analytic = 2 * np.pi * 0.25 * 0.05 / np.log(0.5 / r_eq) * 4.2 * wet         # loam K_s, the submerged share of the wall
+    assert analytic / 2 < loss < 2 * analytic, (loss, analytic)
+
+
+# ---- E3: the steady flux of a saturated annulus is the analytic conductance ---------------------------------
+def test_layer_mapping_steady_flux_matches_the_annulus_conductance():
+    c, net, cfg = _chain_on_hydrostatic_host("pad", "loam", 0.05, 0.21, "layers")           # full fill, table 5 cm below the surface
+    V = net.V_max()
+    hist = []
+    for _ in range(200):
+        E, Ew, Ed, F, *_ = c._advance_submodels(0.003472, V, c.contacts(V))
+        hist.append(float(Ew.sum()))
+    seg = net.segments[0]; r_eq = (2 * seg.D + seg.w) / (2 * np.pi)
+    analytic = 2 * np.pi * 0.25 * 0.05 / np.log(0.5 / r_eq) * 4.2
+    assert hist[-1] == pytest.approx(analytic, rel=0.05), (hist[-1], analytic)
+    assert abs(hist[-1] - hist[-20]) < 0.01 * analytic                                     # steady
+
+
+# ---- E4: the per-layer placement conserves the contact's rate and respects the fill level ----------------------
+def test_layer_placement_conserves_and_respects_the_level():
+    c, net, cfg = _chain_on_hydrostatic_host("pad", "loam", 0.325, 0.21, "layers")
+    V = net.V_max() * 0.5
+    cts = c.contacts(V)
+    bc, wet, fw, fd, s, u = cts[0]
+    z_f = net.segments[0].D - (net.segments[0].h_of_V(V[0]) - net.segments[0].z_bed)
+    cdepth = cfg.centre_depth_k()[cfg.band_layers()]
+    assert z_f == pytest.approx(0.325) and s.sum() + u.sum() == pytest.approx(cfg.thick_k()[cfg.band_layers()].sum())
+    z_top = z_f - 1 / 14.5                                          # the wet contact reaches the fill's fringe (h_ae,f above the level)
+    assert np.all(s[cdepth + 0.03125 <= z_top + 1e-12] == 0.0) and np.all(u[cdepth - 0.03125 >= z_top - 1e-12] == 0.0)
+    top_k = cdepth - 0.03125; bot_k = cdepth + 0.03125
+    mid_wet = 0.5 * (np.maximum(top_k, z_top) + bot_k)
+    assert bc[0] == "head" and bc[1] == pytest.approx(float((s * (mid_wet - z_f)).sum() / s.sum()))
+    src3 = np.zeros((cfg.nz, cfg.ny, cfg.nx))
+    lay = 0.3 * s / s.sum() - 0.1 * u / u.sum()                     # a wet loss of 0.3 and a dry gain of 0.1 m^3/d
+    for (j, i) in c.seg_kernel[0]:
+        src3[c.host.band, j, i] += lay / len(c.seg_kernel[0])
+    assert src3.sum() == pytest.approx(0.2, abs=1e-12)
+    f = ph.layer_source_field(cfg, src3)
+    assert float((f * cfg.thick_k()[:, None, None]).sum() * cfg.area) == pytest.approx(0.2, abs=1e-12)
+
+
+# ---- W4b-1b M7: the column faces and their balance (pure) ---------------------------------------------------
+def test_column_faces_sign_and_balance():
+    c = ph.HostConfig(soil="clay", nx=3, ny=3, nz=4, L=0.75, W=0.6, H=1.0, thick=[0.25] * 4, sump_cells=((1, 1),))
+    vx = np.zeros((4, 3, 4)); vy = np.zeros((4, 4, 3)); vz = np.zeros((5, 3, 3))
+    vx[:, 1, 1] = 0.1                                  # +x flux entering (1,1) through its low x face, every layer
+    vx[:, 1, 2] = 0.04                                 # +x flux LEAVING through its high x face
+    vz[3, 1, 1] = -0.02                                # the liner face: -z = downward = leaving the top cell, entering the column
+    f_top = ph.column_faces(c, (vx, vy, vz), [(1, 1)], top_only=True)[(1, 1)]
+    f_col = ph.column_faces(c, (vx, vy, vz), [(1, 1)], top_only=False)[(1, 1)]
+    assert f_top["x_lo"] == pytest.approx(0.1 * 0.2 * 0.25) and f_top["x_hi"] == pytest.approx(-0.04 * 0.2 * 0.25)
+    assert f_top["z_lo"] == pytest.approx(-0.02 * 0.05) and f_top["z_hi"] == 0.0
+    assert f_col["x_lo"] == pytest.approx(0.1 * 0.2 * 0.75) and f_col["z_hi"] == pytest.approx(+0.02 * 0.05) and f_col["z_lo"] == 0.0
+    rows = []
+    for k in range(3):
+        rows.append(dict(t0=0.01 * k, dt=0.01, faces_top={"1,1": dict(f_top)}, faces_col={"1,1": dict(f_col)},
+                         source_top={"1,1": -0.5}, source_col={"1,1": 0.0}, store_top={"1,1": 0.02 - 0.001 * k}, store_col={"1,1": 0.3 + 0.0002 * k}))
+    b = ph.column_balance(rows, (1, 1))
+    assert b["t"].tolist() == pytest.approx([0.0, 0.01, 0.02, 0.03])
+    assert b["top"]["source"][-1] == pytest.approx(-0.5 * 0.03)
+    # the face rate is 0 at t = 0 (a hydrostatic start) and f at every chunk end: trapezoids 0.5 f dt + f dt + f dt
+    assert b["top"]["faces"][-1] == pytest.approx((f_top["x_lo"] + f_top["x_hi"] + f_top["z_lo"]) * 0.025)
+    assert b["top"]["residual"].shape == (4,) and np.isfinite(b["top"]["residual"]).all() and b["col"]["gross"][-1] > 0

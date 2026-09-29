@@ -212,8 +212,17 @@ RAIN_RATE = float(os.environ.get("PF_RAIN_RATE", "0.5"))
 TWO_STORM = os.environ.get("PF_TWO_STORM", "").strip() == "1"
 if TWO_STORM and STORM_DUR != 0.30:
     raise SystemExit("PF_TWO_STORM=1 fixes the registered sequence; do not also set PF_STORM_DUR")
+# W4b-1b (prereg 2026-09-29 §2.3): the recession length as a TAGGED knob (_rd<v>); absent = the registered 0.30 d,
+# so every banked tag is byte-identical. The long-recession fo6 rerun uses PF_REC_DUR=1.5.
+REC_DUR = os.environ.get("PF_REC_DUR", "").strip()
+REC_DUR = float(REC_DUR) if REC_DUR else None
+if REC_DUR is not None and TWO_STORM:
+    raise SystemExit("PF_REC_DUR belongs to the single-storm sequence; do not combine with PF_TWO_STORM")
+if REC_DUR is not None and REC_DUR <= 0:
+    raise SystemExit("PF_REC_DUR must be positive")
 STORM = dict(rate=RAIN_RATE, storm_dur=STORM_DUR,
-             t_end=(1.10 if TWO_STORM else (0.50 if STORM_DUR == 0.30 else STORM_DUR + 0.30)))
+             t_end=(1.10 if TWO_STORM else (STORM_DUR + REC_DUR if REC_DUR is not None
+                                            else (0.50 if STORM_DUR == 0.30 else STORM_DUR + 0.30))))
 
 N_STORM_FRAMES = 40 if (PAD_ON or FREE_OUTLET) else 20   # metered modes storm-densified (A1 #8)
 N_REC_FRAMES = 40 if (PAD_ON or FREE_OUTLET) else 20     # + rec-densified (iter-2 #4: books trapezoid)
@@ -705,16 +714,17 @@ def run_scenario(soil_name, out_root):
     else:
         sdsuf = "" if STORM_DUR == 0.30 else f"_sd{STORM_DUR:g}"   # A0: forcing duration tagged
     rrsuf = "" if RAIN_RATE == 0.5 else f"_rr{RAIN_RATE:g}"    # B0: rain intensity tagged
+    rdsuf = "" if REC_DUR is None else f"_rd{REC_DUR:g}"        # W4b-1b: non-default recession length tagged
     if FEATURE_ON:
         sb = f"_sb{SETBACK}" if SETBACK else ""
         kssuf = "" if FEAT_KS == 864.0 else f"_ks{FEAT_KS:g}"  # E1: non-default fill Ks tagged
         tdsuf = "" if TRENCH_DEPTH == H else f"_td{TRENCH_DEPTH:g}"  # FO: shallow trench tagged
         tag = (f"{soil_name}_feat_w{TRENCH_W:g}{sb}{kssuf}{tdsuf}{wellsuf}{'_nogw' if nogw else ''}"
-               f"{padsuf}{fosuf}{sysuf}{toesuf}{icsuf}{sdsuf}{rrsuf}{tolsuf}{zsuf}{sssuf}{pcsuf}{etasuf}"
+               f"{padsuf}{fosuf}{sysuf}{toesuf}{icsuf}{sdsuf}{rrsuf}{rdsuf}{tolsuf}{zsuf}{sssuf}{pcsuf}{etasuf}"
                f"{hsuf}{basalsuf}{runonsuf}{gridsuf}")
     else:
         tag = (f"{soil_name}_base{'_nogw' if nogw else ''}"
-               f"{padsuf}{fosuf}{sysuf}{toesuf}{icsuf}{sdsuf}{rrsuf}{tolsuf}{zsuf}{sssuf}{pcsuf}{etasuf}"
+               f"{padsuf}{fosuf}{sysuf}{toesuf}{icsuf}{sdsuf}{rrsuf}{rdsuf}{tolsuf}{zsuf}{sssuf}{pcsuf}{etasuf}"
                f"{hsuf}{basalsuf}{runonsuf}{gridsuf}")
     out_dir = os.path.join(out_root, tag)
     mkdir(out_dir)
@@ -846,7 +856,7 @@ def run_scenario(soil_name, out_root):
              feature_on=FEATURE_ON, trench_w=(TRENCH_W if FEATURE_ON else np.nan),
              trench_depth=(TRENCH_DEPTH if FEATURE_ON else np.nan), setback_cells=SETBACK,
              dz_scale=np.array(dz_scale_list()), zgrowth=ZGROWTH,
-             rate=rate, storm_dur=storm_dur, t_end=t_end, nogw=nogw,
+             rate=rate, storm_dur=storm_dur, t_end=t_end, nogw=nogw, rec_dur=(REC_DUR if REC_DUR is not None else np.nan),
              precond=PRECOND, eta_choice=ETA, substeps=SUBSTEPS, rec_precond=(REC_PRECOND or ""),
              rec_substeps=REC_SUBSTEPS, rec_tol=(REC_TOL or ""), storm_source=src_tag,   # G0 §7.15 provenance
              maxfail=MAXFAIL, rec_maxfail=REC_MAXFAIL,                                    # G0 §7.16 provenance

@@ -103,6 +103,7 @@ class HostConfig:
     toe_drop: float = 0.0      # FO §7: the last `toe_rows` rows fall `toe_drop` in total (slope override)
     toe_rows: int = 1
     pad: dict = None           # pad_geometry.build kwargs (pad_len, berm_sy, pad_sy, gap_side); None = the plain tilted-V
+    velocities: bool = False   # W4b-1b M7: Solver.PrintVelocities (face Darcy fluxes at every dump, for the column balance)
     geo: dict = field(default=None, init=False, repr=False, compare=False)
 
     def __post_init__(self):
@@ -243,6 +244,13 @@ def surface_deviation_field(cfg, deviation):
     f = np.zeros((cfg.nz, cfg.ny, cfg.nx))
     f[-1] = np.asarray(deviation, float) / cfg.thick_k()[-1]
     return f
+
+
+def layer_source_field(cfg, src3):
+    """EvapTransFile field (nz, ny, nx) [1/d] from a per-CELL volume rate (nz, ny, nx) [m^3/d] (W4b-1b: the contact's
+    own layer weights place the exchange; ParFlow applies the rate per true cell volume)."""
+    src3 = np.asarray(src3, float)
+    return src3 / (cfg.area * cfg.thick_k()[:, None, None])
 
 
 def source_field(cfg, sub_source, layers=None):
@@ -416,6 +424,8 @@ def build_host_run(name, cfg, work_dir, *, ic, stop, dump, dt0, max_step, top=("
     r.Solver.Nonlinear.StepTol = 1e-16; r.Solver.Nonlinear.Globalization = "LineSearch"
     r.Solver.Linear.KrylovDimension = 20; r.Solver.Linear.MaxRestart = 2; r.Solver.Linear.Preconditioner = cfg.precond
     r.Solver.PrintOverlandSum = True
+    if cfg.velocities:
+        r.Solver.PrintVelocities = True
     if evap_pfb is not None:
         r.Solver.PrintEvapTransSum = True
     return r
@@ -436,6 +446,43 @@ def read_frame(work_dir, name, i, require_overland=False, require_evap=False):
     O = np.asarray(read_pfb(of)) if os.path.exists(of) else None
     E = np.asarray(read_pfb(ef)) if os.path.exists(ef) else None
     return P, S, O, E
+
+
+def read_velocities(work_dir, name, i):
+    """(velx (nz, ny, nx+1), vely (nz, ny+1, nx), velz (nz+1, ny, nx)) Darcy fluxes [m/d] at dump i (ParFlow's staggered
+    face output; the domain-boundary planes are zero)."""
+    from parflow.tools.io import read_pfb
+    out = []
+    for ax in ("velx", "vely", "velz"):
+        f = os.path.join(work_dir, f"{name}.out.{ax}.{i:05d}.pfb")
+        if not os.path.exists(f):
+            raise RuntimeError(f"required meter missing: {f}")
+        out.append(np.asarray(read_pfb(f)))
+    return tuple(out)
+
+
+def column_faces(cfg, vel, cells, top_only=False):
+    """Per cell (j, i): the volume rates [m^3/d, positive INTO the cell] across the six faces of its top cell (top_only) or
+    of the whole column below the top cell's bottom face: x_lo, x_hi, y_lo, y_hi, z_lo (the liner face for the top cell;
+    the domain bottom for the column), z_hi (the top face: not a subsurface flux, 0). A face's rate = flux x area, with
+    the sign turned so that + enters the cell. ParFlow's velz index k is the face between layers k-1 and k."""
+    vx, vy, vz = vel
+    tk = cfg.thick_k()
+    out = {}
+    for (j, i) in cells:
+        ks = [cfg.nz - 1] if top_only else list(range(0, cfg.nz - 1))
+        x_lo = float(sum(vx[k, j, i] * cfg.dy * tk[k] for k in ks))            # +x flux at the low face enters
+        x_hi = -float(sum(vx[k, j, i + 1] * cfg.dy * tk[k] for k in ks))
+        y_lo = float(sum(vy[k, j, i] * cfg.dx * tk[k] for k in ks))
+        y_hi = -float(sum(vy[k, j + 1, i] * cfg.dx * tk[k] for k in ks))
+        if top_only:
+            z_lo = float(vz[cfg.nz - 1, j, i] * cfg.area)                       # the liner face: +z flux enters the top cell
+            z_hi = 0.0
+        else:
+            z_lo = float(vz[0, j, i] * cfg.area)
+            z_hi = -float(vz[cfg.nz - 1, j, i] * cfg.area)                      # the liner face, seen from below
+        out[(j, i)] = dict(x_lo=x_lo, x_hi=x_hi, y_lo=y_lo, y_hi=y_hi, z_lo=z_lo, z_hi=z_hi)
+    return out
 
 
 def applied_source_volume(cfg, evaptranssum):
@@ -508,6 +555,10 @@ class ParFlowHost:
     def psi_kernel(self, cells):
         return np.array([float(self.press[self.band, j, i].mean()) for (j, i) in cells])
 
+    def psi_layers(self, cells):
+        """The band layers' pressure, each the mean over `cells` (W4b-1b: the per-layer far field of the contacts)."""
+        return np.array([self.press[self.band, j, i] for (j, i) in cells]).mean(axis=0)
+
     def psi_band(self, cells, weights="thickness"):
         """Band-mean pressure per cell with thickness or uniform layer weights (W4b M4; the two coincide on a
         uniform vertical grid)."""
@@ -567,7 +618,10 @@ class ParFlowHost:
         src = np.asarray(sub_source, float)
         base, dev = split_top_flux(top)
         ev = None
-        field = source_field(cfg, src, self.band) if np.any(src != 0.0) else None
+        if src.ndim == 3:                                 # per-cell volume rates (W4b-1b layer placement)
+            field = layer_source_field(cfg, src) if np.any(src != 0.0) else None
+        else:
+            field = source_field(cfg, src, self.band) if np.any(src != 0.0) else None
         if np.any(dev != 0.0):
             sf = surface_deviation_field(cfg, dev)
             field = sf if field is None else field + sf
@@ -633,6 +687,15 @@ class ParFlowHost:
         row["dry_out"] = len(dry)
         row["pond_sump"] = [float(self.pond[c]) for c in self.sump]
         row["edge_out"] = [float(v) for v in O[0, -1, :]]                   # the y = W edge row per column (the lane meters)
+        if cfg.velocities and self.sump:
+            vel = read_velocities(wd, name, 1)
+            row["faces_top"] = {f"{j},{i}": v for (j, i), v in column_faces(cfg, vel, self.sump, top_only=True).items()}
+            row["faces_col"] = {f"{j},{i}": v for (j, i), v in column_faces(cfg, vel, self.sump, top_only=False).items()}
+            row["source_top"] = {f"{j},{i}": float(dev[j, i] * self.area) for (j, i) in self.sump}       # the drain/spill sink [m^3/d]
+            row["source_col"] = {f"{j},{i}": (float((src[:, j, i][:-1]).sum()) if src.ndim == 3 else float(src[j, i])) for (j, i) in self.sump}
+            por = SOILS[cfg.soil]["theta_s"]
+            row["store_top"] = {f"{j},{i}": float(por * S[-1, j, i] * cfg.thick_k()[-1] * self.area) for (j, i) in self.sump}
+            row["store_col"] = {f"{j},{i}": float((por * S[:-1, j, i] * cfg.thick_k()[:-1]).sum() * self.area) for (j, i) in self.sump}
         row["over_total"] = over
         row["sump_soil"] = self.sump_soil()                                  # soil water in the sump columns after the chunk
         row["dS_sump_soil"] = row["sump_soil"] - Q_before
@@ -696,3 +759,30 @@ def lane_series(rows, cols):
     t = np.array([0.0] + [r["t0"] + r["dt"] for r in rows])
     v = np.concatenate([[0.0], np.cumsum([sum(r["edge_out"][i] for i in cols) for r in rows])])
     return t, v
+
+
+def column_balance(rows, cell):
+    """The finite-volume balance of one sump cell's top cell and of its column (W4b-1b C3) from chunk rows that carry
+    the face rates (`faces_top` / `faces_col`, at chunk ends), the applied sink/source and the stored water. Face
+    volumes are trapezoids over successive chunk ends (an approximation of the same kind as the references' Manning
+    meter); the residual = storage change - (faces + sources) is reported, not assumed zero. Returns cumulative
+    series per term and the residual, for the top cell and the column."""
+    key = f"{cell[0]},{cell[1]}"
+    t = np.array([0.0] + [r["t0"] + r["dt"] for r in rows])
+    out = {}
+    for part, fk, sk, stk in (("top", "faces_top", "source_top", "store_top"), ("col", "faces_col", "source_col", "store_col")):
+        faces = {f: np.array([0.0] + [r[fk][key][f] for r in rows]) for f in ("x_lo", "x_hi", "y_lo", "y_hi", "z_lo", "z_hi")}
+        src = np.array([0.0] + [r[sk][key] for r in rows])
+        store = np.array([np.nan] + [r[stk][key] for r in rows])
+        cum = {}
+        for f, v in faces.items():
+            cum[f] = np.concatenate([[0.0], np.cumsum(0.5 * (v[1:] + v[:-1]) * np.diff(t))])
+        cum["source"] = np.concatenate([[0.0], np.cumsum(src[1:] * np.diff(t))])          # the sink/source is a chunk constant
+        cum["faces"] = sum(cum[f] for f in faces)
+        dS = store - store[1] if len(store) > 1 else store
+        cum["dS"] = np.where(np.isnan(dS), 0.0, dS)
+        cum["residual"] = cum["dS"] - cum["faces"] - cum["source"]
+        cum["gross"] = np.concatenate([[0.0], np.cumsum(sum(np.abs(0.5 * (v[1:] + v[:-1])) for v in faces.values()) * np.diff(t))]) + np.abs(cum["source"])
+        out[part] = cum
+    out["t"] = t
+    return out

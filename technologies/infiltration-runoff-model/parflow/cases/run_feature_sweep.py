@@ -312,6 +312,7 @@ def tag_for(env, grid):
         sdsuf = "" if sd == 0.30 else f"_sd{sd:g}"
     rr = float(env.get("PF_RAIN_RATE", "0.5"))
     rrsuf = "" if rr == 0.5 else f"_rr{rr:g}"    # B0: non-default rain rate tagged
+    rdsuf = "" if not env.get("PF_REC_DUR", "").strip() else f"_rd{float(env['PF_REC_DUR']):g}"   # W4b-1b: recession length
     soil = env.get("PF_SCENARIOS", "clay").strip() or "clay"   # B0: loam cases
     feature_on = env.get("PF_FEATURE", "1") != "0"
     nogw = env.get("PF_NOGW", "") == "1"
@@ -324,8 +325,8 @@ def tag_for(env, grid):
         td = float(env.get("PF_TRENCH_DEPTH", "1.0"))
         tdsuf = "" if td == 1.0 else f"_td{td:g}"    # FO spike: shallow trench tagged
         return (f"{soil}_feat_w{w:g}{sbs}{kssuf}{tdsuf}{wellsuf}{'_nogw' if nogw else ''}{padsuf}{fosuf}"
-                f"{sysuf}{toesuf}{icsuf}{sdsuf}{rrsuf}{tolsuf}{zsuf}{sssuf}{pcsuf}{etasuf}{hsuf}{gridsuf}")
-    return (f"{soil}_base{'_nogw' if nogw else ''}{padsuf}{fosuf}{sysuf}{toesuf}{icsuf}{sdsuf}{rrsuf}"
+                f"{sysuf}{toesuf}{icsuf}{sdsuf}{rrsuf}{rdsuf}{tolsuf}{zsuf}{sssuf}{pcsuf}{etasuf}{hsuf}{gridsuf}")
+    return (f"{soil}_base{'_nogw' if nogw else ''}{padsuf}{fosuf}{sysuf}{toesuf}{icsuf}{sdsuf}{rrsuf}{rdsuf}"
             f"{tolsuf}{zsuf}{sssuf}{pcsuf}{etasuf}{hsuf}{gridsuf}")
 
 
