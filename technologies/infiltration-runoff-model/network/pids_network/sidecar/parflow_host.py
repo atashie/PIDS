@@ -633,6 +633,10 @@ class ParFlowHost:
         S_before, P_before = self.storage(), self.pond_volume()
         Q_before = self.sump_soil()
         p0, s0 = self.press, self._satur_now()
+        if cfg.velocities and self.sump:                  # the column balance needs the stores BEFORE the chunk too
+            por0 = SOILS[cfg.soil]["theta_s"]
+            store_top_before = {f"{j},{i}": float(por0 * s0[-1, j, i] * cfg.thick_k()[-1] * self.area) for (j, i) in self.sump}
+            store_col_before = {f"{j},{i}": float((por0 * s0[:-1, j, i] * cfg.thick_k()[:-1]).sum() * self.area) for (j, i) in self.sump}
         t0 = time.perf_counter()
         done = None
         for a in range(len(LADDER)):
@@ -696,6 +700,7 @@ class ParFlowHost:
             por = SOILS[cfg.soil]["theta_s"]
             row["store_top"] = {f"{j},{i}": float(por * S[-1, j, i] * cfg.thick_k()[-1] * self.area) for (j, i) in self.sump}
             row["store_col"] = {f"{j},{i}": float((por * S[:-1, j, i] * cfg.thick_k()[:-1]).sum() * self.area) for (j, i) in self.sump}
+            row["store_top_before"], row["store_col_before"] = store_top_before, store_col_before
         row["over_total"] = over
         row["sump_soil"] = self.sump_soil()                                  # soil water in the sump columns after the chunk
         row["dS_sump_soil"] = row["sump_soil"] - Q_before
@@ -761,27 +766,33 @@ def lane_series(rows, cols):
     return t, v
 
 
-def column_balance(rows, cell):
+def column_balance(rows, cell, sump_index=None, area=None):
     """The finite-volume balance of one sump cell's top cell and of its column (W4b-1b C3) from chunk rows that carry
     the face rates (`faces_top` / `faces_col`, at chunk ends), the applied sink/source and the stored water. Face
     volumes are trapezoids over successive chunk ends (an approximation of the same kind as the references' Manning
-    meter); the residual = storage change - (faces + sources) is reported, not assumed zero. Returns cumulative
-    series per term and the residual, for the top cell and the column."""
+    meter); the residual = storage change - (faces + sources [+ for the top cell: the surface intake = rain in minus
+    the pond change, which the velocity files do not carry]) is reported, not assumed zero. `sump_index` / `area`
+    locate the cell in `pond_sump` for the surface term. Returns cumulative series per term and the residual."""
     key = f"{cell[0]},{cell[1]}"
     t = np.array([0.0] + [r["t0"] + r["dt"] for r in rows])
     out = {}
     for part, fk, sk, stk in (("top", "faces_top", "source_top", "store_top"), ("col", "faces_col", "source_col", "store_col")):
         faces = {f: np.array([0.0] + [r[fk][key][f] for r in rows]) for f in ("x_lo", "x_hi", "y_lo", "y_hi", "z_lo", "z_hi")}
         src = np.array([0.0] + [r[sk][key] for r in rows])
-        store = np.array([np.nan] + [r[stk][key] for r in rows])
+        store = np.array([rows[0].get(stk + "_before", {}).get(key, np.nan)] + [r[stk][key] for r in rows])
         cum = {}
         for f, v in faces.items():
             cum[f] = np.concatenate([[0.0], np.cumsum(0.5 * (v[1:] + v[:-1]) * np.diff(t))])
         cum["source"] = np.concatenate([[0.0], np.cumsum(src[1:] * np.diff(t))])          # the sink/source is a chunk constant
         cum["faces"] = sum(cum[f] for f in faces)
-        dS = store - store[1] if len(store) > 1 else store
+        cum["surface"] = np.zeros_like(t)
+        if part == "top" and sump_index is not None and area is not None:
+            rain_in = np.concatenate([[0.0], np.cumsum([r["base_rain"] * area * r["dt"] for r in rows])])
+            pond = np.array([0.0] + [r["pond_sump"][sump_index] for r in rows]) * area
+            cum["surface"] = rain_in - (pond - pond[0])
+        dS = store - (store[0] if np.isfinite(store[0]) else store[1])       # from t = 0 when the pre-chunk store is known
         cum["dS"] = np.where(np.isnan(dS), 0.0, dS)
-        cum["residual"] = cum["dS"] - cum["faces"] - cum["source"]
+        cum["residual"] = cum["dS"] - cum["faces"] - cum["source"] - cum["surface"]
         cum["gross"] = np.concatenate([[0.0], np.cumsum(sum(np.abs(0.5 * (v[1:] + v[:-1])) for v in faces.values()) * np.diff(t))]) + np.abs(cum["source"])
         out[part] = cum
     out["t"] = t

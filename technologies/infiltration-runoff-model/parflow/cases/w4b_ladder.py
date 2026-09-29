@@ -329,8 +329,8 @@ def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, ent
     out["over_not_edge_m3"] = float(sum(r["over_total"] for r in rows)) - out["all_m3"]
     if cfg.velocities:
         bal = {}
-        for cell in cfg.sump_cells:
-            b = ph.column_balance(rows, cell)
+        for idx, cell in enumerate(cfg.sump_cells):
+            b = ph.column_balance(rows, cell, sump_index=idx, area=cfg.area)
             bal[f"{cell[0]},{cell[1]}"] = {part: dict(dS=float(b[part]["dS"][-1]), faces=float(b[part]["faces"][-1]), source=float(b[part]["source"][-1]),
                                                      residual=float(b[part]["residual"][-1]), gross=float(b[part]["gross"][-1]),
                                                      liner=float(b[part]["z_lo" if part == "top" else "z_hi"][-1]), x=float(b[part]["x_lo"][-1] + b[part]["x_hi"][-1]),
@@ -346,7 +346,8 @@ def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, ent
         idx = int(np.argmin(np.abs(res.times - T_END)))
         out["vessel_fill_end"] = float(res.V_seg[idx].sum() / info["V_max_total"])
         out["vessel_fill_storm_end"] = float(res.V_seg[int(np.argmin(np.abs(res.times - STORM)))].sum() / info["V_max_total"])
-        out["vessel_fill_min_recession"] = float(res.V_seg[res.times >= STORM - 1e-9].sum(axis=1).min() / info["V_max_total"])
+        rec = res.V_seg[res.times >= STORM - 1e-9]
+        out["vessel_fill_min_recession"] = float(rec.sum(axis=1).min() / info["V_max_total"]) if rec.size else float("nan")
     host.save(os.path.join(wd, "coupled.npz"), times=res.times, pond_sump=res.pond_sump, runoff_rate=res.runoff_rate,
               outlet_rate=res.outlet_rate, exchange_rate=res.exchange_rate, exchange_wet=res.exchange_wet, exchange_dry=res.exchange_dry,
               far_rate=res.far_rate, exchange_gap=res.exchange_gap, V_seg=res.V_seg, spill=res.spill, return_seg=res.return_seg,

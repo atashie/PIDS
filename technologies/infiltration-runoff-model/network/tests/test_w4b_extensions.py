@@ -430,10 +430,14 @@ def test_column_faces_sign_and_balance():
     rows = []
     for k in range(3):
         rows.append(dict(t0=0.01 * k, dt=0.01, faces_top={"1,1": dict(f_top)}, faces_col={"1,1": dict(f_col)},
-                         source_top={"1,1": -0.5}, source_col={"1,1": 0.0}, store_top={"1,1": 0.02 - 0.001 * k}, store_col={"1,1": 0.3 + 0.0002 * k}))
-    b = ph.column_balance(rows, (1, 1))
+                         source_top={"1,1": -0.5}, source_col={"1,1": 0.0}, store_top={"1,1": 0.02 - 0.001 * k}, store_col={"1,1": 0.3 + 0.0002 * k},
+                         store_top_before={"1,1": 0.021}, store_col_before={"1,1": 0.2998}, base_rain=0.5, pond_sump=[0.002 * (k + 1)]))
+    b = ph.column_balance(rows, (1, 1), sump_index=0, area=0.05)
+    assert b["top"]["surface"][-1] == pytest.approx(0.5 * 0.05 * 0.03 - 0.006 * 0.05)        # rain in minus the pond change
+    assert b["col"]["surface"][-1] == 0.0
     assert b["t"].tolist() == pytest.approx([0.0, 0.01, 0.02, 0.03])
     assert b["top"]["source"][-1] == pytest.approx(-0.5 * 0.03)
     # the face rate is 0 at t = 0 (a hydrostatic start) and f at every chunk end: trapezoids 0.5 f dt + f dt + f dt
     assert b["top"]["faces"][-1] == pytest.approx((f_top["x_lo"] + f_top["x_hi"] + f_top["z_lo"]) * 0.025)
     assert b["top"]["residual"].shape == (4,) and np.isfinite(b["top"]["residual"]).all() and b["col"]["gross"][-1] > 0
+    assert b["top"]["dS"][-1] == pytest.approx(0.018 - 0.021) and b["top"]["dS"][0] == 0.0          # from the pre-chunk store
