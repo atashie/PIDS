@@ -136,5 +136,17 @@ coupled run.
    fixed boundaries: the test fills the trench instantly while the sub-models start from the whole band's mean (a
    coupled run starts with an empty fill, where the two coincide), and the dry model's relaxation from that state
    is the transient E1 must not count (measured: the dry contact's drip decays from −0.12 m³/d to exactly 0 by
-   chunk 39 in loam, from −0.042 to 0 by chunk 29 in clay; the wet contact is 0 from the first chunk). The fringe water is not in the vessel's V (a drainable store) — the
+   chunk 39 in loam, from −0.042 to 0 by chunk 29 in clay; the wet contact is 0 from the first chunk).
+2. **2026-09-29, at F1's evaluation (logged with it, not before it): the lever and the CQ check's cadence.** §2.3 said
+   "ss5": the recession at ss5 stalled at 0.0024 d on three consecutive code-8 failures (the decks' first lever fails
+   on this box, as B0b found for every 0.25 m storm), so F1 ran at ss20 — the banked fo6 realization's own lever (FO
+   record: the summary npz holds the ss20 rerun). §2.3's "CQ 2.838 within 0.5 %" was written without noticing that
+   the deck keeps 40 recession frames whatever the recession's length: at 1.5 d the frames are 0.0375 d apart against
+   the banked 0.0075 d, and the CQ meter (a trapezoid of `vely` over frames) integrates the 7.5 → 0.5 m³/d drain-down
+   on one coarse interval (+3.0 % at 0.9 d; the storm-phase value on the banked cadence is +0.85 %). The CQ criterion
+   is reported as FAILED on that account; the vessel criterion (the observable the plateau target is made of) passes
+   at ≤ 0.7 pp, and the field observables F1 exists for do not depend on the CQ meter. A cleaner F1 would set
+   `PF_STORM_FROM` to reuse the banked storm and run the recession with 200 frames; not repeated here (it changes no
+   reading of the fields).
+ The fringe water is not in the vessel's V (a drainable store) — the
    storage-contract question of §2.3 in another guise; noted, not changed here.
