@@ -227,17 +227,17 @@ def evaluate_c1(r):
     for q in C1_KEYS:
         q1, q2, q4 = (r[l]["coupled"][q] for l in ("L1", "L2", "L4"))
         d1, d2 = abs(q2 - q1), abs(q4 - q2)
-        tiny = 1e-4 * max(abs(q1), 1e-6)
-        ok = (d2 <= 0.6 * d1) or (d1 < tiny and d2 < tiny)
-        row = dict(L1=q1, L2=q2, L4=q4, d1=d1, d2=d2, ratio=(d2 / d1 if d1 > 0 else 0.0), first_order=bool(ok))
+        ok = d2 <= 0.6 * d1                                   # the registered rule, no floor (Codex W4b-1b review finding 4)
+        row = dict(L1=q1, L2=q2, L4=q4, d1=d1, d2=d2, ratio=(d2 / d1 if d1 > 0 else float("inf") if d2 > 0 else 0.0), first_order=bool(ok))
         if "L1s128" in r:
             qs = r["L1s128"]["coupled"][q]
-            row.update(L1s128=qs, sub_cap_move=abs(qs - q1), sub_cap_ok=bool(abs(qs - q1) <= max(d1, tiny)))
+            row.update(L1s128=qs, sub_cap_move=abs(qs - q1), sub_cap_ok=bool(abs(qs - q1) <= d1))
         out[q] = row
     for q, key in (("dQ_gap_m3", "dQ_gap_m3"), ("dQ_edge_m3", "dQ_edge_m3")):
         if key in r["L1"]:
             out[q] = dict(L1=r["L1"][key], L2=r["L2"][key], L4=r["L4"][key], L1s128=r.get("L1s128", {}).get(key))
-    out["pass_"] = bool(all(v["first_order"] for k, v in out.items() if isinstance(v, dict) and "first_order" in v))
+    rows_ = [v for v in out.values() if isinstance(v, dict) and "first_order" in v]
+    out["pass_"] = bool(all(v["first_order"] for v in rows_) and all(v.get("sub_cap_ok", True) for v in rows_))
     out["complete"] = True
     return out
 
@@ -443,6 +443,7 @@ def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, ent
               far_rate=res.far_rate, exchange_gap=res.exchange_gap, V_seg=res.V_seg, spill=res.spill, return_seg=res.return_seg,
               outlet_vol=res.outlet_vol, seg_wet=res.seg_wet, seg_dry=res.seg_dry, seg_far=res.seg_far, seg_psi_far=res.seg_psi_far,
               seg_wet_frac=res.seg_wet_frac, seg_head=res.seg_head, seg_dS_sub=res.seg_dS_sub, seg_closure=res.seg_closure,
+              seg_psi_far_dry=res.seg_psi_far_dry, seg_s_sum=res.seg_s_sum, seg_u_sum=res.seg_u_sum,
               network_inflow=res.network_inflow, network_full=res.network_full, coupler_ledger=json.dumps(L),
               lane_gap=np.array(ph.lane_series(rows, ln.get("gap", ln["all"]))), lane_all=np.array(ph.lane_series(rows, ln["all"])))
     if log is not None:

@@ -441,3 +441,33 @@ def test_column_faces_sign_and_balance():
     assert b["top"]["faces"][-1] == pytest.approx((f_top["x_lo"] + f_top["x_hi"] + f_top["z_lo"]) * 0.025)
     assert b["top"]["residual"].shape == (4,) and np.isfinite(b["top"]["residual"]).all() and b["col"]["gross"][-1] > 0
     assert b["top"]["dS"][-1] == pytest.approx(0.018 - 0.021) and b["top"]["dS"][0] == 0.0          # from the pre-chunk store
+
+
+# ---- Codex W4b-1b review 2026-09-29 finding 1: the mapping lacks the elevation transfer of the terrain-following grid ----
+@pytest.mark.xfail(strict=True, reason="Codex W4b-1b review finding 1: the layer mapping compares the ring's LOCAL-depth layers with the "
+                                       "fill's; under the terrain-following grid the ring columns sit 0.019-0.031 m higher than the axis, "
+                                       "so a common total head reads as a drier ring (+0.156 m3/d); the elevation transfer is W4b-1c's")
+def test_layer_mapping_preserves_equilibrium_on_the_sloping_host():
+    from dataclasses import replace
+    c, net, cfg = _chain_on_hydrostatic_host("pad", "loam", 0.325, 0.21, "layers")
+    x = (np.arange(cfg.nx) + 0.5) * cfg.dx
+    c.host.cfg = replace(cfg, sx=0.05, sump_cells=())
+    c.host.press -= (0.05 * np.abs(x - cfg.xc))[None, None, :]        # a common water-table ELEVATION under the tilted V
+    c.subs = {0: c.subs[0]}; c.dry = {0: c.dry[0]}
+    V = net.V_max() * 0.5
+    for _ in range(60):
+        _, Ew, Ed, *_ = c._advance_submodels(0.003472, V, c.contacts(V))
+    assert abs(Ew.sum() * 21) < 1e-3 and abs(Ed.sum() * 21) < 1e-3, (Ew.sum() * 21, Ed.sum() * 21)
+
+
+def test_sloping_host_defect_magnitude_is_the_reviewed_one():
+    from dataclasses import replace
+    c, net, cfg = _chain_on_hydrostatic_host("pad", "loam", 0.325, 0.21, "layers")
+    x = (np.arange(cfg.nx) + 0.5) * cfg.dx
+    c.host.cfg = replace(cfg, sx=0.05, sump_cells=())
+    c.host.press -= (0.05 * np.abs(x - cfg.xc))[None, None, :]
+    c.subs = {0: c.subs[0]}; c.dry = {0: c.dry[0]}
+    V = net.V_max() * 0.5
+    for _ in range(60):
+        _, Ew, Ed, *_ = c._advance_submodels(0.003472, V, c.contacts(V))
+    assert Ew.sum() * 21 == pytest.approx(0.15633, abs=2e-3) and Ed.sum() == 0.0

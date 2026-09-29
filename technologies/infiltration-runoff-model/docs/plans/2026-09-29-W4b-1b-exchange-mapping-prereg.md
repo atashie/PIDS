@@ -157,5 +157,17 @@ coupled run.
    liner, whose every term is measured (four lateral faces, the liner face, the bottom, the kernel source, the
    storage): V3 level 1 closes at −0.0001 m³ on 0.0106 of storage change and 0.045 of lateral throughput. The drain
    provenance question is answered by the liner face directly (its cumulative flux) and by the column's balance.
+4. **2026-09-29, from the Codex review of the record (`W4b-1b_critical_review__2026-09-29.md`, eight findings, all
+   reproduced and accepted — record §8):** (i) the E-gates flattened the terrain (`sx = sy = 0`); under the
+   terrain-following grid the ring columns stand 0.019–0.031 m above the axis column, and the mapping compares
+   LOCAL-depth layers, so a common water-table elevation reads as a drier ring: +0.156 m³/d on the half-full loam
+   chain — the elevation transfer was never in §2.1 and is a mapping defect (a sloping-host equilibrium test is now in
+   the suite, xfail-strict, as the "band" test was); (ii) the dry contact's far field, the s/u sums and the archived
+   summaries' `seg_psi_far_dry` were never written by the driver (fixed; the 13 runs' dry far fields are not
+   recoverable); (iii) `evaluate_c1` applied an unregistered 1e-4 relative floor and ignored the sub-model-cap
+   check in `pass_` (both fixed; the record's C1 table re-read without the floor); (iv) §3's F1 acceptance said
+   "CQ within 0.5 %" of a series whose recession cadence is 5× the run's, and the CQ meter is an internal face
+   (§2.3's control volume for the toe delivery is not the whole fill's boundary). None of these changes the
+   package's FAIL; they change what §7 of the record may conclude from it.
  The fringe water is not in the vessel's V (a drainable store) — the
    storage-contract question of §2.3 in another guise; noted, not changed here.
