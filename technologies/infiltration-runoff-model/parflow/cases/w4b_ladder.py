@@ -108,24 +108,114 @@ C1_KEYS = ("V_storm_end_m3", "dS_network_m3", "exchange_wet_m3", "exchange_dry_m
 
 
 def gate_W4b1b(out, rungs=("V2", "V2b", "V3"), levels=None):
+    """One json per rung (`W4b1b_<rung>.json`): parallel rung processes must not overwrite each other (they did on
+    2026-09-29 with a shared file; the archives were complete and the summaries were rebuilt with `summarize_w4b1b`)."""
     log = lambda m: print(m, flush=True)
     levels = levels or [l[0] for l in LEVELS_1B]
-    res = load(out, "W4b1b") or {}
     for rung in rungs:
         kind, soil, S = RUNGS_1B[rung]
-        res.setdefault(rung, {})
+        res = load(out, f"W4b1b_{rung}") or {}
         for tag, refine, frac in LEVELS_1B:
-            if tag not in levels or tag in res[rung]:
+            if tag not in levels or tag in res:
                 continue
-            res[rung][tag] = pair(out, f"{rung}_{tag}", box(kind, soil, 0.25, sumps=True, velocities=True), kind, S, log,
-                                  refine=refine, submodel_dt_frac=frac, mapping="layers")
-            dump(out, "W4b1b", res)
-        if rung == "V2" and "L1_unlined" in levels and "L1_unlined" not in res[rung]:
-            res[rung]["L1_unlined"] = pair(out, "V2_L1_unlined", box(kind, soil, 0.25, sumps=True, liner=False, velocities=True), kind, S, log,
-                                           refine=1.0, submodel_dt_frac=1.0 / 64, mapping="layers")
-            dump(out, "W4b1b", res)
-        res[rung]["C1"] = evaluate_c1(res[rung])
-        dump(out, "W4b1b", res)
+            res[tag] = pair(out, f"{rung}_{tag}", box(kind, soil, 0.25, sumps=True, velocities=True), kind, S, log,
+                            refine=refine, submodel_dt_frac=frac, mapping="layers")
+            dump(out, f"W4b1b_{rung}", res)
+        if rung == "V2" and "L1_unlined" in levels and "L1_unlined" not in res:
+            res["L1_unlined"] = pair(out, "V2_L1_unlined", box(kind, soil, 0.25, sumps=True, liner=False, velocities=True), kind, S, log,
+                                     refine=1.0, submodel_dt_frac=1.0 / 64, mapping="layers")
+            dump(out, f"W4b1b_{rung}", res)
+        res["C1"] = evaluate_c1(res)
+        dump(out, f"W4b1b_{rung}", res)
+    return {r: load(out, f"W4b1b_{r}") for r in rungs}
+
+
+def summarize_pair_from_archive(out, tag, kind, S_drain):
+    """Rebuild a coupled/control pair's summary from its archives alone (`<tag>/coupled.npz`, `<tag>_ctl/control.npz`):
+    every number the record cites, derived from the rows and the coupler series -- the C1 quantities, the deltas, the
+    wall splits, the standing diagnostics and the C3 column balance."""
+    z = np.load(os.path.join(out, tag, "coupled.npz"), allow_pickle=True)
+    zc = np.load(os.path.join(out, tag + "_ctl", "control.npz"), allow_pickle=True)
+    rows, rc = json.loads(str(z["rows"])), json.loads(str(zc["rows"]))
+    L = json.loads(str(z["coupler_ledger"])); H = json.loads(str(z["ledger"])); Hc = json.loads(str(zc["ledger"]))
+    t = z["times"]; dts = np.diff(t); m_s = t[1:] <= STORM + 1e-9
+    V = z["V_seg"]; Vtot = V.sum(axis=1); i6 = int(np.argmin(np.abs(t - STORM)))
+    Vmax = float(L["dS_network"]) if False else None
+    cfg = box(kind, "clay", 0.25, sumps=True)                  # geometry only (lanes, area, sump cells)
+    ln = lanes(cfg, kind)
+    n_seg = V.shape[1]
+    V_max_total = S_drain
+    c = dict(chunks=len(rows), chunk_min_d=float(dts.min()), chunk_max_d=float(dts.max()), retried=H["retried"], rejected=L["rejected"],
+             trips_accepted=L["trips_accepted"], over_pond_on_trip_m3=L["over_pond_on_trip"], p_top_min_sump=H["p_top_min_sump"],
+             dry_out=H["dry_out"], pond_peak_m=float(max(max(r["pond_sump"]) for r in rows)), pond_sump_end_m3=float(z["pond_sump"][-1]),
+             resid_over_rain=L["resid"] / L["rain"], host_resid_over_rain=H["resid"] / L["rain"], host_resid_ss_over_rain=H["resid_ss"] / L["rain"],
+             ledger_gap_m3=abs(L["resid"] - H["resid"]), rain_err_m3=L["rain"] - RATE * STORM * cfg.L * cfg.W, rain_m3=L["rain"],
+             dS_network_m3=L["dS_network"], V_max_total_m3=V_max_total, network_fill=L["dS_network"] / V_max_total,
+             V_storm_end_m3=float(Vtot[i6]), V_max_frac_peak=float(Vtot.max() / V_max_total),
+             Q_outlet_m3=L["Q_outlet"], spill_m3=L["spill"], return_m3=L["return"], pending_m3=L["pending"],
+             exchange_m3=L["exchange"], exchange_wet_m3=L["exchange_wet"], exchange_dry_m3=L["exchange_dry"], far_field_m3=L["far_field"],
+             exchange_wet_storm_m3=float((z["exchange_wet"][1:] * dts)[m_s].sum()), exchange_dry_storm_m3=float((z["exchange_dry"][1:] * dts)[m_s].sum()),
+             exchange_wet_rec_m3=float((z["exchange_wet"][1:] * dts)[~m_s].sum()), exchange_dry_rec_m3=float((z["exchange_dry"][1:] * dts)[~m_s].sum()),
+             exchange_proposed_m3=L["exchange_proposed"], exchange_gap_m3=L["exchange_gap"], exchange_gap_after_m3=L["exchange_gap_after"],
+             exchange_gap_over_exchange=L["exchange_gap"] / max(abs(L["exchange"]), 1e-30), exchange_gap_after_over_exchange=L["exchange_gap_after"] / max(abs(L["exchange"]), 1e-30),
+             submodel_closure_max_over_chunks=float(np.nanmax(z["seg_closure"])) if "seg_closure" in z.files else float("nan"),
+             dS_sump_soil_m3=H["dS_sump_soil"], dS_host_m3=L["dS_host"], runoff_m3=L["runoff_out"], wall_s=H["wall_s"],
+             t_end_host=float(rows[-1]["t0"] + rows[-1]["dt"]), t_end_coupler=float(t[-1]))
+    for lane, cols in ln.items():
+        c[f"{lane}_m3"] = ph.lane_sum(rows, cols)
+    if kind == "fo":
+        c["vessel_fill_end"] = float(Vtot[-1] / V_max_total); c["vessel_fill_storm_end"] = float(Vtot[i6] / V_max_total)
+    if "faces_top" in rows[-1]:
+        bal = {}
+        for idx, cell in enumerate(cfg.sump_cells):
+            b = ph.column_balance(rows, cell, sump_index=idx, area=cfg.area)
+            bal[f"{cell[0]},{cell[1]}"] = {part: dict(dS=float(b[part]["dS"][-1]), faces=float(b[part]["faces"][-1]), source=float(b[part]["source"][-1]),
+                                                     surface=float(b[part]["surface"][-1]), residual=float(b[part]["residual"][-1]), gross=float(b[part]["gross"][-1]),
+                                                     liner=float(b[part]["z_lo" if part == "top" else "z_hi"][-1]), x=float(b[part]["x_lo"][-1] + b[part]["x_hi"][-1]),
+                                                     y=float(b[part]["y_lo"][-1] + b[part]["y_hi"][-1]))
+                                           for part in ("top", "col")}
+        c["column_balance"] = bal
+        # the column below the liner is fully measured (faces + the kernel source + storage): its residual is C3's criterion;
+        # the top cell's residual is its overland inflow from the flanks, which ParFlow does not write per face -- reported
+        # as the inferred intake (prereg §6 deviation 3), consistent with the sink - the cell's own rain when the liner holds
+        c["c3_col_residual_over_gross_max"] = float(max(abs(v["col"]["residual"]) / max(v["col"]["gross"], 1e-30) for v in bal.values()))
+        c["c3_col_residual_total_m3"] = float(sum(v["col"]["residual"] for v in bal.values()))
+        c["c3_col_gross_total_m3"] = float(sum(v["col"]["gross"] for v in bal.values()))
+        c["c3_top_overland_inferred_m3"] = float(sum(v["top"]["residual"] for v in bal.values()))
+        c["c3_top_dS_total_m3"] = float(sum(v["top"]["dS"] for v in bal.values()))
+        c["c3_liner_flux_total_m3"] = float(sum(v["top"]["liner"] for v in bal.values()))
+        c["c3_top_source_total_m3"] = float(sum(v["top"]["source"] for v in bal.values()))
+        c["c3_top_surface_total_m3"] = float(sum(v["top"]["surface"] for v in bal.values()))
+        c["c3_col_lateral_total_m3"] = float(sum(v["col"]["x"] + v["col"]["y"] for v in bal.values()))
+        c["c3_col_source_total_m3"] = float(sum(v["col"]["source"] for v in bal.values()))
+        c["c3_col_dS_total_m3"] = float(sum(v["col"]["dS"] for v in bal.values()))
+    tc = np.asarray(zc["times"], float)
+    ctl = dict(chunks=len(rc), retried=Hc["retried"], resid_over_rain=Hc["resid"] / c["rain_m3"], rain_m3=c["rain_m3"],
+               schedule_identity=bool(np.allclose([r["t0"] + r["dt"] for r in rc], tc[1:], atol=1e-9)), runoff_m3=float(sum(r["overland_out"] for r in rc)), wall_s=Hc["wall_s"])
+    for lane, cols in ln.items():
+        ctl[f"{lane}_m3"] = ph.lane_sum(rc, cols)
+    d = dict(coupled=c, control=ctl)
+    if kind == "pad":
+        d["dQ_gap_m3"] = ctl["gap_m3"] - c["gap_m3"]; d["dQ_all_m3"] = ctl["all_m3"] - c["all_m3"]; d["dQ_gap_over_S_drain"] = d["dQ_gap_m3"] / S_drain
+    else:
+        d["dQ_edge_m3"] = ctl["all_m3"] - c["all_m3"]
+    lg, lgc = z["lane_gap"], zc["lane_gap"]; dd = np.interp(lg[0], lgc[0], lgc[1]) - lg[1]
+    d["dQ_at"] = {str(tt): float(np.interp(tt, lg[0], dd)) for tt in (0.1, 0.3, 0.6, 0.65, 0.75, 0.9)}
+    return d
+
+
+def summarize_w4b1b(out, rungs=("V2", "V2b", "V3")):
+    """Rebuild `W4b1b_<rung>.json` for every archived pair, then evaluate C1."""
+    res = {}
+    for rung in rungs:
+        kind, soil, S = RUNGS_1B[rung]
+        r = {}
+        for tag in [l[0] for l in LEVELS_1B] + (["L1_unlined"] if rung == "V2" else []):
+            if os.path.exists(os.path.join(out, f"{rung}_{tag}", "coupled.npz")) and os.path.exists(os.path.join(out, f"{rung}_{tag}_ctl", "control.npz")):
+                r[tag] = summarize_pair_from_archive(out, f"{rung}_{tag}", kind, S)
+        r["C1"] = evaluate_c1(r)
+        dump(out, f"W4b1b_{rung}", r)
+        res[rung] = r
     return res
 
 
@@ -571,6 +661,8 @@ def main():
         elif g == "W4b1b":
             gate_W4b1b(a.out, rungs=tuple(r for r in a.rungs.split(",") if r) or ("V2", "V2b", "V3"),
                        levels=[l for l in a.levels.split(",") if l] or None)
+        elif g == "W4b1b_summary":
+            summarize_w4b1b(a.out, rungs=tuple(r for r in a.rungs.split(",") if r) or ("V2", "V2b", "V3"))
         else:
             raise SystemExit(f"unknown gate {g}")
         print(f"=== {g} done {time.strftime('%H:%M:%S')} ===", flush=True)

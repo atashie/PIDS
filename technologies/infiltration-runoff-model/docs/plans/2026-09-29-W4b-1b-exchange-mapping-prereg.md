@@ -148,5 +148,14 @@ coupled run.
    at ≤ 0.7 pp, and the field observables F1 exists for do not depend on the CQ meter. A cleaner F1 would set
    `PF_STORM_FROM` to reuse the banked storm and run the recession with 200 frames; not repeated here (it changes no
    reading of the fields).
+3. **2026-09-29, at C3's first evaluation (V3 level 1): the sump top cell's overland inflow is not a face flux ParFlow
+   writes.** §2.2 balanced the top cell as rain − sink − pond change against the liner face. The pit's intake is
+   overwhelmingly the SHEET FLOW arriving from the flanking cells over the surface (V3 level 1: 2.487 m³ of the
+   2.768 m³ the sinks removed; the cells' own rain is 0.285), and ParFlow's velocity files carry only subsurface
+   faces. So the top cell's residual IS that overland intake (inferred, to the µL, when the liner passes nothing);
+   it is reported as such, not as a closure. C3's criterion (residual ≤ 5 % of gross) applies to the COLUMN below the
+   liner, whose every term is measured (four lateral faces, the liner face, the bottom, the kernel source, the
+   storage): V3 level 1 closes at −0.0001 m³ on 0.0106 of storage change and 0.045 of lateral throughput. The drain
+   provenance question is answered by the liner face directly (its cumulative flux) and by the column's balance.
  The fringe water is not in the vessel's V (a drainable store) — the
    storage-contract question of §2.3 in another guise; noted, not changed here.
