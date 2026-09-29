@@ -303,7 +303,8 @@ def tag_for(env, grid):
     toesuf = "" if toe == 0 else f"_toe{toe:g}" + ("" if trows == 1 else f"_tr{trows}")  # FO §7
     # coupled recharge phase (doc 2026-07-08): drywell, uniform-psi IC, deep column
     wellsuf = "" if float(env.get("PF_WELL_W", "0")) == 0 else f"_well{float(env['PF_WELL_W']):g}"
-    icsuf = "" if "PF_IC_PSI" not in env else f"_ic{float(env['PF_IC_PSI']):g}"
+    icsuf = (f"_ic{float(env['PF_IC_PSI']):g}" if "PF_IC_PSI" in env
+             else (f"_ic{env['PF_IC_LABEL'].strip()}" if env.get("PF_IC_LABEL", "").strip() else ""))   # W4b-1c: a PFB IC by label
     hsuf = "" if float(env.get("PF_DOMAIN_H", "1.0")) == 1.0 else f"_h{float(env['PF_DOMAIN_H']):g}"
     if env.get("PF_TWO_STORM", "") == "1":       # B1 (v): the registered two-storm sequence
         sdsuf = "_2storm"

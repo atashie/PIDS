@@ -86,6 +86,9 @@ class CouplerResult:
     seg_psi_far_dry: np.ndarray = field(default_factory=lambda: np.zeros(0))  # (chunks + 1, n) the dry contact's far field [m] (layers mapping)
     seg_s_sum: np.ndarray = field(default_factory=lambda: np.zeros(0))        # (chunks + 1, n) submerged thickness over the band [m]
     seg_u_sum: np.ndarray = field(default_factory=lambda: np.zeros(0))        # (chunks + 1, n) dry thickness over the band [m]
+    picard_iters: np.ndarray = field(default_factory=lambda: np.zeros(0))     # (chunks + 1,) feedback iterations taken (W4b-1c M13)
+    picard_change: np.ndarray = field(default_factory=lambda: np.zeros(0))    # (chunks + 1,) the last iterate's relative change of E
+    picard_shift: np.ndarray = field(default_factory=lambda: np.zeros(0))     # (chunks + 1,) max |E_final - E_first| [m^3/d]
 
     def first_time(self, mask):
         idx = np.flatnonzero(np.asarray(mask))
@@ -100,7 +103,8 @@ class Coupler:
                  substeps=20, spill_to=None, d_s=None, dt_h_fn=None, adaptive_ratio=None, dt_h_min=1e-4,
                  switch_times=None, drain_q_hat_weight=0.0, drain_policy=None, chunk_rule_extrapolate=False,
                  chunk_rule_margin=0.0, d_s_full=None, return_to=None, far_field=None, entry_gate=False,
-                 h_ae_f=H_AE_SAND, exchange_correction=False, mapping="band", submodel_dt_frac=1.0 / 64):
+                 h_ae_f=H_AE_SAND, exchange_correction=False, mapping="band", submodel_dt_frac=1.0 / 64,
+                 elevation=False, picard=None):
         """spill_to / d_s (plan §3.4 rev. 3.1): the SIDECAR spills -- at each chunk boundary the pond above the rim
         d_s in a sump cell (after the drain) is moved to spill_to[cell] as a positive top flux over the next chunk
         and removed from the sump by an equal negative flux (a kinematic pit never overtops by itself). dt_h_fn(t)
@@ -160,15 +164,35 @@ class Coupler:
             raise ValueError("mapping must be band|layers")
         self.mapping = mapping
         self.submodel_dt_frac = float(submodel_dt_frac)
+        self.elevation = bool(elevation)                          # W4b-1c M9: read the far cells at the fill layer's ELEVATION
+        if self.elevation and mapping != "layers":
+            raise ValueError("elevation=True needs mapping='layers'")
+        self.picard = dict(picard) if picard else None            # W4b-1c M13: dict(max_iter, tol) or None
+        if self.picard is not None:
+            self.picard.setdefault("max_iter", 3); self.picard.setdefault("tol", 0.02)
         if mapping == "layers":
             for need in ("cfg", "band", "psi_layers"):
                 if not hasattr(host, need):
                     raise ValueError(f"mapping='layers' needs host.{need}")
             self._c = np.asarray(host.cfg.centre_depth_k(), float)[host.band]
             self._t = np.asarray(host.cfg.thick_k(), float)[host.band]
+            if self.elevation:
+                if not hasattr(host, "psi_at"):
+                    raise ValueError("elevation=True needs host.psi_at")
+                # each far cell's elevation above the fill's layer datum: its row's x-face jumps from the sump column, plus
+                # its row's surface above the segment's MEAN surface (a multi-row segment has one level over sloping rows;
+                # the along-line profile is the regular column's, W4b-1c §2.1-2.2)
+                zrow = np.asarray(host.cfg.discrete_surface_profile(), float)
+                self._dz = {}
+                for s in net.segments:
+                    i0 = (self.seg_sump.get(s.sid) or seg_kernel_cells[s.sid])[0][1]        # the segment's sump (kernel) column
+                    rows_seg = sorted({j for (j, _i) in seg_kernel_cells[s.sid]})
+                    z_seg = float(zrow[rows_seg].mean())
+                    cells = self._far_cells(s.sid)
+                    self._dz[s.sid] = host.cfg.row_elevation(cells, i0) + np.array([zrow[j] - z_seg for (j, _i) in cells])
         self.dt_h = float(dt_h)
         self.substeps = int(substeps)
-        self.timing = dict(submodels=0.0, correction=0.0, network=0.0, host=0.0, chunks=0)   # wall seconds per stage (cost record)
+        self.timing = dict(submodels=0.0, correction=0.0, network=0.0, host=0.0, picard=0.0, chunks=0)   # wall seconds per stage (cost record)
         self.solver = NetworkSolver(net)
         self.subs, self.dry = {}, {}
         if submodel is not None:
@@ -176,7 +200,7 @@ class Coupler:
                 r_eq = (2 * s.D + s.w) / (2 * np.pi) if s.kind == "channel" else 0.5 * s.w
                 r_out = submodel["r_out"][s.sid] if isinstance(submodel["r_out"], dict) else submodel["r_out"]
                 if self.mapping == "layers":
-                    psi_l = np.asarray(host.psi_layers(self._far_cells(s.sid)), float)
+                    psi_l = self._far_psi(s.sid)
                     psi0 = float((self._t * psi_l).sum() / self._t.sum())
                 else:
                     psi0 = self._psi_far(s.sid)
@@ -230,6 +254,14 @@ class Coupler:
     def _far_cells(self, sid):
         return self.far_field["cells"][sid] if self.far_field is not None else self.seg_kernel[sid]
 
+    def _far_psi(self, sid):
+        """The far cells' pressure per band layer, averaged over the cells: at the layers' local depths (W4b-1b), or with
+        `elevation` at the fill layers' ELEVATIONS -- each cell read at depth c_k + dz_cell (W4b-1c §2.1)."""
+        cells = self._far_cells(sid)
+        if not self.elevation:
+            return np.asarray(self.host.psi_layers(cells), float)
+        return np.array([self.host.psi_at([c], self._c + dz)[0] for c, dz in zip(cells, self._dz[sid])], float).mean(axis=0)
+
     def layer_weights(self, seg, V):
         """(s_k, u_k, p_k) over the host's band layers for the fill level of segment `seg` at volume V (module
         docstring): the WET thickness (submerged, plus the fill's own capillary fringe -- the layers where the fill's
@@ -263,10 +295,17 @@ class Coupler:
             if V[k] > 0.0:                                        # the wet contact's area includes the fringe (capped at the wall)
                 d = seg.h_of_V(V[k]) - seg.z_bed
                 wet = min((2 * min(d - self.h_ae_f, seg.D) + seg.w) / (2 * seg.D + seg.w), 1.0) if seg.kind == "channel" else min((d - self.h_ae_f) / seg.D, 1.0)
-            psi = np.asarray(self.host.psi_layers(self._far_cells(seg.sid)), float)
+            psi = self._far_psi(seg.sid)
             if self.far_field is not None and self.far_field.get("weights") == "uniform":
                 pass                                                  # the layer values are what they are; weights are the contact's
             S, U = float(s.sum()), float(u.sum())
+            # W4b-1c prereg §7 deviation 6: the wall's parts follow the band's partition -- no dry band thickness means no dry
+            # contact (wet = 1: otherwise the dry sub-model ran on a no-flow far boundary and shed its own initial water
+            # into the fill), no submerged thickness means no submerged contact
+            if U <= 0.0:
+                wet = 1.0
+            elif S <= 0.0:
+                wet = 0.0
             far_wet = float((s * (psi + self._off_wet)).sum() / S) if S > 0 else float("nan")
             far_dry = float((u * (psi + self._off_dry)).sum() / U) if U > 0 else float("nan")
             if S > 0 and V[k] > 0.0:
@@ -346,13 +385,15 @@ class Coupler:
             E[k] = Ew[k] + Ed[k]
         return E, Ew, Ed, F, states, wets
 
-    def run(self, t_end, rain):
+    def run(self, t_end, rain, V0=None):
+        """V0: the segments' stored volumes at t = 0 (W4b-1c T2': a drain-down from a filled chain); default empty."""
         host, net = self.host, self.net
         n = net.n
         area = host.area
         cells_all = sorted({c for cs in self.seg_sump.values() for c in cs})
         seg_of_cell = {c: k for k, s in enumerate(net.segments) for c in self.seg_sump.get(s.sid, [])}
-        V = np.zeros(n)
+        V = np.zeros(n) if V0 is None else np.asarray(V0, float).copy()
+        V0_sum = float(V.sum())
         removed_prev = {sid: 0.0 for sid in self.seg_sump}       # m^3 handed to each segment this chunk
         q_hat = {c: 0.0 for c in cells_all}
         q_prev = {c: 0.0 for c in cells_all}
@@ -376,6 +417,7 @@ class Coupler:
         qvol, s_wet, s_dry, s_far, s_psi, s_wf, s_head, s_dS, s_cl = ([0.0], [np.zeros(n)], [np.zeros(n)], [np.zeros(n)], [np.zeros(n)],
                                                                       [np.zeros(n)], [np.full(n, np.nan)], [np.zeros(n)], [np.zeros(n)])
         s_psi_dry, s_ss, s_us = [np.full(n, np.nan)], [np.zeros(n)], [np.zeros(n)]
+        pics, picc, picf = [0], [0.0], [0.0]
         t = 0.0
         runoff_prev = host.runoff_out
         policy = self.drain_policy
@@ -396,6 +438,30 @@ class Coupler:
             res = self.solver.run(V, t_end=dt, dt=dt / self.substeps, inflow=lambda tt: inflow,
                                   exchange=lambda tt, h: E)
             self.timing["network"] += time.perf_counter() - tw; tw = time.perf_counter()
+            n_pic, pic_change, pic_shift = 0, 0.0, 0.0
+            if self.picard is not None and states:
+                # W4b-1c M13: the conservative within-chunk feedback -- the contacts at the chunk's MID level, every
+                # sub-model restored to its chunk-start state and re-advanced, the network re-solved from V under the
+                # new E, until E stops moving; the last iterate is what the network, the host and the ledger all see
+                E_first = E.copy()
+                for it in range(int(self.picard["max_iter"])):
+                    V_mid = 0.5 * (V + res.V[-1])
+                    cts2 = self.contacts(V_mid)
+                    for k, st in states.items():
+                        self.subs[net.segments[k].sid].restore(st[0])
+                        if st[1] is not None:
+                            self.dry[net.segments[k].sid].restore(st[1])
+                    E2, Ew2, Ed2, F2, _st2, wets2 = self._advance_submodels(dt, V_mid, cts2)
+                    change = float(np.abs(E2 - E).max()); scale = max(float(np.abs(E2).max()), 1e-6)
+                    E, Ew, Ed, F, wets, cts = E2, Ew2, Ed2, F2, wets2, cts2
+                    res = self.solver.run(V, t_end=dt, dt=dt / self.substeps, inflow=lambda tt: inflow,
+                                          exchange=lambda tt, h: E)
+                    n_pic, pic_change = it + 1, change / scale
+                    if change <= float(self.picard["tol"]) * scale:
+                        break
+                pic_shift = float(np.abs(E - E_first).max())
+                psi_far = np.array([cts[k][2] if k in cts else 0.0 for k in range(n)])
+                self.timing["picard"] += time.perf_counter() - tw; tw = time.perf_counter()
             accepted = res.exchange_cum[-1] / dt                       # what the network actually gave up
             gap = E - accepted                                         # > 0 where the availability cap bound
             gap_chunk = float(np.abs(gap).sum() * dt)
@@ -552,10 +618,11 @@ class Coupler:
             qvol.append(outlet_chunk); s_wet.append(Ew.copy()); s_dry.append(Ed.copy()); s_far.append(F.copy()); s_psi.append(psi_far.copy())
             s_psi_dry.append(self._diag["far_dry"].copy()); s_ss.append(self._diag["s_sum"].copy()); s_us.append(self._diag["u_sum"].copy())
             s_wf.append(wets.copy()); s_head.append(self._diag["head"].copy()); s_dS.append(self._diag["dS_sub"].copy()); s_cl.append(self._diag["closure"].copy())
+            pics.append(n_pic); picc.append(pic_change); picf.append(pic_shift)
             runoff_prev = host.runoff_out
         pending = float(sum(removed_prev.values()))
         led = dict(rain=rain_cum, dS_host=host.storage() - S_host0, dS_pond=host.pond_volume() - P0,
-                   dS_network=float(V.sum()), runoff_out=host.runoff_out, subsurf_out=host.subsurf_out,
+                   dS_network=float(V.sum()) - V0_sum, V_end=float(V.sum()), V0=V0_sum, runoff_out=host.runoff_out, subsurf_out=host.subsurf_out,
                    Q_outlet=outlet_cum, pending=pending, exchange=exchange_cum, spill=spill_cum, **{"return": return_cum},
                    over_pond_on_trip=over_pond_cum, rejected=rejected, trips_accepted=trips_accepted, t_end=t,
                    exchange_proposed=proposed_cum, exchange_accepted=exchange_cum, exchange_gap=gap_cum, exchange_gap_after=gap_after_cum,
@@ -572,4 +639,5 @@ class Coupler:
                              outlet_vol=np.array(qvol), seg_wet=np.array(s_wet), seg_dry=np.array(s_dry), seg_far=np.array(s_far),
                              seg_psi_far=np.array(s_psi), seg_wet_frac=np.array(s_wf), seg_head=np.array(s_head),
                              seg_dS_sub=np.array(s_dS), seg_closure=np.array(s_cl), seg_psi_far_dry=np.array(s_psi_dry),
-                             seg_s_sum=np.array(s_ss), seg_u_sum=np.array(s_us))
+                             seg_s_sum=np.array(s_ss), seg_u_sum=np.array(s_us),
+                             picard_iters=np.array(pics), picard_change=np.array(picc), picard_shift=np.array(picf))

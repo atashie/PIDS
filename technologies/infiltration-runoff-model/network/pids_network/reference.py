@@ -77,13 +77,46 @@ def surface_profile(s):
     return z
 
 
-def build_fo_network(s):
-    """Channel chain + toe outfall for the FO family (fo6/fo7/fo9 constructions)."""
+def face_jump(sa, sb, dl):
+    """ParFlow's terrain-following zero-flux pressure jump across a lateral face (W4b-1c §0): the elevation rise from
+    a cell of slope sa to its neighbour of slope sb, dl apart = dl (sin a + sin b)/(cos a + cos b)."""
+    ta, tb = np.arctan(float(sa)), np.arctan(float(sb))
+    return float(dl) * (np.sin(ta) + np.sin(tb)) / (np.cos(ta) + np.cos(tb))
+
+
+def surface_profile_discrete(s):
+    """W4b-1c §2.2: the along-line surface elevation per row as the discrete reference holds it -- the face rule
+    applied to the rows' y-slopes (the valley grade, the toe rows' drop), from the same start as `surface_profile`.
+    The toe row falls dy (sin a + sin b)/(cos a + cos b) below its neighbour (0.11875 m for 0.02 | 1.75 over 0.2),
+    not the nominal drop; the plain rows match `surface_profile` to 1e-5."""
+    y = np.asarray(s["meta_y"], float)
+    H = _f(s, "domain_h") if "meta_domain_h" in s else _f(s, "H")
+    sy = _f(s, "slope_y"); dy = _f(s, "dy")
+    if bool(np.asarray(s.get("meta_pad_on", False))):
+        raise NotImplementedError("the discrete profile is registered for the FO family (W4b-1c §2.2)")
+    slopes = np.full(y.size, -sy)
+    toe = _f(s, "toe_drop") if "meta_toe_drop" in s else 0.0
+    if toe > 0:
+        rows = int(np.asarray(s["meta_toe_rows"])) if "meta_toe_rows" in s else 1
+        slopes[y.size - rows:] = -toe / (rows * dy)
+    z = np.empty(y.size)
+    z[0] = H + 0.5 * face_jump(slopes[0], slopes[0], dy)
+    for j in range(1, y.size):
+        z[j] = z[j - 1] + face_jump(slopes[j - 1], slopes[j], dy)
+    return z
+
+
+def build_fo_network(s, profile="continuous"):
+    """Channel chain + toe outfall for the FO family (fo6/fo7/fo9 constructions). `profile="discrete"` (W4b-1c §2.2):
+    the beds from the face-rule profile and the open toe's lip at the toe row's TOP-CELL CENTRE (ParFlow's ponding
+    datum, z_toe - dz/2) instead of its bed."""
     y = np.asarray(s["meta_y"], float)
     dy = _f(s, "dy")
     fb = np.asarray(s["meta_feat_box"], float)
     rows = np.flatnonzero((y >= fb[2] - 1e-12) & (y <= fb[3] + 1e-12))
-    z_surf = surface_profile(s)
+    if profile not in ("continuous", "discrete"):
+        raise ValueError("profile must be continuous|discrete")
+    z_surf = surface_profile(s) if profile == "continuous" else surface_profile_discrete(s)
     D = fb[5] - fb[4]
     w = _f(s, "eff_width")
     por_f = _f(s, "feat_porosity")
@@ -103,7 +136,8 @@ def build_fo_network(s):
     end = chain_rows[-1]
     if dropped is not None:
         if dropped in rows:                            # fill continues into the dropped row: open toe
-            net.add_outlet(end, FreeOutfall(z_out=z_surf[dropped] - D, L_end=dy))
+            lip = D if profile == "continuous" else 0.5 * _f(s, "dz")
+            net.add_outlet(end, FreeOutfall(z_out=z_surf[dropped] - lip, L_end=dy))
         else:                                          # fo9: the dropped row is soil -> a plug
             K_soil = _f(s, "Ks")
             net.add_outlet(end, FreeOutfall(z_out=z_surf[dropped] - D, L_end=(dropped - end) * dy,

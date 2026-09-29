@@ -110,6 +110,16 @@ WELL_W = float(os.environ.get("PF_WELL_W", "0"))     # drywell footprint in x [m
 # uniform matric-potential IC (dry = wilting / wet = field capacity); no water table when set
 IC_PSI = os.environ.get("PF_IC_PSI", "")
 IC_PSI = float(IC_PSI) if IC_PSI.strip() != "" else None
+# W4b-1c (prereg 2026-09-29 §2.4): the FIRST phase's pressure read from a PFB file (the controlled-head drain-downs
+# T2a/T2b); tagged _ic<label>; PF_IC_PFB and PF_IC_LABEL go together, absent = the deck unchanged
+IC_PFB = os.environ.get("PF_IC_PFB", "").strip()
+IC_LABEL = os.environ.get("PF_IC_LABEL", "").strip()
+if bool(IC_PFB) != bool(IC_LABEL):
+    raise SystemExit("PF_IC_PFB and PF_IC_LABEL go together")
+if IC_PFB and IC_PSI is not None:
+    raise SystemExit("PF_IC_PFB and PF_IC_PSI are exclusive")
+if IC_PFB and not os.path.isabs(IC_PFB):
+    raise SystemExit("PF_IC_PFB must be an absolute path")
 # pad-mode dy derives from the grid: w_total = 4.2 + pad_len (catchment 3.8 + diversion 0.2 +
 # berm 0.2 + pad). Strips must tile exactly at this dy — pad_geometry raises loudly otherwise
 # (e.g. NY=36 -> dy=0.133: rejected; the A3 refinement rung NY=48 -> dy=0.1: 2 rows per strip).
@@ -705,7 +715,7 @@ def run_scenario(soil_name, out_root):
     toesuf = ("" if TOE_DROP == 0
               else f"_toe{TOE_DROP:g}" + ("" if TOE_ROWS == 1 else f"_tr{TOE_ROWS}"))  # FO §7
     wellsuf = "" if not WELL_ON else f"_well{WELL_W:g}"      # coupled-recharge: drywell tagged
-    icsuf = "" if IC_PSI is None else f"_ic{IC_PSI:g}"       # uniform-psi IC (dry/wet) tagged
+    icsuf = (f"_ic{IC_PSI:g}" if IC_PSI is not None else (f"_ic{IC_LABEL}" if IC_LABEL else ""))   # uniform-psi IC (dry/wet) or a PFB IC (W4b-1c) tagged
     hsuf = "" if H == 1.0 else f"_h{H:g}"                    # deep column tagged
     basalsuf = "" if not BASAL_ON else f"_bas{BASAL_KS:g}"   # convergence-reach: high-K basal layer tagged
     runonsuf = "" if not RUNON_ON else f"_ro{RUNON:g}"       # convergence-reach: upslope runon tagged
@@ -788,6 +798,10 @@ def run_scenario(soil_name, out_root):
                 # capacity); no water table -- a uniformly-unsaturated deep column to recharge into
                 r.ICPressure.Type = "Constant"
                 r.Geom.domain.ICPressure.Value = IC_PSI
+            elif prev_final is None and IC_PFB:
+                r.ICPressure.Type = "PFBFile"                     # W4b-1c T2: the controlled-head field, as given
+                r.Geom.domain.ICPressure.RefPatch = "z_upper"
+                r.Geom.domain.ICPressure.FileName = IC_PFB
             elif prev_final is None:
                 r.ICPressure.Type = "HydroStaticPatch"
                 r.Geom.domain.ICPressure.RefPatch = "z_lower"   # water table at z = Z_WT (psi = Z_WT - z)
@@ -857,6 +871,7 @@ def run_scenario(soil_name, out_root):
              trench_depth=(TRENCH_DEPTH if FEATURE_ON else np.nan), setback_cells=SETBACK,
              dz_scale=np.array(dz_scale_list()), zgrowth=ZGROWTH,
              rate=rate, storm_dur=storm_dur, t_end=t_end, nogw=nogw, rec_dur=(REC_DUR if REC_DUR is not None else np.nan),
+             ic_pfb=IC_PFB, ic_label=IC_LABEL,                                           # W4b-1c T2 provenance
              precond=PRECOND, eta_choice=ETA, substeps=SUBSTEPS, rec_precond=(REC_PRECOND or ""),
              rec_substeps=REC_SUBSTEPS, rec_tol=(REC_TOL or ""), storm_source=src_tag,   # G0 §7.15 provenance
              maxfail=MAXFAIL, rec_maxfail=REC_MAXFAIL,                                    # G0 §7.16 provenance

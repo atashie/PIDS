@@ -194,4 +194,74 @@ accounting beyond C3′; any retuning.
 
 ## 7. Deviations (logged as they happen, before the affected gate is evaluated)
 
-(none yet)
+1. **2026-09-29, P1 (found by running the mock test, logged before the gate is read in the record):** the ratio clause
+   "Picard's d2/d1 < the no-Picard d2/d1" is undefined where it is applied. On the registered case (pad chain at
+   0.8 V_max, loam, table 0.10 m below the level, 10/288 d) the plain sequence of drained volumes is 0.018920 /
+   0.018671 / 0.018551 m³ (d1 2.5e-4, d2 1.2e-4, ratio 0.48 — first order, as W3 found); with the feedback it is
+   0.018436 / 0.018433 / 0.018410 (d1 3.3e-6, d2 2.2e-5, ratio 6.8): the lag error is gone and what remains is the
+   radial sub-model's own adaptive-step noise (its step cap is 1/64 of the chunk, so every level integrates a
+   different step sequence), non-monotone at the 1e-5 level. **P1 as registered therefore FAILS on its ratio clause
+   and the miss stands.** The clauses that are defined (the ledger closes, the fixed point holds, Picard's d1 < the
+   plain d1) are read as registered, and ONE added reading is recorded as such: the plain sequence's first-order
+   limit (Richardson, ratio 0.48) is 0.018440 m³, Picard's value at every level to 5e-5 — the feedback reproduces
+   the converged sequential answer at the coarsest chunk. C1′ is unaffected (its tolerances are absolute).
+2. **2026-09-29, the reviewed sloping field (E5b's synthetic twin, logged before E5 is run):** the review's manufactured
+   field (0.05·|x − xc|) puts its datum at the apex x = xc, while the represented fill's datum is its SUMP cell's local
+   depth (the kernel cell's centre is 0.125 m off the apex, 0.00625 m above it on the V). With the discrete transfer
+   (0.018746 for both ring cells, from the sump cell) a chain standing at the APEX's table keeps a 6 mm head over its
+   own column's table and proposes 0.039 m³/d (E2's 0.313 per 5 cm); at its own column's table (0.33125 m down) it
+   proposes < 1e-3. The transfer test is registered at the fill's own datum; the 6 mm apex-vs-sump-cell datum offset
+   is a construction fact of the flat sump cell on a V (recorded for the record's §1), not part of E5.
+3. **Clarification (no change of rule):** §3's parenthetical "V3 1.08 L" for 0.01·V_max,chain was computed with 0.95
+   S_drain; the FO chain's Σ V_max is S_drain by construction (n_f = S_drain/(w·D·L_tot)), so the tolerance is 1.14 L.
+   The rule (0.01·V_max,chain) is unchanged; the reducer uses the rule.
+4. **2026-09-29, E5a on the FO host (found on the first attempt, before the gate is read):** the registered table
+   "wt_0 = 0.325 + the y-face jumps" was written for the pad; on the FO host the E1 level 0.15 m at row 0 puts the
+   toe row's table (0.191 m lower along the profile) 4 cm ABOVE its surface — ParFlow's frame 0 then carries a
+   0.0245 m³ pond the host's analytic state does not, and the interface check refuses the chunk (correctly). The FO
+   case runs with wt_0 = 0.25 m (the toe row's table 0.059 m down, no pond; the chain 17–41 % full along the line).
+   The pad case ran as registered. Also fixed before any gate is read: the along-line profile's "regular column" is
+   the column beside the sump line (the kernel's flank, inside the pad's strip boxes: rows 18 → 19 → 20 → 21 fall
+   −0.002, rise +0.005, fall −0.005 under the face rule, against the continuous profile's 0, +0.010, −0.020), not
+   the domain's edge column; and a multi-row segment (the pad's rows 18–20) reads each far cell at its own row's
+   surface offset from the segment's mean surface (§2.1's transfer, applied per row), without which the pad's last
+   segment kept a 1.7e-3 m³/d residual on the synthetic sloping host.
+5. **2026-09-29, E5a as registered FAILS on both hosts (logged with the diagnosis before the gate is read; the miss
+   stands):** pad |v_x| 3.7e-3 m/d on the line's faces (criterion 1e-4), ring pressures moved 7.9 mm in 0.05 d
+   (criterion 1 mm), the whole field up to 89 mm at the diversion row's edge; FO 1.3e-3 m/d, 2.7 mm, 6.3 mm at the
+   toe row. The archived fields locate the cause outside the transfer rule: (i) **the sump line has no along-line
+   gravity** — its cells' slopes are zeroed for the kinematic pit, so ParFlow's y-faces inside the sump column carry
+   no gravity term while the neighbouring columns fall 0.004 per row; a common-elevation table therefore drives a
+   flow of 3e-3 m/d along the sump column toward the up-valley end (+3 mm at row 0, −3.4 mm at row 19 per 0.05 d on
+   the FO host), which disturbs the ring at the line's ends; between rows 4 and 14 the x-faces carry ≤ 1e-4 m/d and
+   the ring moves < 1 mm (FO); (ii) **the pad's diversion row has no integrable elevation** — its cells slope +0.05
+   across the valley (toward the left spillway) between neighbours that slope toward the line or are flat, so the
+   discrete gravity field circulates around it (89 mm at its edge in 0.05 d, reaching row 10 of the line at the
+   mm level). Neither is the transfer; both are properties of the host construction (the flattened sump line is a
+   W3/W4a construction; the diversion is the A2/B′ reference's), and (i) is a finding in its own right: the sump
+   column of the coupled host cannot drain down-line by gravity. **Added, labelled E5a′:** the same run on the
+   FEATURELESS twin of each host (no sump line; the face rule alone), with the registered criteria over the whole
+   line, plus the sumped host's core (rows 4–14). The package proceeds if E5a′ passes on the FO host, whose
+   construction has no diversion; the pad's diversion residual is reported.
+6. **2026-09-29, the dry contact with no dry band thickness (found by E5b's synthetic FO twin, before E5b is read):**
+   with the fill's fringe top inside the top cell (which the source band excludes) the mapping had a geometric dry
+   fraction > 0 but no dry band layer, so the dry sub-model ran with a NO-FLOW far boundary and a seepage wall and
+   shed its own initial water into the fill (−3e-3 m³/d on the FO chain at a 0.15 m table, decaying). This is a
+   W4b-1b construction defect (it acts whenever a channel's level is within 0.069 + 0.0625 m of the surface: V3's
+   recession at 57–77 % full, the pads' at 80–89 %). Fixed: the wall's parts follow the band's partition (no dry
+   thickness → no dry contact; no submerged thickness → no submerged contact). W4b-1b's archived numbers are not
+   re-read; the L1x attribution run of this package carries the fix together with the transfer and the lip.
+7. **2026-09-29, T2a's premise (the resolved `full` run read before the represented twin finished, logged before T2
+   is evaluated):** §2.4 put the saturated fill in the deck's ANTECEDENT box (z_wt 0.35: the clay beside the fill at
+   −0.35 … −0.65 m of suction) and §3 predicted a fast drain to the lip "minus the wall's loss". The wall's loss is
+   the whole story: the clay takes the fill's free water in 0.1–0.3 d (free water in rows 0–18: 0.950 → 0.169 at
+   0.1 d → 0.003 at 0.3 d → 0 from 0.5 d; the total θ-rise −0.79 S_drain at 1.05 d, i.e. the fill dried below its
+   saturated start), the toe delivers ≈ 2 L after the initial 3 cm pond, and the water table leaves the fill
+   altogether (no lip plateau exists to read). **T2a's lip clause is therefore FAIL as registered (unevaluable: the
+   prediction assumed a receiving level the host never lets the fill reach); the miss stands.** Its comparison
+   clause (|free_ref − V_net| ≤ 0.05 S_drain at 0.15, 0.5, 1.05 d) is evaluated as registered and is now a test of
+   the WALL on controlled heads in a dry host (the radial sub-model against the resolved 3-D wetting of the clay),
+   not of the lip. The same holds for T2b: its toe-delivery clause is trivially met (no toe flow either way) and
+   its wall clause is the content. The receiving-boundary law itself is tested where a lip plateau exists — the F1
+   recession (T1) and the storm-fed V3 rung (the plateau at 0.9 d, §3's changed observable) — and a saturated-box
+   drain-down (from the F1 rain-off field) is the controlled-head design that would isolate it; not run here.

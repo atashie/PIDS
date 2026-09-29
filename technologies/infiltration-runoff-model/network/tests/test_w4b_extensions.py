@@ -291,11 +291,29 @@ def test_return_to_on_a_sump_segment_goes_to_the_exit_not_its_pit():
 
 
 class HydrostaticHost:
-    """A pressure reader for a flat, hydrostatic host: psi = depth - wt_depth at every layer centre."""
-    def __init__(self, cfg, wt_depth):
+    """A pressure reader for a hydrostatic host: psi = depth - wt_depth at every layer centre (flat), or an explicit
+    field; with a no-op chunk (no ponds, no capture, no host dynamics) so the coupler's loop can run on it (W4b-1c P1)."""
+    def __init__(self, cfg, wt_depth, press=None):
         self.cfg, self.band = cfg, cfg.band_layers()
-        self.press = np.broadcast_to((cfg.centre_depth_k() - wt_depth)[:, None, None], (cfg.nz, cfg.ny, cfg.nx)).copy()
+        self.press = (np.broadcast_to((cfg.centre_depth_k() - wt_depth)[:, None, None], (cfg.nz, cfg.ny, cfg.nx)).copy()
+                      if press is None else np.array(press, float))
         self.nx, self.ny, self.area = cfg.nx, cfg.ny, cfg.area
+        self.pond = np.zeros((cfg.ny, cfg.nx)); self.removed = np.zeros((cfg.ny, cfg.nx))
+        self.runoff_out = self.subsurf_out = 0.0
+        self.t = 0.0
+
+    def storage(self):
+        return 0.0
+
+    def pond_volume(self):
+        return 0.0
+
+    def run_chunk(self, dt, top, src):
+        assert np.all(np.asarray(top) == 0.0)
+        self.t += dt
+
+    def psi_at(self, cells, depths):
+        return ph.psi_at_depths(self.cfg, self.press, cells, depths)
 
     def psi_kernel(self, cells):
         return np.array([float(self.press[self.band, j, i].mean()) for (j, i) in cells])
@@ -309,24 +327,47 @@ class HydrostaticHost:
         return np.array([self.press[self.band, j, i] for (j, i) in cells]).mean(axis=0)
 
 
-def _chain_on_hydrostatic_host(kind, soil, wt_depth, S_drain, mapping, n=96):
+def _ladder():
     import sys, os
     sys.path.insert(0, os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "..", "parflow", "cases")))
     import w4b_ladder as w
+    return w
+
+
+ROWS_SEG = {"pad": [[j] for j in range(18)] + [[18, 19, 20]], "fo": [[j] for j in range(19)]}
+
+
+def _chain_on_hydrostatic_host(kind, soil, wt_depth, S_drain, mapping, n=96, elevation=False, sloping=False, profile="continuous", picard=None):
+    """The W4b chain on a synthetic hydrostatic host: flat (the W4b-1b E-gates) or, with `sloping`, the box's own slopes
+    with the common-table field of the discrete face rule (W4b-1c E5b's synthetic twin; returns wt per row as well)."""
+    w = _ladder()
     from dataclasses import replace
     base = w.box(kind, soil, 0.25, sumps=True)
-    cfg = replace(base, sx=0.0, sy=0.0, pad=None) if kind == "pad" else replace(base, sx=0.0, sy=0.0, toe_drop=0.0)
-    host = HydrostaticHost(cfg, wt_depth)
-    net, ss, sk, zr, sp, ff, info, rt = w.chain(cfg, kind, S_drain)
-    c = Coupler(host, net, ss, sk, zr, submodel=dict(soil=ph.vg_of(cfg), n=n, r_out=0.5), far_field=ff, entry_gate=True, mapping=mapping)
+    if sloping:
+        cfg = base
+        field, wt, dz = ph.sloping_hydrostatic_field(cfg, wt_depth)
+        host = HydrostaticHost(cfg, wt_depth, press=field)
+    else:
+        cfg = replace(base, sx=0.0, sy=0.0, pad=None) if kind == "pad" else replace(base, sx=0.0, sy=0.0, toe_drop=0.0)
+        host = HydrostaticHost(cfg, wt_depth)
+        wt = np.full(cfg.ny, wt_depth)
+    net, ss, sk, zr, sp, ff, info, rt = w.chain(cfg, kind, S_drain, profile=profile)
+    c = Coupler(host, net, ss, sk, zr, submodel=dict(soil=ph.vg_of(cfg), n=n, r_out=0.5), far_field=ff, entry_gate=True, mapping=mapping,
+                elevation=elevation, picard=picard, return_to=rt)
+    c._wt_rows = wt
     return c, net, cfg
 
 
-def _equilibrium_exchange(fill_fraction, wt_depth, mapping="band", kind="pad", soil="loam", chunks=1):
+def _levels_at_table(net, kind, wt_rows):
+    """The chain's volumes with every segment's free surface at the host's table in its rows."""
+    return np.array([seg.V_of_h(seg.z_bed + seg.D - float(np.mean(wt_rows[rs]))) for seg, rs in zip(net.segments, ROWS_SEG[kind])])
+
+
+def _equilibrium_exchange(fill_fraction, wt_depth, mapping="band", kind="pad", soil="loam", chunks=1, elevation=False):
     """The wall exchange the coupler's mapping produces on the W4b chain in a hydrostatic host whose water table
     stands at `wt_depth` below the surface, with every segment at `fill_fraction` of V_max. Returns (Ew, Ed) summed
     over the chain [m^3/d] after `chunks` chunks of fixed boundaries."""
-    c, net, cfg = _chain_on_hydrostatic_host(kind, soil, wt_depth, 0.21 if kind == "pad" else 0.114, mapping)
+    c, net, cfg = _chain_on_hydrostatic_host(kind, soil, wt_depth, 0.21 if kind == "pad" else 0.114, mapping, elevation=elevation)
     V = net.V_max() * fill_fraction
     for _ in range(chunks):
         cts = c.contacts(V)
@@ -352,11 +393,12 @@ def test_band_mapping_defect_magnitude_is_the_reviewed_one():
 
 # ---- W4b-1b E1: the layer mapping exchanges nothing in hydrostatic equilibrium, at any fill level -----------
 @pytest.mark.parametrize("fill,wt,kind", [(1.0, 0.0, "pad"), (0.5, 0.325, "pad"), (0.25, 0.4875, "pad"), (0.5, 0.15, "fo")])
-def test_layer_mapping_preserves_hydrostatic_equilibrium(fill, wt, kind):
+@pytest.mark.parametrize("elevation", [False, True])
+def test_layer_mapping_preserves_hydrostatic_equilibrium(fill, wt, kind, elevation):
     # the sub-models start from the whole band's mean (the coupled run's t = 0 state, an empty fill); the test fills the
     # trench instantly, so the dry contact relaxes over fixed boundaries (loam: exactly zero by chunk 39, clay by 29)
-    # before the equilibrium is read
-    Ew, Ed = _equilibrium_exchange(fill, wt, "layers", kind=kind, chunks=60)
+    # before the equilibrium is read; W4b-1c: with the elevation transfer the flat host's offsets are zero (E1 unchanged)
+    Ew, Ed = _equilibrium_exchange(fill, wt, "layers", kind=kind, chunks=60, elevation=elevation)
     assert abs(Ew) < 1e-3 and abs(Ed) < 1e-3, (Ew, Ed)
 
 
@@ -444,20 +486,30 @@ def test_column_faces_sign_and_balance():
 
 
 # ---- Codex W4b-1b review 2026-09-29 finding 1: the mapping lacks the elevation transfer of the terrain-following grid ----
-@pytest.mark.xfail(strict=True, reason="Codex W4b-1b review finding 1: the layer mapping compares the ring's LOCAL-depth layers with the "
-                                       "fill's; under the terrain-following grid the ring columns sit 0.019-0.031 m higher than the axis, "
-                                       "so a common total head reads as a drier ring (+0.156 m3/d); the elevation transfer is W4b-1c's")
-def test_layer_mapping_preserves_equilibrium_on_the_sloping_host():
+def test_layer_mapping_preserves_equilibrium_on_the_reviewed_sloping_field():
+    """Codex W4b-1b review finding 1 (the manufactured field 0.05 |x - xc|, a common water-table ELEVATION under the tilted
+    V): W4b-1c's elevation transfer reads each ring cell at the fill layer's elevation -- the discrete row rule gives both
+    ring cells 0.01875 above the sump cell, the field's 0.0125 and 0.025 average to it -- and the exchange vanishes."""
     from dataclasses import replace
     c, net, cfg = _chain_on_hydrostatic_host("pad", "loam", 0.325, 0.21, "layers")
     x = (np.arange(cfg.nx) + 0.5) * cfg.dx
-    c.host.cfg = replace(cfg, sx=0.05, sump_cells=())
-    c.host.press -= (0.05 * np.abs(x - cfg.xc))[None, None, :]        # a common water-table ELEVATION under the tilted V
+    c.host.press -= (0.05 * np.abs(x - cfg.xc))[None, None, :]
+    c.host.cfg = replace(cfg, sx=0.05, pad=None)                     # the slopes the field was built from; the sump cells flat
+    c.elevation = True
+    c._dz = {s.sid: c.host.cfg.row_elevation(c._far_cells(s.sid), 6) for s in net.segments}   # single-row segments: the row's x-faces
+    assert c._dz[0] == pytest.approx([0.018746, 0.018746], abs=1e-5)
     c.subs = {0: c.subs[0]}; c.dry = {0: c.dry[0]}
-    V = net.V_max() * 0.5
+    # the fill's datum is its SUMP cell's local depth (the kernel, 0.125 m off the apex, 0.00625 m above it in this field):
+    # the chain stands at the table of its own column, 0.33125 m down -- at the apex's 0.325 the review's field leaves a
+    # real 6 mm head and 0.039 m^3/d (E2's 0.313 per 5 cm), the datum of the represented trench, not the transfer
+    V = np.array([seg.V_of_h(seg.z_bed + seg.D - 0.33125) for seg in net.segments])
     for _ in range(60):
         _, Ew, Ed, *_ = c._advance_submodels(0.003472, V, c.contacts(V))
     assert abs(Ew.sum() * 21) < 1e-3 and abs(Ed.sum() * 21) < 1e-3, (Ew.sum() * 21, Ed.sum() * 21)
+    V_apex = net.V_max() * 0.5
+    for _ in range(60):
+        _, Ew, Ed, *_ = c._advance_submodels(0.003472, V_apex, c.contacts(V_apex))
+    assert 0.03 < Ew.sum() * 21 < 0.05, Ew.sum() * 21                                 # the datum's 6 mm, not the ring's 25
 
 
 def test_sloping_host_defect_magnitude_is_the_reviewed_one():
@@ -471,3 +523,176 @@ def test_sloping_host_defect_magnitude_is_the_reviewed_one():
     for _ in range(60):
         _, Ew, Ed, *_ = c._advance_submodels(0.003472, V, c.contacts(V))
     assert Ew.sum() * 21 == pytest.approx(0.15633, abs=2e-3) and Ed.sum() == 0.0
+
+
+# ---- W4b-1c (prereg 2026-09-29): the face rule, the discrete profile and elevations (T1), the transfer (E5b's twin) -----
+def test_face_rule_reproduces_the_reference_drops_T1():
+    assert ph.face_jump(-0.02, -0.02, 0.2) == pytest.approx(-0.004, abs=1e-12)
+    assert ph.face_jump(-0.02, -1.75, 0.2) == pytest.approx(-0.11875, abs=1e-5)          # the F1 field's 18 -> 19 rise, every layer
+    w = _ladder()
+    cfg = w.box("fo", "clay", 0.25, sumps=True)
+    z = cfg.discrete_surface_profile()
+    assert np.allclose(np.diff(z[:19]), -0.004, atol=1e-9) and z[18] - z[19] == pytest.approx(0.11875, abs=1e-5)
+    assert np.allclose(z[:19], cfg.surface_profile()[:19], atol=1e-5)                    # the plain rows: the continuous profile
+    assert cfg.surface_profile()[18] - cfg.surface_profile()[19] == pytest.approx(0.35 + 0.004, abs=1e-9)   # the nominal drop, superseded
+    net, *_rest, info, _rt = w.chain(cfg, "fo", 0.114, profile="discrete")
+    assert info["outlet"]["lip_below_row18"] == pytest.approx(0.150, abs=1e-5)         # the toe row's top-cell centre
+    net_c, *_r2, info_c, _rt2 = w.chain(cfg, "fo", 0.114, profile="continuous")
+    assert info_c["outlet"]["lip_below_row18"] == pytest.approx(0.65 + 0.004, abs=1e-9)
+    # the represented plateau with that lip: the chain at rest holds 0.380 S_drain (prereg §0)
+    seg = net.segments; z_out = info["outlet"]["z_out"]
+    V = sum(s_.V_of_h(z_out) for s_ in seg)
+    assert V / 0.114 == pytest.approx(0.380, abs=1e-3)
+
+
+def test_reference_discrete_profile_matches_the_host_rule():
+    from pids_network import reference as R
+    w = _ladder()
+    cfg = w.box("fo", "clay", 0.25, sumps=True)
+    y = (np.arange(20) + 0.5) * 0.2
+    s = dict(meta_y=y, meta_H=1.0, meta_slope_y=0.02, meta_dy=0.2, meta_toe_drop=0.35, meta_toe_rows=1, meta_dz=0.0625,
+             meta_feat_box=np.array([1.35, 1.65, 0.0, 4.0, 0.7, 1.0]), meta_eff_width=0.25, meta_feat_porosity=0.43, vessel_S=np.array([0.14]), meta_feat_Ks=864.0)
+    assert np.allclose(R.surface_profile_discrete(s), cfg.discrete_surface_profile(), atol=1e-9)
+    net, rows = R.build_fo_network(s, profile="discrete")
+    zd = R.surface_profile_discrete(s)
+    assert net.outlets[0][1].z_out == pytest.approx(zd[19] - 0.03125) and zd[18] - net.outlets[0][1].z_out == pytest.approx(0.150, abs=1e-5)
+
+
+def test_discrete_elevation_of_the_ring_cells():
+    w = _ladder()
+    for kind in ("pad", "fo"):
+        cfg = w.box(kind, "clay", 0.25, sumps=True)
+        dz = cfg.discrete_elevation([(5, 4), (5, 8)], (5, 6))
+        assert dz == pytest.approx([0.018746, 0.018746], abs=1e-5)                    # 0.00625 across the flat sump's face + 0.0125
+        assert cfg.discrete_elevation([(5, 6)], (5, 6))[0] == 0.0
+        assert cfg.row_elevation([(5, 4), (5, 8), (5, 6)], 6) == pytest.approx([0.018746, 0.018746, 0.0], abs=1e-5)
+        assert cfg.regular_column() == 7
+    from dataclasses import replace
+    flat = replace(w.box("fo", "clay", 0.25, sumps=True), sx=0.0, sy=0.0, toe_drop=0.0)
+    assert np.all(flat.discrete_elevation([(5, 4), (5, 8), (0, 0)], (5, 6)) == 0.0)
+    pad = w.box("pad", "clay", 0.25, sumps=True)
+    z = pad.discrete_surface_profile()                                                 # the kernel's flank carries the strips
+    assert np.allclose(np.diff(z[:19]), -0.004, atol=1e-9)
+    assert z[19] - z[18] == pytest.approx(-0.002, abs=1e-5) and z[20] - z[19] == pytest.approx(0.005, abs=1e-5)
+    assert z[21] - z[20] == pytest.approx(-0.004972, abs=1e-5) and z[22] - z[21] == pytest.approx(-0.02, abs=1e-5)
+
+
+def test_psi_at_depths_interpolates_and_extrapolates_hydrostatically():
+    w = _ladder()
+    cfg = w.box("pad", "clay", 0.25, sumps=True)
+    host = HydrostaticHost(cfg, 0.4)                                                 # psi = depth - 0.4 exactly
+    d = np.array([0.0, 0.03125, 0.1, 0.4, 0.99, 1.2])
+    q = host.psi_at([(3, 4)], d)[0]
+    assert np.allclose(q, d - 0.4, atol=1e-12)
+
+
+@pytest.mark.parametrize("kind,soil,wt", [("pad", "loam", 0.325), ("fo", "loam", 0.15), ("pad", "clay", 0.325)])
+def test_layer_mapping_with_elevation_preserves_equilibrium_on_the_discrete_sloping_host(kind, soil, wt):
+    """E5b's synthetic twin: the box's own slopes, the common-table field of the face rule, the chain at the table in
+    each row, the discrete profile and lip; with the transfer the exchange vanishes, without it it does not."""
+    c, net, cfg = _chain_on_hydrostatic_host(kind, soil, wt, 0.21 if kind == "pad" else 0.114, "layers", elevation=True, sloping=True, profile="discrete")
+    V = _levels_at_table(net, kind, c._wt_rows)
+    for _ in range(60):
+        _, Ew, Ed, *_ = c._advance_submodels(0.003472, V, c.contacts(V))
+    assert abs(Ew.sum()) < 1e-3 and abs(Ed.sum()) < 1e-3, (Ew.sum(), Ed.sum())
+    c0, net0, _ = _chain_on_hydrostatic_host(kind, soil, wt, 0.21 if kind == "pad" else 0.114, "layers", elevation=False, sloping=True, profile="discrete")
+    for _ in range(60):
+        _, Ew0, Ed0, *_ = c0._advance_submodels(0.003472, V, c0.contacts(V))
+    assert abs(Ew0.sum()) > 0.02, Ew0.sum()                                            # the untransferred mapping reads a drier ring
+
+
+# ---- W4b-1c M11: the storage observation operator on a synthetic hydrostatic fill --------------------------------------
+def test_fill_free_water_operator_on_a_synthetic_column():
+    w = _ladder()
+    nz, ny, nx = 16, 20, 48
+    zz = (np.arange(nz) + 0.5) * 0.0625; yy = (np.arange(ny) + 0.5) * 0.2; xx = (np.arange(nx) + 0.5) * 0.0625
+    fb = np.array([1.35, 1.65, 0.0, 4.0, 0.7, 1.0])
+    dep = 1.0 - zz
+    S = 0.11406633527664217; vol = 0.0625 * 0.2 * 0.0625; n_f = S / (vol * 400)
+    P = np.zeros((2, nz, ny, nx)); TH = np.zeros((2, nz, ny, nx))
+    P[0] = -1.0; P[1] = -1.0
+    ix = np.flatnonzero((xx >= fb[0]) & (xx <= fb[1])); iz = np.flatnonzero((zz >= fb[4]) & (zz <= fb[5]))
+    wt = 0.1875                                                                     # the table on a layer boundary: 2 of 5 layers free
+    for k in iz:
+        P[1, k][:, ix] = dep[k] - wt
+        TH[1, k][:, ix] = np.where(dep[k] > wt, n_f, 0.5 * n_f)                       # a fringe of half n_f in the unsaturated layers
+    z = dict(times=np.array([0.0, 1.0]), press=P, theta=TH, feat_box=fb, x=xx, y=yy, z=zz, dx=0.0625, dy=0.2, dz=0.0625, H=1.0,
+             slope_y=0.02, toe_drop=0.35, toe_rows=1)
+    op = w.fill_free_water(z, S)
+    assert op["free_rows"][0] == 0.0 and op["free_rows"][1] == pytest.approx(0.4 * 19 / 20, abs=1e-9)   # (0.3125 - 0.1875)/0.3125 of the chain
+    assert op["free_toe"][1] == pytest.approx(0.4 / 20, abs=1e-9)
+    assert op["total_rows"][1] == pytest.approx((0.4 + 0.3) * 19 / 20, abs=1e-9) and op["fringe_rows"][1] == pytest.approx(0.3 * 19 / 20, abs=1e-9)
+    assert np.allclose(op["wt_depth_rows"][1], wt)
+    # the table's row-mean elevation relative to row 18's surface: rows 0-18 fall 0.004 per row, the table is 0.1875 deep everywhere
+    assert op["wt_elev_rel_last_chain_row"][1] == pytest.approx(-0.1875 + 0.004 * 9, abs=1e-9)
+
+
+# ---- W4b-1c M13 / P1: the within-chunk feedback ------------------------------------------------------------------------
+def _drain_down(kind, dt_h, picard, t_end=10.0 / 288.0):
+    c, net, cfg = _chain_on_hydrostatic_host(kind, "loam", 0.23, 0.21, "layers", picard=picard)   # fill level 0.8 D, table 0.10 m lower
+    c.dt_h = dt_h
+    V0 = net.V_max() * 0.8
+    res = c.run(t_end=t_end, rain=lambda t: 0.0, V0=V0)
+    return float(V0.sum() - res.V_seg[-1].sum()), res
+
+
+def test_picard_feedback_reduces_the_chunk_lag_P1():
+    """P1 as registered (prereg §3): the ledger closes, the fixed point holds, Picard's d1 < the plain d1, and Picard's
+    d2/d1 < the plain d2/d1. The last clause is UNDEFINED at the sub-model's own step noise (prereg §7 deviation 1: the
+    plain sequence 0.018920 / 0.018671 / 0.018551 is first order, ratio 0.48; Picard's 0.018436 / 0.018433 / 0.018410
+    differs by 3e-6 then 2.2e-5 -- the lag is gone and the differences are the radial sub-model's adaptive-step noise,
+    non-monotone, so the ratio is 6.8): the registered miss stands in the record; what the test asserts is the
+    registered clauses that are defined, and the added reading that the plain sequence's first-order limit is Picard's
+    value."""
+    tol = 0.01
+    plain = [_drain_down("pad", dt, None)[0] for dt in (1 / 288, 1 / 576, 1 / 1152)]
+    pic = [_drain_down("pad", dt, dict(max_iter=8, tol=tol)) for dt in (1 / 288, 1 / 576, 1 / 1152)]
+    picv = [p[0] for p in pic]
+    d1p, d2p = abs(plain[0] - plain[1]), abs(plain[1] - plain[2])
+    d1q, d2q = abs(picv[0] - picv[1]), abs(picv[1] - picv[2])
+    assert plain[0] > 0 and picv[0] > 0                                               # the wall drains the chain
+    assert d1q < d1p and max(d1q, d2q) < d2p, (plain, picv)                            # Picard's differences below the plain's finest
+    ratio_p = d2p / d1p
+    limit = plain[2] - d2p * ratio_p / (1.0 - ratio_p)                                # the plain sequence's first-order limit
+    assert abs(picv[0] - limit) < 5e-5 and abs(picv[2] - limit) < 5e-5, (picv, limit)
+    print("P1:", dict(plain=plain, picard=picv, d1p=d1p, d2p=d2p, d1q=d1q, d2q=d2q, ratio_plain=ratio_p, ratio_picard=(d2q / d1q if d1q else float("inf")), limit=limit))
+    res = pic[0][1]
+    L = res.ledger
+    moved = abs(L["exchange"]) + abs(L["Q_outlet"])
+    assert abs(L["resid"] - L["exchange"]) <= 1e-9 * max(moved, 1e-9)                 # the mock host books no storage: resid = the exchange
+    assert np.all(res.picard_change[1:] <= tol) and res.picard_iters[1:].max() < 8       # the fixed point held at every chunk
+    assert L["dS_network"] == pytest.approx(-picv[0], rel=1e-12) and L["V0"] == pytest.approx(0.8 * 0.21, rel=1e-9)
+
+
+# ---- W4b-1c C1': the reducer's rules on synthetic summaries -------------------------------------------------------------
+def test_evaluate_c1c_rules():
+    w = _ladder()
+    def r(**kw):
+        keys = w.c1c_keys("pad")
+        levels = {}
+        for l in ("L1", "L2", "L4", "L2p", "L1s128", "L1x"):
+            levels[l] = dict(coupled={q: 1.0 for q in keys}, dQ_gap_m3=0.2)
+        for q, vals in kw.items():
+            for l, v in vals.items():
+                levels[l]["coupled"][q] = v
+        return levels
+    tol = w.TOL_1C["V2"]["storage"]
+    out = w.evaluate_c1c(r(), "V2")
+    assert out["complete"] and out["pass_"]
+    # within tolerance without a trend: passes (d1 = d2 = tol/2)
+    out = w.evaluate_c1c(r(pending_m3=dict(L1=1.0, L2=1.0 + tol / 2, L4=1.0 + tol, L2p=1.0 + tol / 2)), "V2")
+    assert out["pending_m3"]["pass_"] and out["pass_"]
+    # above tolerance with d2 > 0.6 d1 (no schedule noise): fails
+    out = w.evaluate_c1c(r(pending_m3=dict(L1=1.0, L2=1.0 + 3 * tol, L4=1.0 + 6 * tol, L2p=1.0 + 3 * tol)), "V2")
+    assert not out["pending_m3"]["pass_"] and not out["pass_"]
+    # above tolerance but converging first order: still fails the absolute clause
+    out = w.evaluate_c1c(r(pending_m3=dict(L1=1.0, L2=1.0 + 10 * tol, L4=1.0 + 12 * tol, L2p=1.0 + 10 * tol)), "V2")
+    assert not out["pending_m3"]["pass_"]
+    # the measured noise widens the tolerance
+    out = w.evaluate_c1c(r(pending_m3=dict(L1=1.0, L2=1.0 + 3 * tol, L4=1.0 + 5 * tol, L2p=1.0 + 1.5 * tol)), "V2")
+    assert out["pending_m3"]["tol_eff"] == pytest.approx(3 * tol) and out["pending_m3"]["pass_"]
+    # the sub-model cap binds
+    out = w.evaluate_c1c(r(pending_m3=dict(L1s128=1.0 + 2 * tol)), "V2")
+    assert not out["pending_m3"]["pass_"] and out["pending_m3"]["cap"] == pytest.approx(2 * tol)
+    assert out["pending_m3"]["L1x"] == 1.0
+    assert not w.evaluate_c1c({"L1": {}, "L2": {}}, "V2")["complete"]

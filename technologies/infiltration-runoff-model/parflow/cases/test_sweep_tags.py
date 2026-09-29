@@ -295,3 +295,11 @@ def test_rec_dur_suffix_w4b1b():
     fo6 = {"PF_TRENCH_W": "0.3", "PF_TRENCH_DEPTH": "0.3", "PF_FREE_OUTLET": "1", "PF_TOE_DROP": "0.35", "PF_STORM_DUR": "0.6"}
     assert rs.tag_for(fo6, G) == "clay_feat_w0.3_td0.3_fo_toe0.35_sd0.6_g48x20x16"
     assert rs.tag_for({**fo6, "PF_REC_DUR": "1.5"}, G) == "clay_feat_w0.3_td0.3_fo_toe0.35_sd0.6_rd1.5_g48x20x16"
+
+
+def test_ic_pfb_suffix_w4b1c():
+    # W4b-1c: a PFB initial condition is tagged _ic<label> (the T2 drain-downs); absent it changes nothing
+    fo6 = {"PF_TRENCH_W": "0.3", "PF_TRENCH_DEPTH": "0.3", "PF_FREE_OUTLET": "1", "PF_TOE_DROP": "0.35", "PF_STORM_DUR": "0.05",
+           "PF_RAIN_RATE": "0", "PF_REC_DUR": "1"}
+    assert rs.tag_for(fo6, G) == "clay_feat_w0.3_td0.3_fo_toe0.35_sd0.05_rr0_rd1_g48x20x16"
+    assert rs.tag_for({**fo6, "PF_IC_PFB": "/x/full.pfb", "PF_IC_LABEL": "full"}, G) == "clay_feat_w0.3_td0.3_fo_toe0.35_icfull_sd0.05_rr0_rd1_g48x20x16"

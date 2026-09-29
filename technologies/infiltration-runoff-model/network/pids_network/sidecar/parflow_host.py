@@ -190,6 +190,56 @@ class HostConfig:
             sx[j, i] = 0.0; sy[j, i] = 0.0
         return sx[None], sy[None]
 
+    def discrete_elevation(self, cells, ref):
+        """W4b-1c §2.1: the elevation [m] of each cell relative to the cell `ref` = (j0, i0) under ParFlow's
+        terrain-following face rule (`face_jump`), summed along the path "down the reference COLUMN in y to the cell's
+        row, then along that ROW in x". Positive = the cell stands higher. Zero on a flat host."""
+        sx, sy = (f[0] for f in self.slope_fields())
+        j0, i0 = ref
+        out = []
+        for (j, i) in cells:
+            z = 0.0
+            step = 1 if j >= j0 else -1
+            for jj in range(j0, j, step):
+                z += step * face_jump(sy[jj, i0], sy[jj + step, i0], self.dy)
+            step = 1 if i >= i0 else -1
+            for ii in range(i0, i, step):
+                z += step * face_jump(sx[j, ii], sx[j, ii + step], self.dx)
+            out.append(z)
+        return np.array(out, float)
+
+    def regular_column(self):
+        """The column beside the sump line (the kernel's flank, inside the pad's strip boxes): the first non-sump
+        column to the right of the first sump column; the middle column on a host without sumps."""
+        sumps = sorted({i for (_j, i) in self.sump_cells})
+        if not sumps:
+            return self.nx // 2
+        return next(i for i in range(sumps[0] + 1, self.nx) if i not in sumps)
+
+    def row_elevation(self, cells, i0):
+        """W4b-1c §2.1: each cell's elevation [m] above column i0 of ITS OWN ROW by the row's x-face jumps (`face_jump`)."""
+        sx, _sy = (f[0] for f in self.slope_fields())
+        out = []
+        for (j, i) in cells:
+            z, step = 0.0, (1 if i >= i0 else -1)
+            for ii in range(i0, i, step):
+                z += step * face_jump(sx[j, ii], sx[j, ii + step], self.dx)
+            out.append(z)
+        return np.array(out, float)
+
+    def discrete_surface_profile(self, col=None):
+        """W4b-1c §2.2: the surface elevation [m] per row along the line by the face rule down a REGULAR column (default:
+        `regular_column()`), starting where the continuous profile starts (row 0's centre, half a face below z = H).
+        On the 0.02 rows it equals `surface_profile` to 1e-5; a toe row falls by dy (sin a + sin b)/(cos a + cos b),
+        0.11875 for 0.02 | 1.75 over 0.2 m, not the nominal 0.35."""
+        sx, sy = (f[0] for f in self.slope_fields())
+        col = self.regular_column() if col is None else col
+        z = np.empty(self.ny)
+        z[0] = self.H + 0.5 * face_jump(sy[0, col], sy[0, col], self.dy)
+        for j in range(1, self.ny):
+            z[j] = z[j - 1] + face_jump(sy[j - 1, col], sy[j, col], self.dy)
+        return z
+
     def surface_profile(self):
         """Surface elevation [m] at each row's centre along the valley line (the network's bed datum, plan §3.2):
         the piecewise-planar terrain integrated from y = 0 at z = H, as `pids_network.reference.surface_profile`
@@ -227,6 +277,35 @@ class HostConfig:
         for (j, i) in self.sump_cells:
             f[self.nz - 2, j, i] = self.liner_mult
         return f
+
+
+def face_jump(sa, sb, dl):
+    """The elevation RISE [m] from a cell of slope `sa` to its neighbour of slope `sb` across the face between them,
+    `dl` apart, under ParFlow's terrain-following rule (nl_function_eval.c, tfgupwind 0: the gravity term is the MEAN
+    of the two sines and the pressure gradient is scaled by the mean of the cosines, so the zero-flux pressure jump
+    is dl (sin a + sin b)/(cos a + cos b)). A positive slope means the surface rises along the axis."""
+    ta, tb = np.arctan(float(sa)), np.arctan(float(sb))
+    return float(dl) * (np.sin(ta) + np.sin(tb)) / (np.cos(ta) + np.cos(tb))
+
+
+def sloping_hydrostatic_field(cfg, wt0, ref_col=None):
+    """W4b-1c E5a: the pressure field (nz, ny, nx) of a common water-table ELEVATION on the sloping host under the
+    discrete face rule: p = c_k - wt_j - dz_x(j, i), where wt_j is the table's local depth in row j at the reference
+    column (wt0 at row 0, following a REGULAR column's y-faces) and dz_x(j, i) the cell's elevation above the reference
+    column along its row's x-faces. Returns (field, wt_j, dz_x)."""
+    sx, sy = (f[0] for f in cfg.slope_fields())
+    col = ref_col
+    if col is None:
+        sumps = sorted({i for (_j, i) in cfg.sump_cells})
+        col = sumps[0] if sumps else cfg.nx // 2
+    zrow = cfg.discrete_surface_profile()
+    wt = float(wt0) - (zrow[0] - zrow)                          # shallower where the surface is lower
+    dz = np.zeros((cfg.ny, cfg.nx))
+    for j in range(cfg.ny):
+        dz[j] = cfg.row_elevation([(j, i) for i in range(cfg.nx)], col)
+    c = cfg.centre_depth_k()
+    field = c[:, None, None] - wt[None, :, None] - dz[None, :, :]
+    return field, wt, dz
 
 
 def split_top_flux(top_flux):
@@ -291,10 +370,30 @@ def initial_pressure_field(cfg, ic):
     height above the column bottom)."""
     if ic[0] == "const":
         return np.full((cfg.nz, cfg.ny, cfg.nx), float(ic[1]))
+    if ic[0] == "field":                                            # W4b-1c: an explicit (nz, ny, nx) pressure field
+        f = np.asarray(ic[1], float)
+        assert f.shape == (cfg.nz, cfg.ny, cfg.nx), f.shape
+        return f.copy()
     if ic[0] == "hydrostatic":
         psi = float(ic[1]) - cfg.centre_height_k()
         return np.broadcast_to(psi[:, None, None], (cfg.nz, cfg.ny, cfg.nx)).copy()
     raise ValueError(f"unsupported initial condition {ic!r}")
+
+
+def psi_at_depths(cfg, press, cells, depths):
+    d = cfg.centre_depth_k()
+    order = np.argsort(d)
+    dd = d[order]
+    depths = np.asarray(depths, float)
+    out = []
+    for (j, i) in cells:
+        p = np.asarray(press)[order, j, i]
+        q = np.interp(depths, dd, p)
+        lo, hi = depths < dd[0], depths > dd[-1]
+        q[lo] = p[0] - (dd[0] - depths[lo])
+        q[hi] = p[-1] + (depths[hi] - dd[-1])
+        out.append(q)
+    return np.array(out, float)
 
 
 def saturation_of_pressure(cfg, press):
@@ -527,6 +626,10 @@ class ParFlowHost:
         self.t = 0.0
         self.k = 0
         self.ic = self.ic0
+        if self.ic0[0] == "field":                                  # written once; the first chunk restarts from it
+            from parflow.tools.io import write_pfb
+            write_pfb(os.path.join(work_dir, "ic_field.pfb"), self.press, dx=cfg.dx, dy=cfg.dy, dz=cfg.H / cfg.nz)
+            self.ic = ("pfb", "ic_field.pfb")
         self.dt0 = dt0                      # None: first chunk uses dt/5 (the deck's SUBSTEPS rule)
         self.rows, self.attempts, self.dry_out, self.wall = [], [], 0, 0.0
         self.rej, self.rej_chunk, self.rejected_rows = 0, -1, []   # rejections of chunk rej_chunk (drain policy); rows kept
@@ -558,6 +661,11 @@ class ParFlowHost:
     def psi_layers(self, cells):
         """The band layers' pressure, each the mean over `cells` (W4b-1b: the per-layer far field of the contacts)."""
         return np.array([self.press[self.band, j, i] for (j, i) in cells]).mean(axis=0)
+
+    def psi_at(self, cells, depths):
+        """W4b-1c §2.1: each cell's pressure profile linearly interpolated at the local `depths` [m below its own
+        surface], continued hydrostatically (1 m per m) beyond the outermost layer centres; (len(cells), len(depths))."""
+        return psi_at_depths(self.cfg, self.press, cells, depths)
 
     def psi_band(self, cells, weights="thickness"):
         """Band-mean pressure per cell with thickness or uniform layer weights (W4b M4; the two coincide on a
