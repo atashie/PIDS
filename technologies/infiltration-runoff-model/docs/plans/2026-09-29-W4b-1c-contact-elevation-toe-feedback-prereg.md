@@ -265,3 +265,17 @@ accounting beyond C3′; any retuning.
    its wall clause is the content. The receiving-boundary law itself is tested where a lip plateau exists — the F1
    recession (T1) and the storm-fed V3 rung (the plateau at 0.9 d, §3's changed observable) — and a saturated-box
    drain-down (from the F1 rain-off field) is the controlled-head design that would isolate it; not run here.
+8. **2026-09-29, from the Codex review (finding 8), logged after the fact:** P1's mock test ran 10/288 d = 0.0347 d,
+   not the registered 0.05 d (chosen so that all three chunk lengths divide the duration), and with max_iter 8 /
+   tol 0.01 rather than the coupled runs' 3 / 0.02. The test's reading stands for what it ran; it does not establish
+   the coupled settings' convergence. Should have been logged before P1 was read.
+9. **2026-09-29, from the Codex review (finding 1):** the first T2 evaluator scored T2b on the whole-domain surface
+   exit (`overlandsum`) instead of the registered meter (CQ across the 18 → 19 face, the bank's trench-column plane),
+   and so reported PASS. On the registered meter the `low` fill passes 0.0062 m³ = 0.054 S_drain into the toe, 5.4 ×
+   the limit: **T2b FAIL as registered**, and §5's consequence applies — the lip law is reported as falsified on
+   this test. The evaluator now scores the registered meter and reports the surface exit and the initial pond apart.
+10. **2026-09-29, from the Codex review (finding 6), stated explicitly:** the continuation past E5a's stop rule ("stop
+   if it fails … do not proceed to the set") and past P1's failed clause did NOT satisfy the registered rules;
+   deviation 5's E5a′ and its FO-only / core reading were introduced after the miss was observed. The record's "no
+   criterion changed after a miss" excludes these two continuation decisions. Everything run after E5a (T2, the
+   convergence set) is exploratory evidence under the record's diagnostic-only status, not gate evidence.

@@ -625,6 +625,16 @@ def test_fill_free_water_operator_on_a_synthetic_column():
     assert np.allclose(op["wt_depth_rows"][1], wt)
     # the table's row-mean elevation relative to row 18's surface: rows 0-18 fall 0.004 per row, the table is 0.1875 deep everywhere
     assert op["wt_elev_rel_last_chain_row"][1] == pytest.approx(-0.1875 + 0.004 * 9, abs=1e-9)
+    assert op["theta_rows_change"][1] == pytest.approx(op["total_rows"][1]) and op["free_rows_change"][1] == op["free_rows"][1]
+    # Codex W4b-1c review finding 7: a table inside the deepest fill cell, below its centre (0.300 m), is free water by
+    # the geometric rule -- 0.95 (0.3125 - 0.300)/0.3125 = 0.038 S_drain -- and a table below the fill's bottom is none
+    for k in iz:
+        P[1, k][:, ix] = dep[k] - 0.300
+    op = w.fill_free_water(z, S)
+    assert op["free_rows"][1] == pytest.approx(0.95 * 0.0125 / 0.3125, abs=1e-9)
+    for k in iz:
+        P[1, k][:, ix] = dep[k] - 0.35
+    assert w.fill_free_water(z, S)["free_rows"][1] == 0.0
 
 
 # ---- W4b-1c M13 / P1: the within-chunk feedback ------------------------------------------------------------------------

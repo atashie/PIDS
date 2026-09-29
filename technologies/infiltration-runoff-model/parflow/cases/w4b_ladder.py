@@ -168,7 +168,12 @@ def summarize_pair_from_archive(out, tag, kind, S_drain):
         c.update(fo_quantities(t, V, z["outlet_vol"], S_drain))
     if "picard_iters" in z.files and z["picard_iters"].size > 1:
         c.update(picard_iters_mean=float(z["picard_iters"][1:].mean()), picard_change_max=float(z["picard_change"][1:].max()),
-                 picard_shift_max=float(z["picard_shift"][1:].max()))
+                 picard_shift_max=float(z["picard_shift"][1:].max()),
+                 picard_unconverged=int((z["picard_change"][1:] > 0.02).sum()), picard_at_limit=int((z["picard_iters"][1:] >= 3).sum()))
+    # the wall exchange's gross sign split and chunk-to-chunk sign flips in the recession (Codex W4b-1c review finding 3)
+    wv = z["exchange_wet"][1:] * dts; rec = ~m_s
+    c.update(wet_rec_gross_loss_m3=float(wv[rec & (wv > 0)].sum()), wet_rec_gross_gain_m3=float(-wv[rec & (wv < 0)].sum()),
+             wet_rec_sign_flips=int((np.diff(np.sign(wv[rec])) != 0).sum()), wet_rec_chunks=int(rec.sum()))
     if "faces_top" in rows[-1]:
         bal = {}
         for idx, cell in enumerate(cfg.sump_cells):
@@ -331,8 +336,11 @@ def fill_free_water(z, S_drain=S_DRAIN_FO6, chain_rows=19):
                 return dep[m] - p[m] * (dep[m] - dep[m + 1]) / (p[m] - p[m + 1])
         if p[-1] >= 0.0:
             return max(dep[-1] - p[-1], 0.0)
+        if p[0] < 0.0:                                          # Codex W4b-1c review finding 7: a table inside the deepest cell,
+            wt = dep[0] - p[0]                                  # below its centre -- hydrostatic continuation; None below the bottom
+            return wt if wt < z_bot else None
         return None
-    free = np.zeros((t.size, iy.size)); tot = np.zeros((t.size, iy.size)); wt_rows = np.full((t.size, iy.size), np.nan)
+    free = np.zeros((t.size, iy.size)); tot = np.zeros((t.size, iy.size)); absth = np.zeros((t.size, iy.size)); wt_rows = np.full((t.size, iy.size), np.nan)
     for k in range(t.size):
         for jj, j in enumerate(iy):
             ws = []
@@ -341,14 +349,22 @@ def fill_free_water(z, S_drain=S_DRAIN_FO6, chain_rows=19):
                 if wt is not None:
                     free[k, jj] += n_f * dx * dy * max(z_bot - wt, 0.0); ws.append(wt)
                 tot[k, jj] += float(((TH[k][iz, j, i] - TH[0][iz, j, i]) * vol).sum())
+                absth[k, jj] += float((TH[k][iz, j, i] * vol).sum())
             if ws:
                 wt_rows[k, jj] = float(np.mean(ws))
     c = slice(0, chain_rows)
     wt_elev = zrow[None, :] - wt_rows                           # relative to row 0's surface
-    return dict(times=t, free_rows=free[:, c].sum(axis=1) / S_drain, free_toe=free[:, chain_rows:].sum(axis=1) / S_drain,
+    fr = free[:, c].sum(axis=1) / S_drain
+    with np.errstate(all="ignore"):
+        wt_mean = np.array([np.nanmean(r) if np.isfinite(r).any() else np.nan for r in wt_elev[:, c]])
+    # three readings kept apart (Codex W4b-1c review finding 7): the absolute free-water PROXY, its change from t = 0,
+    # and the MEASURED theta-storage change from the run's own t = 0 field; "fringe" = rise - proxy is a physical
+    # inventory only when the run starts from the antecedent field (the F1 reading), not for an initialized wet fill
+    return dict(times=t, free_rows=fr, free_rows_change=fr - fr[0], free_toe=free[:, chain_rows:].sum(axis=1) / S_drain,
                 total_rows=tot[:, c].sum(axis=1) / S_drain, total_toe=tot[:, chain_rows:].sum(axis=1) / S_drain,
+                theta_rows_abs=absth[:, c].sum(axis=1) / S_drain, theta_rows_change=(absth[:, c].sum(axis=1) - absth[0, c].sum()) / S_drain,
                 fringe_rows=(tot[:, c].sum(axis=1) - free[:, c].sum(axis=1)) / S_drain,
-                wt_elev_rel_last_chain_row=np.nanmean(wt_elev[:, c], axis=1) - zrow[chain_rows - 1],
+                wt_elev_rel_last_chain_row=wt_mean - zrow[chain_rows - 1],
                 wt_depth_rows=wt_rows, n_f_ref=n_f, z_bot=z_bot, zrow=zrow)
 
 
@@ -555,6 +571,8 @@ def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, ent
                picard_iters_mean=float(res.picard_iters[1:].mean()) if res.picard_iters.size > 1 else 0.0,
                picard_change_max=float(res.picard_change[1:].max()) if res.picard_change.size > 1 else 0.0,
                picard_shift_max=float(res.picard_shift[1:].max()) if res.picard_shift.size > 1 else 0.0,
+               picard_unconverged=int((res.picard_change[1:] > (picard or {}).get("tol", 0.02)).sum()) if picard else 0,   # Codex W4b-1c review finding 3
+               picard_at_limit=int((res.picard_iters[1:] >= (picard or {}).get("max_iter", 3)).sum()) if picard else 0,
                V_storm_end_m3=float(res.V_seg[i6].sum()), V_max_frac_peak=float(res.V_seg.sum(axis=1).max() / info["V_max_total"]),
                exchange_wet_storm_m3=float((res.exchange_wet[1:] * dts)[m_s].sum()), exchange_dry_storm_m3=float((res.exchange_dry[1:] * dts)[m_s].sum()),
                exchange_wet_rec_m3=float((res.exchange_wet[1:] * dts)[~m_s].sum()), exchange_dry_rec_m3=float((res.exchange_dry[1:] * dts)[~m_s].sum()),
@@ -790,15 +808,26 @@ def evaluate_T2(out):
         Ln = json.loads(str(zn["coupler_ledger"]))
         osum = np.asarray(z["overlandsum"], float)                    # per dump interval, per cell: the total is the SUM
         per_frame = osum.reshape(osum.shape[0], -1).sum(axis=1) if osum.ndim >= 2 else osum
-        cq = float(per_frame.sum())
+        surface_exit = float(per_frame.sum())
+        # the REGISTERED meter (prereg §3 T2b): CQ across the 18 -> 19 face, the bank's all-depth trench-column plane
+        # (Codex W4b-1c review finding 1: the first evaluator scored the whole-domain surface exit instead)
+        import feature_analysis as fa
+        vp = z["vely_plane"][:, :, z["trench_cols"]]
+        cq_face = fa.plane_flux_from_vely(z["times"], vp, float(z["dx"]), float(z["dz"]), z["dz_scale"])
+        cq = float(cq_face[-1])
+        k5 = int(np.argmin(np.abs(np.asarray(z["times"]) - 0.5)))
+        pond0 = float(np.maximum(np.asarray(z["press"])[0, -1], 0.0).sum() * float(z["dx"]) * float(z["dy"]))
         at = (0.0, 0.05, 0.15, 0.5, 1.05)
         d = dict(times=[float(v) for v in op["times"]], free_rows=[float(v) for v in op["free_rows"]], total_rows=[float(v) for v in op["total_rows"]],
                  fringe_rows=[float(v) for v in op["fringe_rows"]], free_toe=[float(v) for v in op["free_toe"]],
                  wt_elev_rel_row18=[float(v) for v in op["wt_elev_rel_last_chain_row"]],
                  free_at={str(a): float(np.interp(a, op["times"], op["free_rows"])) for a in at},
                  net_at={str(a): float(np.interp(a, tn, Vn)) for a in at},
-                 wt_elev_at_end=float(op["wt_elev_rel_last_chain_row"][-1]), cq_overland_total_m3=cq, cq_over_S=cq / 0.114,
-                 cq_overland_per_frame_m3=[float(v) for v in per_frame],
+                 wt_elev_at_end=float(op["wt_elev_rel_last_chain_row"][-1]),
+                 cq_face_total_m3=cq, cq_over_S=cq / 0.114, cq_face_after_0p5_m3=float(cq_face[-1] - cq_face[k5]),
+                 cq_face_series_m3=[float(v) for v in cq_face],
+                 surface_exit_total_m3=surface_exit, surface_exit_per_frame_m3=[float(v) for v in per_frame],
+                 initial_pond_m3=pond0, theta_rows_change_end=float(op["theta_rows_change"][-1]),
                  net_Q_outlet_m3=float(Ln["Q_outlet"]), net_exchange_m3=float(Ln["exchange"]),
                  phases_complete=[bool(v) for v in np.asarray(z["phases_complete"])], kinsol=np.asarray(z["kinsol"]).tolist())
         diff = {str(a): d["free_at"][str(a)] - d["net_at"][str(a)] for a in at}
@@ -808,7 +837,7 @@ def evaluate_T2(out):
         else:
             dS_ref = d["free_at"]["1.05"] - d["free_at"]["0.0"]; dV_net = d["net_at"]["1.05"] - d["net_at"]["0.0"]
             d.update(dS_free_ref=dS_ref, dV_net=dV_net,
-                     T2b_pass=bool(cq / 0.114 <= 0.01 and Ln["Q_outlet"] == 0.0 and abs(dS_ref - dV_net) <= 0.03))
+                     T2b_pass=bool(cq / 0.114 <= 0.01 and Ln["Q_outlet"] == 0.0 and abs(dS_ref - dV_net) <= 0.03))   # the registered meter
         res[f"ref_{label}"] = d
     dump(out, "T2", res)
     return res
