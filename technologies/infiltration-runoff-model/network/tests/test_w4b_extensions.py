@@ -288,3 +288,57 @@ def test_return_to_on_a_sump_segment_goes_to_the_exit_not_its_pit():
     assert res2.ledger["return"] > 0 and host2.pond[1, 0] == pytest.approx(0.0)  # nothing returned to the pit
     assert host2.pond[2, 0] * host2.area == pytest.approx(res2.ledger["spill"] + res2.ledger["return"], rel=1e-9)
     assert abs(res2.ledger["resid"]) < 1e-12
+
+
+class HydrostaticHost:
+    """A pressure reader for a flat, hydrostatic host: psi = z_wt_depth - depth at every layer centre."""
+    def __init__(self, cfg, wt_depth):
+        self.cfg, self.band = cfg, cfg.band_layers()
+        self.press = np.broadcast_to((cfg.centre_depth_k() - wt_depth)[:, None, None], (cfg.nz, cfg.ny, cfg.nx)).copy()
+        self.nx, self.ny, self.area = cfg.nx, cfg.ny, cfg.area
+
+    def psi_kernel(self, cells):
+        return np.array([float(self.press[self.band, j, i].mean()) for (j, i) in cells])
+
+    def psi_band(self, cells, weights="thickness"):
+        w = self.cfg.thick_k()[self.band] if weights == "thickness" else np.ones(self.band.size)
+        w = w / w.sum()
+        return np.array([float((self.press[self.band, j, i] * w).sum()) for (j, i) in cells])
+
+
+def _equilibrium_exchange(fill_fraction, wt_depth):
+    """The wall exchange the coupler's mapping produces on the W4b pad chain in a hydrostatic host whose water table
+    stands at `wt_depth` below the surface, with every segment at `fill_fraction` of V_max (its own water level at
+    depth D (1 - f)). Returns (Ew, Ed) summed over the chain [m^3/d]."""
+    import sys, os
+    sys.path.insert(0, os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "..", "parflow", "cases")))
+    import w4b_ladder as w
+    from dataclasses import replace
+    cfg = replace(w.box("pad", "loam", 0.25, sumps=True), sx=0.0, sy=0.0, pad=None)
+    host = HydrostaticHost(cfg, wt_depth)
+    net, ss, sk, zr, sp, ff, info, rt = w.chain(cfg, "pad", 0.21)
+    c = Coupler(host, net, ss, sk, zr, submodel=dict(soil=ph.vg_of(cfg), n=96, r_out=0.5), far_field=ff, entry_gate=True)
+    V = net.V_max() * fill_fraction
+    pf = np.array([c._psi_far(s.sid) for s in net.segments])
+    E, Ew, Ed, F, *_ = c._advance_submodels(0.003472, V, pf)
+    return float(Ew.sum()), float(Ed.sum())
+
+
+@pytest.mark.xfail(strict=True, reason="Codex W4b review 2026-09-29 finding 1: the registered wall mapping (fill head D/2 vs the host's "
+                                       "fixed band mean) is not equilibrium-preserving; a corrected mapping must turn this into a pass")
+def test_wall_mapping_preserves_hydrostatic_equilibrium():
+    # a full trench under a water table at the surface: no transverse gradient anywhere -> no exchange
+    Ew, Ed = _equilibrium_exchange(1.0, 0.0)
+    assert abs(Ew) < 1e-3 and abs(Ed) < 1e-3, (Ew, Ed)
+    # half full with the water table at the fill's own level (0.325 m deep): still hydrostatic on both sides
+    Ew, Ed = _equilibrium_exchange(0.5, 0.325)
+    assert abs(Ew) < 1e-3 and abs(Ed) < 1e-3, (Ew, Ed)
+
+
+def test_wall_mapping_defect_magnitude_is_the_reviewed_one():
+    # the characterization of the defect as reviewed (the numbers Codex reported, reproduced): kept so a change to the
+    # mapping is visible in the suite as a change of these values
+    Ew, Ed = _equilibrium_exchange(1.0, 0.0)
+    assert Ew == pytest.approx(-0.17509, abs=2e-3) and Ed == 0.0
+    Ew, Ed = _equilibrium_exchange(0.5, 0.325)
+    assert Ew == pytest.approx(0.779, abs=0.02) and Ed == pytest.approx(-0.519, abs=0.02)

@@ -52,7 +52,8 @@ class CouplerResult:
     network_full: np.ndarray
     return_rate: np.ndarray
     runoff_rate: np.ndarray
-    outlet_rate: np.ndarray
+    outlet_rate: np.ndarray                 # the LAST network sub-step's rate per chunk (an endpoint, not a chunk mean;
+                                            # Codex W4b review 2026-09-29 finding 2) -- integrate `outlet_vol`, not this
     ledger: dict
     submodel_closure: float = float("nan")
     exchange_rate: np.ndarray = field(default_factory=lambda: np.zeros(0))
@@ -64,6 +65,15 @@ class CouplerResult:
     V_seg: np.ndarray = field(default_factory=lambda: np.zeros(0))            # (chunks + 1, n) stored volume per segment
     spill: np.ndarray = field(default_factory=lambda: np.zeros(0))            # m^3 per chunk moved to the exit cells
     return_seg: np.ndarray = field(default_factory=lambda: np.zeros(0))       # (chunks + 1, n) overflow rate per segment [m^3/d]
+    outlet_vol: np.ndarray = field(default_factory=lambda: np.zeros(0))       # m^3 through the outlets per chunk (the sub-step integral)
+    seg_wet: np.ndarray = field(default_factory=lambda: np.zeros(0))          # (chunks + 1, n) submerged-wall exchange [m^3/d, + into the soil]
+    seg_dry: np.ndarray = field(default_factory=lambda: np.zeros(0))          # (chunks + 1, n) dry-wall exchange [m^3/d, <= 0]
+    seg_far: np.ndarray = field(default_factory=lambda: np.zeros(0))          # (chunks + 1, n) far-boundary rate [m^3/d]
+    seg_psi_far: np.ndarray = field(default_factory=lambda: np.zeros(0))      # (chunks + 1, n) the far-field pressure sampled [m]
+    seg_wet_frac: np.ndarray = field(default_factory=lambda: np.zeros(0))     # (chunks + 1, n) wetted fraction of the wall
+    seg_head: np.ndarray = field(default_factory=lambda: np.zeros(0))         # (chunks + 1, n) the submerged wall's head [m] (nan when empty)
+    seg_dS_sub: np.ndarray = field(default_factory=lambda: np.zeros(0))       # (chunks + 1, n) wet + dry sub-model storage change per chunk [m^3]
+    seg_closure: np.ndarray = field(default_factory=lambda: np.zeros(0))      # (chunks + 1, n) max(wet, dry) cumulative ledger closure after the chunk
 
     def first_time(self, mask):
         idx = np.flatnonzero(np.asarray(mask))
@@ -216,14 +226,18 @@ class Coupler:
         n = net.n
         E, Ew, Ed, F = np.zeros(n), np.zeros(n), np.zeros(n), np.zeros(n)
         states, wets = {}, np.zeros(n)
+        self._diag = dict(head=np.full(n, np.nan), dS_sub=np.zeros(n), closure=np.zeros(n))
         for k, s in enumerate(net.segments):
             if s.sid not in self.subs or (wet_only_flux is not None and k not in wet_only_flux):
                 continue                                   # a re-advance touches the flagged segments only
             m = self.subs[s.sid]
             bc, wet = self._wall_bc(s, V[k])
             wets[k] = wet
+            if bc[0] == "head":
+                self._diag["head"][k] = bc[1]
             far = ("dirichlet", psi_far[k])
             states[k] = (m.state(), self.dry[s.sid].state() if s.sid in self.dry else None)
+            S0w = m.storage
             I0, F0 = m.I_wall, m.I_far
             if wet_only_flux is not None and k in wet_only_flux:
                 q0 = wet_only_flux[k] / (s.L * wet) if wet > 0 else 0.0     # face rate per unit axial length
@@ -232,13 +246,18 @@ class Coupler:
                 m.advance_to(m.t + dt, wall=bc, far=far)
             Ew[k] = (m.I_wall - I0) * m.A_wall * s.L * wet / dt
             F[k] = (m.I_far - F0) * m.A_wall * s.L * wet / dt
+            self._diag["dS_sub"][k] = (m.storage - S0w) * s.L * wet          # per unit axial length x length x the part's share
+            self._diag["closure"][k] = m.ledger_closure
             if s.sid in self.dry:
                 md = self.dry[s.sid]
                 I0d, F0d = md.I_wall, md.I_far
+                S0d = md.storage
                 dry_bc = ("seepage", self.h_ae_f) if wet < 1.0 - 1e-12 else ("noflow", None)
                 md.advance_to(md.t + dt, wall=dry_bc, far=far)
                 Ed[k] = (md.I_wall - I0d) * md.A_wall * s.L * (1.0 - wet) / dt   # <= 0 by the seepage rule
                 F[k] += (md.I_far - F0d) * md.A_wall * s.L * (1.0 - wet) / dt
+                self._diag["dS_sub"][k] += (md.storage - S0d) * s.L * (1.0 - wet)
+                self._diag["closure"][k] = max(self._diag["closure"][k], md.ledger_closure)
             E[k] = Ew[k] + Ed[k]
         return E, Ew, Ed, F, states, wets
 
@@ -269,6 +288,8 @@ class Coupler:
         sump_pond = lambda: float(sum(host.pond[c] for c in cells_all) * area)      # the SUMP cells' pond (not the whole host)
         times, ponds, fulls, rets, runs, outs, exs, infl = [0.0], [sump_pond()], [False], [0.0], [0.0], [0.0], [0.0], [0.0]
         ews, eds, fars, gaps, spills, Vs, rseg = [0.0], [0.0], [0.0], [0.0], [0.0], [V.copy()], [np.zeros(n)]
+        qvol, s_wet, s_dry, s_far, s_psi, s_wf, s_head, s_dS, s_cl = ([0.0], [np.zeros(n)], [np.zeros(n)], [np.zeros(n)], [np.zeros(n)],
+                                                                      [np.zeros(n)], [np.full(n, np.nan)], [np.zeros(n)], [np.zeros(n)])
         t = 0.0
         runoff_prev = host.runoff_out
         policy = self.drain_policy
@@ -309,7 +330,8 @@ class Coupler:
                 gap_after = gap_chunk
             self.timing["correction"] += time.perf_counter() - tw
             V = res.V[-1]
-            outlet_cum += float(res.outlet_cum[-1].sum())
+            outlet_chunk = float(res.outlet_cum[-1].sum())
+            outlet_cum += outlet_chunk
             overflow_rate = res.overflow_cum[-1] / dt
             exch_rate = accepted
             exchange_cum += float(res.exchange_cum[-1].sum())
@@ -420,6 +442,8 @@ class Coupler:
             infl.append(float(inflow.sum()) * dt)
             ews.append(float(Ew.sum())); eds.append(float(Ed.sum())); fars.append(float(F.sum()))
             gaps.append(gap_chunk); spills.append(spill_chunk); Vs.append(V.copy()); rseg.append(overflow_rate.copy())
+            qvol.append(outlet_chunk); s_wet.append(Ew.copy()); s_dry.append(Ed.copy()); s_far.append(F.copy()); s_psi.append(psi_far.copy())
+            s_wf.append(wets.copy()); s_head.append(self._diag["head"].copy()); s_dS.append(self._diag["dS_sub"].copy()); s_cl.append(self._diag["closure"].copy())
             runoff_prev = host.runoff_out
         pending = float(sum(removed_prev.values()))
         led = dict(rain=rain_cum, dS_host=host.storage() - S_host0, dS_pond=host.pond_volume() - P0,
@@ -436,4 +460,7 @@ class Coupler:
                              return_rate=np.array(rets), runoff_rate=np.array(runs), outlet_rate=np.array(outs),
                              ledger=led, submodel_closure=closure, exchange_rate=np.array(exs), network_inflow=np.array(infl),
                              exchange_wet=np.array(ews), exchange_dry=np.array(eds), far_rate=np.array(fars),
-                             exchange_gap=np.array(gaps), V_seg=np.array(Vs), spill=np.array(spills), return_seg=np.array(rseg))
+                             exchange_gap=np.array(gaps), V_seg=np.array(Vs), spill=np.array(spills), return_seg=np.array(rseg),
+                             outlet_vol=np.array(qvol), seg_wet=np.array(s_wet), seg_dry=np.array(s_dry), seg_far=np.array(s_far),
+                             seg_psi_far=np.array(s_psi), seg_wet_frac=np.array(s_wf), seg_head=np.array(s_head),
+                             seg_dS_sub=np.array(s_dS), seg_closure=np.array(s_cl))

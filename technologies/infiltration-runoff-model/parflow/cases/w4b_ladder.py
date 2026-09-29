@@ -259,7 +259,8 @@ def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, ent
                exchange_gap_over_exchange=L["exchange_gap"] / max(abs(L["exchange"]), 1e-30),
                exchange_gap_after_over_exchange=L["exchange_gap_after"] / max(abs(L["exchange"]), 1e-30),
                far_field_m3=L["far_field"], far_over_wall=L["far_field"] / max(abs(L["exchange_wet"] + L["exchange_dry"]), 1e-30),
-               submodel_closure=res.submodel_closure, dS_sump_soil_m3=H["dS_sump_soil"], dS_host_m3=L["dS_host"],
+               submodel_closure=res.submodel_closure, submodel_closure_max_over_chunks=float(np.nanmax(res.seg_closure)) if res.seg_closure.size else float("nan"),
+               dS_sump_soil_m3=H["dS_sump_soil"], dS_host_m3=L["dS_host"],
                runoff_m3=L["runoff_out"], ic_check=host.ic_check, first_cell_mm=1000 * 2 * (c.subs[0].r_c[0] - c.subs[0].r_w),
                V_end_by_segment=[float(v) for v in res.V_seg[-1]], t_full_first=res.first_time(res.network_full),
                network_full_end=bool(res.network_full[-1]))
@@ -274,6 +275,8 @@ def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, ent
     host.save(os.path.join(wd, "coupled.npz"), times=res.times, pond_sump=res.pond_sump, runoff_rate=res.runoff_rate,
               outlet_rate=res.outlet_rate, exchange_rate=res.exchange_rate, exchange_wet=res.exchange_wet, exchange_dry=res.exchange_dry,
               far_rate=res.far_rate, exchange_gap=res.exchange_gap, V_seg=res.V_seg, spill=res.spill, return_seg=res.return_seg,
+              outlet_vol=res.outlet_vol, seg_wet=res.seg_wet, seg_dry=res.seg_dry, seg_far=res.seg_far, seg_psi_far=res.seg_psi_far,
+              seg_wet_frac=res.seg_wet_frac, seg_head=res.seg_head, seg_dS_sub=res.seg_dS_sub, seg_closure=res.seg_closure,
               network_inflow=res.network_inflow, network_full=res.network_full, coupler_ledger=json.dumps(L),
               lane_gap=np.array(ph.lane_series(rows, ln.get("gap", ln["all"]))), lane_all=np.array(ph.lane_series(rows, ln["all"])))
     if log is not None:
