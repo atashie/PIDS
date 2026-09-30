@@ -289,11 +289,11 @@ for these eleven the reading is "converged in n".
 | Clause | Registered | Read |
 |---|---|---|
 | Recession flip fraction | ≤ 0.25 | **0.059** (1 of 17 transitions; the physical sign change) |
-| Alternating amplitude, last third of the recession | ≤ 0.05 m³/d | **0.0000** (2.2e-5; the thirds 0.0024 / 0.0004 / 0.0000; the archived L1 ≈ 0.8) |
+| Alternating amplitude, last third of the recession | ≤ 0.05 m³/d | **0.0000** (2.2e-5; the thirds 0.0024 / 0.0004 / 0.0000; the archived L1's thirds 0.145 / 0.795 / 1.539, §5) |
 | Flagged chunks in the recession | 0 | **0** (0 in the run) |
 | Coupler books | \|resid\| ≤ 1e-3 of the rain | 1.2e-4 |
 | Ledger gap to the host | ≤ 1e-3 m³ | 6.5e-10 |
-| Reported | — | iterates 1.87 mean (storm 1.64, recession 4.83), max 7; halvings 5 (chunk ends 0.137 — the wall's first wetting — and 0.609 / 0.615 / 0.625, the storm-to-recession transition, none flagged); host restores 258; the pair 6.4 min wall (the W4b-1c L1 pair ≈ 5.3) |
+| Reported | — | iterates 1.87 mean (storm 1.64, recession 4.83), max 7; halvings 5 (chunk ends 0.137 — the wall's first wetting — and 0.609 / 0.615 / 0.625, the storm-to-recession transition, none flagged); host restores 258; the pair 6.4 min wall in a lane of three |
 
 The sequential coupling's growing alternation of the W4b-1c archive (14 flips in 16, ±1.5 m³/d) and of R-A is gone
 under the interface loop: the net recession exchange is +4.2 L with a gross 4.8 L lost to the host and 0.5 L gained
