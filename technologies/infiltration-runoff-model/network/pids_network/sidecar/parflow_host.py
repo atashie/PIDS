@@ -633,6 +633,7 @@ class ParFlowHost:
         self.dt0 = dt0                      # None: first chunk uses dt/5 (the deck's SUBSTEPS rule)
         self.rows, self.attempts, self.dry_out, self.wall = [], [], 0, 0.0
         self.rej, self.rej_chunk, self.rejected_rows = 0, -1, []   # rejections of chunk rej_chunk (drain policy); rows kept
+        self.rejected_reasons, self.restores = [], {}               # W4b-1d: why each rejected row was discarded; restores per reason
         self.fbz = None
         f = cfg.fbz_field()
         if f is not None:
@@ -701,9 +702,13 @@ class ParFlowHost:
                     subsurf_out=self.subsurf_out, source_total=self.source_total, source_booked=self.source_booked,
                     n_rows=len(self.rows), n_attempts=len(self.attempts), dry_out=self.dry_out)
 
-    def restore(self, snap):
+    def restore(self, snap, reason="policy"):
         """Roll the host back to `snap` (a rejected chunk; its run files stay on disk, its row goes to
-        `rejected_rows`); the next run of the same chunk gets a new run name (`c<k>r<n>a<a>`)."""
+        `rejected_rows`); the next run of the same chunk gets a new run name (`c<k>r<n>a<a>`). `reason` tags the
+        restore ('policy' = the drain ladder; 'feedback' = a discarded iterate of the W4b-1d interface loop, prereg
+        §2.4) in `rejected_reasons` (parallel to `rejected_rows`) and `restores[reason]`."""
+        self.rejected_reasons.extend(reason for _ in self.rows[snap["n_rows"]:])
+        self.restores[reason] = self.restores.get(reason, 0) + 1
         self.rejected_rows.extend((snap["k"], r) for r in self.rows[snap["n_rows"]:])
         del self.rows[snap["n_rows"]:]
         del self.attempts[snap["n_attempts"]:]
@@ -828,6 +833,9 @@ class ParFlowHost:
         tot["chunks"] = len(rows)
         tot["retried"] = int(sum(1 for (_, a, _) in self.attempts if a > 0))
         tot["rejected"] = len(self.rejected_rows)
+        tot["rejected_policy"] = int(sum(1 for r in self.rejected_reasons if r == "policy"))
+        tot["rejected_feedback"] = int(sum(1 for r in self.rejected_reasons if r == "feedback"))
+        tot["restores"] = dict(self.restores)
         tot["dry_out"] = self.dry_out
         tot["dS_sump_soil"] = float(sum(r["dS_sump_soil"] for r in rows))
         tot["p_top_min_sump"] = float(min((r["p_top_min_sump"] for r in rows), default=float("nan")))
@@ -836,7 +844,7 @@ class ParFlowHost:
 
     def save(self, path, **extra):
         np.savez(path, rows=json.dumps(self.rows), attempts=json.dumps(self.attempts), ledger=json.dumps(self.ledger()),
-                 rejected_rows=json.dumps(self.rejected_rows), press=self.press,
+                 rejected_rows=json.dumps(self.rejected_rows), rejected_reasons=json.dumps(self.rejected_reasons), press=self.press,
                  satur=self.satur if self.satur is not None else np.zeros(0), pond=self.pond, **extra)
 
 

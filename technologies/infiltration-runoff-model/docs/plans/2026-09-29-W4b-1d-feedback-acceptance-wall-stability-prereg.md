@@ -210,4 +210,65 @@ model only if time permits, reported as exploratory).
 
 ## 7. Deviations (logged as they happen, before the affected gate is evaluated)
 
-(none yet)
+1. **2026-09-29, D2 (found by running the linear model's test, logged before D2 is read in the record):** the clause
+   "the Aitken iteration converges to the exact linear fixed point in ≤ 4 iterations for G ∈ {0.5, 2, 5, 20}" MISSES at
+   G = 20: **6 iterations** (scaled residual 4200 → 39900 → 1995 → 99.7 → 4.99 → 0.249), converged. The cause is the
+   registered clamp ω ∈ [0.05, 1.5] (§2.3): Aitken's exact weight on the affine map is 1/(1 + G) = 0.0476 at G = 20,
+   below the floor, so the relaxed map contracts by 1 − 0.05·21 = −0.05 per iteration instead of landing in one step.
+   At G = 0.5, 2, 5 the clause holds (≤ 4). The registered miss stands; the clamp is NOT changed (a registered
+   constant; it binds only for G > 19, far above the loop gain the pads are expected to show). The stop rule of §5
+   step 2 ("the linear analysis is then wrong") is not triggered: the analysis is confirmed by the other D2 clauses
+   and the iteration converges at every G; the miss is a wrong count under the registered safety bound, and it is
+   recorded as such. The test asserts the registered clause at G ≤ 5 and pins G = 20 at 6 iterations, converged.
+2. **Clarification (no change of rule), D2's stiff-mode case:** §3 D2 specifies "b·dt/C_h = 20"; the case as built
+   also sets g/b = 20 (the wall dominates the ring's balance), which the registration left unspecified and without
+   which the ring's chunk map is not stiff in the wall (the amplification of the MID reading is
+   −(g/2b)/(1 + g/2b): 0.91 at g/b = 20, 0.33 at g/b = 1). The criterion (END ≤ 0.1, MID ≥ 0.8) is unchanged.
+3. **2026-09-29, P1′ (found by running the mock test, logged before P1′ is read in the record) — a construction
+   failure of the registered acceptance scales, fixed and re-registered here:** with the §2.3 scales (the fill side's
+   residual in VOLUME against max(tol_abs = 1e-4·V_max = 21 mL per segment per chunk, tol_rel·|E|·dt)) the P1 case
+   gives drained volumes **0.018440 / 0.018431 / 0.018492 m³** at 1/288, 1/576, 1/1152 d (W4b-1c's Picard: 0.018436 /
+   0.018433 / 0.018410): the clause "within 5e-5 m³" holds at the two coarser chunks and **MISSES at 1/1152 by 8.2e-5**,
+   with the loop accepting 2.15 iterates per chunk on average (max residual 0.994 of the scale). The cause: a volume
+   tolerance per chunk is a HEAD tolerance per chunk of tol_abs/A = 21 mL / 0.05 m² = 0.42 mm on every segment at every
+   chunk length, i.e. an admitted exchange error g_k·0.42 mm per chunk whose sum over a run is independent of the chunk
+   and biased toward the sequential side (the first accepted iterate); and the relative part, 0.5 % of a segment's
+   exchange volume, is 3.4 mm of head on a 34 L chunk — the same acceptance weakness the W4b-1c review flagged, in
+   another guise (a bound of ≈ 2.5 L on a pad recession, comparable to tol_sci). **Re-registered (before any ParFlow
+   run): the residual is measured in PRESSURE on both sides of the wall — the fill side as the head change
+   h(V_mid,out) − h(V_mid) per segment, the far side as the band pressures — against ONE scale tol_p = 2e-4 m; tol_abs,
+   tol_rel and tol_psi are dropped.** The admitted exchange error is then g_k·0.2 mm per segment per chunk: ≤ 0.44 L
+   over a pad recession if every residual sat at the bound with one sign (the bound the C1″ reading is held against).
+   The registered miss under the first scales stands in the record; P1′ is re-read with the re-registered scale and
+   its unchanged 5e-5 criterion. The stop rule of §5 step 2 is not touched by P1′ (not one of its conditions).
+4. **2026-09-29, M-mock (found by running the mock test, logged before M-mock is read in the record) — a registered
+   miss, and the §5 step 2 stop rule FIRES:** on the responding mock (g·r_c = 2 per row from a measured chunk
+   conductance g = 0.3523 m²/d per single-row segment, 1.0568 on the three-row segment) the sequential coupling
+   alternates as predicted and the loop stabilizes it — 0 sign flips after chunk 2, flagged 0, every accepted residual
+   ≤ 1, the ledger closed, the wet exchange a smooth decay 0.1105 → 0.0022 m³/d over 20 chunks — but the clause
+   "iterations ≤ 6 per chunk" MISSES on chunk 3: **7 iterations** (the counts 4, 4, 7, 5, 5, 5, 5, 5, 4, 4, 2, 2, 3, 2,
+   2, 2, 3, 1, 1, 1; mean 3.35). Its residual sequence 6.87, 6.00, 5.39, 1.64, 1.61, 1.44, then ≤ 1: from the fourth
+   iterate the Aitken weight sits at the registered clamp floor 0.05 (the secant on the 114-component residual
+   returned a weight below the floor) and the relaxed map barely contracts — the same clamp that produced deviation 1,
+   now binding at a loop gain of 2 through an unreliable secant, not through a large gain. M-mock as registered
+   therefore FAILS on one clause of six. **The stop rule of §5 step 2 says "M-mock fails: report, no ParFlow" and is
+   applied as written:** the ParFlow run set (§2.5) is NOT launched under this registration. What is done after the
+   stop: D1 (archives only, no ParFlow, its predictions registered), the driver for the run set (built and tested,
+   not run), the record and the commit. The construction is NOT changed to pass the clause (the clamp is a registered
+   constant; deviation 1 already documented its cost). Two ways to resume, for Arik's decision: (a) re-register the
+   clause as "flagged 0 (converged within max_iter = 8), the iteration counts reported" — the count clause was a guess
+   at the speed of a converging loop, not a stability criterion; or (b) re-register the Aitken guard (an unreliable
+   secant — a computed weight below the floor — resets the weight to ω₀ instead of clamping) and re-read M-mock. Also
+   noted: the mock as built clips its response at ±0.2 m so that the SEQUENTIAL case (whose amplitude doubles per
+   chunk) can run 20 chunks; the clip does not touch the feedback case (identical counts and exchanges with the clip
+   removed), so the feedback reading is on the mock as registered (pure conductive).
+5. **2026-09-29, D1-c (found by running the archive diagnostic, logged before D1 is read in the record) — the registered
+   estimator is degenerate:** G_emp = median_k g_k·r_k with g_k = E_k/(head_k − far_k) and r_k = Δfar_k/ΔE_k reads
+   **−1.00 to −1.01 at every level and on both pads** (V2b g 0.445 m²/d, r −2.28 m per m³/d; V2 g 0.263, r −3.81; the
+   interquartile range zero). That is an identity, not a measurement: on a period-2 alternating series the sub-model's
+   own chunk law E = g·(head − far) with a slowly varying head makes the far pressure's difference −ΔE/g, so the
+   product g·r is −1 whatever the host does. The estimator cannot separate the host's response from the wall's law
+   on the very series it was meant to read; **D1-c is VOID (no pass/fail), its prediction untested.** An independent
+   host-response reading needs a within-chunk perturbation — the host's END far pressure against the same chunk's
+   applied exchange, which the M16 loop measures at every iterate (Ψ_out − Ψ_start vs E) — deferred to the runs. D1-a
+   and D1-b are read as registered (their metrics do not use the estimator).

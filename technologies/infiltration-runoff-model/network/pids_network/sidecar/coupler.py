@@ -52,6 +52,7 @@ import numpy as np
 from ..solver import NetworkSolver
 from ..exchange.radial import RadialRichards
 from ..exchange.gate import H_AE_SAND
+from .interface_stability import aitken_omega
 
 
 @dataclass
@@ -89,6 +90,13 @@ class CouplerResult:
     picard_iters: np.ndarray = field(default_factory=lambda: np.zeros(0))     # (chunks + 1,) feedback iterations taken (W4b-1c M13)
     picard_change: np.ndarray = field(default_factory=lambda: np.zeros(0))    # (chunks + 1,) the last iterate's relative change of E
     picard_shift: np.ndarray = field(default_factory=lambda: np.zeros(0))     # (chunks + 1,) max |E_final - E_first| [m^3/d]
+    fb_iters: np.ndarray = field(default_factory=lambda: np.zeros(0))         # (chunks + 1,) W4b-1d interface iterates taken (0 = no feedback)
+    fb_resid: np.ndarray = field(default_factory=lambda: np.zeros(0))         # (chunks + 1,) the booked iterate's scaled residual (<= 1 accepted)
+    fb_flag: np.ndarray = field(default_factory=lambda: np.zeros(0))          # (chunks + 1,) accepted at the limit without convergence
+    fb_halvings: np.ndarray = field(default_factory=lambda: np.zeros(0))      # (chunks + 1,) chunk halvings taken before acceptance
+    fb_omega: np.ndarray = field(default_factory=lambda: np.zeros(0))         # (chunks + 1,) the last Aitken weight
+    fb_shift: np.ndarray = field(default_factory=lambda: np.zeros(0))         # (chunks + 1,) max |E_booked - E_iterate0| [m^3/d]
+    fb_host_restores: np.ndarray = field(default_factory=lambda: np.zeros(0)) # (chunks + 1,) host restores made by the loop
 
     def first_time(self, mask):
         idx = np.flatnonzero(np.asarray(mask))
@@ -104,7 +112,7 @@ class Coupler:
                  switch_times=None, drain_q_hat_weight=0.0, drain_policy=None, chunk_rule_extrapolate=False,
                  chunk_rule_margin=0.0, d_s_full=None, return_to=None, far_field=None, entry_gate=False,
                  h_ae_f=H_AE_SAND, exchange_correction=False, mapping="band", submodel_dt_frac=1.0 / 64,
-                 elevation=False, picard=None):
+                 elevation=False, picard=None, feedback=None):
         """spill_to / d_s (plan §3.4 rev. 3.1): the SIDECAR spills -- at each chunk boundary the pond above the rim
         d_s in a sump cell (after the drain) is moved to spill_to[cell] as a positive top flux over the next chunk
         and removed from the sump by an equal negative flux (a kinematic pit never overtops by itself). dt_h_fn(t)
@@ -170,6 +178,26 @@ class Coupler:
         self.picard = dict(picard) if picard else None            # W4b-1c M13: dict(max_iter, tol) or None
         if self.picard is not None:
             self.picard.setdefault("max_iter", 3); self.picard.setdefault("tol", 0.02)
+        # W4b-1d M15/M16 (prereg 2026-09-29 §2.3-2.4, §7 deviation 3): the interface loop -- dict(max_iter, tol_p [m: the
+        # pressure residual on both sides of the wall], relax, omega0, on_limit, max_halvings, host) or None; supersedes
+        # `picard` (exclusive)
+        self.feedback = dict(feedback) if feedback else None
+        if self.feedback is not None:
+            if self.picard is not None:
+                raise ValueError("feedback= and picard= are exclusive")
+            if mapping != "layers":
+                raise ValueError("feedback= needs mapping='layers'")
+            d = self.feedback
+            # §7 deviation 3: one PRESSURE scale on both sides of the wall -- the fill side's residual is the head change
+            # h(V_mid,out) - h(V_mid) per segment, the far side's the band pressures; the registered tol_abs/tol_rel on V
+            # admitted a fixed head error per chunk (0.42 mm) and missed P1'
+            d.setdefault("max_iter", 8); d.setdefault("tol_p", 2e-4)
+            d.setdefault("relax", "aitken"); d.setdefault("omega0", 0.5)
+            d.setdefault("on_limit", "halve"); d.setdefault("max_halvings", 2); d.setdefault("host", False)
+            if d["host"] and not (hasattr(host, "snapshot") and hasattr(host, "restore")):
+                raise ValueError("feedback host=True needs host.snapshot/restore")
+        self.fb_log = []                                          # the flagged chunks' iterate sequences (archived by the driver)
+        self.fb_last = None                                       # the last measured iterate's inputs/outputs (tests)
         if mapping == "layers":
             for need in ("cfg", "band", "psi_layers"):
                 if not hasattr(host, need):
@@ -192,7 +220,7 @@ class Coupler:
                     self._dz[s.sid] = host.cfg.row_elevation(cells, i0) + np.array([zrow[j] - z_seg for (j, _i) in cells])
         self.dt_h = float(dt_h)
         self.substeps = int(substeps)
-        self.timing = dict(submodels=0.0, correction=0.0, network=0.0, host=0.0, picard=0.0, chunks=0)   # wall seconds per stage (cost record)
+        self.timing = dict(submodels=0.0, correction=0.0, network=0.0, host=0.0, picard=0.0, feedback=0.0, chunks=0)   # wall seconds per stage (cost record)
         self.solver = NetworkSolver(net)
         self.subs, self.dry = {}, {}
         if submodel is not None:
@@ -280,8 +308,11 @@ class Coupler:
         self._off_wet, self._off_dry = mid_wet - self._c, mid_dry - self._c
         return s, u, mid_wet - z_f
 
-    def contacts(self, V):
-        """Per segment: (wet_bc, wet_frac, far_wet, far_dry, s_k, u_k) for this chunk's boundaries."""
+    def contacts(self, V, far=None):
+        """Per segment: (wet_bc, wet_frac, far_wet, far_dry, s_k, u_k) for this chunk's boundaries. `far` (W4b-1d): a
+        {sid: band-layer pressures} override of the host's chunk-start reading -- the interface loop's iterate."""
+        if far is not None and self.mapping != "layers":
+            raise ValueError("a far override needs mapping='layers'")
         out = {}
         for k, seg in enumerate(self.net.segments):
             if seg.sid not in self.subs:
@@ -295,7 +326,7 @@ class Coupler:
             if V[k] > 0.0:                                        # the wet contact's area includes the fringe (capped at the wall)
                 d = seg.h_of_V(V[k]) - seg.z_bed
                 wet = min((2 * min(d - self.h_ae_f, seg.D) + seg.w) / (2 * seg.D + seg.w), 1.0) if seg.kind == "channel" else min((d - self.h_ae_f) / seg.D, 1.0)
-            psi = self._far_psi(seg.sid)
+            psi = self._far_psi(seg.sid) if far is None else np.asarray(far[seg.sid], float)
             if self.far_field is not None and self.far_field.get("weights") == "uniform":
                 pass                                                  # the layer values are what they are; weights are the contact's
             S, U = float(s.sum()), float(u.sum())
@@ -385,13 +416,180 @@ class Coupler:
             E[k] = Ew[k] + Ed[k]
         return E, Ew, Ed, F, states, wets
 
+    # ---- W4b-1d (prereg 2026-09-29 §2.3-2.4): the chunk's pieces, so the interface loop can repeat them ----------------
+    def _iterate(self, dt, V, inflow, V_mid, far):
+        """One interface iterate: the contacts at (V_mid, far), every sub-model advanced from its chunk-start state, the
+        network from V under E. Returns (cts, E, Ew, Ed, F, states, wets, res)."""
+        cts = self.contacts(V_mid, far=far)
+        tw = time.perf_counter()
+        E, Ew, Ed, F, states, wets = self._advance_submodels(dt, V_mid, cts)
+        self.timing["submodels"] += time.perf_counter() - tw; tw = time.perf_counter()
+        res = self.solver.run(V, t_end=dt, dt=dt / self.substeps, inflow=lambda tt: inflow, exchange=lambda tt, h: E)
+        self.timing["network"] += time.perf_counter() - tw
+        return cts, E, Ew, Ed, F, states, wets, res
+
+    def _correct(self, dt, V, cts, E, Ew, Ed, F, states, res):
+        """The availability correction (W4b-1): where the network could not give up what the sub-model proposed, the
+        flagged segments' wet sub-models are re-advanced under a flux wall equal to the accepted net. Returns
+        (E, Ew, Ed, F, gap_chunk, gap_after, accepted, proposed)."""
+        n = self.net.n
+        tw = time.perf_counter()
+        accepted = res.exchange_cum[-1] / dt                       # what the network actually gave up
+        gap = E - accepted                                         # > 0 where the availability cap bound
+        gap_chunk = float(np.abs(gap).sum() * dt)
+        proposed = float(E.sum() * dt)                             # the sub-models' proposal, before any correction
+        if self.exchange_correction and np.any(np.abs(gap) > 1e-12 * max(1.0, float(np.abs(E).max()))):
+            fix = {}
+            for k in np.flatnonzero(np.abs(gap) > 1e-12 * max(1.0, float(np.abs(E).max()))):
+                if k in states:
+                    self.subs[self.net.segments[k].sid].restore(states[k][0])
+                    if states[k][1] is not None:
+                        self.dry[self.net.segments[k].sid].restore(states[k][1])
+                    fix[int(k)] = float(accepted[k] - Ed[k])            # the wet wall carries the accepted net
+            if fix:
+                diag_keep = {k: v.copy() for k, v in self._diag.items()}
+                E2, Ew2, Ed2, F2, _st, _w = self._advance_submodels(dt, V, cts, wet_only_flux=fix)
+                for kk, v in self._diag.items():           # the re-advance reports the flagged segments; keep the rest
+                    mask = np.zeros(n, bool); mask[list(fix)] = True
+                    diag_keep[kk] = np.where(mask, v, diag_keep[kk])
+                self._diag = diag_keep
+                for k in fix:
+                    Ew[k], Ed[k], F[k], E[k] = Ew2[k], Ed2[k], F2[k], E2[k]
+            gap_after = float(np.abs(E - accepted).sum() * dt)
+        else:
+            gap_after = gap_chunk
+        self.timing["correction"] += time.perf_counter() - tw
+        return E, Ew, Ed, F, gap_chunk, gap_after, accepted, proposed
+
+    def _host_step(self, dt, r, V, overflow_rate, exch_rate, Ew, Ed, cts, q_hat, cells_all):
+        """Step 2 of a chunk: the host runs dt under the pond-only, capacity-capped drain, the returns, the spill and
+        the exchange sources, through the drain policy's rejection ladder. Returns what the read-back needs."""
+        host, net = self.host, self.net
+        area = host.area
+        policy = self.drain_policy
+        scales = tuple(policy["scales"]) if policy else (1.0,)
+        src = np.zeros((host.ny, host.nx)) if self.mapping == "band" else np.zeros((host.cfg.nz, host.ny, host.nx))
+        drain_req = {c: host.pond[c] / dt + self.beta * q_hat[c] for c in cells_all}      # m/d per cell
+        pos = {c: r for c in cells_all}                                              # rain + return, m/d
+        extra = {}                                                                   # return to non-sump cells, m/d
+        ret_total = 0.0
+        h_now = net.h_of_V(V)
+        q_out_now, _ = net.outlet_flows(h_now)
+        for k, s in enumerate(net.segments):
+            cs = self.seg_sump.get(s.sid, [])
+            # drain no more than the segment can hold plus pass through its outlets over the chunk:
+            # a full, outlet-limited network leaves the water in the sump, which then spills / overtops
+            # in the host (plan §3.4) -- instead of capture -> overflow -> return -> capture circulation
+            q_out_seg = float(sum(q_out_now[m] for m, (idx, _o) in enumerate(net.outlets) if idx == k))
+            if cs:
+                cap = ((s.V_max - V[k]) / dt + q_out_seg) / (len(cs) * area)          # m/d per cell
+                for c in cs:
+                    drain_req[c] = min(drain_req[c], max(cap, 0.0))
+            if overflow_rate[k] > 0:                    # every overflow the network booked returns to the host (prereg §7-6)
+                tgt = self.return_to.get(s.sid)
+                if tgt is not None:                                              # W4b prereg §7-4: to the exit cell, like the spill
+                    extra[tgt] = extra.get(tgt, 0.0) + overflow_rate[k] / area
+                elif cs:
+                    per_cell = overflow_rate[k] / (len(cs) * area)                   # m/d
+                    for c in cs:
+                        pos[c] += per_cell
+                else:
+                    raise AssertionError(f"segment {s.sid} has no sump cells and no return_to target")
+                ret_total += overflow_rate[k]
+            kc = self.seg_kernel[s.sid]
+            if self.mapping == "band":
+                for (j, i) in kc:
+                    src[j, i] += exch_rate[k] / len(kc)
+            elif k in cts:                                   # per-layer placement with the contact's own weights (prereg §2.1)
+                _bc, _wet, _fw, _fd, sk, uk = cts[k]
+                wsum, usum = float(sk.sum()), float(uk.sum())
+                lay = np.zeros(len(host.band))
+                if wsum > 0:
+                    lay += Ew[k] * sk / wsum
+                if usum > 0:
+                    lay += Ed[k] * uk / usum
+                if Ew[k] != 0.0 and wsum == 0:
+                    lay += Ew[k] * self._t / self._t.sum()   # no submerged layer (cannot happen with Ew != 0; keeps the total)
+                if Ed[k] != 0.0 and usum == 0:
+                    lay += Ed[k] * self._t / self._t.sum()
+                for (j, i) in kc:
+                    src[host.band, j, i] += lay / len(kc)
+        P_before = {c: host.pond[c] for c in cells_all}
+        # the rim: d_s where the (unscaled) drain takes the whole pond, d_s_full where the segment's capacity caps it
+        rim = ({c: (self.d_s_full if drain_req[c] * dt < P_before[c] * (1 - 1e-9) else self.d_s) for c in cells_all}
+               if self.d_s is not None else {})
+        rejected = trips_accepted = 0
+        over_pond = 0.0
+        for si, scale in enumerate(scales):
+            drain = {c: drain_req[c] * scale for c in cells_all}
+            spill = {c: 0.0 for c in cells_all}
+            top = np.full((host.ny, host.nx), r)
+            for (tj, ti), v in extra.items():
+                top[tj, ti] += v
+            if self.spill_to:
+                for c in cells_all:
+                    if c in self.spill_to:
+                        excess = max(P_before[c] - drain[c] * dt - rim[c], 0.0)     # what the drain leaves above the rim
+                        if excess > 0.0:
+                            spill[c] = excess / dt                    # m/d out of the sump, into its neighbour
+                            tj, ti = self.spill_to[c]
+                            top[tj, ti] += spill[c]
+            for c in cells_all:
+                top[c] = pos[c] - drain[c] - spill[c]   # the host sees ONE net top flux per cell
+            snap = host.snapshot() if policy else None
+            tw = time.perf_counter()
+            host.run_chunk(dt, top, src)
+            self.timing["host"] += time.perf_counter() - tw
+            tripped = []
+            if policy:
+                p_top = host.top_pressure(cells_all)
+                tripped = [c for c, p in zip(cells_all, p_top) if top[c] < 0.0 and p < policy["p_trip"]]
+            if not tripped:
+                break
+            if si < len(scales) - 1:
+                host.restore(snap)
+                rejected += 1
+            else:
+                trips_accepted += 1
+                over_pond += float(sum(max(drain[c] * dt * area - P_before[c] * area, 0.0) for c in tripped))
+        return dict(top=top, pos=pos, drain=drain, spill=spill, extra=extra, P_before=P_before, ret_total=ret_total,
+                    rejected=rejected, trips_accepted=trips_accepted, over_pond=over_pond, src=src)
+
+    def _readback(self, t, dt, hs, cells_all):
+        """Step 3: the drain captured what the host removed from the pond PLUS the part of the positive top flux
+        (rain + return) it consumed before that water reached the pond."""
+        host = self.host
+        area = host.area
+        top, pos, drain, spill = hs["top"], hs["pos"], hs["drain"], hs["spill"]
+        if abs(host.t - (t + dt)) > 1e-9:
+            raise RuntimeError(f"interface: host clock {host.t!r} != coupler clock {t + dt!r}")
+        captured_tot = {}
+        for c in cells_all:
+            req = max(-top[c], 0.0) * dt * area
+            if host.removed[c] > req * (1 + 1e-12) + 1e-15:
+                raise RuntimeError(f"interface: host removed {host.removed[c]!r} > requested {req!r} at {c}")
+            captured_tot[c] = host.removed[c] + min(pos[c], drain[c] + spill[c]) * dt * area
+        captured = {}
+        for c in cells_all:
+            v = captured_tot[c] - spill[c] * dt * area                   # the network's share
+            if v < -1e-10:
+                raise RuntimeError(f"interface: negative capture {v!r} m^3 at {c}")
+            captured[c] = max(v, 0.0)
+        spill_chunk = float(sum(spill[c] for c in cells_all)) * dt * area
+        return captured, captured_tot, spill_chunk
+
+    def _restore_submodels(self, states):
+        for k, st in states.items():
+            self.subs[self.net.segments[k].sid].restore(st[0])
+            if st[1] is not None:
+                self.dry[self.net.segments[k].sid].restore(st[1])
+
     def run(self, t_end, rain, V0=None):
         """V0: the segments' stored volumes at t = 0 (W4b-1c T2': a drain-down from a filled chain); default empty."""
         host, net = self.host, self.net
         n = net.n
         area = host.area
         cells_all = sorted({c for cs in self.seg_sump.values() for c in cs})
-        seg_of_cell = {c: k for k, s in enumerate(net.segments) for c in self.seg_sump.get(s.sid, [])}
         V = np.zeros(n) if V0 is None else np.asarray(V0, float).copy()
         V0_sum = float(V.sum())
         removed_prev = {sid: 0.0 for sid in self.seg_sump}       # m^3 handed to each segment this chunk
@@ -408,6 +606,7 @@ class Coupler:
         spill_cum = 0.0
         over_pond_cum = 0.0
         rejected = trips_accepted = 0
+        fb_flagged = fb_halvings_tot = fb_restores = fb_iters_tot = 0
         quantize = getattr(host, "quantize", None)
         if quantize is not None and abs(float(quantize(t_end)) - t_end) > 1e-12:
             raise ValueError(f"t_end {t_end!r} is not on the host clock (quantize it first)")
@@ -418,75 +617,123 @@ class Coupler:
                                                                       [np.zeros(n)], [np.full(n, np.nan)], [np.zeros(n)], [np.zeros(n)])
         s_psi_dry, s_ss, s_us = [np.full(n, np.nan)], [np.zeros(n)], [np.zeros(n)]
         pics, picc, picf = [0], [0.0], [0.0]
+        fbi, fbr, fbf, fbh, fbo, fbs, fbn = [0], [0.0], [False], [0], [0.0], [0.0], [0]
         t = 0.0
         runoff_prev = host.runoff_out
-        policy = self.drain_policy
-        scales = tuple(policy["scales"]) if policy else (1.0,)
+        fb = self.feedback
         while t < t_end - 1e-9:
             dt = self.chunk_length(t, t_end, q_hat, q_prev)
-            # ---- 1. network + sub-models over dt ----
-            inflow = np.array([removed_prev.get(s.sid, 0.0) / dt for s in net.segments])
-            cts = self.contacts(V)
-            psi_far = np.array([cts[k][2] if k in cts else 0.0 for k in range(n)])
-            tw = time.perf_counter()
-            try:
-                E, Ew, Ed, F, states, wets = self._advance_submodels(dt, V, cts)
-            except RuntimeError as err:                      # a sub-model collapse: keep everything for the post-mortem, then fail loudly
-                self._crash_dump(err, t, dt, V, psi_far, times, Vs, rseg, ews, eds, fars, spills, infl, ponds)
-                raise
-            self.timing["submodels"] += time.perf_counter() - tw; tw = time.perf_counter()
-            res = self.solver.run(V, t_end=dt, dt=dt / self.substeps, inflow=lambda tt: inflow,
-                                  exchange=lambda tt, h: E)
-            self.timing["network"] += time.perf_counter() - tw; tw = time.perf_counter()
+            r = float(rain(t))
+            hs = None
             n_pic, pic_change, pic_shift = 0, 0.0, 0.0
-            if self.picard is not None and states:
-                # W4b-1c M13: the conservative within-chunk feedback -- the contacts at the chunk's MID level, every
-                # sub-model restored to its chunk-start state and re-advanced, the network re-solved from V under the
-                # new E, until E stops moving; the last iterate is what the network, the host and the ledger all see
-                E_first = E.copy()
-                for it in range(int(self.picard["max_iter"])):
-                    V_mid = 0.5 * (V + res.V[-1])
-                    cts2 = self.contacts(V_mid)
-                    for k, st in states.items():
-                        self.subs[net.segments[k].sid].restore(st[0])
-                        if st[1] is not None:
-                            self.dry[net.segments[k].sid].restore(st[1])
-                    E2, Ew2, Ed2, F2, _st2, wets2 = self._advance_submodels(dt, V_mid, cts2)
-                    change = float(np.abs(E2 - E).max()); scale = max(float(np.abs(E2).max()), 1e-6)
-                    E, Ew, Ed, F, wets, cts = E2, Ew2, Ed2, F2, wets2, cts2
-                    res = self.solver.run(V, t_end=dt, dt=dt / self.substeps, inflow=lambda tt: inflow,
-                                          exchange=lambda tt, h: E)
-                    n_pic, pic_change = it + 1, change / scale
-                    if change <= float(self.picard["tol"]) * scale:
-                        break
-                pic_shift = float(np.abs(E - E_first).max())
+            n_fb, fb_resid, fb_flag, halvings, om, fb_shift, n_rest = 0, 0.0, False, 0, 0.0, 0.0, 0
+            if fb is None:
+                # ---- 1. network + sub-models over dt (the sequential scheme; with `picard` the W4b-1c fill-side feedback) ----
+                inflow = np.array([removed_prev.get(s.sid, 0.0) / dt for s in net.segments])
+                cts = self.contacts(V)
                 psi_far = np.array([cts[k][2] if k in cts else 0.0 for k in range(n)])
-                self.timing["picard"] += time.perf_counter() - tw; tw = time.perf_counter()
-            accepted = res.exchange_cum[-1] / dt                       # what the network actually gave up
-            gap = E - accepted                                         # > 0 where the availability cap bound
-            gap_chunk = float(np.abs(gap).sum() * dt)
-            proposed_cum += float(E.sum() * dt)                        # the sub-models' proposal, before any correction
-            if self.exchange_correction and np.any(np.abs(gap) > 1e-12 * max(1.0, float(np.abs(E).max()))):
-                fix = {}
-                for k in np.flatnonzero(np.abs(gap) > 1e-12 * max(1.0, float(np.abs(E).max()))):
-                    if k in states:
-                        self.subs[net.segments[k].sid].restore(states[k][0])
-                        if states[k][1] is not None:
-                            self.dry[net.segments[k].sid].restore(states[k][1])
-                        fix[int(k)] = float(accepted[k] - Ed[k])            # the wet wall carries the accepted net
-                if fix:
-                    diag_keep = {k: v.copy() for k, v in self._diag.items()}
-                    E2, Ew2, Ed2, F2, _st, _w = self._advance_submodels(dt, V, cts, wet_only_flux=fix)
-                    for kk, v in self._diag.items():           # the re-advance reports the flagged segments; keep the rest
-                        mask = np.zeros(n, bool); mask[list(fix)] = True
-                        diag_keep[kk] = np.where(mask, v, diag_keep[kk])
-                    self._diag = diag_keep
-                    for k in fix:
-                        Ew[k], Ed[k], F[k], E[k] = Ew2[k], Ed2[k], F2[k], E2[k]
-                gap_after = float(np.abs(E - accepted).sum() * dt)
+                tw = time.perf_counter()
+                try:
+                    E, Ew, Ed, F, states, wets = self._advance_submodels(dt, V, cts)
+                except RuntimeError as err:                      # a sub-model collapse: keep everything for the post-mortem, then fail loudly
+                    self._crash_dump(err, t, dt, V, psi_far, times, Vs, rseg, ews, eds, fars, spills, infl, ponds)
+                    raise
+                self.timing["submodels"] += time.perf_counter() - tw; tw = time.perf_counter()
+                res = self.solver.run(V, t_end=dt, dt=dt / self.substeps, inflow=lambda tt: inflow,
+                                      exchange=lambda tt, h: E)
+                self.timing["network"] += time.perf_counter() - tw; tw = time.perf_counter()
+                if self.picard is not None and states:
+                    # W4b-1c M13: the conservative within-chunk feedback -- the contacts at the chunk's MID level, every
+                    # sub-model restored to its chunk-start state and re-advanced, the network re-solved from V under the
+                    # new E, until E stops moving; the last iterate is what the network, the host and the ledger all see
+                    E_first = E.copy()
+                    for it in range(int(self.picard["max_iter"])):
+                        V_mid = 0.5 * (V + res.V[-1])
+                        cts2 = self.contacts(V_mid)
+                        self._restore_submodels(states)
+                        E2, Ew2, Ed2, F2, _st2, wets2 = self._advance_submodels(dt, V_mid, cts2)
+                        change = float(np.abs(E2 - E).max()); scale = max(float(np.abs(E2).max()), 1e-6)
+                        E, Ew, Ed, F, wets, cts = E2, Ew2, Ed2, F2, wets2, cts2
+                        res = self.solver.run(V, t_end=dt, dt=dt / self.substeps, inflow=lambda tt: inflow,
+                                              exchange=lambda tt, h: E)
+                        n_pic, pic_change = it + 1, change / scale
+                        if change <= float(self.picard["tol"]) * scale:
+                            break
+                    pic_shift = float(np.abs(E - E_first).max())
+                    psi_far = np.array([cts[k][2] if k in cts else 0.0 for k in range(n)])
+                    self.timing["picard"] += time.perf_counter() - tw; tw = time.perf_counter()
+                E, Ew, Ed, F, gap_chunk, gap_after, accepted, proposed = self._correct(dt, V, cts, E, Ew, Ed, F, states, res)
             else:
-                gap_after = gap_chunk
-            self.timing["correction"] += time.perf_counter() - tw
+                # ---- W4b-1d M15/M16: the interface iterated -- x = (V_mid, the far band pressures); iterate 0 = the sequential
+                # scheme; the booked iterate is the one whose residual was measured from its own outputs; Aitken relaxation;
+                # at the limit the chunk is halved, then accepted flagged (prereg §2.3-2.4) ----
+                fb_host = bool(fb["host"])
+                tw_fb = time.perf_counter()
+                while True:                                       # the halving loop
+                    inflow = np.array([removed_prev.get(s.sid, 0.0) / dt for s in net.segments])
+                    states0 = {k: (self.subs[s.sid].state(), self.dry[s.sid].state() if s.sid in self.dry else None)
+                               for k, s in enumerate(net.segments) if s.sid in self.subs}
+                    snap = host.snapshot() if fb_host else None
+                    Psi = {s.sid: np.array(self._far_psi(s.sid), float) for s in net.segments if s.sid in self.subs}
+                    V_mid = V.copy()
+                    om, r_prev, E_first, converged, hist = float(fb["omega0"]), None, None, False, []
+                    for it in range(int(fb["max_iter"])):
+                        if it > 0:
+                            self._restore_submodels(states0)
+                        try:
+                            cts, E, Ew, Ed, F, states, wets, res = self._iterate(dt, V, inflow, V_mid, Psi)
+                        except RuntimeError as err:
+                            psi_far = np.array([0.0] * n)
+                            self._crash_dump(err, t, dt, V, psi_far, times, Vs, rseg, ews, eds, fars, spills, infl, ponds)
+                            raise
+                        E, Ew, Ed, F, gap_chunk, gap_after, accepted, proposed = self._correct(dt, V_mid, cts, E, Ew, Ed, F, states, res)
+                        if E_first is None:
+                            E_first = E.copy()
+                        V_end = res.V[-1]
+                        if fb_host:
+                            hs = self._host_step(dt, r, V_end, res.overflow_cum[-1] / dt, accepted, Ew, Ed, cts, q_hat, cells_all)
+                            Psi_out = {sid: np.array(self._far_psi(sid), float) for sid in Psi}
+                        else:
+                            Psi_out = Psi
+                        V_mid_out = 0.5 * (V + V_end)
+                        tol_p = float(fb["tol_p"])
+                        rvec = (net.h_of_V(V_mid_out) - net.h_of_V(V_mid)) / tol_p          # the wall head's residual [m / tol]
+                        if fb_host:
+                            rvec = np.concatenate([rvec] + [(Psi_out[sid] - Psi[sid]) / tol_p for sid in Psi])
+                        fb_resid = float(np.abs(rvec).max()) if rvec.size else 0.0
+                        hist.append(fb_resid)
+                        self.fb_last = dict(V_mid=V_mid.copy(), V_mid_out=V_mid_out.copy(), Psi={k_: v_.copy() for k_, v_ in Psi.items()},
+                                            Psi_out={k_: np.array(v_, float).copy() for k_, v_ in Psi_out.items()}, E=E.copy(), dt=float(dt), resid=fb_resid)
+                        n_fb = it + 1
+                        if fb_resid <= 1.0:
+                            converged = True
+                            break
+                        if it == int(fb["max_iter"]) - 1:
+                            break                                 # the limit: the last iterate stands unless the chunk is halved
+                        if fb.get("relax") == "aitken" and r_prev is not None:
+                            om = aitken_omega(om, r_prev, rvec)
+                        r_prev = rvec
+                        V_mid = V_mid + om * (V_mid_out - V_mid)
+                        if fb_host:
+                            Psi = {sid: Psi[sid] + om * (Psi_out[sid] - Psi[sid]) for sid in Psi}
+                            host.restore(snap, reason="feedback"); n_rest += 1
+                    if converged or fb.get("on_limit") != "halve" or halvings >= int(fb["max_halvings"]):
+                        break
+                    dt2 = float(quantize(dt / 2.0)) if quantize is not None else dt / 2.0
+                    if dt2 < self.dt_h_min - 1e-15 or dt2 >= dt - 1e-15:
+                        break
+                    self._restore_submodels(states0)
+                    if fb_host:
+                        host.restore(snap, reason="feedback"); n_rest += 1
+                    dt, halvings = dt2, halvings + 1
+                fb_flag = not converged
+                fb_shift = float(np.abs(E - E_first).max())
+                if fb_flag:
+                    self.fb_log.append(dict(t=float(t), dt=float(dt), resid=[float(x) for x in hist], iters=int(n_fb), halvings=int(halvings), omega=float(om)))
+                fb_flagged += int(fb_flag); fb_halvings_tot += halvings; fb_restores += n_rest; fb_iters_tot += n_fb
+                psi_far = np.array([cts[k][2] if k in cts else 0.0 for k in range(n)])
+                self.timing["feedback"] += time.perf_counter() - tw_fb
+            proposed_cum += proposed
             V = res.V[-1]
             outlet_chunk = float(res.outlet_cum[-1].sum())
             outlet_cum += outlet_chunk
@@ -496,110 +743,17 @@ class Coupler:
             gap_cum += gap_chunk
             gap_after_cum += gap_after
             wet_cum += float(Ew.sum() * dt); dry_cum += float(Ed.sum() * dt); far_cum += float(F.sum() * dt)
-            # ---- 2. host chunk ----
-            r = float(rain(t))
-            src = np.zeros((host.ny, host.nx)) if self.mapping == "band" else np.zeros((host.cfg.nz, host.ny, host.nx))
-            drain_req = {c: host.pond[c] / dt + self.beta * q_hat[c] for c in cells_all}      # m/d per cell
-            pos = {c: r for c in cells_all}                                              # rain + return, m/d
-            extra = {}                                                                   # return to non-sump cells, m/d
-            ret_total = 0.0
-            h_now = net.h_of_V(V)
-            q_out_now, _ = net.outlet_flows(h_now)
-            for k, s in enumerate(net.segments):
-                cs = self.seg_sump.get(s.sid, [])
-                # drain no more than the segment can hold plus pass through its outlets over the chunk:
-                # a full, outlet-limited network leaves the water in the sump, which then spills / overtops
-                # in the host (plan §3.4) -- instead of capture -> overflow -> return -> capture circulation
-                q_out_seg = float(sum(q_out_now[m] for m, (idx, _o) in enumerate(net.outlets) if idx == k))
-                if cs:
-                    cap = ((s.V_max - V[k]) / dt + q_out_seg) / (len(cs) * area)          # m/d per cell
-                    for c in cs:
-                        drain_req[c] = min(drain_req[c], max(cap, 0.0))
-                if overflow_rate[k] > 0:                    # every overflow the network booked returns to the host (prereg §7-6)
-                    tgt = self.return_to.get(s.sid)
-                    if tgt is not None:                                              # W4b prereg §7-4: to the exit cell, like the spill
-                        extra[tgt] = extra.get(tgt, 0.0) + overflow_rate[k] / area
-                    elif cs:
-                        per_cell = overflow_rate[k] / (len(cs) * area)                   # m/d
-                        for c in cs:
-                            pos[c] += per_cell
-                    else:
-                        raise AssertionError(f"segment {s.sid} has no sump cells and no return_to target")
-                    ret_total += overflow_rate[k]
-                kc = self.seg_kernel[s.sid]
-                if self.mapping == "band":
-                    for (j, i) in kc:
-                        src[j, i] += exch_rate[k] / len(kc)
-                elif k in cts:                                   # per-layer placement with the contact's own weights (prereg §2.1)
-                    _bc, _wet, _fw, _fd, sk, uk = cts[k]
-                    wsum, usum = float(sk.sum()), float(uk.sum())
-                    lay = np.zeros(len(host.band))
-                    if wsum > 0:
-                        lay += Ew[k] * sk / wsum
-                    if usum > 0:
-                        lay += Ed[k] * uk / usum
-                    if Ew[k] != 0.0 and wsum == 0:
-                        lay += Ew[k] * self._t / self._t.sum()   # no submerged layer (cannot happen with Ew != 0; keeps the total)
-                    if Ed[k] != 0.0 and usum == 0:
-                        lay += Ed[k] * self._t / self._t.sum()
-                    for (j, i) in kc:
-                        src[host.band, j, i] += lay / len(kc)
-            P_before = {c: host.pond[c] for c in cells_all}
-            # the rim: d_s where the (unscaled) drain takes the whole pond, d_s_full where the segment's capacity caps it
-            rim = ({c: (self.d_s_full if drain_req[c] * dt < P_before[c] * (1 - 1e-9) else self.d_s) for c in cells_all}
-                   if self.d_s is not None else {})
-            for si, scale in enumerate(scales):
-                drain = {c: drain_req[c] * scale for c in cells_all}
-                spill = {c: 0.0 for c in cells_all}
-                top = np.full((host.ny, host.nx), r)
-                for (tj, ti), v in extra.items():
-                    top[tj, ti] += v
-                if self.spill_to:
-                    for c in cells_all:
-                        if c in self.spill_to:
-                            excess = max(P_before[c] - drain[c] * dt - rim[c], 0.0)     # what the drain leaves above the rim
-                            if excess > 0.0:
-                                spill[c] = excess / dt                    # m/d out of the sump, into its neighbour
-                                tj, ti = self.spill_to[c]
-                                top[tj, ti] += spill[c]
-                for c in cells_all:
-                    top[c] = pos[c] - drain[c] - spill[c]   # the host sees ONE net top flux per cell
-                snap = host.snapshot() if policy else None
-                tw = time.perf_counter()
-                host.run_chunk(dt, top, src)
-                self.timing["host"] += time.perf_counter() - tw
-                tripped = []
-                if policy:
-                    p_top = host.top_pressure(cells_all)
-                    tripped = [c for c, p in zip(cells_all, p_top) if top[c] < 0.0 and p < policy["p_trip"]]
-                if not tripped:
-                    break
-                if si < len(scales) - 1:
-                    host.restore(snap)
-                    rejected += 1
-                else:
-                    trips_accepted += 1
-                    over_pond_cum += float(sum(max(drain[c] * dt * area - P_before[c] * area, 0.0) for c in tripped))
-            # ---- 3. read back: the drain captured what the host removed from the pond PLUS the part of
-            # the positive top flux (rain + return) it consumed before that water reached the pond ----
-            if abs(host.t - (t + dt)) > 1e-9:
-                raise RuntimeError(f"interface: host clock {host.t!r} != coupler clock {t + dt!r}")
-            captured_tot = {}
-            for c in cells_all:
-                req = max(-top[c], 0.0) * dt * area
-                if host.removed[c] > req * (1 + 1e-12) + 1e-15:
-                    raise RuntimeError(f"interface: host removed {host.removed[c]!r} > requested {req!r} at {c}")
-                captured_tot[c] = host.removed[c] + min(pos[c], drain[c] + spill[c]) * dt * area
-            captured = {}
-            for c in cells_all:
-                v = captured_tot[c] - spill[c] * dt * area                   # the network's share
-                if v < -1e-10:
-                    raise RuntimeError(f"interface: negative capture {v!r} m^3 at {c}")
-                captured[c] = max(v, 0.0)
-            spill_chunk = float(sum(spill[c] for c in cells_all)) * dt * area
+            # ---- 2. host chunk (already run inside the interface loop when feedback["host"]) ----
+            if hs is None:
+                hs = self._host_step(dt, r, V, overflow_rate, exch_rate, Ew, Ed, cts, q_hat, cells_all)
+            rejected += hs["rejected"]; trips_accepted += hs["trips_accepted"]; over_pond_cum += hs["over_pond"]
+            ret_total = hs["ret_total"]
+            # ---- 3. read back ----
+            captured, captured_tot, spill_chunk = self._readback(t, dt, hs, cells_all)
             spill_cum += spill_chunk
             for s in net.segments:
                 removed_prev[s.sid] = float(sum(captured[c] for c in self.seg_sump.get(s.sid, [])))
+            P_before = hs["P_before"]
             for c in cells_all:
                 dP = (host.pond[c] - P_before[c]) * area
                 q_prev[c] = q_hat[c]
@@ -619,6 +773,7 @@ class Coupler:
             s_psi_dry.append(self._diag["far_dry"].copy()); s_ss.append(self._diag["s_sum"].copy()); s_us.append(self._diag["u_sum"].copy())
             s_wf.append(wets.copy()); s_head.append(self._diag["head"].copy()); s_dS.append(self._diag["dS_sub"].copy()); s_cl.append(self._diag["closure"].copy())
             pics.append(n_pic); picc.append(pic_change); picf.append(pic_shift)
+            fbi.append(n_fb); fbr.append(fb_resid); fbf.append(fb_flag); fbh.append(halvings); fbo.append(om); fbs.append(fb_shift); fbn.append(n_rest)
             runoff_prev = host.runoff_out
         pending = float(sum(removed_prev.values()))
         led = dict(rain=rain_cum, dS_host=host.storage() - S_host0, dS_pond=host.pond_volume() - P0,
@@ -626,7 +781,8 @@ class Coupler:
                    Q_outlet=outlet_cum, pending=pending, exchange=exchange_cum, spill=spill_cum, **{"return": return_cum},
                    over_pond_on_trip=over_pond_cum, rejected=rejected, trips_accepted=trips_accepted, t_end=t,
                    exchange_proposed=proposed_cum, exchange_accepted=exchange_cum, exchange_gap=gap_cum, exchange_gap_after=gap_after_cum,
-                   exchange_wet=wet_cum, exchange_dry=dry_cum, far_field=far_cum)
+                   exchange_wet=wet_cum, exchange_dry=dry_cum, far_field=far_cum,
+                   feedback_flagged=fb_flagged, feedback_halvings=fb_halvings_tot, feedback_host_restores=fb_restores, feedback_iters_total=fb_iters_tot)
         led["resid"] = (led["rain"] - led["dS_host"] - led["dS_pond"] - led["dS_network"] - led["runoff_out"]
                         - led["subsurf_out"] - led["Q_outlet"] - led["pending"])
         closure = max([m.ledger_closure for m in self.subs.values()] + [m.ledger_closure for m in self.dry.values()],
@@ -640,4 +796,6 @@ class Coupler:
                              seg_psi_far=np.array(s_psi), seg_wet_frac=np.array(s_wf), seg_head=np.array(s_head),
                              seg_dS_sub=np.array(s_dS), seg_closure=np.array(s_cl), seg_psi_far_dry=np.array(s_psi_dry),
                              seg_s_sum=np.array(s_ss), seg_u_sum=np.array(s_us),
-                             picard_iters=np.array(pics), picard_change=np.array(picc), picard_shift=np.array(picf))
+                             picard_iters=np.array(pics), picard_change=np.array(picc), picard_shift=np.array(picf),
+                             fb_iters=np.array(fbi), fb_resid=np.array(fbr), fb_flag=np.array(fbf), fb_halvings=np.array(fbh),
+                             fb_omega=np.array(fbo), fb_shift=np.array(fbs), fb_host_restores=np.array(fbn))

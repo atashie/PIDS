@@ -25,6 +25,7 @@ import g0_profiles                                                # noqa: E402
 import pad_geometry                                               # noqa: E402
 from pids_network.sidecar import parflow_host as ph               # noqa: E402
 from pids_network.sidecar.coupler import Coupler                  # noqa: E402
+from pids_network.sidecar.interface_stability import oscillation_metrics   # noqa: E402  (W4b-1d D1)
 from pids_network import Segment, Network, Blocked, FreeOutfall  # noqa: E402
 
 # ---- the registered construction (prereg §2) ---------------------------------------------------------------
@@ -174,6 +175,12 @@ def summarize_pair_from_archive(out, tag, kind, S_drain):
     wv = z["exchange_wet"][1:] * dts; rec = ~m_s
     c.update(wet_rec_gross_loss_m3=float(wv[rec & (wv > 0)].sum()), wet_rec_gross_gain_m3=float(-wv[rec & (wv < 0)].sum()),
              wet_rec_sign_flips=int((np.diff(np.sign(wv[rec])) != 0).sum()), wet_rec_chunks=int(rec.sum()))
+    c["recession_oscillation"] = osc_metrics(t, z["exchange_wet"])                      # W4b-1d D1 metrics (prereg §2.1, §2.6)
+    if "fb_iters" in z.files and z["fb_iters"].size > 1 and z["fb_iters"][1:].max() > 0:
+        c.update(feedback_iters_mean=float(z["fb_iters"][1:].mean()), feedback_iters_max=int(z["fb_iters"][1:].max()),
+                 feedback_flagged=int(z["fb_flag"][1:].sum()), feedback_flagged_rec=int(z["fb_flag"][1:][~m_s].sum()),
+                 feedback_halvings=int(z["fb_halvings"][1:].sum()), feedback_host_restores=int(z["fb_host_restores"][1:].sum()),
+                 feedback_resid_max=float(z["fb_resid"][1:].max()))
     if "faces_top" in rows[-1]:
         bal = {}
         for idx, cell in enumerate(cfg.sump_cells):
@@ -299,6 +306,144 @@ def summarize_w4b1c(out, rungs=("V2", "V2b", "V3")):
                 r[tag] = summarize_pair_from_archive(out, f"{rung}_{tag}", kind, S)
         r["C1c"] = evaluate_c1c(r, rung)
         dump(out, f"W4b1c_{rung}", r)
+        res[rung] = r
+    return res
+
+
+# ---- W4b-1d (prereg 2026-09-29): D1 the oscillation read from the W4b-1c archives; the run set with the interface loop;
+# C1'' on the recession set ------------------------------------------------------------------------------------------
+OUT_1C = os.path.expanduser("~/parflow-runs/w4b1c")
+FEEDBACK_1D = dict(max_iter=8, tol_p=2e-4, relax="aitken", omega0=0.5, on_limit="halve", max_halvings=2, host=True)   # §2.3 + §7 deviation 3
+RUNS_1D = (("V2b", "L1f", 1.0, False), ("V2b", "L1", 1.0, True), ("V2b", "L2", 0.5, True), ("V2b", "L4", 0.25, True),
+           ("V2", "L1", 1.0, True), ("V3", "L1", 1.0, True))                                                            # (rung, level, refine, host)
+D1_LEVELS = {"V2": ("L1", "L2", "L4", "L2p", "L1s128", "L1x"), "V2b": ("L1", "L2", "L4", "L2p", "L1s128", "L1x"), "V3": ("L1", "L2", "L4")}
+C1D_REC = ("exchange_wet_rec_m3", "dS_network_m3", "pending_m3", "gap_m3")
+C1D_STORM = ("V_storm_end_m3", "exchange_wet_storm_m3", "exchange_dry_m3", "runoff_m3")
+
+
+def osc_metrics(times, exchange_wet, storm=STORM):
+    """The D1 readings on a run's recession: the chain-summed wet exchange per chunk as volumes with the chunk lengths."""
+    t = np.asarray(times, float); dts = np.diff(t); rec = t[1:] > storm + 1e-9
+    w = np.asarray(exchange_wet, float)[1:] * dts
+    if rec.sum() < 3:
+        return dict(chunks=int(rec.sum()))
+    return oscillation_metrics(w[rec], dts=dts[rec])
+
+
+def d1_segments(z, storm=STORM, dh_min=2e-3):
+    """Per segment over the growing phase: the empirical wall conductance g_k = E_k / (head_k - far_k) [m^2/d], the host
+    response r_k = dfar_k / dE_k [d/m^2] (conductive reading) and r'_k = dfar_k / (E_k dt) [1/m^2] (capacitive reading);
+    G_emp = median_k g_k r_k (prereg §2.1)."""
+    t = z["times"]; dts = np.diff(t); rec = np.flatnonzero(t[1:] > storm + 1e-9)
+    E, head, far = z["seg_wet"][1:], z["seg_head"][1:], z["seg_psi_far"][1:]
+    w = (z["exchange_wet"][1:] * dts)[rec]
+    m = oscillation_metrics(w, dts=dts[rec])
+    n0, npk = m["growing_from"], m["growing_to"]
+    if n0 < 0 or npk - n0 < 2:
+        return dict(defined=False, **m)
+    idx = rec[max(n0 - 1, 0):npk + 1]                       # chunk indices of the growing phase (one before, for the differences)
+    g, r, rp = [], [], []
+    for k in range(E.shape[1]):
+        dh = head[idx, k] - far[idx, k]
+        ok = np.isfinite(dh) & (np.abs(dh) > dh_min) & np.isfinite(E[idx, k])
+        gk = float(np.median(E[idx, k][ok] / dh[ok])) if ok.sum() >= 2 else float("nan")
+        dfar = np.diff(far[idx, k]); dE = np.diff(E[idx, k]); Edt = (E[idx, k] * dts[idx])[:-1]
+        okr = np.isfinite(dfar) & (np.abs(dE) > 1e-6)
+        rk = float(np.median(dfar[okr] / dE[okr])) if okr.sum() >= 2 else float("nan")
+        okp = np.isfinite(dfar) & (np.abs(Edt) > 1e-9)
+        rpk = float(np.median(dfar[okp] / Edt[okp])) if okp.sum() >= 2 else float("nan")
+        g.append(gk); r.append(rk); rp.append(rpk)
+    g, r, rp = np.array(g), np.array(r), np.array(rp)
+    G = g * r
+    okG = np.isfinite(G)
+    return dict(defined=True, g_median=float(np.nanmedian(g)), r_median=float(np.nanmedian(r)), rp_median=float(np.nanmedian(rp)),
+                G_emp=float(np.median(G[okG])) if okG.sum() else float("nan"), G_q25=float(np.percentile(G[okG], 25)) if okG.sum() else float("nan"),
+                G_q75=float(np.percentile(G[okG], 75)) if okG.sum() else float("nan"), G_defined=int(okG.sum()),
+                g=[float(x) for x in g], r=[float(x) for x in r], rp=[float(x) for x in rp], **m)
+
+
+def gate_D1(out, src=OUT_1C):
+    """D1 (prereg §2.1, §3 D1-a/b/c): the W4b-1c archives read for the recession alternation -- rho, its level scaling,
+    the amplitudes, the empirical loop gain. No ParFlow. -> D1.json."""
+    res = {}
+    for rung, levels in D1_LEVELS.items():
+        res[rung] = {}
+        for lv in levels:
+            p = os.path.join(src, f"{rung}_{lv}", "coupled.npz")
+            if not os.path.exists(p):
+                res[rung][lv] = dict(missing=True); continue
+            z = np.load(p, allow_pickle=True)
+            res[rung][lv] = d1_segments(z)
+    for rung in ("V2", "V2b"):
+        r1, r4 = res[rung].get("L1", {}).get("rho"), res[rung].get("L4", {}).get("rho")
+        ratio = (r4 / r1) if (r1 and r4 and np.isfinite(r1) and np.isfinite(r4) and r1 > 0) else float("nan")
+        res[rung]["D1b_rho_L4_over_L1"] = float(ratio)
+        res[rung]["D1b_reading"] = ("conductive" if ratio >= 0.7 else "capacitive" if ratio <= 0.5 else "mixed") if np.isfinite(ratio) else "undefined"
+        res[rung]["D1a_pass"] = bool(all(np.isfinite(res[rung][lv].get("rho", float("nan"))) and res[rung][lv]["rho"] >= 1.3 for lv in ("L1", "L2", "L4")))
+    res["V3"]["D1a_no_growing_phase"] = bool(all(res["V3"][lv].get("flips", 99) <= 2 for lv in ("L1", "L2", "L4")))
+    dump(out, "D1", res)
+    return res
+
+
+def evaluate_c1d(r):
+    """C1'' (prereg §2.6): over L1, L2, L4 (the interface loop on): d1 = |L1 - L2|, d2 = |L2 - L4|; PASS(q) iff d2 <= tol_sci
+    and (d2 <= 0.6 d1 or d1 <= tol_sci); tol_sci alone (no noise, no cap term). The recession set carries the claim; the
+    storm set is reported under the same rule without one."""
+    need = ("L1", "L2", "L4")
+    if not all(k in r for k in need):
+        return dict(complete=False, have=[k for k in need if k in r])
+    tol = TOL_1C["V2b"]
+    out = dict(recession={}, storm={})
+    for group, keys in (("recession", C1D_REC), ("storm", C1D_STORM)):
+        for q in keys:
+            q1, q2, q4 = (float(r[l]["coupled"][q]) for l in need)
+            d1, d2 = abs(q2 - q1), abs(q4 - q2)
+            tol_sci = tol[C1C_CAT[q]]
+            ok = (d2 <= tol_sci) and (d2 <= 0.6 * d1 or d1 <= tol_sci)
+            out[group][q] = dict(L1=q1, L2=q2, L4=q4, d1=d1, d2=d2, tol_sci=tol_sci, ratio=(d2 / d1 if d1 > 0 else (float("inf") if d2 > 0 else 0.0)), pass_=bool(ok))
+    out["pass_recession"] = bool(all(v["pass_"] for v in out["recession"].values()))
+    out["storm_all_pass_no_claim"] = bool(all(v["pass_"] for v in out["storm"].values()))
+    out["complete"] = True
+    return out
+
+
+def gate_W4b1d(out, runs=None):
+    """The run set of prereg §2.5 (`W4b1d_<rung>.json`, levels L1f | L1 | L2 | L4): the W4b-1c construction with the
+    interface loop (FEEDBACK_1D; host=False on L1f). NOT launched under the registration as it stands (prereg §7
+    deviation 4: the §5 step 2 stop rule fired on M-mock); the driver is ready for a re-registration."""
+    log = lambda m: print(m, flush=True)
+    runs = runs or [f"{r}_{l}" for r, l, _f, _h in RUNS_1D]
+    for rung, lv, refine, host_on in RUNS_1D:
+        tag = f"{rung}_{lv}"
+        if tag not in runs:
+            continue
+        kind, soil, S = RUNGS_1B[rung]
+        res = load(out, f"W4b1d_{rung}") or {}
+        if lv in res:
+            continue
+        fb = dict(FEEDBACK_1D, host=host_on)
+        res[lv] = pair(out, tag, box(kind, soil, 0.25, sumps=True, velocities=True), kind, S, log,
+                       refine=refine, submodel_dt_frac=1.0 / 64, mapping="layers", elevation=True, profile="discrete", feedback=fb)
+        dump(out, f"W4b1d_{rung}", res)
+    for rung in ("V2b",):
+        res = load(out, f"W4b1d_{rung}") or {}
+        res["C1d"] = evaluate_c1d(res)
+        dump(out, f"W4b1d_{rung}", res)
+    return {r: load(out, f"W4b1d_{r}") for r in ("V2", "V2b", "V3")}
+
+
+def summarize_w4b1d(out):
+    res = {}
+    for rung in ("V2", "V2b", "V3"):
+        kind, soil, S = RUNGS_1B[rung]
+        r = {}
+        for lv in ("L1f", "L1", "L2", "L4"):
+            tag = f"{rung}_{lv}"
+            if os.path.exists(os.path.join(out, tag, "coupled.npz")) and os.path.exists(os.path.join(out, tag + "_ctl", "control.npz")):
+                r[lv] = summarize_pair_from_archive(out, tag, kind, S)
+        if rung == "V2b":
+            r["C1d"] = evaluate_c1d(r)
+        dump(out, f"W4b1d_{rung}", r)
         res[rung] = r
     return res
 
@@ -539,7 +684,7 @@ T_DD = 1.05                                                       # W4b-1c T2': 
 
 
 def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, entry_gate=True, log=None, mapping="band",
-                submodel_dt_frac=1.0 / 64, elevation=False, profile="continuous", picard=None, drain_down=None):
+                submodel_dt_frac=1.0 / 64, elevation=False, profile="continuous", picard=None, drain_down=None, feedback=None):
     """One coupled run (prereg §2): the pond-only drain with the ladder, the adaptive chunk on the extrapolated
     inflow with the 5 % margin, snapped to the rain switch, one clock; the chain with the two-part wall and the
     exchange correction; the far-field option `far` (ring | kernel | ring_uniform | ring_1m). `refine` scales the
@@ -555,7 +700,7 @@ def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, ent
                 adaptive_ratio=0.3 * refine, switch_times=([] if dd else [STORM]), drain_q_hat_weight=0.0, drain_policy=POLICY,
                 chunk_rule_extrapolate=True, chunk_rule_margin=0.05, d_s_full=0.0, far_field=far_field,
                 entry_gate=entry_gate, exchange_correction=True, mapping=mapping, submodel_dt_frac=submodel_dt_frac,
-                elevation=elevation, picard=picard)
+                elevation=elevation, picard=picard, feedback=feedback)
     t0 = time.perf_counter()
     res = c.run(t_end=t_end, rain=rain, V0=(net.V_max() * float(drain_down) if dd else None))
     wall = time.perf_counter() - t0
@@ -568,6 +713,11 @@ def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, ent
     dts = np.diff(res.times)
     out = dict(construction=info, mapping=mapping, submodel_dt_frac=submodel_dt_frac, refine=refine, elevation=bool(elevation),
                profile=profile, picard=(dict(picard) if picard else None), drain_down=drain_down, t_end=t_end,
+               feedback=(dict(feedback) if feedback else None),
+               feedback_iters_mean=float(res.fb_iters[1:].mean()) if feedback else 0.0, feedback_iters_max=int(res.fb_iters[1:].max()) if feedback else 0,
+               feedback_flagged=int(L.get("feedback_flagged", 0)), feedback_halvings=int(L.get("feedback_halvings", 0)),
+               feedback_host_restores=int(L.get("feedback_host_restores", 0)), feedback_resid_max=float(res.fb_resid[1:].max()) if feedback else 0.0,
+               feedback_flagged_rec=int(res.fb_flag[1:][res.times[1:] > STORM + 1e-9].sum()) if feedback else 0,
                picard_iters_mean=float(res.picard_iters[1:].mean()) if res.picard_iters.size > 1 else 0.0,
                picard_change_max=float(res.picard_change[1:].max()) if res.picard_change.size > 1 else 0.0,
                picard_shift_max=float(res.picard_shift[1:].max()) if res.picard_shift.size > 1 else 0.0,
@@ -615,6 +765,7 @@ def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, ent
         out["c3_top_source_total_m3"] = float(sum(v["top"]["source"] for v in bal.values()))
         out["c3_col_lateral_total_m3"] = float(sum(v["col"]["x"] + v["col"]["y"] for v in bal.values()))
         out["c3_col_source_total_m3"] = float(sum(v["col"]["source"] for v in bal.values()))
+    out.update(recession_oscillation=osc_metrics(res.times, res.exchange_wet))
     if kind == "fo":
         idx = int(np.argmin(np.abs(res.times - t_end)))
         out["vessel_fill_end"] = float(res.V_seg[idx].sum() / info["V_max_total"])
@@ -633,6 +784,8 @@ def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, ent
               seg_wet_frac=res.seg_wet_frac, seg_head=res.seg_head, seg_dS_sub=res.seg_dS_sub, seg_closure=res.seg_closure,
               seg_psi_far_dry=res.seg_psi_far_dry, seg_s_sum=res.seg_s_sum, seg_u_sum=res.seg_u_sum,
               picard_iters=res.picard_iters, picard_change=res.picard_change, picard_shift=res.picard_shift,
+              fb_iters=res.fb_iters, fb_resid=res.fb_resid, fb_flag=res.fb_flag, fb_halvings=res.fb_halvings, fb_omega=res.fb_omega,
+              fb_shift=res.fb_shift, fb_host_restores=res.fb_host_restores, feedback_log=json.dumps(c.fb_log),
               network_inflow=res.network_inflow, network_full=res.network_full, coupler_ledger=json.dumps(L),
               lane_gap=np.array(ph.lane_series(rows, ln.get("gap", ln["all"]))), lane_all=np.array(ph.lane_series(rows, ln["all"])))
     if log is not None:
@@ -1028,6 +1181,12 @@ def main():
                        levels=[l for l in a.levels.split(",") if l] or None)
         elif g == "W4b1c_summary":
             summarize_w4b1c(a.out, rungs=tuple(r for r in a.rungs.split(",") if r) or ("V2", "V2b", "V3"))
+        elif g == "D1":
+            gate_D1(a.out)
+        elif g == "W4b1d":
+            gate_W4b1d(a.out, runs=[l for l in a.levels.split(",") if l] or None)
+        elif g == "W4b1d_summary":
+            summarize_w4b1d(a.out)
         else:
             raise SystemExit(f"unknown gate {g}")
         print(f"=== {g} done {time.strftime('%H:%M:%S')} ===", flush=True)
