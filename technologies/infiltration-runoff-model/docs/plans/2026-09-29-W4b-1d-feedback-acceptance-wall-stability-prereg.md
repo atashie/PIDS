@@ -166,7 +166,7 @@ exchange_dry, runoff_m3.
 | **D1-b** (the discriminator) | The level scaling of ρ | **conductive** if ρ(L4)/ρ(L1) ≥ 0.7 (then chunk refinement is NOT a remedy, and R3 — a stability-limited recession chunk — is closed); **capacitive** if ≤ 0.5 (refinement admissible; recorded as a second remedy for a later package); in between: mixed, reported. Registered prediction: conductive |
 | **D1-c** (the loop gain) | G_emp = median g_k·r_k over the growing phase | prediction: > 1 on V2b L1 and V2 L1; the V3 reading < 1; reported with its spread (no pass/fail on the number) |
 | **D2** (the linear model) | the tests of §4 | the sequential scheme's ΔE ratio equals −g·r_c on the pure conductive case to 1e-10; alternation with growth iff G > 1; the plain fixed-point iteration diverges for G > 1 (END) and the Aitken iteration converges to the exact linear fixed point in ≤ 4 iterations for G ∈ {0.5, 2, 5, 20}; on a stiff capacitive mode (b·dt/C_h = 20) the END scheme's amplification ≤ 0.1 and the MID scheme's ≥ 0.8 in magnitude; the sequential and END schemes are first order against the exact solution on a smooth case (ratio of errors at dt, dt/2 ∈ [0.4, 0.6]) |
-| **M-mock** (the loop on a responding mock host) | the W4b chain on a hydrostatic mock whose ring pressure responds conductively to the kernel source with g·r_c ≈ 2, 20 recession-length chunks | sequential (`feedback=None`): w_n flips sign in ≥ 80 % of the transitions with a growing envelope; M15+M16: ≤ 2 flips after chunk 2, iterations ≤ 6 per chunk, flagged 0, residual ≤ tolerance, the ledger closes (\|resid − exchange\| ≤ 1e-9 of the volume moved on the mock, which books no storage) |
+| **M-mock** (the loop on a responding mock host) | the W4b chain on a hydrostatic mock whose ring pressure responds conductively to the kernel source with g·r_c ≈ 2, 20 recession-length chunks | sequential (`feedback=None`): w_n flips sign in ≥ 80 % of the transitions with a growing envelope; M15+M16: ≤ 2 flips after chunk 2, iterations ≤ 6 per chunk, flagged 0, residual ≤ tolerance, the ledger closes (\|resid − exchange\| ≤ 1e-9 of the volume moved on the mock, which books no storage) — the clause "iterations ≤ 6 per chunk" re-registered 2026-09-29 as "flagged 0 (converged within max_iter = 8, no halving), the counts reported" (§7 deviation 6; the original miss stands in the record) |
 | **P1′** (the policy on the registered P1 case) | the pad chain at 0.8 V_max over a table 0.10 m down, 10/288 d, chunks 1/288, 1/576, 1/1152 (the mock hydrostatic host, `host=False`) | every chunk's fresh residual ≤ 1 (scaled), flagged 0, halvings 0; the drained volumes within 5e-5 m³ of W4b-1c's Picard values (0.018436 / 0.018433 / 0.018410) — the same fixed point, now with its residual measured |
 | **R-A** (the policy alone) | V2b L1 with `host=False` | the recession flip fraction ≥ 0.7 (the oscillation persists: prediction); the number of flagged chunks and of halvings reported; for the six archived-sensitive chunks (ends 0.679–0.888 d) the iterate sequences archived and classified: converging (residual falling monotonically), chattering (alternating between two values), or slow — no pass/fail |
 | **R-B** (stability) | V2b L1 with M15+M16 | **PASS ⇔ the recession flip fraction ≤ 0.25 AND the alternating amplitude a in the last third of the recession ≤ 0.05 m³/d** (the archived L1 ≈ 0.8) AND flagged chunks in the recession = 0 AND the coupler's ledger closes (\|resid\| ≤ 1e-3 of the rain) AND the ledger gap to the host ≤ 1e-3 m³. Iterations mean and max, halvings, host restores, wall time reported |
@@ -272,3 +272,21 @@ model only if time permits, reported as exploratory).
    host-response reading needs a within-chunk perturbation — the host's END far pressure against the same chunk's
    applied exchange, which the M16 loop measures at every iterate (Ψ_out − Ψ_start vs E) — deferred to the runs. D1-a
    and D1-b are read as registered (their metrics do not use the estimator).
+6. **2026-09-29, M-mock re-registered (Arik's decision — option (a) of deviation 4 and of the record's §6 — logged and
+   committed BEFORE any ParFlow run):** the M-mock clause "iterations ≤ 6 per chunk" is re-registered as **"flagged 0
+   — every chunk converged within max_iter = 8 without a halving — and the iteration counts reported"**; the other five
+   clauses are unchanged. The count clause was a guess at a converging loop's speed, not a stability criterion; the stop
+   rule's stated purpose ("the loop does not stabilize the mock") is carried by the flip, flag, residual and ledger
+   clauses. Under the re-registered clause the recorded M-mock output (record §4, unchanged, not re-run: the test is
+   deterministic and its printed counts are the reading) PASSES: flagged 0, halvings 0, the counts 4, 4, 7, 5, 5, 5, 5,
+   5, 4, 4, 2, 2, 3, 2, 2, 2, 3, 1, 1, 1 (max 7 ≤ 8, mean 3.35). The original clause's miss stays in the record as a
+   registered miss under the first registration. Nothing in the construction changes (max_iter 8, tol_p 2e-4 of
+   deviation 3, ω₀ 0.5, the clamp [0.05, 1.5], on_limit halve, max_halvings 2); the run set (§2.5), its gates (§3:
+   R-A, R-B, R-E, R-F, C1″) and its stop rule (§5 step 4: R-B's stability criterion gates L2/L4) proceed AS REGISTERED.
+   For the runs the iteration counts (mean, max per run), the flagged chunks, the halvings and the host restores are
+   reported as diagnostics, not as gates — except that a run's flagged count enters the record next to its stability
+   reading. Option (b) (the Aitken guard: a computed weight below the floor resets to ω₀) is NOT taken and stays
+   available as a separately registered follow-up if the runs show chunks at the limit. The driver's per-rung JSON is
+   re-loaded immediately before each level's write so that the three parallel processes of §5 step 4 (two on the V2b
+   rung) do not overwrite each other's entries — a file-handling convenience, no quantity touched; `W4b1d_summary`
+   rebuilds every entry from the archives regardless.

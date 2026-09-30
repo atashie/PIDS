@@ -409,8 +409,8 @@ def evaluate_c1d(r):
 
 def gate_W4b1d(out, runs=None):
     """The run set of prereg §2.5 (`W4b1d_<rung>.json`, levels L1f | L1 | L2 | L4): the W4b-1c construction with the
-    interface loop (FEEDBACK_1D; host=False on L1f). NOT launched under the registration as it stands (prereg §7
-    deviation 4: the §5 step 2 stop rule fired on M-mock); the driver is ready for a re-registration."""
+    interface loop (FEEDBACK_1D; host=False on L1f). Launched under prereg §7 deviation 6 (the M-mock clause
+    re-registered); the per-rung JSON is re-loaded right before each write (parallel processes on one rung)."""
     log = lambda m: print(m, flush=True)
     runs = runs or [f"{r}_{l}" for r, l, _f, _h in RUNS_1D]
     for rung, lv, refine, host_on in RUNS_1D:
@@ -422,8 +422,10 @@ def gate_W4b1d(out, runs=None):
         if lv in res:
             continue
         fb = dict(FEEDBACK_1D, host=host_on)
-        res[lv] = pair(out, tag, box(kind, soil, 0.25, sumps=True, velocities=True), kind, S, log,
-                       refine=refine, submodel_dt_frac=1.0 / 64, mapping="layers", elevation=True, profile="discrete", feedback=fb)
+        one = pair(out, tag, box(kind, soil, 0.25, sumps=True, velocities=True), kind, S, log,
+                   refine=refine, submodel_dt_frac=1.0 / 64, mapping="layers", elevation=True, profile="discrete", feedback=fb)
+        res = load(out, f"W4b1d_{rung}") or {}                      # re-loaded: parallel processes share the rung's file
+        res[lv] = one
         dump(out, f"W4b1d_{rung}", res)
     for rung in ("V2b",):
         res = load(out, f"W4b1d_{rung}") or {}

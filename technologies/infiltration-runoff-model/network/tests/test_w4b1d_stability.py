@@ -255,7 +255,8 @@ def _calibrate_g(chunks=1):
 
 def test_M_mock_the_sequential_coupling_alternates_on_a_responding_host_and_the_interface_loop_does_not():
     """M-mock (prereg §3): g r_c ~ 2 per row; 20 recession-length chunks; sequential: >= 80 % of the transitions flip sign
-    with a growing envelope; M15+M16: <= 2 flips after chunk 2, iterations <= 6, flagged 0, the ledger closes."""
+    with a growing envelope; M15+M16: <= 2 flips after chunk 2, flagged 0 (converged within max_iter = 8, no halving; the
+    counts reported -- prereg §7 deviation 6, re-registered from "iterations <= 6"), the ledger closes."""
     g, net0, cfg0 = _calibrate_g()
     r_c = np.zeros(cfg0.ny)
     for k, rows in enumerate(ROWS_SEG["pad"]):
@@ -283,6 +284,8 @@ def test_M_mock_the_sequential_coupling_alternates_on_a_responding_host_and_the_
     # prereg §7 deviation 4: the registered clause "iterations <= 6 per chunk" MISSES on chunk 3 (7: the Aitken weight at
     # the registered clamp floor 0.05 from the fourth iterate); the miss stands and the §5 stop rule fired -- pinned
     assert rf.fb_iters[1:].max() == 7 and int(rf.fb_iters[1:][2]) == 7 and rf.fb_iters[1:].mean() <= 4.0, rf.fb_iters[1:]
+    # prereg §7 deviation 6: the clause re-registered as "flagged 0 (converged within max_iter 8, no halving), counts reported"
+    assert rf.fb_iters[1:].max() <= 8 and rf.fb_halvings[1:].sum() == 0 and rf.fb_flag[1:].sum() == 0
     assert (rf.fb_iters[1:] == 1).sum() >= 3 and np.all(rf.fb_resid[1:][rf.fb_iters[1:] == 1] <= 1.0)   # iterate 0 accepted on the tail
     L = rf.ledger
     moved = abs(L["exchange"]) + abs(L["Q_outlet"])
