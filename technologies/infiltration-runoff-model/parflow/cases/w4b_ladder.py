@@ -820,25 +820,36 @@ T_DD = 1.05                                                       # W4b-1c T2': 
 
 
 def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, entry_gate=True, log=None, mapping="band",
-                submodel_dt_frac=1.0 / 64, elevation=False, profile="continuous", picard=None, drain_down=None, feedback=None):
+                submodel_dt_frac=1.0 / 64, elevation=False, profile="continuous", picard=None, drain_down=None, feedback=None,
+                archive_iterates=False, checkpoints=False, start=None, src_dir=None, schedule=None, t_end=None):
     """One coupled run (prereg §2): the pond-only drain with the ladder, the adaptive chunk on the extrapolated
     inflow with the 5 % margin, snapped to the rain switch, one clock; the chain with the two-part wall and the
     exchange correction; the far-field option `far` (ring | kernel | ring_uniform | ring_1m). `refine` scales the
-    nominal chunks AND the adaptive ratio (the rain-off refinement check, §2.4)."""
+    nominal chunks AND the adaptive ratio (the rain-off refinement check, §2.4). W4b-1d-diag (prereg 2026-09-30):
+    `archive_iterates` writes iterates.json (M17), `checkpoints` writes checkpoints/c<row>.npz per chunk start (M18;
+    row = the chunk's index in the archived series, 1-based), `start` / `src_dir` / `schedule` / `t_end` replay from a
+    checkpoint (the host restored through restore_from before any chunk)."""
     host = ph.ParFlowHost(cfg, wd, ic=("hydrostatic", Z_WT))
     net, seg_sump, seg_kernel, z_rim, spill_to, far_field, info, return_to = chain(cfg, kind, S_drain, r_out=r_out, far=far, profile=profile)
     sub = dict(soil=ph.vg_of(cfg), n=N_SUB, r_out=r_out)
     dd = drain_down is not None                                   # W4b-1c T2': no rain, the chain filled at t = 0
     rain = (lambda t: 0.0) if dd else rain_of
-    t_end = T_DD if dd else T_END
     c = Coupler(host, net, seg_sump, seg_kernel, z_rim, submodel=sub, dt_h=ph.rnd((DT_REC if dd else DT_STORM) * refine), spill_to=spill_to, return_to=return_to,
                 d_s=D_S, dt_h_fn=lambda t: ph.rnd((DT_STORM if rain(t) > 0 else DT_REC) * refine),
                 adaptive_ratio=0.3 * refine, switch_times=([] if dd else [STORM]), drain_q_hat_weight=0.0, drain_policy=POLICY,
                 chunk_rule_extrapolate=True, chunk_rule_margin=0.05, d_s_full=0.0, far_field=far_field,
                 entry_gate=entry_gate, exchange_correction=True, mapping=mapping, submodel_dt_frac=submodel_dt_frac,
-                elevation=elevation, picard=picard, feedback=feedback)
+                elevation=elevation, picard=picard, feedback=feedback, archive_iterates=archive_iterates)
+    t_end = (T_DD if dd else T_END) if t_end is None else float(t_end)
+    on_start = None
+    if checkpoints:
+        ckdir = os.path.join(wd, "checkpoints")
+        os.makedirs(ckdir, exist_ok=True)
+        def on_start(k, ck):                                      # c<row>: the state at the START of series row k + 1
+            np.savez(os.path.join(ckdir, f"c{k + 1:04d}.npz"), ck=np.array(ck, dtype=object))
     t0 = time.perf_counter()
-    res = c.run(t_end=t_end, rain=rain, V0=(net.V_max() * float(drain_down) if dd else None))
+    res = c.run(t_end=t_end, rain=rain, V0=(net.V_max() * float(drain_down) if (dd and start is None) else None),
+                start=start, src_dir=src_dir, schedule=schedule, on_chunk_start=on_start)
     wall = time.perf_counter() - t0
     L, H = res.ledger, host.ledger()
     ln = lanes(cfg, kind)
@@ -924,6 +935,11 @@ def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, ent
               fb_shift=res.fb_shift, fb_host_restores=res.fb_host_restores, feedback_log=json.dumps(c.fb_log),
               network_inflow=res.network_inflow, network_full=res.network_full, coupler_ledger=json.dumps(L),
               lane_gap=np.array(ph.lane_series(rows, ln.get("gap", ln["all"]))), lane_all=np.array(ph.lane_series(rows, ln["all"])))
+    if archive_iterates:
+        with open(os.path.join(wd, "iterates.json"), "w") as f:
+            json.dump(dict(names=c.fb_iterates_names, band=[int(b) for b in host.band], sids=[s.sid for s in net.segments],
+                           t_start=float(res.times[0]), feedback=(dict(feedback) if feedback else None), records=c.fb_iterates), f)
+        out["iterates_archived"] = len(c.fb_iterates)
     if log is not None:
         log(f"    coupled {os.path.basename(wd)}: {len(rows)} chunks, {wall:.0f} s, fill {out['network_fill']:.4f}, pond {out['pond_peak_m']:.4f}, "
             f"rej {L['rejected']}, trips {L['trips_accepted']}, gap {out['exchange_gap_over_exchange']:.4f} -> {out['exchange_gap_after_over_exchange']:.2e}")

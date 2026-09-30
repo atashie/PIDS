@@ -195,4 +195,18 @@ validation claim; any retuning.
 
 ## 7. Deviations (logged as they happen, before the affected gate is evaluated)
 
-(none yet)
+1. **2026-09-30, §2.4's illustration (found by applying the registered rule to the four archived histories while
+   writing its test, before any build or run):** the parenthetical "this rule reads k = 19 converging, k = 21, 22, 254
+   chattering" miscomputed k = 22. Its history 813.9, 298.7, 94.5, 115.5, 176.3, 68.8, 108.3, **62.029** ends at its
+   minimum (62.029 < 68.759) and ≤ 0.5 × 813.9, so the rule as written reads **k = 22 converging** (with 4 sign changes
+   along the way). The RULE stands as registered (converging first by precedence; changing it now to fit the
+   illustration would be tuning); the test pins the rule's actual reading of the four histories: 19 converging (4 sign
+   changes: − − + − + − −), 21 chattering (3), 22 converging (4), 254 chattering (3). Noted as a limitation of the rule to carry into
+   the record: "converging" reads the endpoint against the start, not the path — the sign-change count is reported
+   beside the class for every attempt.
+2. **2026-09-30, §2.3 X3's span end (found while building the driver, before X3 is run):** "to t_start + dt_0" is not
+   in general a chunk boundary of X0 (the halved chunks are followed by chunks of their own adaptive lengths: for k = 19,
+   t_start + dt_0 = 0.061119 d falls inside X0's chunk 23, 0.061074 → 0.062630). So that both runs cover the same span,
+   X3 runs to **the first X0 chunk boundary at or after t_start + dt_0** and F1 compares X0's rows from the flagged row
+   to that boundary against the `hold_rate` run over the same interval; the target time and the boundary chosen are
+   reported per chunk. No gate is touched (F1 has no pass / fail).

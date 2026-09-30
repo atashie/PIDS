@@ -722,6 +722,33 @@ class ParFlowHost:
         self.source_total, self.source_booked, self.dry_out = snap["source_total"], snap["source_booked"], snap["dry_out"]
         self.rej += 1
 
+    def restore_from(self, snap, src_dir=None):
+        """W4b-1d-diag M18 (prereg 2026-09-30 §2.2): a FRESH host set to a checkpointed chunk-start state (another run's
+        `snapshot()`): the referenced pressure PFB (and its .dist, if any) is copied from `src_dir` into this working
+        directory, the clock, chunk index, carried native step, fields and meters are set; no rejection bookkeeping
+        (this host's rows start empty). The chunk counter continues, so the run names repeat the original's here."""
+        ic = tuple(snap["ic"])
+        if ic[0] == "pfb":
+            if src_dir is None:
+                raise ValueError("restore_from needs src_dir for a PFB initial condition")
+            for suffix in ("", ".dist"):
+                src = os.path.join(src_dir, ic[1] + suffix)
+                dst = os.path.join(self.work_dir, ic[1] + suffix)
+                if os.path.exists(src) and os.path.abspath(src) != os.path.abspath(dst):
+                    shutil.copy2(src, dst)
+            if not os.path.exists(os.path.join(self.work_dir, ic[1])):
+                raise FileNotFoundError(f"restore_from: {ic[1]} not found in {src_dir}")
+        self.ic, self.t, self.k, self.dt0 = ic, float(snap["t"]), int(snap["k"]), snap["dt0"]
+        self.press = np.array(snap["press"], float).copy()
+        self.satur = None if snap["satur"] is None else np.array(snap["satur"], float).copy()
+        self.pond = np.array(snap["pond"], float).copy()
+        self.removed, self.inflow = np.array(snap["removed"], float).copy(), np.array(snap["inflow"], float).copy()
+        self.runoff_out, self.subsurf_out = float(snap["runoff_out"]), float(snap["subsurf_out"])
+        self.source_total, self.source_booked, self.dry_out = float(snap["source_total"]), float(snap["source_booked"]), int(snap["dry_out"])
+        self.ic_check = dict(restored_from=ic[1] if ic[0] == "pfb" else str(ic), t=self.t, k=self.k)
+        self.rej, self.rej_chunk = 0, -1
+        self._S0 = None
+
     # ---- one chunk ----
     def run_chunk(self, dt, top_flux, sub_source):
         if abs(rnd(dt) - dt) > 1e-12:
@@ -807,7 +834,7 @@ class ParFlowHost:
         self.inflow[:] = np.maximum(top, 0.0) * dt * self.area
         net_top_in = float(top.sum() * dt * self.area)
         row = ledger_row(net_top_in, req_src, self.storage() - S_before, self.pond_volume() - P_before, over)
-        row.update(t0=self.t, dt=dt, attempt=a, source_booked=booked, chunk=self.k, base_rain=base, source_file=ev,
+        row.update(t0=self.t, dt=dt, attempt=a, source_booked=booked, chunk=self.k, base_rain=base, source_file=ev, name=name,
                    deviation_in=float(dev.sum() * dt * self.area), dS_ss=dS_ss, resid_ss=row["resid"] - dS_ss,
                    rejections=self.rej, p_top_min_sump=float(min((P[-1][c] for c in self.sump), default=float("nan"))))
         dry = [c for c in self.sump if top[c] < 0.0 and P[-1][c] <= 1e-9]
