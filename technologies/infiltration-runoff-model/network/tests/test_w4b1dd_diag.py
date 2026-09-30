@@ -77,6 +77,13 @@ def test_M18_a_checkpoint_replays_the_rest_of_the_run_to_1e12_on_a_fresh_chain(r
     assert im["pass_"] and im["compared"] == sum(1 for r in c.fb_iterates if r["k"] >= 4), im
     L = res2.ledger
     assert L["pending0"] == pytest.approx(sum(cks[4]["removed_prev"].values()), abs=0)
+    # prereg §7 deviation 6: a replay's ledger books the WINDOW's runoff, not the host's cumulative meter
+    make = lambda cfg: RespondingHost(cfg, 0.25, r_c=r_c, kernel_cols=(5, 6, 7), ring_cols=(4, 8))
+    c4, net4, cfg4, host4 = _chain("pad", "loam", 0.25, 0.21, host=make, feedback=dict(host=True))
+    c4.dt_h = 1 / 48
+    host4.runoff_out, host4.subsurf_out = 1.0, 0.5                                   # the mock's restore leaves these meters alone
+    res4 = c4.run(t_end=12 / 48, rain=lambda t: 0.0, start=cks[4])
+    assert res4.ledger["runoff_out"] == 0.0 and res4.ledger["subsurf_out"] == 0.0 and abs(res4.ledger["resid"] - res2.ledger["resid"]) <= 1e-15
     # the replay starting elsewhere does not match (the clause discriminates)
     c3, net3, host3, res3 = _run(r_c, dict(host=True), start=cks[3], t_end=12 / 48)
     z3 = dict(z_new, times=res3.times, V_seg=res3.V_seg, exchange_wet=res3.exchange_wet, network_inflow=res3.network_inflow, fb_resid=res3.fb_resid,

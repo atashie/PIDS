@@ -210,3 +210,41 @@ validation claim; any retuning.
    X3 runs to **the first X0 chunk boundary at or after t_start + dt_0** and F1 compares X0's rows from the flagged row
    to that boundary against the `hold_rate` run over the same interval; the target time and the boundary chosen are
    reported per chunk. No gate is touched (F1 has no pass / fail).
+3. **2026-09-30, §0's cost fact and §2.3's estimate (found on reading X0's timing, logged before any replay is
+   read; no gate):** the "coupled wall 206.5 s" cited from the archive is the HOST's ParFlow wall (`W4b1d_V2.json` was
+   rebuilt from the archives by `W4b1d_summary`, whose `wall_s` is the host ledger's), not the coupled run's. X0's
+   coupled wall is **455.9 s**: host 195.3 s, sub-models 251.6 s, network 3.5 s, correction 4.6 s over 643
+   evaluations — ≈ 0.71 s per interface evaluation, not 0.32. The run set's cost is ≈ 2.2 × the estimate (still
+   minutes); the budget is an expectation, not a gate (§5).
+4. **2026-09-30, §2.4's wet-fraction switch indicator (found on reading X0's iterates, logged before X2 is read into
+   the record; no gate):** the indicator "the wet fraction changed (> 1e-9)" is CONTINUOUS — on a partly wet wall the
+   wet fraction moves with V_mid at every relaxed iterate (window A: ≤ 0.012 per transition on the first two
+   transitions of an attempt, then ≤ 1e-4) — so it fires on nearly every transition and does not mark a switch. The
+   four DISCRETE indicators (contact kind, `network_full`, the cap binding, the ladder's scale index) change on NO
+   transition of any attempt of the four flagged rows. P-b is reported both ways: as registered (held, 3 of 4, by the
+   wet-fraction indicator alone) and on the discrete indicators (0 of 4); the coincidence counts likewise. The
+   indicator set stands as registered; the record states which reading carries meaning.
+5. **2026-09-30, R1 FAILS as registered on the first X1 (both windows) — the registered miss stands; a construction
+   failure of the REPLAY'S END TIME, not of the checkpoint, fixed and X1 re-run ONCE under §5 step 4:** with the
+   replays run "to 0.064915 d" and "to 0.611093 d" (the windows' last chunk ends), rows 17–23 and 252–253 reproduce X0
+   to the bit — every series, every attempt's iterate residuals (126 of 144 and 11 of 29 iterate records equal), the
+   host run names — and the mismatch is confined to rows 24–25 and 254–255: the coupler's chunk rule caps the chunk
+   at t_end − t, so the FIRST attempt of row 24 is 2.285e-3 d in the replay against 3.054e-3 d in X0 (row 254: 8.728e-3
+   against 1.408e-2 d); iterate 0 then differs (1038 vs 1319; 181 vs 238) and everything after it. The chunk-start
+   state is sufficient (the differing quantity is the chunk length, an input the window's end changed, not a state
+   variable). Fix (`replay_end`): a replay runs to the first X0 chunk boundary at or after the latest first-attempt
+   end among the window's rows (window A → the boundary t[27] = 0.067859 d; window B → t[256] = 0.631926 d, read from
+   X0's archive by the driver), and R1 is read over the window's rows only (the replay's further rows are not
+   compared). X4 is unaffected (its schedule is forced, no attempt is clipped); X3's span end
+   (deviation 2) already clears the flagged row's own first attempt — its later chunks may still be clipped by the
+   span end, an asymmetry noted in F1's reading (no pass / fail there). The first X1's readings are kept
+   (`W4b1dd_gates_X1_first.json`, `W4b1dd_X1_first.json`); a second FAIL stops X3 and X4 as registered.
+6. **2026-09-30, the replays' coupler ledger (found on reading X4's summaries, logged before T1 / F1 are read into
+   the record; no gate uses it):** `run()` booked `runoff_out` / `subsurf_out` as the host's CUMULATIVE meters, which a
+   restored host carries from the original run's start, so a replay's ledger residual is off by the runoff before the
+   window (B_tight: `resid_over_rain` −978, `ledger_gap_m3` 3.9 m³ = the 0.6 d of storm runoff before 0.5995 d). The
+   gates read per-chunk series (`runoff_rate`, `spill`, `network_inflow`, `exchange_rate`, the checkpoints' pending) and
+   the host's own ledger (a fresh host's rows are the window's), so A1 / R0 / R1 / T1 / F1 are untouched. Fixed: the
+   ledger books the meters relative to the run's start (a start of zero on a normal run: bit-identical); a test clause
+   added. The archived replay summaries' `resid_over_rain` / `ledger_gap_m3` fields are void and are re-derived in the
+   evaluator from the checkpoint's meters (`replay_ledger`), not re-run.

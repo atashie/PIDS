@@ -692,6 +692,7 @@ class Coupler:
                     (quantize is not None and any(abs(float(quantize(x)) - x) > 1e-12 for x in sched)):
                 raise ValueError("schedule= does not tile [t_start, t_end] on the host clock")
         S_host0, P0 = host.storage(), host.pond_volume()
+        runoff0, subsurf0 = float(host.runoff_out), float(host.subsurf_out)   # a replay's host carries the original run's meters
         rain_cum = outlet_cum = 0.0
         exchange_cum = 0.0
         proposed_cum = gap_cum = gap_after_cum = 0.0
@@ -893,7 +894,7 @@ class Coupler:
             runoff_prev = host.runoff_out
         pending = float(sum(removed_prev.values()))
         led = dict(rain=rain_cum, dS_host=host.storage() - S_host0, dS_pond=host.pond_volume() - P0,
-                   dS_network=float(V.sum()) - V0_sum, V_end=float(V.sum()), V0=V0_sum, runoff_out=host.runoff_out, subsurf_out=host.subsurf_out,
+                   dS_network=float(V.sum()) - V0_sum, V_end=float(V.sum()), V0=V0_sum, runoff_out=host.runoff_out - runoff0, subsurf_out=host.subsurf_out - subsurf0,
                    Q_outlet=outlet_cum, pending=pending, pending0=pending0, exchange=exchange_cum, spill=spill_cum, **{"return": return_cum},
                    over_pond_on_trip=over_pond_cum, rejected=rejected, trips_accepted=trips_accepted, t_end=t,
                    exchange_proposed=proposed_cum, exchange_accepted=exchange_cum, exchange_gap=gap_cum, exchange_gap_after=gap_after_cum,

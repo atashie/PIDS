@@ -302,10 +302,22 @@ def gate_X0(out):
     return one
 
 
-def gate_X1(out):
+def replay_end(out, a, b):
+    """The replay's end (prereg §7 deviation 5): the first X0 chunk boundary at or after the latest FIRST-ATTEMPT end of
+    the window's rows, so that no compared row's first attempt is clipped by t_end (the registered end t[b] clipped the
+    last rows: iterate 0 then differs). Returns (row of the boundary, its time)."""
     t = _x0_times(out)
+    t_max = max(t[r - 1] + first_attempt_dt(out, r) for r in range(a, b + 1))
+    j = int(np.argmax(t >= t_max - 1e-9))
+    return j, float(t[j])
+
+
+def gate_X1(out):
     for name, (a, b) in WINDOWS.items():
-        _replay(out, f"{name}_replay", a, t[b], dict(w.FEEDBACK_1D))
+        j, t_end = replay_end(out, a, b)
+        one = _replay(out, f"{name}_replay", a, t_end, dict(w.FEEDBACK_1D))
+        one["replay"].update(window=[a, b], end_row_x0=j)
+        _save(out, f"{name}_replay", one)
 
 
 def first_attempt_dt(out, row):
@@ -443,6 +455,22 @@ def evaluate(out, ref_dir=OUT_1D):
         g["T1"][name] = dict(**t1, books_x0=books0, books_tight=bookst, per_chunk=rho, iters_tight_mean=float(zt["fb_iters"][1:].mean()), tight=TIGHT)
     g["T1"]["pass_"] = bool(all(v.get("pass_") for k, v in g["T1"].items() if k != "pass_"))
     g["T1"]["status"] = {k: v.get("status") for k, v in g["T1"].items() if k not in ("pass_", "status")}
+    # deviation 6: the replays' coupler ledger re-derived with the checkpoint's meters (the archived resid fields are void)
+    g["replay_ledger"] = {}
+    summ = w.load(out, "W4b1dd") or {}
+    for tag, e in summ.items():
+        rp = e.get("replay")
+        wd = os.path.join(out, tag)
+        if not rp or not os.path.exists(os.path.join(wd, "coupled.npz")):
+            continue
+        zz = np.load(os.path.join(wd, "coupled.npz"), allow_pickle=True)
+        Lz, Hz = json.loads(str(zz["coupler_ledger"])), json.loads(str(zz["ledger"]))
+        hk = _ck(out, int(rp["row_start"]))["host"]
+        resid = Lz["resid"] + float(hk["runoff_out"]) + float(hk["subsurf_out"])
+        g["replay_ledger"][tag] = dict(resid_m3=float(resid), rain_m3=float(Lz["rain"]), pending0_m3=float(Lz["pending0"]), pending_m3=float(Lz["pending"]),
+                                       resid_over_rain=float(resid / Lz["rain"]) if Lz["rain"] > 0 else None,
+                                       host_resid_m3=float(Hz["resid"]), gap_m3=float(abs(resid - Hz["resid"])),
+                                       archived_resid_void=float(Lz["resid"]), runoff_before_window_m3=float(hk["runoff_out"]))
     w.dump(out, "W4b1dd_gates", g)
     return g
 
