@@ -3,7 +3,7 @@ synthetic series; M15/M16 the feedback loop on mock hosts (P1', M-mock); the red
 import numpy as np
 import pytest
 
-from pids_network.sidecar.interface_stability import (TwoNode, aitken_omega, growth_ratio, alternating_amplitude,
+from pids_network.sidecar.interface_stability import (TwoNode, aitken_omega, sequential_roots, growth_ratio, alternating_amplitude,
                                                        sign_flips, oscillation_metrics)
 
 
@@ -36,6 +36,31 @@ def test_D2_threshold_is_G_equal_one_and_the_conductive_gain_does_not_shrink_wit
         _h, _p, E = mc.run("sequential", 1.0, 0.0, T=6.0, dt=dt)
         rhos.append(abs(np.diff(E)[1] / np.diff(E)[0]))
     assert rhos[0] == pytest.approx(abs(1 - 2.4), abs=1e-9) and rhos[1] == pytest.approx(abs(1 - 1.2), abs=1e-9), rhos
+
+
+def test_D2_the_general_sequential_recurrence_is_second_order_and_not_the_prereg_0_formula():
+    """Codex W4b-1d review (2026-09-30) finding 5: -(g r_c + g dt/C) is the differences' ratio on the pure conductive
+    case only. With the fill pinned and b = 0 the capacitive part gives E_{n+1} = (1 - g dt/C_h) E_n; with both parts
+    the recurrence has memory and its characteristic roots (sequential_roots) govern the temporal growth."""
+    m = TwoNode(C_f=np.inf, g=1.0, C_h=1.0, b=0.0, r_c=0.0)
+    _h, _p, E = m.run("sequential", 1.0, 0.0, T=2.0, dt=0.25)
+    assert np.allclose(E[1:] / E[:-1], 0.75, atol=1e-12), E                   # +0.75, not -(0 + 0.25)
+    _h, _p, E = m.run("sequential", 1.0, 0.0, T=9.6, dt=1.2)
+    assert np.allclose(E[1:] / E[:-1], -0.2, atol=1e-12), E                   # decays although g dt/C_h = 1.2 > 1 ...
+    F = m.fixed_point_map(1.0, 0.0, 1.2)
+    x, norms = np.array([1.0, 0.0]), []
+    for _ in range(4):
+        out, _E = F(x); norms.append(float(np.abs(out - x).max())); x = out
+    assert norms[-1] > norms[0] > 1.0, norms                                   # ... while the within-chunk plain map diverges
+    g, Ch, rc, dt = 1.0, 1.0, 0.4, 0.25
+    a, br = g * dt / Ch, g * rc
+    m2 = TwoNode(C_f=np.inf, g=g, C_h=Ch, b=0.0, r_c=rc)
+    _h, _p, E = m2.run("sequential", 1.0, 0.0, T=2.5, dt=dt)
+    assert np.allclose(E[2:], (1 - a - br) * E[1:-1] + br * E[:-2], atol=1e-12)   # the memory recurrence, exactly
+    roots = sequential_roots(g, Ch, rc, dt)
+    assert np.allclose(sorted(roots), sorted(np.roots([1.0, -(1 - a - br), -br])))
+    assert not np.isclose(max(abs(roots)), a + br), (roots, a + br)           # the growth is not the sum of the gains (0.65)
+    assert np.allclose(sequential_roots(2.0, None, 0.6, 1.0), [-1.2])          # the registered conductive clause: -g r_c
 
 
 @pytest.mark.parametrize("G", [0.5, 2.0, 5.0, 20.0])

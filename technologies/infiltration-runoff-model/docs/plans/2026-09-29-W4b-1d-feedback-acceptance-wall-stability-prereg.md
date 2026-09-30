@@ -320,3 +320,43 @@ model only if time permits, reported as exploratory).
    show one dump retry at chunk 192 — reported); R-A, R-B, R-C, R-E and R-F are not re-run (no near miss occurred in
    them: their meters agree to 1e-18 on every attempt; they are read as they stand). Prediction registered for the
    re-run: `host_dump_retries` = 1 at chunk 192, R-D otherwise as the registration says.
+9. **2026-09-30, from the Codex review (`validation/sanity/W4b-1d_critical_review__2026-09-30.md`; record §9), logged
+   after the run set was read; no gate, target, tolerance or number of §3 changed:** (i) *finding 5* — §0's linearized
+   statement "ΔE_{n+1} = −(g·r_c + g·dt/C)·ΔE_n" is WRONG as a general law of the sequential scheme on the two-node
+   model. It holds on the pure conductive case (the ring pinned) — the registered D2 clause of §3, which is what was
+   tested and passed. With the fill pinned and b = 0 the ring's capacity gives E_{n+1} = (1 − g·dt/C_h)·E_n (+0.75 at
+   g·dt/C_h = 0.25; −0.2 at 1.2, a decaying alternation although the within-chunk fixed-point map's gain is 1.2 > 1),
+   and with both parts E_n = (1 − a − b_r)·E_{n−1} + b_r·E_{n−2} (a = g·dt/C_h, b_r = g·r_c), whose characteristic
+   roots govern the temporal growth — not the sum of the gains. The module docstring corrected, `sequential_roots`
+   added, the recurrence pinned by a test; the record's §0 and §2 annotated. D1's "conductive" stays the outcome of
+   the registered empirical discriminator; the mechanism claim is reduced to "not stabilized at the tested levels";
+   R-A / R-B remain the evidence for the practical remedy. (ii) *finding 5, registration* — deviation 1 read §5
+   step 2's "Stop if D2's predictions fail" through its parenthesis ("the linear analysis is then wrong") and did not
+   stop on the failed count clause at G = 20; that reading was an interpretation, recorded here as a departure from
+   the literal rule (the class of W4b-1c's deviation 10); deviation 6 re-registered M-mock's count clause and did not
+   rewrite this one. Future registrations separate correctness / stability stop conditions from performance-count
+   expectations. (iii) *finding 4* — the halving rule as registered (§2.3–2.4, "the chunk halved") keeps
+   `inflow = removed_prev / dt` with the halved dt, so the previous chunk's whole pending volume enters the shortened
+   chunk at twice the rate per halving (the first clay flag, chunk 19: 11.938 L over 8.02e-4 d = 14.89 m³/d, four times
+   the un-halved attempt's 3.72 m³/d). A property of the registered delayed-volume rule, not a bug; logged as a
+   confound of the halving experiment (a smaller step under a changed forcing), to be separated in the diagnostic that
+   replays the flagged windows. The record's "the loop does not converge where the host's within-chunk response is
+   largest" is withdrawn: the supported reading is a failure to meet the 0.2 mm tolerance within the registered
+   algorithm and budget (final scaled residuals 1.061 / 88.216 / 62.029 / 14.916). (iv) *findings 2, 3, 6, 7* — the
+   C1″ quantities restated as what they are: `dS_network_m3` is the coupler's whole-run ledger (the end inventory on
+   an initially empty chain), `gap_m3` the whole-run runoff through the gap; the recession's own storage change
+   (V at the end − V at rain-off: −9.248 / −9.990 / −11.918 L, spread 2.670 L, growing differences 0.742 / 1.928 L),
+   the storm's, and the capture / return / spill volumes are added to the summaries and to `W4b1d_gates.json` as
+   `reported_no_claim`; `feedback_evaluations` (chunks + host restores: 510 / 855 / 1591 loam, 643 clay, 470 V3) is
+   reported beside `feedback_iters_mean` (the retained attempt only). The reducer, its tolerances and the C1″ reading
+   (FAIL on `gap_m3`: d1 1.237 L, d2 0.924 L, the trend clause missed by 0.182 L) are unchanged; the record's "noise
+   floor" reading is withdrawn (W4b-1c's L2p probe, 1.265 L on the gap, was under the old coupling and is not a noise
+   measurement under this algorithm); "the storm-side chunk dependence is the capture timing" is reduced to a
+   hypothesis (the host feedback also changes the actual capture / return / spill fluxes and the schedule: capture
+   1022.7 → 1227.1 → 1377.1 L and returns 756.2 → 947.8 → 1089.5 L across the levels while the paired arrest is
+   constant within 0.44 L) — W4b-1e is to discriminate the causes. (v) *the review's pathway adopted* (record §9.3):
+   a bounded diagnostic prerequisite (per-iterate archives incl. discarded attempts, a reproducible chunk-start state,
+   the replay of the clay windows, the residual-to-flux relation) before any solver change; then W4b-1e as a
+   capture-timing experiment (fixed-history ablations, analytical capacity cases, a coupled loam confirmation); then
+   W4b-1f; then the discrepancy measurement. Units in the record's §8.7 corrected (0.4368 L and 0.0878 L, not mL;
+   W4b-1c's spread 24.7 L; L4 38.2 L above the band's upper edge).

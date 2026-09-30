@@ -16,8 +16,15 @@ Schemes, per chunk dt:
                  Aitken-relaxed with omega_0 and the clamp of the prereg §2.3).
   exact       -- the continuous solution (expm of the 2 x 2 linear system with the algebraic E).
 
-Linearized (prereg §0): Delta E_{n+1} = -(g r_c + g dt/C) Delta E_n for the sequential scheme -- the differences alternate
-and grow when the loop gain G exceeds 1; the conductive part g r_c does not shrink with the chunk."""
+Linearized: on the PURE CONDUCTIVE case (C_h None, the ring pinned) the sequential scheme's chunk-to-chunk exchange
+differences obey Delta E_{n+1} = -g r_c Delta E_n -- they alternate and grow when g r_c > 1, and g r_c does not shrink
+with the chunk (the registered D2 clause). The prereg §0 statement Delta E_{n+1} = -(g r_c + g dt/C) Delta E_n is NOT
+the general recurrence (Codex W4b-1d review 2026-09-30, finding 5): with the fill pinned and b = 0 the ring's capacity
+gives E_{n+1} = (1 - g dt/C_h) E_n (ratio +0.75 at g dt/C_h = 0.25, -0.2 at 1.2: a decaying alternation even where
+the within-chunk fixed-point map has gain 1.2 > 1), and with both parts the recurrence has memory,
+E_n = (1 - a - b_r) E_{n-1} + b_r E_{n-2} with a = g dt/C_h and b_r = g r_c, whose characteristic roots
+(`sequential_roots`) govern the temporal growth -- not the sum of the two gains. The temporal amplification and the
+within-chunk iteration map are separate questions."""
 from dataclasses import dataclass
 
 import numpy as np
@@ -33,6 +40,18 @@ def aitken_omega(omega_prev, r_prev, r_now, clamp=(0.05, 1.5)):
         return float(omega_prev)
     om = -float(omega_prev) * float(np.asarray(r_prev, float) @ d) / den
     return float(min(max(om, clamp[0]), clamp[1]))
+
+
+def sequential_roots(g, C_h, r_c, dt):
+    """The characteristic roots of the sequential scheme's exchange recurrence on the pinned-fill, undrained (b = 0)
+    two-node model: E_n = (1 - a - b_r) E_{n-1} + b_r E_{n-2}, a = g dt/C_h, b_r = g r_c (Codex W4b-1d review 2026-09-30,
+    finding 5). C_h None (the ring pinned) gives the single root -g r_c; r_c = 0 gives 1 - a. The temporal growth is
+    governed by the root of largest magnitude, not by -(g r_c + g dt/C)."""
+    b_r = float(g) * float(r_c)
+    if C_h is None:
+        return np.array([-b_r])
+    a = float(g) * float(dt) / float(C_h)
+    return np.roots([1.0, -(1.0 - a - b_r), -b_r])
 
 
 @dataclass

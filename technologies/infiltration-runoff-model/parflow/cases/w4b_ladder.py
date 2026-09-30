@@ -177,11 +177,26 @@ def summarize_pair_from_archive(out, tag, kind, S_drain):
     c.update(wet_rec_gross_loss_m3=float(wv[rec & (wv > 0)].sum()), wet_rec_gross_gain_m3=float(-wv[rec & (wv < 0)].sum()),
              wet_rec_sign_flips=int((np.diff(np.sign(wv[rec])) != 0).sum()), wet_rec_chunks=int(rec.sum()))
     c["recession_oscillation"] = osc_metrics(t, z["exchange_wet"])                      # W4b-1d D1 metrics (prereg §2.1, §2.6)
+    # Codex W4b-1d review (2026-09-30) findings 2 and 3, reported without a claim: the registered dS_network_m3 is the
+    # coupler's whole-run ledger (= the end inventory on an initially empty chain) and gap_m3 the whole-run runoff -- the
+    # recession's OWN storage change (V at the end minus V at rain-off), the storm's, and the captured (the volumes
+    # handed to the network plus the final pending), returned and spilled volumes are reported beside them
+    infl = z["network_inflow"][1:]
+    c.update(V_rec_end_m3=float(Vtot[-1]), dV_storm_m3=float(Vtot[i6] - Vtot[0]), dV_rec_m3=float(Vtot[-1] - Vtot[i6]),
+             capture_m3=float(infl.sum() + L["pending"]), capture_storm_m3=float(infl[m_s].sum()), capture_rec_m3=float(infl[~m_s].sum()))
     if "fb_iters" in z.files and z["fb_iters"].size > 1 and z["fb_iters"][1:].max() > 0:
+        n_ch, n_rest, n_halv = len(t) - 1, int(z["fb_host_restores"][1:].sum()), int(z["fb_halvings"][1:].sum())
         c.update(feedback_iters_mean=float(z["fb_iters"][1:].mean()), feedback_iters_max=int(z["fb_iters"][1:].max()),
                  feedback_flagged=int(z["fb_flag"][1:].sum()), feedback_flagged_rec=int(z["fb_flag"][1:][~m_s].sum()),
-                 feedback_halvings=int(z["fb_halvings"][1:].sum()), feedback_host_restores=int(z["fb_host_restores"][1:].sum()),
+                 feedback_halvings=n_halv, feedback_host_restores=n_rest,
                  feedback_resid_max=float(z["fb_resid"][1:].max()))
+        # finding 7: fb_iters counts the RETAINED attempt only; the interface evaluations actually run are the chunks plus
+        # the host restores on a host-loop run (every iterate past the first, and every discarded attempt, restores the
+        # host); without the host loop and without halvings they are the retained iterates
+        if n_rest > 0:
+            c.update(feedback_evaluations=n_ch + n_rest, feedback_evaluations_mean=(n_ch + n_rest) / n_ch)
+        elif n_halv == 0:
+            c.update(feedback_evaluations=int(z["fb_iters"][1:].sum()), feedback_evaluations_mean=float(z["fb_iters"][1:].mean()))
     if "faces_top" in rows[-1]:
         bal = {}
         for idx, cell in enumerate(cfg.sump_cells):
@@ -517,7 +532,8 @@ def evaluate_w4b1d_runs(res, ref_v3_l1=None, sensitive=None):
     """The run-set gates of prereg §3 on the summaries (`res[rung][level]`): R-A (prediction: the flip fraction >= 0.7 with
     the policy alone), R-B / R-E (the stability criterion), R-F (V3 L1 against W4b-1c's V3 L1: |d exchange_wet_rec| and
     |d dS_network| <= 1.14 L, |d plateau| <= 0.005, iterations mean <= 2.5; the delivery split reported), C1'' as
-    computed by evaluate_c1d, and the diagnostic readings (no claim)."""
+    computed by evaluate_c1d, the diagnostic readings (no claim) and, after the Codex W4b-1d review, the reported phase
+    storage changes, capture budgets and iteration counts (no claim)."""
     g = {}
     v2b, v2, v3 = res.get("V2b", {}), res.get("V2", {}), res.get("V3", {})
     if "L1f" in v2b:
@@ -553,6 +569,18 @@ def evaluate_w4b1d_runs(res, ref_v3_l1=None, sensitive=None):
         x = float(v2["L1"]["dQ_gap_m3"]); lo, hi = DIAG_BANDS_1D["V2"]
         diag["V2_dQ_gap"] = dict(level="L1", value=x, band=[lo, hi], inside=bool(lo <= x <= hi))
     g["diagnostic_no_claim"] = diag
+    # Codex W4b-1d review (2026-09-30) findings 2, 3 and 7, reported without a claim beside the registered gates: the
+    # recession's own storage change, the captured / returned / spilled volumes and both iteration counts per run
+    rep = {}
+    for rung, lv in (("V2b", "L1f"), ("V2b", "L1"), ("V2b", "L2"), ("V2b", "L4"), ("V2", "L1"), ("V3", "L1")):
+        c = res.get(rung, {}).get(lv, {}).get("coupled")
+        if c:
+            rep[f"{rung}_{lv}"] = {k: c[k] for k in ("dV_storm_m3", "dV_rec_m3", "V_storm_end_m3", "V_rec_end_m3", "capture_m3", "capture_storm_m3", "capture_rec_m3",
+                                                    "return_m3", "spill_m3", "feedback_iters_mean", "feedback_evaluations", "feedback_evaluations_mean") if k in c}
+    if all(lv in v2b and "dV_rec_m3" in v2b[lv]["coupled"] for lv in ("L1", "L2", "L4")):
+        x = [float(v2b[lv]["coupled"]["dV_rec_m3"]) for lv in ("L1", "L2", "L4")]
+        rep["dV_rec_m3_by_level"] = dict(L1=x[0], L2=x[1], L4=x[2], d1=abs(x[0] - x[1]), d2=abs(x[1] - x[2]), spread=max(x) - min(x))
+    g["reported_no_claim"] = rep
     return g
 
 

@@ -1,4 +1,4 @@
-# W4b-1d — the feedback's acceptance policy and the wall coupling's stability: BUILT, MOCK-GATED, STOPPED AT THE REGISTERED STOP RULE — THEN RE-REGISTERED AND RUN (2026-09-29)
+# W4b-1d — the feedback's acceptance policy and the wall coupling's stability: BUILT, MOCK-GATED, STOPPED AT THE REGISTERED STOP RULE — THEN RE-REGISTERED AND RUN; CODEX REVIEW 2026-09-30 INTEGRATED (§9) (2026-09-29)
 
 **Pre-registration:** `docs/plans/2026-09-29-W4b-1d-feedback-acceptance-wall-stability-prereg.md` (committed `d53c00b`
 before any build; §7 deviations 1–5 logged as they were found, each before the affected gate was read). **Runs:**
@@ -15,7 +15,9 @@ run set's json and archives (§7 reproduces them).
   W4b-1c review's finding 6: a continuation past a registered stop rule does not satisfy the registration). The
   decision to re-register and resume is Arik's (§6).
 - **What the mock and the linear model established** (§2–§4): the sequential wall coupling is an explicit loop whose
-  chunk-to-chunk exchange differences alternate with the ratio −(g·r_c + g·dt/C) — exactly on the linear model; the
+  chunk-to-chunk exchange differences alternate with the ratio −(g·r_c + g·dt/C) — exactly on the linear model [correction 2026-09-30, §9 finding 5: exactly on the PURE CONDUCTIVE case only
+  (ratio −g·r_c, the registered D2 clause); with a ring capacity the sequential ratio is 1 − g·dt/C_h and with
+  both parts the recurrence is second order — the sum is not the general law]; the
   conductive part does not shrink with the chunk; a plain fixed-point iteration of the interface diverges for a gain
   above 1 and the Aitken-relaxed one converges at every gain tried; the interface read at the chunk END damps a stiff
   ring mode (amplification 0.0000) where the chunk-MEAN reading rings (−0.9091). On the responding mock host with a
@@ -47,13 +49,21 @@ run set's json and archives (§7 reproduces them).
   smooth too (2 flips, amplitude 0.0000) but one of its 270 chunks is booked flagged in the recession (the
   storm-to-recession chunk, residual 14.9 × the scale) and three more in the storm at the dry clay's first wetting
   (62–88 × after two halvings): the loop does not converge where the host's within-chunk response is largest; the
-  miss stands. **R-F PASS** — the FO rung moves by 0.81 L / 0.05 L / 0.00046 on its gated quantities against W4b-1c.
+  miss stands [correction 2026-09-30, §9 finding 4: the supported reading is a failure to meet the 0.2 mm tolerance within
+  the registered algorithm and budget — final scaled residuals 1.06 / 88.2 / 62.0 / 14.9 — and the attribution to
+  the host's response is withdrawn; the halving delivers the previous chunk's pending volume at ×2 the rate per
+  halving, a confound logged as prereg deviation 9]. **R-F PASS** — the FO rung moves by 0.81 L / 0.05 L / 0.00046 on its gated quantities against W4b-1c.
   **R-D** ran clean at L4 (997 chunks, 0 flagged, one dump retry at chunk 192 as predicted). **C1″ FAIL on one of four
   recession quantities:** the recession exchange, the network storage change and the pending volume converge (the
   three levels within 0.2 L, 0.2 L and 0.1 L; W4b-1c's recession exchange spanned 15 L and changed sign), gap_m3
   misses the trend clause at 1 L on 2.96 m³ — the runoff noise floor W4b-1c measured, excluded from this tolerance
-  by registration; the miss stands. The storm set (no claim) keeps W4b-1c's storm-leak growth (65 → 78 → 87 L):
-  the loop did not touch the storm-side chunk dependence (capture timing, W4b-1e). **Diagnostic:** the loam pad's arrest at L1 under the loop (0.2049 m³) is what W4b-1c
+  by registration; the miss stands [correction 2026-09-30, §9 findings 2 and 6: the level differences are 1.237 and 0.924 L and the trend clause
+  is missed by 0.182 L; "the noise floor" is withdrawn (not identified by this package — W4b-1c's L2p probe,
+  1.265 L, was under the old coupling); dS_network is the whole-run ledger, i.e. the end inventory, and the
+  recession's own storage change is −9.25 / −9.99 / −11.92 L across the levels, a spread of 2.67 L]. The storm set (no claim) keeps W4b-1c's storm-leak growth (65 → 78 → 87 L):
+  the loop did not touch the storm-side chunk dependence (capture timing, W4b-1e) [correction 2026-09-30, §9 finding 3: a
+  hypothesis, not the established cause — the host feedback changes the actual capture / return / spill fluxes and the
+  schedule (capture 1023 → 1227 → 1377 L, returns 756 → 948 → 1090 L across the levels); W4b-1e is to discriminate]. **Diagnostic:** the loam pad's arrest at L1 under the loop (0.2049 m³) is what W4b-1c
   reached only at L4 (0.2022) — the chunk dependence W4b-1c located is removed, and the value sits above the band
   as W4b-1c's L4 did; the clay pad's 0.2011 is inside its band. **Construction event:** R-D crashed once at chunk 192
   on the host's source meter (ParFlow dumped 7.15e-7 d before its last step; the meter read 20 µL short); the host
@@ -110,6 +120,10 @@ run set's json and archives (§7 reproduces them).
 **D2 as registered: PASS on every clause but the iteration count at G = 20.** The analysis of prereg §0 is confirmed:
 the sequential coupling's instability is the explicit loop's, the conductive part is chunk-independent, the remedy
 (the interface iterated to the END pressure with Aitken relaxation) is stable and converges.
+[Correction 2026-09-30, §9 finding 5: "confirmed" overstates — the table's clauses hold, but §0's general formula
+−(g·r_c + g·dt/C) is the pure conductive case only; the capacitive case in this table already reads |1 − g·dt/C_h|,
+and the two parts together give a second-order recurrence whose roots govern the temporal growth
+(`sequential_roots`, its test). The temporal amplification and the within-chunk iteration map are separate questions.]
 
 ## 3. P1′ and the acceptance policy (prereg §3 P1′; deviation 3)
 
@@ -257,6 +271,12 @@ re-run); R-D was re-run from scratch; the other runs stand (no near miss in them
 reading; the flip counts and amplitudes carry it. The wall times are for the coupled run plus its control, three or
 four lanes in parallel.)
 
+[Addition 2026-09-30, §9 finding 7: `iters mean` counts the RETAINED attempt only. The interface evaluations
+actually run — chunks + host restores on a host-loop run, every iterate past the first and every discarded attempt
+restoring the host — are 510 / 855 / 1591 (loam L1 / L2 / L4), 643 (clay L1) and 470 (V3 L1): 2.02 / 1.71 / 1.60,
+2.38 and 1.81 per chunk against the retained-attempt means 1.87 / 1.68 / 1.58, 1.79 and 1.65; R-A (no host loop,
+no halving) 386 = 1.54. R-F's clause (≤ 2.5) holds on either count. `feedback_evaluations` in the summaries.]
+
 The recession's chain-summed wet exchange per chunk (m³/d), the series the D1 metrics are read from:
 
 - R-A (policy alone): −0.017, −0.086, +0.070, −0.155, +0.268, −0.391, +0.619, −0.771, +1.044, −1.198, +1.395, −1.521,
@@ -315,10 +335,19 @@ The clay pad's recession is smooth under the loop (the series above; the alterna
 recession: **R-E FAILS as registered.** What the flagged chunks say: at the first wetting of the dry clay and at the
 storm-to-recession transition the interface map is not a contraction even relaxed — the residual chatters between
 two values at 10–100 × the scale (2–18 mm of pressure on the worst component) through eight iterates and two
-halvings, and the chunk is booked flagged with a 62–88 × residual. Which component (the fill's head or a far
+halvings, and the chunk is booked flagged with a 62–88 × residual [correction 2026-09-30, §9 finding 4: "chatters
+between two values" does not describe all four histories — chunk 19 (t_end 0.0587 d) descends to 1.06 and barely
+misses, chunk 21 alternates 15 ↔ 88, chunk 22 wanders 62–176, the recession chunk 254 descends to 3.3 and jumps to
+14.9; the final scaled residuals are 1.06 / 88.2 / 62.0 / 14.9, i.e. 0.2 / 17.6 / 12.4 / 3.0 mm]. Which component (the fill's head or a far
 band-layer pressure of which segment) is not archived — the per-component residual is a build item — so the reading
 stops here: the loop stabilizes the recession on both pads and does not converge on 4 of 270 clay-pad chunks where
-the host's response within the chunk is largest. R-B has the same transitions (its halved chunks are at the same
+the host's response within the chunk is largest [correction 2026-09-30, §9 finding 4: withdrawn — eight relaxed
+iterates that miss the tolerance establish neither that the map is non-contractive nor that the host's response is
+largest there (the max-norm's controlling component and the Aitken weight both change, neither archived); the
+supported conclusion is a failure to meet the tolerance within the registered algorithm and budget. A confound
+logged as prereg deviation 9: on halving `inflow = removed_prev/dt` delivers the previous chunk's whole pending
+volume into the shortened chunk — at chunk 19, 11.94 L over 8.02e-4 d = 14.9 m³/d, four times the un-halved
+attempt's 3.72 m³/d — so a halving changes the forcing rate as well as the step]. R-B has the same transitions (its halved chunks are at the same
 places) and converges there in ≤ 7 iterates.
 
 ### 8.5 R-F — the regression control (prereg §3 R-F): PASS
@@ -367,11 +396,24 @@ recession exchange is the same number at every level (4.24 / 4.16 / 4.07 L — W
 and changed sign), the network storage change agrees to 0.2 L and the pending volume to 0.1 L. gap_m3 misses the
 trend clause at 1 L on 2.96 m³ (0.04 %): the three levels are 2963.2 / 2964.4 / 2963.5 L, not monotone, at the
 level W4b-1c's schedule probe put the runoff noise floor (≤ 1 L, L2p) — the C1″ tolerance excludes that term by
-registration ("stricter than C1′"), so the miss stands as registered and is read as the noise floor, not a trend.
+registration ("stricter than C1′"), so the miss stands as registered and is read as the noise floor, not a trend
+[correction 2026-09-30, §9 findings 2 and 6: d1 = 1.237 L, d2 = 0.924 L, the trend allowance 0.6·d1 = 0.742 L, the
+miss 0.182 L — "1 L" conflated the difference with the miss; "the noise floor" withdrawn: W4b-1c's L2p probe
+(|L2 − L2p| = 1.265 L on the gap) changed the schedule under the OLD coupling and is a deterministic discretization
+effect, not a noise measurement under this algorithm; the whole-domain balance residuals −0.51 / −2.12 / −1.16 L
+(controls −0.70 / −2.54 / −1.41 L) satisfy the rain-relative clause but are relevant at a 1 L runoff tolerance and
+are not a correction to the gap meter. Also: "the network storage change agrees to 0.2 L" reads the registered
+quantity, which is the coupler's whole-run ledger = the END INVENTORY on an initially empty chain; the recession's
+own storage change, V(end) − V(rain-off), is −9.248 / −9.990 / −11.918 L (rain-off 206.16 / 206.77 / 208.65 L),
+a spread of 2.67 L with growing differences 0.742 and 1.928 L — inside 2.1 L, i.e. tolerance-level agreement, not a
+decreasing error; gap_m3 is the whole-run runoff. Reported in `W4b1d_gates.json` `reported_no_claim`].
 The storm set, reported without a claim: the storm-side wet exchange still grows with refinement (65 → 78 → 87 L;
 W4b-1c 69 → 81 → 88 L, the same sequence within 1–4 L) — the interface loop did not touch the storm's chunk
 dependence, which is the capture timing (W4b-1e's item), as expected of a package that changes the wall coupling
-only; the storm-end storage and the runoff are within tolerance without a trend.
+only [correction 2026-09-30, §9 finding 3: the capture LAW is unchanged, but `_host_step` recomputes capacity, drain,
+return and spill from each iterate's network result, so the host feedback changes those fluxes and the schedule —
+the remaining dependence is not uniquely identified as timing by holding the law fixed; it is a justified
+hypothesis for W4b-1e to discriminate]; the storm-end storage and the runoff are within tolerance without a trend.
 
 ### 8.7 Diagnostic readings (prereg §3, no claim)
 
@@ -382,6 +424,90 @@ only; the storm-end storage and the runoff are within tolerance without a trend.
 
 The interface loop removes the chunk dependence W4b-1c located (the one-chunk capture lag; §0 of that record): the
 loam pad's arrest at L1 (0.2049) is what W4b-1c reached only at L4 (0.2022), and L2 / L4 add 0.4 / 0.3 mL: converged
-across the three levels to 0.4 mL where W4b-1c's spread was 25 mL. It lands where the W4b-1c sequence was
+across the three levels to 0.4 mL where W4b-1c's spread was 25 mL [correction 2026-09-30, §9 finding 7: the units are
+LITRES — L2 adds 0.437 L and L4 removes 0.088 L (436.8 and 87.8 mL), the three-level spread is 0.437 L where
+W4b-1c's was 24.7 L; and the L4 value sits 38.2 L (23 %) above the band's upper edge of 167 L — the
+decision-relevant physical mismatch once the numerical and host-construction questions are settled]. It lands where the W4b-1c sequence was
 converging — above the band. Diagnostic only: capture timing (W4b-1e) and the host geometry
 (W4b-1f) are pending, and nothing here is a validation reading.
+
+## 9. Codex critical review 2026-09-30 (`W4b-1d_critical_review__2026-09-30.md`): findings → resolutions
+
+Codex reviewed HEAD `63a5c7a`: the registration and its deviations, the implementation, the tests and the native
+archives, with W4b-1c as the comparison. It rebuilt all six pair summaries from the NPZ archives, recomputed the phase
+storage changes, the gross exchange, the capture / return budgets and the iteration costs, re-ran the stability suite
+(20) and the cases suite (205), audited 5,056 accepted native chunks across the six coupled / control pairs (complete
+final solves, dumps at the chunk end, bit-identical pressure restarts, exact paired schedules; source discrepancy
+≤ 1.39e-17 m³, pond 2.78e-18 m³; the other meters exact), changed nothing, and raised seven findings. **The call —
+keep R-B and R-F PASS, R-E and C1″ FAIL; a substantial numerical improvement (iterating the host response suppresses
+the loam recession's alternating exchange) that does not establish capture timing as the cause of the remaining storm
+dependence, the clay failure's mechanism, or readiness for physical validation — is adopted.** Every finding was
+reproduced here from the archives (§9.1) before it was accepted; all seven accepted.
+
+What the review supports (its §1), reproduced: the residual is measured from the outputs of the iterate actually
+booked, the availability correction precedes the host step, the host and radial models are restored between rejected
+iterates; the improvement is in the GROSS exchange, not a cancellation — the loam L1 recession's chain-net chunk-sign
+split is 4.765 L loss / 0.529 L gain (per segment 9.005 / 4.770 L; L2 9.006 / 4.849, L4 8.980 / 4.906 L), where W4b-1c
+carried ±137 L; the column balances below the liner close to −0.276 / −0.099 / −0.061 L (max per-column residual /
+gross 1.05 / 0.40 / 0.25 %) at L1 / L2 / L4; the L4 control archived the same chunk-192 near miss as the coupled run
+and both retried it (`dump_retries` 1 on each), so the dump-time repair is a provenance fix under a fixed interface
+schedule; R-F's gated differences 0.808 L / 0.0519 L / 0.000455 and its ungated recession delivery −1.665 L.
+
+| # | Finding (Codex) | Reproduced | Resolution |
+|---|---|---|---|
+| 2 High | `dS_network_m3` is the coupler's whole-run ledger — on an initially empty chain the END INVENTORY — so "recession storage change agrees to 0.2 L" is stronger than the gate. Differencing `V_seg` at rain-off and at the end: 206.158 / 206.772 / 208.653 L → 196.909 / 196.781 / 196.735 L, the recession's own change **−9.248 / −9.990 / −11.918 L**, a spread of 2.670 L with growing differences 0.742 and 1.928 L (≈ 22 % of the L4 drawdown); the 2.1 L rule would still pass it — tolerance-level agreement, not a decreasing error. `gap_m3` is whole-run runoff; the four-quantity set mixes a phase flux, end inventories and a whole-run flux. | Verbatim from `V_seg` (`t[i6] = 0.600000000` exactly) and the ledgers. | The registered result stands; the observables are described as what they are (§0, §8.6 annotated); `dV_rec_m3`, `dV_storm_m3`, `V_rec_end_m3` and the capture / return / spill volumes added to the summaries and to `W4b1d_gates.json` as `reported_no_claim` (with the level differences of `dV_rec_m3`, no pass field); prereg deviation 9 (iv). Future phase claims report the phase's own storage change and flux balance. |
+| 3 High | Capture timing is a justified hypothesis, not the established explanation of the storm drift: the capture LAW is unchanged, but `_host_step` recomputes capacity, drain, return and spill from each iterate, so the host feedback changes those fluxes and the schedule. Across L1 / L2 / L4: capture incl. final pending **1022.669 / 1227.132 / 1377.114 L**, returns **756.183 / 947.761 / 1089.525 L**, spill 1475.463 / 1283.787 / 1140.746 L, storm wet exchange 65.239 / 78.383 / 86.756 L, the paired arrest 204.869 / 205.306 / 205.218 L — 354 L of capture and 333 L of returns change while the arrest is constant. The net runoff's convergence does not imply the pathways converge. The capacity issue of the W4b-1c review still applies (D = V_max − V_end(D) in the same solve gives half capacity for an empty blocked vessel). | Verbatim (`network_inflow` + pending, the ledgers, the JSON's `dQ_gap_m3`; the review's 86.765 reads 86.756 in the archive). | "The storm-side chunk dependence IS the capture timing" reduced to a hypothesis (§0, §8.6 annotated; memory). W4b-1e is to discriminate the causes: fixed-history ablations first (the host-pressure and capture-volume histories held, the same total input, only the temporal handoff changed; the representation of the histories on different schedules registered), then a coupled test; the intended intake balance and its evaluation time written before implementing; finite pond, empty / full blocked vessels, throughflow, wall gain / loss and reduced host acceptance as cases; no provisionally credited water may escape before a lower accepted removal is reconciled. |
+| 4 High | The four clay flags are real and correctly retained; their final scaled residuals are **1.061, 88.216, 62.029, 14.916** — one first-wetting chunk barely misses, two miss by 12–18 mm, the recession-transition chunk by 3 mm; "chatters between two values at 10–100 ×" does not describe all four. Eight relaxed iterates that miss establish neither a non-contractive map nor that the host's response is largest there (the max-norm's controlling component and the Aitken weight both change; neither the component nor the discarded histories are archived). The supported conclusion is a failure to meet the tolerance within the algorithm and budget. Confound: on halving `inflow = removed_prev / dt` delivers the previous chunk's whole pending volume into the shortened chunk — at the first flag **11.938 L over 0.000802 d = 14.89 m³/d**, ≈ 4 × the original attempt — so a halving changes the forcing rate as well as the step. Prerequisites, not options: archive every iterate incl. discarded attempts (interface vectors, component names, raw and scaled residuals, Aitken weights, exchange proposal / acceptance, wet / dry weights, drain scaling, capture / pending, return / spill, the native attempt id); retain a reproducible chunk-start state (host, network, radial models, pending, adaptive history, carried native step); replay the first-wetting and rain-off windows unchanged; only then test a relaxation or budget change; relate the pressure residual to the flux / volume error by a tighter-tolerance comparison. | Residual histories verbatim from `feedback_log`; the inflow 11.938 L over 8.02e-4 d (14.886 m³/d; the un-halved attempt 3.208e-3 d → 3.721 m³/d) from `network_inflow` and `times`; the halving path in `coupler.py` (`inflow = … / dt` inside the halving loop). | The mechanism claim withdrawn and the histories quoted (§0, §8.4 annotated); the halving confound logged (prereg deviation 9 (iii)) — a property of the registered delayed-volume rule, not changed here; the diagnostic package (archives, chunk-start state, the window replay) is the registered prerequisite before any solver modification (§9.3); flagged acceptance stays a diagnostic policy, and no physical-validation result may depend on unresolved flagged chunks without bounding their effect. |
+| 5 Medium | The record's opening "ΔE_{n+1} = −(g·r_c + g·dt/C)·ΔE_n exactly on the linear model" is the pinned pure-resistance case only. On `TwoNode` with the fill pinned, b = 0 and r_c = 0: E_{n+1} = (1 − g·dt/C_h)·E_n — **+0.75** at g = C_h = 1, dt = 0.25 (not −0.25); at g·dt/C_h = 1.2 the temporal oscillation DECAYS with factor −0.2 while the within-chunk plain fixed-point map has gain 1.2 > 1. With resistance and capacity: E_n = (1 − a − b_r)·E_{n−1} + b_r·E_{n−2}, its characteristic roots governing. The D2 test and the record's table use the correct capacitive expression. D1's "conductive" is the outcome of a registered empirical threshold; a finite-level fit and a void estimator do not prove refinement can never stabilize the nonlinear system — keep "not stabilized at the tested levels". Registration: deviation 1 treated D2's failed count clause as non-blocking by reading §5's parenthesis; that departs from the literal stop rule and is not rewritten by deviation 6 — preserve it as a deviation; separate stability stops from performance counts in future registrations. | `TwoNode` run: ratios +0.75 (8 steps) and −0.2 (8 steps); the plain within-chunk map's residual 1.2 → 2.99 in 6 iterates; the memory recurrence to 1.4e-16 with roots 0.831 / −0.481 at a = 0.25, b_r = 0.4 (the sum formula −0.65); the pure conductive ratio −0.8 = −g·r_c. | The module docstring corrected; `sequential_roots` added and the recurrence pinned by `test_D2_the_general_sequential_recurrence_is_second_order_and_not_the_prereg_0_formula`; §0 and §2 annotated; the D1 mechanism claim reduced (memory); prereg deviation 9 (i) and (ii) — the stop-rule reading of deviation 1 recorded as a departure from the literal §5 step 2. |
+| 6 Medium | C1″'s runoff differences are **d1 = 1.23723 L, d2 = 0.92445 L**; the trend allowance 0.74234 L, the miss **0.18211 L** — "a 1 L miss" conflates the difference with the miss. The controls move similarly (3168.031 / 3169.705 / 3168.692 L). W4b-1c's L2p probe changed the schedule under the OLD coupling — a deterministic discretization effect, not a noise measurement under this algorithm; its loam gap difference is **1.265 L**, not ≤ 1 L. The whole-domain balance residuals −0.514 / −2.120 / −1.158 L (controls −0.703 / −2.541 / −1.411 L) satisfy the rain-relative clause but are relevant at a 1 L runoff tolerance; they are not a correction to the gap meter. Do not enlarge the tolerance; if a pass at that precision matters, one registered schedule perturbation under the new coupling plus a host-solver tolerance check. | `W4b1d_gates.json` verbatim; the controls' gap lanes; W4b-1c's JSON |L2 − L2p| = 1.2647 L; the ledgers' `resid`. | FAIL kept; "1 L" and "the noise floor" corrected (§0, §8.6 annotated); the tolerance untouched; the schedule perturbation available for registration if that precision is ever needed (§9.3). |
+| 7 Medium | Units in §8.7: the new arrest spread is **0.4368 L = 436.8 mL** (not 0.4 mL), the L2 → L4 change **0.0878 L = 87.8 mL** (not 0.3 mL), W4b-1c's spread **≈ 24.7 L** (not 25 mL); at L4 the loam result is **38.218 L above the band's upper edge** (≈ 23 %) — the decision-relevant physical issue once the numerical and host-construction questions are settled. `fb_iters` counts only the retained attempt; the interface evaluations on host-loop runs are chunks + feedback restores: **510 / 855 / 1591** (loam L1 / L2 / L4), **643** (clay), **470** (V3), means 2.02 / 1.71 / 1.60, 2.38, 1.81 vs the reported 1.87 / 1.68 / 1.58, 1.79, 1.65; R-F inside 2.5 either way. | 205.306 − 204.870 = 0.4368 L; 205.306 − 205.218 = 0.0878 L; 202.2 − 177.5 = 24.7 L; 205.218 − 167 = 38.218 L; chunks + restores 252 + 258, 499 + 356, 997 + 594, 270 + 373, 260 + 210 (= retained iterates + 8 per discarded attempt: 470 + 40, 839 + 16, 1575 + 16, 483 + 160, 430 + 40). | §8.7 corrected in place with the note; `feedback_evaluations` / `feedback_evaluations_mean` in the summaries and `reported_no_claim`; §8.1 annotated with both counts. |
+
+### 9.1 Reproduction (this Mac; the project venv from `technologies/infiltration-runoff-model`)
+
+```
+# the review's numbers, from the archives alone (no ParFlow): the phase storage change, the capture / return / spill
+# budgets, the gross exchange splits, the iteration counts, the clay flags' histories and inflow rates, the ledgers
+.venv/bin/python parflow/cases/w4b_ladder.py --gates W4b1d_summary --out ~/parflow-runs/w4b1d   # W4b1d_<rung>.json, W4b1d_gates.json (reported_no_claim)
+.venv/bin/python -c "import json;g=json.load(open('$HOME/parflow-runs/w4b1d/W4b1d_gates.json'));print(json.dumps(g['reported_no_claim'],indent=1))"
+# the D2 formula (finding 5)
+.venv/bin/python -m pytest network/tests/test_w4b1d_stability.py -q -k "general_sequential_recurrence"
+# Codex's native audit (its script; 5,056 accepted chunks): /private/tmp/w4b1d_raw_audit.py -> /private/tmp/w4b1d_raw_audit.json
+```
+
+### 9.2 What changed under the review (no gate, target, tolerance or physics)
+
+- `interface_stability.py`: the docstring's general formula corrected; `sequential_roots(g, C_h, r_c, dt)`.
+- `test_w4b1d_stability.py`: the general recurrence pinned (+0.75, −0.2, the memory recurrence and its roots, the
+  conductive clause −g·r_c); 21 tests.
+- `w4b_ladder.py`: `summarize_pair_from_archive` reports `dV_storm_m3`, `dV_rec_m3`, `V_rec_end_m3`, `capture_m3`
+  (+ storm / recession parts), `feedback_evaluations` and `feedback_evaluations_mean`; `evaluate_w4b1d_runs` writes
+  `reported_no_claim` (per run, and `dV_rec_m3_by_level` with its differences). The JSONs rebuilt; R-A / R-B / R-E /
+  R-F / C1″ / the diagnostics byte-for-byte as before on their fields.
+- This record: dated corrections in place at §0, §2, §8.1, §8.4, §8.6, §8.7 (the originals kept); prereg §7
+  deviation 9; plan §12 row; memory.
+
+### 9.3 The pathway adopted (the review's §8), for registration
+
+1. **A bounded diagnostic prerequisite (no new ladder):** the per-iterate archive including discarded attempts (the
+   interface vectors, component names, raw and scaled residuals, Aitken weights, exchange proposal / acceptance,
+   wet / dry weights, drain scaling, capture / pending, return / spill, the native attempt id); a reproducible
+   chunk-start state (host, network, radial models, pending volumes, adaptive-history variables, the carried native
+   step — a pressure PFB alone does not restart the coupled experiment); the replay of the clay pad's first-wetting
+   (0.058–0.061 d) and rain-off (0.60–0.61 d) windows with the algorithm unchanged, reading which component limits and
+   whether contact / capacity switches coincide, with a constant-forcing refinement where the halving confound
+   applies; the pressure residual related to the flux / volume error by a tighter-tolerance comparison. Only then a
+   narrowly chosen relaxation or budget change.
+2. **W4b-1e as a capture-timing EXPERIMENT:** fixed-history ablations and small analytical capacity cases first, then
+   a coupled loam confirmation; pending-water timing, the capacity balance, axial inflows / outflows, overflow and
+   reduced-acceptance reconciliation defined explicitly; physics and target bands fixed; gross capture / return /
+   spill and the phase budgets recorded beside the runoff arrest. A rejected timing hypothesis is a useful outcome.
+3. **The host geometry and the receiving boundary (W4b-1f) before physical inference:** W4b-1c's non-integrable pad
+   slope field and flattened-sump gravity defect stand; W4b-1d repairs neither.
+4. **Then the remaining discrepancy** on the corrected host with an established acceptance / timing scheme; if loam
+   still misses by tens of litres, matched head histories and side / top / bottom / toe flux budgets test omitted
+   vertical supply and dry-soil wetting — neither tuned to cancel the band error; the storage proxy / fringe
+   limitation preserved until an independently justified storage contract replaces it.
+
+Advance conditions before any broad run set: stable accepted interface states in the relevant windows, exact
+accounting of intake and returns, an independently checked geometry, observables defined at the same locations and
+times as their references — performance expectations kept apart from these.
