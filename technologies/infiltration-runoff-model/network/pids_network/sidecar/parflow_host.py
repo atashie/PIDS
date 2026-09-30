@@ -54,6 +54,7 @@ SOILS = {
 }
 # the registered per-chunk retry ladder (W4a prereg §2): each rung = settings overriding attempt 1
 LADDER = (dict(), dict(dt_div=4.0), dict(tol=1e-5), dict(maxfail=9))
+DUMP_RETRIES = 3                 # W4b-1d prereg §7 deviation 8: a dump written before the last step -> the same rung again, first step x 0.8
 LADDER_NAMES = ("carried step", "step/4", "tol 1e-5", "mf9")
 
 
@@ -632,6 +633,7 @@ class ParFlowHost:
             self.ic = ("pfb", "ic_field.pfb")
         self.dt0 = dt0                      # None: first chunk uses dt/5 (the deck's SUBSTEPS rule)
         self.rows, self.attempts, self.dry_out, self.wall = [], [], 0, 0.0
+        self.dump_near_misses = []          # (chunk, run name, dump time, chunk length): the dump came before the last step
         self.rej, self.rej_chunk, self.rejected_rows = 0, -1, []   # rejections of chunk rej_chunk (drain policy); rows kept
         self.rejected_reasons, self.restores = [], {}               # W4b-1d: why each rejected row was discarded; restores per reason
         self.fbz = None
@@ -700,7 +702,7 @@ class ParFlowHost:
                     satur=None if self.satur is None else self.satur.copy(), pond=self.pond.copy(),
                     removed=self.removed.copy(), inflow=self.inflow.copy(), runoff_out=self.runoff_out,
                     subsurf_out=self.subsurf_out, source_total=self.source_total, source_booked=self.source_booked,
-                    n_rows=len(self.rows), n_attempts=len(self.attempts), dry_out=self.dry_out)
+                    n_rows=len(self.rows), n_attempts=len(self.attempts), dry_out=self.dry_out, n_near=len(self.dump_near_misses))
 
     def restore(self, snap, reason="policy"):
         """Roll the host back to `snap` (a rejected chunk; its run files stay on disk, its row goes to
@@ -712,6 +714,7 @@ class ParFlowHost:
         self.rejected_rows.extend((snap["k"], r) for r in self.rows[snap["n_rows"]:])
         del self.rows[snap["n_rows"]:]
         del self.attempts[snap["n_attempts"]:]
+        del self.dump_near_misses[snap.get("n_near", len(self.dump_near_misses)):]
         self.ic, self.t, self.k, self.dt0 = snap["ic"], snap["t"], snap["k"], snap["dt0"]
         self.press, self.satur, self.pond = snap["press"], snap["satur"], snap["pond"]
         self.removed, self.inflow = snap["removed"], snap["inflow"]
@@ -753,17 +756,24 @@ class ParFlowHost:
         t0 = time.perf_counter()
         done = None
         for a in range(len(LADDER)):
-            name = f"c{self.k:04d}a{a}" if self.rej == 0 else f"c{self.k:04d}r{self.rej}a{a}"
             d0, tol, mf = ladder_settings(a, dt0, cfg.tol, cfg.maxfail)
-            r = build_host_run(name, cfg, wd, ic=self.ic, stop=dt, dump=dt, dt0=d0, max_step=dt,
-                               top=("const", -base), evap_pfb=ev, tol=tol, maxfail=mf,
-                               slopes="pfb" if cfg.uses_pfb_fields else "const", manning="pfb" if self.sump else "const",
-                               fbz_pfb=self.fbz)
-            with _clean_argv(__file__):
-                r.run(working_directory=wd)
-            log = os.path.join(wd, f"{name}.out.log")
-            if pf_logs.phase_complete(log, dt):
-                done = (name, a, log)
+            for m in range(DUMP_RETRIES + 1):
+                # the same rung with the first step x 0.8 per retry when ParFlow dumped before its last step (deviation 8)
+                name = (f"c{self.k:04d}a{a}" if self.rej == 0 else f"c{self.k:04d}r{self.rej}a{a}") + (f"d{m}" if m else "")
+                r = build_host_run(name, cfg, wd, ic=self.ic, stop=dt, dump=dt, dt0=max(rnd(d0 * 0.8 ** m), BASE), max_step=dt,
+                                   top=("const", -base), evap_pfb=ev, tol=tol, maxfail=mf,
+                                   slopes="pfb" if cfg.uses_pfb_fields else "const", manning="pfb" if self.sump else "const",
+                                   fbz_pfb=self.fbz)
+                with _clean_argv(__file__):
+                    r.run(working_directory=wd)
+                log = os.path.join(wd, f"{name}.out.log")
+                if not pf_logs.phase_complete(log, dt):
+                    break                                                   # the next rung
+                if pf_logs.dump_at(log, dt):
+                    done = (name, a, log)
+                    break
+                self.dump_near_misses.append((self.k, name, pf_logs.dump_time(log), float(dt)))
+            if done is not None:
                 break
         self.wall += time.perf_counter() - t0
         if done is None:
@@ -832,6 +842,7 @@ class ParFlowHost:
         tot["source_booked"] = float(sum(r["source_booked"] for r in rows))
         tot["chunks"] = len(rows)
         tot["retried"] = int(sum(1 for (_, a, _) in self.attempts if a > 0))
+        tot["dump_retries"] = len(self.dump_near_misses)
         tot["rejected"] = len(self.rejected_rows)
         tot["rejected_policy"] = int(sum(1 for r in self.rejected_reasons if r == "policy"))
         tot["rejected_feedback"] = int(sum(1 for r in self.rejected_reasons if r == "feedback"))
@@ -845,6 +856,7 @@ class ParFlowHost:
     def save(self, path, **extra):
         np.savez(path, rows=json.dumps(self.rows), attempts=json.dumps(self.attempts), ledger=json.dumps(self.ledger()),
                  rejected_rows=json.dumps(self.rejected_rows), rejected_reasons=json.dumps(self.rejected_reasons), press=self.press,
+                 dump_near_misses=json.dumps(self.dump_near_misses),
                  satur=self.satur if self.satur is not None else np.zeros(0), pond=self.pond, **extra)
 
 

@@ -110,3 +110,42 @@ def test_initial_guess_ok_blocks_count_as_accepted_solves(tmp_path):
     assert pf_logs.last_solve_ok(str(log)) is False
     log.write_text(log.read_text().split("KINSOL starting step for time 0.003")[0])
     assert pf_logs.kinsol_returns(str(log)) == [1, 2] and pf_logs.last_solve_ok(str(log)) is True
+
+
+LOG_NEAR_MISS = """Total Timesteps: 9
+
+-------------------------
+Sequence #       Time         \\Delta t         Dumpfile #   Recompute?
+----------   ------------   ------------ -     ----------   ----------
+  000000     0.000000e+00   0.000000e+00 i       000000          n
+  000001     2.470000e-05   2.470000e-05 p                       y
+  000007     4.342961e-04   1.192222e-04 p                       y
+  000008     5.892850e-04   1.549888e-04 p       000001          y
+  000009     5.900000e-04   7.150397e-07 f                       y
+
+Overland flow Results
+"""
+
+LOG_AT_END = """Total Timesteps: 8
+
+-------------------------
+Sequence #       Time         \\Delta t         Dumpfile #   Recompute?
+----------   ------------   ------------ -     ----------   ----------
+  000000     0.000000e+00   0.000000e+00 i       000000          n
+  000007     5.714423e-04   1.568713e-04 p                       y
+  000008     5.900000e-04   1.855773e-05 f       000001          y
+
+Overland flow Results
+"""
+
+
+def test_dump_time_reads_the_dumpfile_column_and_flags_the_near_miss(tmp_path):
+    """W4b-1d R-D chunk 192 (prereg §7 deviation 8): the dump written 7.15e-7 d before the last step."""
+    p = tmp_path / "near.out.log"; p.write_text(LOG_NEAR_MISS)
+    assert pf_logs.dump_time(str(p)) == 5.892850e-4 and pf_logs.dump_time(str(p), 0) == 0.0 and pf_logs.dump_time(str(p), 2) is None
+    assert pf_logs.reached(str(p)) == 5.9e-4 and not pf_logs.dump_at(str(p), 5.9e-4)
+    q = tmp_path / "end.out.log"; q.write_text(LOG_AT_END)
+    assert pf_logs.dump_time(str(q)) == 5.9e-4 and pf_logs.dump_at(str(q), 5.9e-4) and not pf_logs.dump_at(str(q), 6.0e-4)
+    assert pf_logs.dump_time(str(tmp_path / "none.out.log")) is None and not pf_logs.dump_at(str(tmp_path / "none.out.log"), 1.0)
+    r = tmp_path / "x.out.log"; r.write_text(LOG)                        # the old fixture has no dump row
+    assert pf_logs.dump_time(str(r)) is None

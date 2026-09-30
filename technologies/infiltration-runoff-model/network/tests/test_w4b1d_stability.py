@@ -324,3 +324,39 @@ def test_evaluate_c1d_rules_and_the_driver_metrics():
     m2 = w.osc_metrics(t, ex2)
     assert m2["rho"] == pytest.approx(1.5, rel=0.05) and m2["flip_fraction"] > 0.5
     assert w.FEEDBACK_1D["tol_p"] == 2e-4 and w.FEEDBACK_1D["host"] is True and w.FEEDBACK_1D["max_iter"] == 8
+
+
+def test_evaluate_w4b1d_runs_applies_the_registered_clauses():
+    w = _ladder()
+    osc_quiet = dict(chunks=30, flips=1, flip_fraction=1 / 29, rho=float("nan"), amplitude_max=0.02, alt_amplitude_thirds=[0.01, 0.002, 0.001], alt_amplitude_last_third=0.001)
+    osc_loud = dict(chunks=30, flips=25, flip_fraction=25 / 29, rho=1.3, amplitude_max=1.5, alt_amplitude_thirds=[0.3, 0.8, 0.9], alt_amplitude_last_third=0.9)
+    def c(osc, **kw):
+        base = dict(recession_oscillation=osc, feedback_flagged_rec=0, feedback_flagged=0, resid_over_rain=1e-5, ledger_gap_m3=1e-6,
+                    feedback_iters_mean=2.0, feedback_iters_max=4, feedback_halvings=0, feedback_host_restores=100, feedback_resid_max=0.9,
+                    wall_s=1000.0, chunks=300, exchange_wet_rec_m3=0.01, dS_network_m3=0.19, pending_m3=0.0, gap_m3=2.99,
+                    V_storm_end_m3=0.207, exchange_wet_storm_m3=0.08, exchange_dry_m3=0.0, runoff_m3=3.37, plateau_0p9=0.383,
+                    delivery_rainoff_m3=2.68, delivery_rec_m3=0.089, delivery_total_m3=2.77)
+        base.update(kw); return base
+    ref = dict(exchange_wet_rec_m3=-0.0154, dS_network_m3=0.04364, plateau_0p9=0.3828, delivery_rainoff_m3=2.6827, delivery_rec_m3=0.0890, delivery_total_m3=2.7717)
+    res = dict(V2b={"L1f": dict(coupled=c(osc_loud, feedback_flagged=3), dQ_gap_m3=0.178),
+                    "L1": dict(coupled=c(osc_quiet), dQ_gap_m3=0.205), "L2": dict(coupled=c(osc_quiet), dQ_gap_m3=0.16),
+                    "L4": dict(coupled=c(osc_quiet, exchange_wet_rec_m3=0.0105), dQ_gap_m3=0.162)},
+               V2={"L1": dict(coupled=c(osc_quiet, feedback_flagged_rec=1), dQ_gap_m3=0.20)},
+               V3={"L1": dict(coupled=c(osc_quiet, exchange_wet_rec_m3=-0.0150, dS_network_m3=0.04370, plateau_0p9=0.3835, feedback_iters_mean=1.2))})
+    res["V2b"]["C1d"] = w.evaluate_c1d(res["V2b"])
+    g = w.evaluate_w4b1d_runs(res, ref, sensitive=[dict(t_end=0.7, cls="converged in 3 (history not archived)")])
+    assert g["R-A"]["prediction_persists"] and g["R-A"]["flagged"] == 3 and g["R-A"]["sensitive"][0]["t_end"] == 0.7
+    assert g["R-B"]["pass_"] and all(g["R-B"]["clauses"].values()) and g["R-B"]["host_restores"] == 100
+    assert not g["R-E"]["pass_"] and g["R-E"]["clauses"]["flagged_rec"] is False and g["R-E"]["clauses"]["flip_fraction"]
+    rf = g["R-F"]
+    assert rf["pass_"] and rf["exchange_wet_rec_m3"]["delta"] == pytest.approx(0.0004) and rf["plateau_0p9"]["pass_"] and rf["iters_mean"]["pass_"]
+    assert rf["delivery"]["delivery_rec_m3"]["delta"] == pytest.approx(0.0)
+    assert g["C1''"]["complete"] and g["C1''"]["recession"]["exchange_wet_rec_m3"]["pass_"]
+    assert g["diagnostic_no_claim"]["V2b_arrest"] == dict(level="L4", value=0.162, band=[0.157, 0.167], inside=True, by_level=dict(L1f=0.178, L1=0.205, L2=0.16, L4=0.162))
+    assert g["diagnostic_no_claim"]["V2_dQ_gap"]["inside"] is True
+    # the R-B amplitude clause alone fails on a loud recession; a 1.2 mm exchange shift fails R-F
+    res2 = dict(V2b={"L1": dict(coupled=c(osc_loud), dQ_gap_m3=0.178)}, V3={"L1": dict(coupled=c(osc_quiet, exchange_wet_rec_m3=-0.0142))})
+    g2 = w.evaluate_w4b1d_runs(res2, ref)
+    assert not g2["R-B"]["pass_"] and not g2["R-B"]["clauses"]["flip_fraction"] and not g2["R-B"]["clauses"]["alt_amplitude"]
+    assert not g2["R-F"]["pass_"] and not g2["R-F"]["exchange_wet_rec_m3"]["pass_"]
+    assert w.RB_LIMITS == dict(flip_fraction=0.25, alt_amplitude=0.05, resid_over_rain=1e-3, ledger_gap_m3=1e-3) and w.RF_TOL["iters_mean"] == 2.5

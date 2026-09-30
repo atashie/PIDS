@@ -150,6 +150,7 @@ def summarize_pair_from_archive(out, tag, kind, S_drain):
              trips_accepted=L["trips_accepted"], over_pond_on_trip_m3=L["over_pond_on_trip"], p_top_min_sump=H["p_top_min_sump"],
              dry_out=H["dry_out"], pond_peak_m=float(max(max(r["pond_sump"]) for r in rows)), pond_sump_end_m3=float(z["pond_sump"][-1]),
              resid_over_rain=L["resid"] / L["rain"], host_resid_over_rain=H["resid"] / L["rain"], host_resid_ss_over_rain=H["resid_ss"] / L["rain"],
+             host_dump_retries=int(H.get("dump_retries", 0)),
              ledger_gap_m3=abs(L["resid"] - H["resid"]), rain_err_m3=L["rain"] - RATE * STORM * cfg.L * cfg.W, rain_m3=L["rain"],
              dS_network_m3=L["dS_network"], V_max_total_m3=V_max_total, network_fill=L["dS_network"] / V_max_total,
              V_storm_end_m3=float(Vtot[i6]), V_max_frac_peak=float(Vtot.max() / V_max_total),
@@ -447,7 +448,112 @@ def summarize_w4b1d(out):
             r["C1d"] = evaluate_c1d(r)
         dump(out, f"W4b1d_{rung}", r)
         res[rung] = r
+    ref = (load(OUT_1C, "W4b1c_V3") or {}).get("L1", {}).get("coupled")
+    gates = evaluate_w4b1d_runs(res, ref, sensitive=sensitive_chunks_1d(out, "V2b_L1f") if "L1f" in res.get("V2b", {}) else None)
+    dump(out, "W4b1d_gates", gates)
     return res
+
+
+# ---- the run-set gates of prereg §3 (R-A, R-B, R-E, R-F, the diagnostic readings) --------------------------------------
+SENSITIVE_1C = (0.679, 0.888)                                   # R-A: the six archived-sensitive chunk ends of the W4b-1c review (finding 3)
+RB_LIMITS = dict(flip_fraction=0.25, alt_amplitude=0.05, resid_over_rain=1e-3, ledger_gap_m3=1e-3)
+RF_TOL = dict(exchange_wet_rec_m3=0.00114, dS_network_m3=0.00114, plateau_0p9=0.005, iters_mean=2.5)
+DIAG_BANDS_1D = dict(V2b=(0.157, 0.167), V2=(0.189, 0.231))
+
+
+def _stability_reading(c, limits=RB_LIMITS):
+    """R-B / R-E (prereg §3): PASS iff the recession flip fraction <= 0.25, the alternating amplitude in the last third of the
+    recession <= 0.05 m^3/d, flagged chunks in the recession = 0, |resid| <= 1e-3 of the rain, the ledger gap to the host
+    <= 1e-3 m^3. The counts, halvings, restores and the wall time reported."""
+    o = c.get("recession_oscillation", {})
+    ff, a = float(o.get("flip_fraction", float("nan"))), float(o.get("alt_amplitude_last_third", float("nan")))
+    d = dict(flip_fraction=ff, alt_amplitude_last_third=a, alt_amplitude_thirds=o.get("alt_amplitude_thirds"), flips=o.get("flips"),
+             rec_chunks=o.get("chunks"), rho=o.get("rho"), amplitude_max=o.get("amplitude_max"),
+             flagged_rec=int(c.get("feedback_flagged_rec", 0)), flagged=int(c.get("feedback_flagged", 0)),
+             resid_over_rain=abs(float(c["resid_over_rain"])), ledger_gap_m3=float(c["ledger_gap_m3"]),
+             iters_mean=float(c.get("feedback_iters_mean", 0.0)), iters_max=int(c.get("feedback_iters_max", 0)),
+             halvings=int(c.get("feedback_halvings", 0)), host_restores=int(c.get("feedback_host_restores", 0)),
+             resid_max=float(c.get("feedback_resid_max", 0.0)), wall_s=float(c["wall_s"]), chunks=int(c["chunks"]),
+             exchange_wet_rec_m3=float(c["exchange_wet_rec_m3"]), wet_rec_gross_loss_m3=c.get("wet_rec_gross_loss_m3"),
+             wet_rec_gross_gain_m3=c.get("wet_rec_gross_gain_m3"))
+    d["clauses"] = dict(flip_fraction=bool(ff <= limits["flip_fraction"]), alt_amplitude=bool(a <= limits["alt_amplitude"]),
+                        flagged_rec=bool(d["flagged_rec"] == 0), books=bool(d["resid_over_rain"] <= limits["resid_over_rain"]),
+                        ledger_gap=bool(d["ledger_gap_m3"] <= limits["ledger_gap_m3"]))
+    d["pass_"] = bool(all(d["clauses"].values()))
+    return d
+
+
+def sensitive_chunks_1d(out, tag, window=SENSITIVE_1C):
+    """R-A: the chunks whose ends fall in the archived-sensitive window, with what the archive holds per chunk (iterates,
+    the accepted residual, the last Aitken weight, the exchange shift from iterate 0) and, for flagged chunks only, the
+    residual sequence (prereg §7 deviation 7: histories are archived for flagged chunks only)."""
+    p = os.path.join(out, tag, "coupled.npz")
+    if not os.path.exists(p):
+        return None
+    z = np.load(p, allow_pickle=True)
+    if "fb_iters" not in z.files:
+        return None
+    t = z["times"]; log = {}
+    for e in json.loads(str(z["feedback_log"])):
+        log[round(e["t"] + e["dt"], 6)] = e
+    rows = []
+    for i in np.flatnonzero((t[1:] >= window[0] - 1e-9) & (t[1:] <= window[1] + 1e-9)) + 1:
+        e = log.get(round(float(t[i]), 6))
+        hist = e["resid"] if e else None
+        if hist and len(hist) >= 3:
+            dif = np.diff(hist)
+            cls = "converging" if np.all(dif < 0) else ("chattering" if np.mean(np.sign(dif[1:]) != np.sign(dif[:-1])) >= 0.6 else "slow")
+        elif hist:
+            cls = "slow"
+        else:
+            cls = f"converged in {int(z['fb_iters'][i])} (history not archived)"
+        rows.append(dict(t_end=float(t[i]), dt=float(t[i] - t[i - 1]), iters=int(z["fb_iters"][i]), resid=float(z["fb_resid"][i]),
+                         flagged=bool(z["fb_flag"][i]), halvings=int(z["fb_halvings"][i]), omega=float(z["fb_omega"][i]),
+                         shift_m3_per_d=float(z["fb_shift"][i]), exchange_wet_m3_per_d=float(z["exchange_wet"][i]), history=hist, cls=cls))
+    return rows
+
+
+def evaluate_w4b1d_runs(res, ref_v3_l1=None, sensitive=None):
+    """The run-set gates of prereg §3 on the summaries (`res[rung][level]`): R-A (prediction: the flip fraction >= 0.7 with
+    the policy alone), R-B / R-E (the stability criterion), R-F (V3 L1 against W4b-1c's V3 L1: |d exchange_wet_rec| and
+    |d dS_network| <= 1.14 L, |d plateau| <= 0.005, iterations mean <= 2.5; the delivery split reported), C1'' as
+    computed by evaluate_c1d, and the diagnostic readings (no claim)."""
+    g = {}
+    v2b, v2, v3 = res.get("V2b", {}), res.get("V2", {}), res.get("V3", {})
+    if "L1f" in v2b:
+        c = v2b["L1f"]["coupled"]; o = c.get("recession_oscillation", {})
+        g["R-A"] = dict(flip_fraction=float(o.get("flip_fraction", float("nan"))), alt_amplitude_thirds=o.get("alt_amplitude_thirds"), rho=o.get("rho"),
+                        amplitude_max=o.get("amplitude_max"), flagged=int(c.get("feedback_flagged", 0)), flagged_rec=int(c.get("feedback_flagged_rec", 0)),
+                        halvings=int(c.get("feedback_halvings", 0)), iters_mean=float(c.get("feedback_iters_mean", 0.0)), iters_max=int(c.get("feedback_iters_max", 0)),
+                        exchange_wet_rec_m3=float(c["exchange_wet_rec_m3"]), wall_s=float(c["wall_s"]), sensitive=sensitive,
+                        prediction_persists=bool(float(o.get("flip_fraction", 0.0)) >= 0.7))
+    if "L1" in v2b:
+        g["R-B"] = _stability_reading(v2b["L1"]["coupled"])
+    if "L1" in v2:
+        g["R-E"] = _stability_reading(v2["L1"]["coupled"])
+    if "L1" in v3 and ref_v3_l1:
+        c = v3["L1"]["coupled"]; d = {}
+        for q in ("exchange_wet_rec_m3", "dS_network_m3", "plateau_0p9"):
+            d[q] = dict(now=float(c[q]), ref=float(ref_v3_l1[q]), delta=float(c[q]) - float(ref_v3_l1[q]), tol=RF_TOL[q],
+                        pass_=bool(abs(float(c[q]) - float(ref_v3_l1[q])) <= RF_TOL[q]))
+        d["iters_mean"] = dict(now=float(c.get("feedback_iters_mean", 0.0)), tol=RF_TOL["iters_mean"], pass_=bool(float(c.get("feedback_iters_mean", 0.0)) <= RF_TOL["iters_mean"]))
+        d["delivery"] = {q: dict(now=float(c[q]), ref=float(ref_v3_l1[q]), delta=float(c[q]) - float(ref_v3_l1[q])) for q in ("delivery_rainoff_m3", "delivery_rec_m3", "delivery_total_m3") if q in c and q in ref_v3_l1}
+        d["stability"] = _stability_reading(c)
+        d["pass_"] = bool(all(d[q]["pass_"] for q in ("exchange_wet_rec_m3", "dS_network_m3", "plateau_0p9", "iters_mean")))
+        g["R-F"] = d
+    if "C1d" in v2b:
+        g["C1''"] = v2b["C1d"]
+    diag = {}                                                   # the bands are on dQ_gap_m3 (m^3), as W4b-1c's readings 0.178 / 0.184 were
+    finest = next((lv for lv in ("L4", "L2", "L1") if lv in v2b), None)
+    if finest:
+        x = float(v2b[finest]["dQ_gap_m3"]); lo, hi = DIAG_BANDS_1D["V2b"]
+        diag["V2b_arrest"] = dict(level=finest, value=x, band=[lo, hi], inside=bool(lo <= x <= hi),
+                                  by_level={lv: float(v2b[lv]["dQ_gap_m3"]) for lv in ("L1f", "L1", "L2", "L4") if lv in v2b})
+    if "L1" in v2:
+        x = float(v2["L1"]["dQ_gap_m3"]); lo, hi = DIAG_BANDS_1D["V2"]
+        diag["V2_dQ_gap"] = dict(level="L1", value=x, band=[lo, hi], inside=bool(lo <= x <= hi))
+    g["diagnostic_no_claim"] = diag
+    return g
 
 
 # ---- W4b-1c M11: the storage observation operator on a resolved summary (prereg §2.3) -----------------------------
@@ -734,7 +840,7 @@ def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, ent
                retried=H["retried"], retried_frac=H["retried"] / len(rows), rejected=L["rejected"], trips_accepted=L["trips_accepted"],
                over_pond_on_trip_m3=L["over_pond_on_trip"], p_top_min_sump=H["p_top_min_sump"], dry_out=host.dry_out,
                pond_peak_m=float(max(max(r["pond_sump"]) for r in rows)), pond_sump_end_m3=float(res.pond_sump[-1]),
-               resid_over_rain=L["resid"] / scale, host_resid_over_rain=H["resid"] / scale,
+               resid_over_rain=L["resid"] / scale, host_resid_over_rain=H["resid"] / scale, host_dump_retries=int(H.get("dump_retries", 0)),
                host_resid_ss_over_rain=H["resid_ss"] / scale, ledger_gap_m3=abs(L["resid"] - H["resid"]),
                t_end_host=host.t, t_end_coupler=float(res.times[-1]),
                dS_network_m3=L["dS_network"], V_max_total_m3=info["V_max_total"], network_fill=L["dS_network"] / info["V_max_total"],

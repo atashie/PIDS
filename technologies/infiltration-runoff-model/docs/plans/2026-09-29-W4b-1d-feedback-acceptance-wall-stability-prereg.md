@@ -290,3 +290,33 @@ model only if time permits, reported as exploratory).
    re-loaded immediately before each level's write so that the three parallel processes of §5 step 4 (two on the V2b
    rung) do not overwrite each other's entries — a file-handling convenience, no quantity touched; `W4b1d_summary`
    rebuilds every entry from the archives regardless.
+7. **2026-09-29, R-A's iterate sequences (found on reading what the build archives, logged before R-A is read):** §3 R-A
+   asks for the iterate sequences of the six archived-sensitive chunks (ends 0.679–0.888 d) "archived and classified".
+   The build archives the residual sequence only for FLAGGED chunks (`fb_log`); for every chunk it archives the count,
+   the accepted residual, the last Aitken weight and the exchange shift from iterate 0. The classification is therefore
+   read as: a flagged chunk from its sequence (converging / chattering / slow, as registered); an unflagged chunk as
+   "converged in n iterates (history not archived)". No pass/fail was registered on this item, so no gate is touched.
+   A full per-chunk history archive (`fb_hist`) is a build item for the next package that iterates; R-A is not re-run
+   for it. Also logged: the first launch of R-A/R-B failed at chunk 0 because the shell lacked `PARFLOW_DIR`
+   (`~/parflow/install`); the runs were relaunched with it set, their directories fresh (`pair()` clears them) — no
+   partial output survives (the record's §7 reproduction lines carry the variable).
+8. **2026-09-29, R-D crashed at chunk 192 on the host's source meter (found by running; logged before R-D is read, and
+   before its re-run) — a construction failure of the HOST DRIVER, fixed and re-registered:** at t = 0.1615 → 0.1621 d
+   (a storm chunk of 5.9e-4 d, the schedule's cut) ParFlow's Growth step sequence landed at 5.892850e-4, 7.15e-7 d
+   short of the chunk end, inside ParFlow's own dump tolerance: it wrote dump 1 (every output field: pressure,
+   saturation, overland and EvapTrans sums) there and then took one more step of 7.15e-7 d to the stop time. The
+   host's meter read the applied source 2.03e-8 m³ (20 µL, 0.12 % of the chunk's request) short of the request against
+   its 1e-8 m³ tolerance and raised, as it is built to (a dumped frame that is not the chunk's end). The recomputation
+   over every attempt of the three completed V2b runs (609 at L4 up to the crash, 822 at L2, 492 at L1) gives
+   |booked − requested| ≤ 5.2e-18 m³ everywhere except this one attempt: a single ParFlow-side event, not a drift.
+   **Fix (the host driver only; no physics, no tolerance, no schedule change):** after a rung completes, the host reads
+   ParFlow's step table (`pf_logs.dump_time` / `dump_at`); if dump 1 was not written AT the chunk end (within 1e-9 d)
+   the same rung is run again with `TimeStep.InitialStep` × 0.8 (a different step sequence), up to 3 times
+   (`DUMP_RETRIES`), each attempt kept on disk under its own name (`c<k>[r<n>]a<a>d<m>`), counted in the ledger's
+   `dump_retries` and archived (`dump_near_misses`), and carried in the summaries as `host_dump_retries`. A chunk that
+   near-misses on every retry falls to the next ladder rung as before. Tests: `test_pf_logs.py` on the two step
+   tables (chunk 191's dump at the end, chunk 192's before the last step); the host tests unchanged. **R-D is re-run
+   from scratch under the same registration** (the runs are deterministic: the re-run reproduces chunks 0–191 and must
+   show one dump retry at chunk 192 — reported); R-A, R-B, R-C, R-E and R-F are not re-run (no near miss occurred in
+   them: their meters agree to 1e-18 on every attempt; they are read as they stand). Prediction registered for the
+   re-run: `host_dump_retries` = 1 at chunk 192, R-D otherwise as the registration says.

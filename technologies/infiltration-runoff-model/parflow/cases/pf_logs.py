@@ -35,6 +35,37 @@ def step_table(log_path):
     return times, dts
 
 
+def dump_time(log_path, index=1):
+    """The simulated time at which ParFlow wrote dump `index` (the `Dumpfile #` column of the step table), or None.
+    ParFlow's Richards driver writes a dump when the step's time is within its own tolerance of the dump time and may
+    then take one more (tiny) step to the stop time: W4b-1d R-D chunk 192 dumped at 5.892850e-4 of a 5.9e-4 chunk and
+    stepped 7.15e-7 afterwards, so every dumped field was 0.12 % of the chunk early (prereg §7 deviation 8)."""
+    if not os.path.exists(log_path):
+        return None
+    in_table = False
+    for line in open(log_path):
+        if line.startswith("Sequence #"):
+            in_table = True
+            continue
+        if in_table:
+            parts = line.split()
+            if len(parts) >= 6 and parts[0].isdigit() and parts[4].isdigit():
+                if int(parts[4]) == index:
+                    return float(parts[1])
+            elif len(parts) < 3 and in_table and parts == []:
+                continue
+            elif not (parts and parts[0].isdigit()) and line.strip() and not line.startswith("-"):
+                break
+    return None
+
+
+def dump_at(log_path, duration, index=1, tol=1e-9):
+    """True when dump `index` was written AT `duration` (within `tol` days); False when it was written earlier (the
+    near miss above) or is missing from the table."""
+    t = dump_time(log_path, index)
+    return t is not None and abs(t - duration) <= tol
+
+
 def reached(log_path):
     """Last simulated time the run ATTEMPTED (0.0 if no table). See `accepted` for the accepted time."""
     t, _ = step_table(log_path)
