@@ -190,3 +190,70 @@ if the decision reading supports one); any validation claim; any retuning.
    the host did not meet is not a reading of that tolerance), then "host-tolerance-sensitive" / "not resolved" on the
    rows whose f = 1 pair diverges, else "no reading"; a split (one row held, one not) among exactly two divergent rows
    reads "no reading".
+3. **2026-10-01, B0 FAILS as registered on its NAMES clause at rows 21 and 254 (the first Y0; the registered miss
+   stands; a construction failure of the clause and of the evaluator's pairing, not of the replay):** every numerical
+   clause holds exactly on all three rows — the iterate counts (5 / 8 / 8) and flags equal, every iterate's scaled
+   residual with difference 0.0, the row's end `V_seg` / `exchange_wet` / `network_inflow` with difference 0.0, and at
+   row 17 (names identical) every host run's native step table equal. The clause "the host run names repeat X0's"
+   presumed the retained attempt's names repeat; a checkpoint replay starts the chunk at attempt 0 and the host's
+   restore counter restarts, so the retained attempt after two discarded ones runs as `c0020a0 … c0020r7a0` against
+   X0's `c0020r16a0 … c0020r23a0` (row 254: `c0253a0 …` against `c0253r16a0 …`) — the names repeat UP TO A CONSTANT
+   OFFSET of the restore index (16 = the two discarded attempts' host restores). The evaluator had paired the native
+   step tables BY NAME, so at rows 21 / 254 it compared nothing (reported "equal" with nothing compared) and, worse,
+   B1's pfidb pairing by name compared the replay's `c0020a0` (dt 7.86e-4) with X0's attempt-0 run of that name (dt
+   3.142e-3) and reported their timing keys as differences. Fixed before any reading is taken into the record: the
+   names clause reads "repeat up to a constant restore offset, the chunk / rung / dump-retry parts equal position by
+   position" (`names_repeat`, the offset reported), the native tables and the pfidbs are paired BY POSITION within the
+   retained attempt; a replay's runs beyond X0's count (a dt′ replay iterating further) are reported as unpaired. Per
+   §3 B0, Y0 is re-run ONCE after the fix (the first Y0's directories kept under `_fresh_dir`'s `__superseded` names;
+   the re-run is expected bit-identical to the first — the replays were not the failing construction).
+4. **2026-10-01, B1's pfidb clause for the dt′ replays (found with deviation 3, before B1 is read):** the dt′ replay
+   of row 17 ran 8 iterates where X0 ran 5, so three of its host runs have no X0 counterpart; they are reported as
+   unpaired and excluded from the Solver-key comparison (the fnormtol clause covers them). The timing keys of the
+   paired dt′ runs equal X0's (ParFlow's times are rounded to the base unit 1e-6 d before they are written). Found with
+   the positional pairing: the key `Solver.EvapTrans.FileName` differs at rows 21 / 254 because the source file's name
+   carries the host's restore index (`src0020r16.pfb` against the replay's `src0020.pfb`) — the same restart of the
+   counter as deviation 3, a file name and not a solver setting; it is reported beside the clause and excluded from
+   "every Solver.* key" (every other Solver key equal).
+5. **2026-10-01, H2's f = 1 consistency check against A_tight (read on the first Y0, before H2's prediction is
+   read):** the check presumed that A_tight's row-17 chunk and the f = 1, p = dt′ replay follow the same floating-point
+   path through iterate 4. They do not: A_tight ran with tol_p = 2e-5, and although Aitken's weight is scale-invariant
+   in exact arithmetic it is not bit-invariant in floating point, so A_tight is a DIFFERENT ulp-level perturbation (its
+   iterate-4 inputs differ from X0's by 3.05e-14 m, the replay's by 1.76e-14 m). The replay's pair diverges at iterate 4
+   as registered, but with spread **1.025 mm** (A_tight's 0.0868 mm): a THIRD host output for three inputs within 3e-14
+   m. The check's "spread 0.086791 mm" criterion fails; the divergence iterate reproduces; the sensitivity reading is
+   strengthened, not weakened (the spread is a sample of a path-dependent quantity, one sample per factor — a
+   limitation of the registered design to carry into the record). The evaluator's check also compared the two runs'
+   SCALED residuals (different tol_p): corrected to the raw residuals [mm]. H2's reference spread for row 17 is this run
+   set's own f = 1 spread (1.025 mm), as §3 states ("≤ 1/10 of the f = 1 spread").
+6. **2026-10-01, the registered perturbation does not discriminate at rows 21 and 254 (read on the first Y0, logged
+   before Y1 / Y2 are run):** their dt / dt′ pairs agree to < 1e-9 m in the host's output far pressures through all 8
+   iterates (inputs within 1e-15 m): no same-input divergence, so by §2.3 those rows carry NO H2 reading and by §3 the
+   decision reading will be **"no reading"** (fewer than 2 rows with a divergent pair) whatever Y1 / Y2 show. The design
+   is NOT changed mid-run (a larger perturbation chosen now to force a divergence would select the outcome); the
+   non-divergence is itself reported: at the ulp level the host's response at rows 21 / 254 is reproducible to < 1e-9 m,
+   so those chunks' non-convergence is not the response map's irreproducibility under this perturbation — row 17's
+   sensitivity (native solves with Newton counts up to 66 and step-tolerance stops) is specific. A follow-up with a
+   registered larger perturbation set is a candidate for the record's §7, not for this run set.
+7. **2026-10-01, Y1 and Y2 died at row 21, f = 0.001 (found on reading the logs after both gates ended with exit code
+   1; logged before the completion pass):** at that factor the host's four ladder rungs all failed at the chunk's first
+   native steps (KINSOL returns 3 and 4 — the step-length stop and the line search's non-convergence — at fnormtol
+   1e-9 / 1e-8) and on the last rung ParFlow itself ABORTED (its log truncated before any accepted step); the pftools
+   runner then calls `sys.exit(1)` on a ParFlow abort, which is not the `RuntimeError` the driver caught (§2.2: "a
+   replay whose host stalls on every ladder rung … is recorded as `infeasible`"), so the process died and row 254's
+   tightened replays were NEVER RUN — they are missing, not infeasible; nothing about row 254 at f < 1 is read from the
+   first Y1 / Y2. Fixed: the driver records a `SystemExit` as `infeasible` ("ParFlow aborted", with the rungs' native
+   records) and continues; a completion pass (`Y1_missing`, `Y2_missing`) runs ONLY the replays without a summary entry
+   (r21_f0.001 and the three r254 factors, both perturbations), in their own fresh directories, the ten completed
+   replays untouched (their directories and summary entries are the readings). The registered algorithm is not
+   touched: in the registered runs ParFlow never aborted (a failed solve returns normally and the ladder reads the
+   log); that an abort would kill a coupled run rather than fall to the next rung is noted as a robustness item for
+   the record's §7, not changed here.
+8. **2026-10-01, B1's pfidb clause under the ladder's later rungs (found on the first Y1 / Y2's readings, before B1 is
+   read into the record):** "the f < 1 replays' pfidbs differ from X0's on `Solver.Nonlinear.ResidualTol` only"
+   presumed rung 0 throughout, but P-1 anticipated ladder retries and they happen (row 17 at f = 0.01: rung 1; at
+   0.001: rungs up to 3; row 21 at f = 0.1: rung 1; at 0.01: rung 3): a rung changes its own keys by the REGISTERED
+   ladder (rung 1 and a dump retry: the first native step and the minimum step; rung 2: the tolerance 1e-5 × f, so the
+   ratio to X0's 1e-6 is 10 × f; rung 3: the failure budget 9). The clause is read per run with the rung's own keys
+   allowed and the tolerance ratio taken from the rung (`rung_changes` reported beside it); every native step's
+   `fnormtol` clause was already rung-aware and passed on every completed replay (every step at f × the rung's tol).

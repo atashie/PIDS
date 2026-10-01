@@ -31,7 +31,7 @@ def test_B0_a_one_chunk_forced_replay_reproduces_the_chunk_and_a_wrong_checkpoin
     assert len(res2.times) == 2 and res2.times[1] == pytest.approx(res.times[row], abs=0)
     b0 = dt.b0_clauses(c.fb_iterates, _series(res), row, c2.fb_iterates, _series(res2))
     assert b0["pass_"], b0
-    assert b0["iters_equal"] and b0["resid_equal"] and b0["names"]["equal"] and b0["native"]["compared"] == b0["iters"][0]
+    assert b0["iters_equal"] and b0["resid_equal"] and b0["names"]["equal"] and b0["native"]["compared"] == 0 and b0["native"]["runs"] == b0["iters"][0]
     assert all(r["host"]["native"] is None and r["host"]["rung"] is None and r["host"]["tol_used"] is None for r in c2.fb_iterates)   # the mock has no rows
     # the native clause discriminates when both sides carry a step table (the mock's run names are None: name them)
     import copy
@@ -41,13 +41,22 @@ def test_B0_a_one_chunk_forced_replay_reproduces_the_chunk_and_a_wrong_checkpoin
         r["host"]["run_name"] = f"c{row - 1:04d}r{j}a0"; names.append(r["host"]["run_name"])
     for j, r in enumerate(rb):
         r["host"]["run_name"] = names[j]
-    nat0 = {n: [dict(t=1e-3, nni=3, ret=1)] for n in names}
-    nat1 = {n: [dict(t=1e-3, nni=3, ret=1)] for n in names}
+    nat0 = [[dict(t=1e-3, nni=3, ret=1)] for n in names]
+    nat1 = [[dict(t=1e-3, nni=3, ret=1)] for n in names]
     b = dt.b0_clauses(ra, _series(res), row, rb, _series(res2), nat0, nat1)
-    assert b["pass_"] and b["names"]["equal"] and b["native"]["compared"] == len(names) == 5
-    nat1[names[-1]] = [dict(t=1e-3, nni=4, ret=1)]
+    assert b["pass_"] and b["names"]["equal"] and b["names"]["identical"] and b["names"]["restore_offset"] == 0 and b["native"]["compared"] == len(names) == 5
+    nat1[-1] = [dict(t=1e-3, nni=4, ret=1)]
     b = dt.b0_clauses(ra, _series(res), row, rb, _series(res2), nat0, nat1)
     assert not b["pass_"] and b["native"]["n_bad"] == 1 and b["resid_equal"]
+    # prereg §7 deviation 3: the replay's restore counter restarts -- the names repeat up to a constant offset
+    for j, r in enumerate(rb):
+        r["host"]["run_name"] = f"c{row - 1:04d}r{j + 16}a0" if j + 16 else f"c{row - 1:04d}a0"
+    b = dt.b0_clauses(ra, _series(res), row, rb, _series(res2), nat0, nat0)
+    assert b["pass_"] and b["names"]["equal"] and not b["names"]["identical"] and b["names"]["restore_offset"] == -16
+    assert dt.names_repeat(["c0020r16a0", "c0020r17a0"], ["c0020a0", "c0020r1a0"]) == (True, 16)
+    assert dt.names_repeat(["c0020r16a0", "c0020r17a0"], ["c0020a0", "c0020r2a0"]) == (False, None)   # the offset changes
+    assert dt.names_repeat(["c0020r16a0", "c0020r17a1"], ["c0020a0", "c0020r1a0"]) == (False, None)   # the rung differs
+    assert dt.names_repeat(["c0020a0"], ["c0021a0"]) == (False, None) and dt.names_repeat([None], [None]) == (True, 0)
     rb[-1]["host"]["run_name"] = "other"
     assert not dt.b0_clauses(ra, _series(res), row, rb, _series(res2))["names"]["equal"]
     # a wrong checkpoint fails the clauses
@@ -85,15 +94,23 @@ def test_b1_clause_checks_every_steps_fnormtol_against_the_rung_and_factor_and_t
     assert dt.rung_of("c0016a0") == 0 and dt.rung_of("c0020r23a0") == 0 and dt.rung_of("c0001r2a2d1") == 2 and dt.rung_of("x") is None
     assert dt.expected_tol(0, 1e-6, 0.01) == pytest.approx(1e-8) and dt.expected_tol(2, 1e-6, 0.1) == pytest.approx(1e-6) and dt.expected_tol(1, 1e-6, 1.0) == 1e-6
     nat = {"c0016a0": dict(fnormtol=[1e-8], steps=3), "c0016r1a0": dict(fnormtol=[1e-8], steps=4)}
-    ref = {"c0016a0": {"Solver.Nonlinear.ResidualTol": "1e-06", "Solver.MaxIter": "25000", "Geom.x": "1"}, "c0016r1a0": {"Solver.Nonlinear.ResidualTol": "1e-06", "Solver.MaxIter": "25000", "Geom.x": "1"}}
-    new = {"c0016a0": {"Solver.Nonlinear.ResidualTol": "1e-08", "Solver.MaxIter": "25000", "Geom.x": "1"}, "c0016r1a0": {"Solver.Nonlinear.ResidualTol": "1e-08", "Solver.MaxIter": "25000", "Geom.x": "1"}}
+    ref = [{"Solver.Nonlinear.ResidualTol": "1e-06", "Solver.MaxIter": "25000", "Geom.x": "1"}] * 2
+    new = [{"Solver.Nonlinear.ResidualTol": "1e-08", "Solver.MaxIter": "25000", "Geom.x": "1"}] * 2
     b = dt.b1_clauses(nat, 0.01, 1e-6, ref, new)
-    assert b["pass_"] and b["steps_checked"] == 2 and b["pfidb_pass"]
+    assert b["pass_"] and b["steps_checked"] == 2 and b["pfidb_pass"] and b["unpaired_runs"] == 0
+    assert dt.b1_clauses(nat, 0.01, 1e-6, ref, new + new)["unpaired_runs"] == 2                 # extra replay runs: reported, not compared
     assert not dt.b1_clauses(nat, 0.1, 1e-6, ref, new)["tol_pass"]                            # the wrong factor
     assert not dt.b1_clauses(nat, 0.01, 1e-6, ref, ref)["pfidb_pass"]                          # ResidualTol unchanged at f < 1
     assert dt.b1_clauses({k: dict(fnormtol=[1e-6]) for k in nat}, 1.0, 1e-6, ref, ref)["pass_"]
-    other = {k: dict(v, **{"Solver.MaxIter": "100"}) for k, v in new.items()}
+    other = [dict(v, **{"Solver.MaxIter": "100"}) for v in new]
     assert not dt.b1_clauses(nat, 0.01, 1e-6, ref, other)["pfidb_pass"]                        # another Solver key differs
+    # prereg §7 deviation 8: a later ladder rung's own keys are allowed differences, the tolerance ratio follows the rung
+    new2 = [dict(new[0]), dict(new[1], **{"Solver.Nonlinear.ResidualTol": "1e-07", "TimeStep.InitialStep": "3.6e-05"})]   # run 1 on rung 2 (1e-5 x 0.01) after a dump retry
+    b = dt.b1_clauses(nat, 0.01, 1e-6, ref, new2, rungs=[(0, 0), (2, 1)])
+    assert b["pfidb_pass"] and b["rung_changes"] and b["rung_changes"][0]["keys"] == ["TimeStep.InitialStep"]
+    assert not dt.b1_clauses(nat, 0.01, 1e-6, ref, new2, rungs=[(0, 0), (0, 0)])["pfidb_pass"]   # the same pfidb read as rung 0: a wrong ratio and a stray key
+    new3 = [dict(new[0]), dict(new[1], **{"Solver.MaxConvergenceFailures": "9"})]
+    assert dt.b1_clauses(nat, 0.01, 1e-6, ref, new3, rungs=[(0, 0), (3, 0)])["pfidb_pass"] and not dt.b1_clauses(nat, 0.01, 1e-6, ref, new3)["pfidb_pass"]
     assert not dt.b1_clauses({"c0016a0": None}, 1.0, 1e-6)["tol_pass"]                         # no native record
     assert dt.b1_clauses(nat, 0.01, 1e-6)["pfidb_pass"] is None
 
