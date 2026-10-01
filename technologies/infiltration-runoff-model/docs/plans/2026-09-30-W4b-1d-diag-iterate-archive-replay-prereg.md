@@ -248,3 +248,50 @@ validation claim; any retuning.
    ledger books the meters relative to the run's start (a start of zero on a normal run: bit-identical); a test clause
    added. The archived replay summaries' `resid_over_rain` / `ledger_gap_m3` fields are void and are re-derived in the
    evaluator from the checkpoint's meters (`replay_ledger`), not re-run.
+7. **2026-10-01, T1's reference (the Codex W4b-1d-diag review, `validation/sanity/W4b-1d-diag_critical_review__2026-09-30.md`,
+   finding 1; found after the landing, the gate's status unchanged):** §3 T1 registered that an unconverged X4 chunk's
+   reference is its minimum-residual iterate; the build books the LAST iterate (the coupler retains the last iterate run,
+   and the evaluator's per-chunk comparison read `[-1]`), so the record's "against the best available iterates" was
+   wrong. Measured from X4's archives (raw residual, tol 2e-5): row 17 minimum 0.222192 mm at iterate 4 against the
+   booked last 0.313939; row 18 0.042422 at 26 against 0.376073; row 25 0.109364 at 31 = the last; row 254 0.077014 at 29
+   against 0.083033. The window differences reported (exchange +39.470 mL in A, +1.556 mL in B, the others within 0.1 L)
+   are the BOOKED LAST-ITERATE trajectories' and are relabelled so; **T1 stays FAIL-INCOMPLETE**. No trajectory is
+   constructed from the minimum iterates after the fact (an earlier iterate's acceptance needs its consistent host,
+   network, sub-model and pending state restored and propagated — a separate registration, only if a bound is ever
+   required). The evaluator now reports the minimum-residual iterate beside the booked last (`unconverged_min_resid`;
+   within these attempts the net accepted exchange of the two differs by ≤ 0.111 mL) and labels the reference
+   (`reference`, `registered_reference`).
+8. **2026-10-01, the replay ledger's migration (finding 2; no gate):** `replay_ledger` added the checkpoint's pre-window
+   runoff + subsurface outflow to the archived residual unconditionally — right for the eight schema-1 replay archives
+   (run before deviation 6's fix, which booked the host's cumulative meters) and a double count on any ledger the landed
+   coupler writes (A_tight would read 0.062028089 m³ instead of 0.000217808; B_tight 3.872193473 instead of −0.000001845).
+   Fixed: the coupler's ledger carries `runoff0`, `subsurf0`, `ledger_version = 2`; the evaluator migrates only a ledger
+   without them and reports `migrated`; tested on a fresh and a legacy ledger with a nonzero baseline. The eight archived
+   replays read as before (migrated once; gap to the host ≤ 7.7e-15 m³). The landing's `W4b1dd_gates.json` is kept as
+   `W4b1dd_gates__landing_2026-09-30.json`; the regenerated file changes no gate value (fields added only).
+9. **2026-10-01, the archive's proposal (finding 3; A1 unchanged — it counts records and the retained histories):** §2.1
+   promised "the sub-models' proposal E, Ew, Ed, F per segment and the accepted exchange after the availability
+   correction, the gap"; the build archived E / Ew / Ed / F AFTER `_correct`, which re-advances an availability-limited
+   segment's wet model under the accepted net — the pre-correction proposal is lost on the 8 X0 records where the
+   correction bound (row 4 a0 it1: `gap_m3` 399.825 mL with max|E − accepted| 1.1e-16 m³/d); the aggregate gap survived,
+   its segment distribution did not. Further qualifications of §2.1's description: `contact` is the wet side's kind only
+   (the dry part's follows the rule seepage where the wet fraction < 1, else noflow; the radial model's own per-step
+   seepage → noflow re-solve is not archived); `s_sum` / `u_sum` are the layer-weight SUMS (the vectors follow from V_mid
+   and the band geometry by `Coupler.layer_weights`, reconstructed to 0.0 against the archived sums); `network_full` is
+   chain-wide. Fixed for every future archive (schema 2: `E_proposal` … `F_proposal`, `correction_applied`,
+   `contact_dry`, `full_seg`, the schema written into `iterates.json`; a test with the correction binding on the mock).
+   X0's archive is immutable and stays schema 1. X2's outer-switch readings for the four flagged rows are unaffected
+   (Codex checked every segment: the discrete outer indicators, the inferred dry kinds and the per-segment full states do
+   not change within any attempt; reproduced here — row 254's segment 18 is full throughout).
+10. **2026-10-01, X4's schedule (finding 4; no gate value changes):** `gate_X4` built the forced schedule by subtracting
+    X0's timestamps, so 12 of the 13 tight chunks' dt differ from the archived ones in their last bits (8 of 9 in window A, 4 of 4 in B; row 17:
+    0.003271000000000003 against 0.003271 d; row 252: 0.0005500000000000504 against 0.0005499999999999999) — a
+    perturbation the record's "the same chunk lengths" did not state. Fixed: the schedule reads the retained attempts'
+    archived `dt` (`schedule_from_records`, checked to tile the window); the landed X4 is kept as run and labelled
+    (`dt_from_timestamps`). Not re-run (no re-run without a registered change; the next experiment registers it).
+    Codex's row-17 observation stands as a reading of the landed X4: the two runs' inputs at iterate 4 agree to 3.1e-14 m
+    (far pressures) and 6.3e-16 m³/d (accepted exchange), their host outputs differ by 0.086791 mm, after bit-equal
+    outputs at iterates 0–3 — sensitivity to a tiny numerical perturbation in that evaluation.
+11. **2026-10-01, the first X1's native directories (the review's practical step 1):** the re-run of deviation 5 replaced
+    `A_replay` / `B_replay` (the JSON readings were kept, the directories were not). Rule from here: a replay never
+    overwrites an existing run directory — `_fresh_dir` moves it aside as `<tag>__superseded_<stamp>` (tested).

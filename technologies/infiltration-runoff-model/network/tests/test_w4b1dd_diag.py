@@ -167,3 +167,99 @@ def test_the_evaluator_clauses_T1_and_series_match_on_synthetic_inputs():
     b = dg.window_books(z, np.arange(2, 5), 0.004, 0.001)
     assert b["exchange_m3"] == pytest.approx(3 * 2.0 / 48) and b["capture_m3"] == pytest.approx(3 * 0.003 - 0.003) and b["runoff_m3"] == pytest.approx(3.0)
     assert b["t_start"] == times[1] and b["t_end"] == times[4] and b["n_chunks"] == 3
+
+
+# ---- the Codex W4b-1d-diag review (2026-10-01) integrated: findings 1-4 and practical step 1 ------------------------------
+def test_the_archive_keeps_the_pre_correction_proposal_where_the_availability_correction_binds(r_c):
+    """Finding 3: E / Ew / Ed / F were archived AFTER `_correct` overwrote an availability-limited segment's proposal (X0 row 4
+    a0 it1: gap 399.8 mL with E = accepted to rounding). Schema 2 keeps the pre-correction copies; a deep water table and a
+    nearly empty chain make the correction bind on the mock."""
+    make = lambda cfg: RespondingHost(cfg, 0.9, r_c=r_c, kernel_cols=(5, 6, 7), ring_cols=(4, 8))
+    c, net, cfg, host = _chain("pad", "loam", 0.9, 0.21, host=make, feedback=dict(host=True), archive_iterates=True, exchange_correction=True)
+    c.dt_h = 1 / 48
+    res = c.run(t_end=2 / 48, rain=lambda t: 0.0, V0=net.V_max() * 0.02)
+    rec = c.fb_iterates
+    bound = [r for r in rec if r["gap_m3"] > 1e-6]
+    free = [r for r in rec if r["gap_m3"] < 1e-15]
+    assert bound and res.ledger["exchange_gap"] > 1e-6 and res.ledger["exchange_gap_after"] < 1e-12
+    for r in bound:
+        Ep, E, acc = np.array(r["E_proposal"]), np.array(r["E"]), np.array(r["accepted"])
+        assert r["correction_applied"] and np.abs(Ep - E).max() > 1e-9                      # the proposal differs from the corrected flux
+        assert r["gap_m3"] == pytest.approx(float(np.abs(Ep - acc).sum() * r["dt"]), rel=1e-9)   # and reconstructs the archived gap
+        assert np.abs(E - acc).max() < 1e-9 * max(1.0, np.abs(acc).max())                    # the corrected flux carries the accepted net
+        assert all(r[k + "_proposal"] is not None for k in ("E", "Ew", "Ed", "F"))
+    for r in free:
+        assert r["correction_applied"] is False and r["E_proposal"] == r["E"]
+    for r in rec:                                                                           # the per-segment fields and their rules
+        assert any(r["full_seg"]) == r["network_full"] and len(r["full_seg"]) == net.n
+        for k in range(net.n):
+            if r["contact_dry"][k] is not None:
+                assert r["contact_dry"][k] == ("seepage" if r["wet_frac"][k] < 1 - 1e-12 else "noflow")
+            assert r["contact"][k] in ("head", "noflow", None)
+    # the registered path is untouched by the copies: the same run without the archive gives the same series
+    c2, net2, cfg2, host2 = _chain("pad", "loam", 0.9, 0.21, host=make, feedback=dict(host=True), exchange_correction=True)
+    c2.dt_h = 1 / 48
+    res2 = c2.run(t_end=2 / 48, rain=lambda t: 0.0, V0=net2.V_max() * 0.02)
+    assert np.array_equal(res.fb_resid, res2.fb_resid) and np.array_equal(res.V_seg, res2.V_seg) and res.ledger["exchange"] == res2.ledger["exchange"]
+
+
+def test_replay_ledger_reads_a_fresh_ledger_as_it_is_and_migrates_a_legacy_one_once(r_c):
+    """Finding 2: the evaluator added the checkpoint's pre-window meters unconditionally -- right for the schema-1 replay
+    archives (booked cumulative), a double count on a ledger the landed coupler writes (start-relative, `runoff0` present)."""
+    dg = _diag()
+    cks = {}
+    _run(r_c, dict(host=True), n_chunks=6, on_chunk_start=lambda k, ck: cks.__setitem__(k, ck))
+    make = lambda cfg: RespondingHost(cfg, 0.25, r_c=r_c, kernel_cols=(5, 6, 7), ring_cols=(4, 8))
+    c, net, cfg, host = _chain("pad", "loam", 0.25, 0.21, host=make, feedback=dict(host=True))
+    c.dt_h = 1 / 48
+    host.runoff_out, host.subsurf_out = 1.0, 0.5                                             # a nonzero pre-window baseline
+    L = c.run(t_end=6 / 48, rain=lambda t: 0.0, start=cks[3]).ledger
+    assert L["ledger_version"] == 2 and L["runoff0"] == 1.0 and L["subsurf0"] == 0.5 and L["runoff_out"] == 0.0 and L["subsurf_out"] == 0.0
+    hk, Hz = dict(runoff_out=1.0, subsurf_out=0.5), dict(resid=L["resid"])
+    fresh = dg.replay_ledger(L, Hz, hk)
+    assert fresh["migrated"] is False and fresh["ledger_version"] == 2 and fresh["resid_m3"] == L["resid"] and fresh["gap_m3"] == 0.0
+    legacy = {k: v for k, v in L.items() if k not in ("runoff0", "subsurf0", "ledger_version")}
+    legacy["resid"] = L["resid"] - 1.5                                                        # what a schema-1 ledger booked
+    old = dg.replay_ledger(legacy, Hz, hk)
+    assert old["migrated"] is True and old["ledger_version"] == 1 and old["resid_m3"] == pytest.approx(L["resid"], abs=1e-12)
+    assert old["archived_resid_m3"] == legacy["resid"] and old["runoff_before_window_m3"] == 1.0
+    assert dg.replay_ledger(dict(legacy, ledger_version=2, runoff0=1.0, subsurf0=0.5), Hz, hk)["resid_m3"] == legacy["resid"]   # the key decides
+
+
+def test_min_resid_iterate_the_archived_schedule_and_the_limiting_kinds(r_c):
+    """Finding 1's reading (the minimum-residual iterate beside the booked last), finding 4's schedule rule (the archived dt,
+    not timestamp differences) and the limiting-kind counts."""
+    dg = _diag()
+    recs = [dict(resid_max=10.0, accepted=[1.0, 2.0], dt=0.5), dict(resid_max=3.0, accepted=[1.5, 2.0], dt=0.5),
+            dict(resid_max=5.0, accepted=[1.0, 2.5], dt=0.5), dict(resid_max=4.0, accepted=[1.2, 2.0], dt=0.5)]
+    m = dg.min_resid_iterate(recs, 2e-5)
+    assert m["it_min"] == 1 and m["it_last"] == 3 and not m["same"]
+    assert m["resid_min_mm"] == pytest.approx(0.06) and m["resid_last_mm"] == pytest.approx(0.08)
+    assert m["dE_net_last_vs_min_m3"] == pytest.approx((1.2 + 2.0 - 1.5 - 2.0) * 0.5) and m["dE_abs_last_vs_min_m3"] == pytest.approx(0.3 * 0.5)
+    assert dg.min_resid_iterate(recs[:2], 2e-5)["same"]
+    c, net, host, res = _run(r_c, dict(host=True), n_chunks=6, archive_iterates=True)
+    sched = dg.schedule_from_records(c.fb_iterates, range(1, 7))
+    assert len(sched) == 6 and all(s == r["dt"] for s, r in zip(sched, [r for r in c.fb_iterates if r["retained"]]))
+    assert abs(sum(sched) - (res.times[-1] - res.times[0])) <= 1e-12
+    bad = [dict(r) for r in c.fb_iterates]
+    bad[-1]["retained"] = False
+    with pytest.raises(ValueError):
+        dg.schedule_from_records(bad, range(1, 7))
+    syn = [dict(k=0, attempt=0, it=0, limiting="far:a:3"), dict(k=0, attempt=0, it=1, limiting="fill:a"), dict(k=1, attempt=0, it=0, limiting="far:b:0")]
+    lk = dg.window_limiting(syn, [1, 2])
+    assert lk == dict(iterates=3, far=2, fill=1, fill_list=[(1, 0, 1, "fill:a")])
+
+
+def test_a_replay_never_overwrites_an_existing_run_directory(tmp_path):
+    """Practical step 1: the first X1's native directories were replaced by its re-run; now an existing directory is moved aside."""
+    dg = _diag()
+    out = str(tmp_path)
+    assert dg._fresh_dir(out, "A_replay") is None
+    wd = tmp_path / "A_replay"
+    wd.mkdir(); (wd / "coupled.npz").write_bytes(b"x")
+    moved = dg._fresh_dir(out, "A_replay")
+    assert moved is not None and not wd.exists() and (tmp_path / moved.split("/")[-1] / "coupled.npz").read_bytes() == b"x"
+    assert "A_replay__superseded_" in moved
+    wd.mkdir(); (wd / "coupled.npz").write_bytes(b"y")
+    moved2 = dg._fresh_dir(out, "A_replay")
+    assert moved2 != moved and not wd.exists() and sorted(p.name for p in tmp_path.iterdir()) == sorted([moved.split("/")[-1], moved2.split("/")[-1]])

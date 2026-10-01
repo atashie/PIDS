@@ -819,6 +819,17 @@ def chain(cfg, kind, S_drain, r_out=R_OUT, far="ring", profile="continuous"):
 T_DD = 1.05                                                       # W4b-1c T2': the drain-downs' length [d]
 
 
+ITERATES_SCHEMA = dict(                                           # iterates.json (M17); schema 2 after the Codex W4b-1d-diag review (2026-10-01, finding 3)
+    version=2,
+    E="the sub-models' exchange per segment [m^3/d] AFTER the availability correction (Ew / Ed / F likewise)",
+    E_proposal="the exchange per segment BEFORE the availability correction (Ew_proposal / Ed_proposal / F_proposal likewise); absent (None) in schema-1 archives",
+    accepted="the exchange the network actually gave up [m^3/d]; gap_m3 = sum|E_proposal - accepted| dt",
+    correction_applied="True where the availability correction changed E on any segment",
+    contact="the WET side's wall kind per segment (head | noflow); contact_dry = the dry part's (seepage where wet_frac < 1, else noflow; None without a dry model) -- the radial model's internal per-step seepage -> noflow re-solve is not archived",
+    s_sum="the submerged layer-weight SUM per segment (the vectors follow from V_mid_in and the band geometry: Coupler.layer_weights)", u_sum="the dry layer-weight sum per segment",
+    network_full="chain-wide: any segment at V_max at the chunk's end", full_seg="per segment: at V_max at the chunk's end")
+
+
 def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, entry_gate=True, log=None, mapping="band",
                 submodel_dt_frac=1.0 / 64, elevation=False, profile="continuous", picard=None, drain_down=None, feedback=None,
                 archive_iterates=False, checkpoints=False, start=None, src_dir=None, schedule=None, t_end=None):
@@ -938,7 +949,7 @@ def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, ent
     if archive_iterates:
         with open(os.path.join(wd, "iterates.json"), "w") as f:
             json.dump(dict(names=c.fb_iterates_names, band=[int(b) for b in host.band], sids=[s.sid for s in net.segments],
-                           t_start=float(res.times[0]), feedback=(dict(feedback) if feedback else None), records=c.fb_iterates), f)
+                           t_start=float(res.times[0]), feedback=(dict(feedback) if feedback else None), schema=ITERATES_SCHEMA, records=c.fb_iterates), f)
         out["iterates_archived"] = len(c.fb_iterates)
     if log is not None:
         log(f"    coupled {os.path.basename(wd)}: {len(rows)} chunks, {wall:.0f} s, fill {out['network_fill']:.4f}, pond {out['pond_peak_m']:.4f}, "

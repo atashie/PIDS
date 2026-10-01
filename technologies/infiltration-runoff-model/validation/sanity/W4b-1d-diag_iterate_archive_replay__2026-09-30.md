@@ -1,8 +1,9 @@
 # W4b-1d-diag — the per-iterate archive, a reproducible chunk-start state, and the clay pad's flagged windows replayed
 
 **Date:** 2026-09-30. **Pre-registration:** `docs/plans/2026-09-30-W4b-1d-diag-iterate-archive-replay-prereg.md`
-(`572ff53`, committed before any build; §7 deviations 1–5). **Build:** `0f57b10` (tests first; suites green before any
-ParFlow run). **Parent:** W4b-1d (record `W4b-1d_feedback_acceptance_wall_stability__2026-09-29.md`, §9.3 item 1 of the
+(`572ff53`, committed before any build; §7 deviations 1–6; deviations 7–11 added 2026-10-01 from the Codex review, §10). **Build:** `0f57b10` (tests first; suites green before any
+ParFlow run). **Review:** Codex `W4b-1d-diag_critical_review__2026-09-30.md` (untracked), integrated 2026-10-01 — the originals below are
+kept, the dated corrections follow them; §10 holds the findings, every number reproduced. **Parent:** W4b-1d (record `W4b-1d_feedback_acceptance_wall_stability__2026-09-29.md`, §9.3 item 1 of the
 Codex review's pathway). **Runs:** `~/parflow-runs/w4b1dd/` (X0 `V2_L1`, X1 `A_replay` / `B_replay`, X3 `F19` / `F21` /
 `F22` / `F254`, X4 `A_tight` / `B_tight`); the readings in `W4b1dd_gates.json`, the summaries in `W4b1dd.json`, the first
 X1 kept in `W4b1dd_gates_X1_first.json` / `W4b1dd_X1_first.json`. Every number below is read from those files or from
@@ -27,6 +28,22 @@ attempt.
 
 Nothing physical changed; no gate, target or tolerance of W4b-1d changed; R-E's FAIL stands; no validation claim.
 
+**Correction 2026-10-01 (the Codex review, §10).** Five phrases of the headline overreach the evidence and are read as
+follows. (1) "against the best available iterates" → against the BOOKED LAST iterates: the registered reference for an
+unconverged tight chunk (its minimum-residual iterate, prereg §3 T1) was not implemented (deviation 7); T1 stays
+FAIL-INCOMPLETE. (2) "the Aitken clamp does not bind" → the clamp binds on 11 of window A's 141 relaxing iterates (P-c's
+20 % threshold not met), on none of the four flagged rows' RETAINED attempts, and on 9, 3, 13 and 9 of the 31 updates of
+the four unconverged tight attempts (rows 17, 18, 25, 254) — the window percentage does not exclude the relaxation from
+the tight replays' persistence. (3) "no discrete switch inside any attempt" → none of the four MONITORED outer indicators
+changes; the partly-wet band layer (a kink of the contact weights, which stay continuous) changes within attempts of
+rows 19, 21 and 22, and the host's internal wetting and the radial model's internal seepage decisions were not
+classified. (4) "a floor of 0.05–0.4 mm" → the residual behaviour observed over 32 iterates (minima 0.042–0.222 mm,
+finals 0.083–0.376 mm), not an established solver floor; the ParFlow nonlinear tolerance is not a pressure error in mm.
+(5) "never a fill head" → true of window A's 163 iterates and the four retained flagged endpoints; window B has 8
+fill-limited iterates (§4.1's table has them). The candidate "the acceptance of the best rather than the last attempt" is
+withdrawn as a candidate remedy (§10 finding 6: the attempts are different discrete problems); the next solver
+experiment is a host-tolerance check from identical chunk-start states.
+
 ## 1. A1 — the archive is complete (PASS)
 
 X0 (`V2_L1`: the clay pad at L1, coupled only, the W4b-1c construction and `FEEDBACK_1D` exactly as W4b-1d's R-E, M17 on, a
@@ -37,6 +54,13 @@ host restores** (the identity of the review's finding 7: every non-final iterate
 discarded attempt at the limit once more); every chunk's retained attempt has `fb_iters` records and its last scaled
 residual equals `fb_resid` to 1e-12; its attempt index equals `fb_halvings`; every discarded attempt (20) has exactly 8
 records; the four flagged rows' retained histories equal `feedback_log`'s. **A1 PASS** (prediction 643, held).
+
+**Correction 2026-10-01 (§10 finding 3).** A1 counts records and checks the retained histories; it does not check every
+field §2.1 promised. The archived `E` / `Ew` / `Ed` / `F` are the fluxes AFTER the availability correction, so the
+pre-correction proposal is lost on the 8 X0 records where the correction bound (row 4 a0 it1: `gap_m3` 399.825 mL with
+max|E − accepted| 1.1e-16 m³/d; the aggregate gap survived, its segment distribution did not). `contact` is the wet
+side's kind only; `s_sum` / `u_sum` are sums; `network_full` is chain-wide (deviation 9: schema 2 archives the proposal,
+the dry kind and the per-segment full state from here; X0's archive stays as it is).
 
 ## 2. R0 — the re-run reproduces the W4b-1d archive (PASS)
 
@@ -140,6 +164,16 @@ changes are beside it).
   20 %), 2 of 53 in window B, 20 of 353 over the run (5.7 %); never at the ceiling; the run's median 0.50, window A's
   0.56. The clamp is not what limits these chunks. A registered prediction that failed.
 
+**Corrections 2026-10-01 (§10 finding 4).** "The clamp is not what limits these chunks" is more than P-c's reading
+supports: it binds on those 11 updates; the stronger local observation is that NONE of the four flagged rows' retained
+attempts uses a clamped update (their discarded attempts: row 21 a0 twice, row 254 a0 once). "No discrete switch" holds
+for the four monitored outer indicators; the contact weights, reconstructed from the archived V_mid and the band geometry
+(to 0.0 against the archived `s_sum`), show the partly-wet band layer changing within attempts of rows 19 (segments 3–5),
+21 (segment 8) and 22 (segment 6) and not within row 254's — a kink the indicator test does not monitor; it does not
+diagnose the failure, it limits what the test rules out. "Never a fill head" is window A's and the retained endpoints'
+reading; window B's 61 iterates include 8 fill-limited ones (`fill:2` at row 252, `fill:3` at 253, `fill:0` five times at
+254 incl. attempt 0's final iterate).
+
 ## 5. F1 — the halving confound separated (X3, `halving="hold_rate"`; no pass / fail; the registered prediction HELD, 3 of 4)
 
 X3 replays each flagged row from its checkpoint under the registered loop with ONE rule changed and labelled: a halved
@@ -217,6 +251,13 @@ contraction at these chunks is marginal under both. The span books move by up to
 19.004 L; the held rate delays delivery, the pending carried) and 0.3 L of exchange — labelled `hold_rate`, not a
 registered quantity.
 
+**Correction 2026-10-01 (§10 finding 5).** "Held, 3 of 4" is the registered counting rule's reading, not a success rate
+over four independent episodes: the three first-wetting spans overlap (0.057911–0.062630, 0.059504–0.063394,
+0.060290–0.064915 d), F19 still flags its third chunk (23.84), the span end's clipping asymmetry (deviation 5) can touch
+the later span chunks, and the carry rule resets its delivery rate at the next adaptive chunk (it is not delivery over one
+fixed original interval through the span). F1 is evidence that the halving's delivery rule matters, not grounds to
+promote `hold_rate`.
+
 ## 6. T1 — the residual related to the flux / volume error (X4; **FAIL-INCOMPLETE** on both windows, as the registered rule reads it)
 
 X4 replays each window from its checkpoint on X0's ACCEPTED schedule (the same chunk lengths, so the same forcing per
@@ -281,6 +322,42 @@ window B: T1 FAIL-INCOMPLETE (all converged False; tight iters mean 14.75)
 - The replays' coupler ledgers (re-derived with the checkpoint's meters, deviation 6) agree with their hosts' to ≤ 7.7e-15
   m³ on every replay (`replay_ledger`).
 
+**Corrections 2026-10-01 (§10 findings 1, 2, 4, 5).**
+
+- **The reference.** The numbers above compare the BOOKED LAST-ITERATE trajectories, not the registered minimum-residual
+  reference (deviation 7). From X4's archives (raw residual at tol 2e-5; iterates zero-based; `W4b1dd_gates.json`
+  `T1/<window>/unconverged_min_resid`):
+
+  | X0 row in the tight replay | minimum residual (mm) | its iterate | booked last residual (mm) | net accepted exchange, last − minimum (mL) |
+  |---|---:|---:|---:|---:|
+  | 17 | 0.222192 | 4 | 0.313939 | +0.069 |
+  | 18 | 0.042422 | 26 | 0.376073 | −0.067 |
+  | 25 | 0.109364 | 31 | 0.109364 | 0 |
+  | 254 | 0.077014 | 29 | 0.083033 | −0.110 |
+
+  The within-attempt exchange differences are small (≤ 0.111 mL), but that does not establish the downstream effect of
+  accepting a different state; no trajectory is reconstructed from the minimum iterates. "Against the best available
+  iterates" is withdrawn; **T1 FAIL-INCOMPLETE stands.**
+- **"The same chunk lengths, so the same forcing per chunk"** is not exact on two counts. The schedule was built by
+  subtracting X0's timestamps, so 12 of the 13 tight chunks' dt differ from the archived ones in their last bits (row 17:
+  0.003271000000000003 against 0.003271 d; deviation 10, the tool corrected, X4 kept as run). And the capture is
+  recomputed and becomes the next chunk's delivery: the pending delivered in window A's last compared chunk (row 25)
+  differs by +4.234 mL (5825.244 against 5821.010 mL), the window's end network inventory by **−35.064 mL** and its end
+  pending by **+3.066 mL** — these sit beside the flux differences when the experiment is read.
+- **Sensitivity, not an isolated flag-error bound.** Rows 19, 21 and 22 converging at 0.02 mm establishes convergence
+  from nearby, altered chunk-start states under the accepted durations — not from their X0 checkpoints with only a
+  tighter tolerance and a larger budget. A row-17 observation from the two archives: X0's and X4's inputs agree to the
+  bit through iterate 3 (far pressures, V_mid, the accepted exchange ≤ 1.7e-15 m³/d; the host outputs equal), at
+  iterate 4 the inputs still agree to 3.1e-14 m and 6.3e-16 m³/d, yet the host's output far pressures differ by
+  **0.086791 mm** (X0's residual 0.135401 mm, X4's 0.222192) — before X0 stops. Evidence of sensitivity to a tiny
+  numerical perturbation in that evaluation, which supports checking the inner solve's accuracy and the native step
+  histories; it does not by itself identify which numerical decision differs.
+- **The replay ledgers' closure** was computed by adding the checkpoint's pre-window meters unconditionally — right for
+  these eight schema-1 archives, a double count on a ledger the landed coupler writes (deviation 8, fixed and tested; the
+  values above unchanged, `migrated = true` reported).
+- **"A floor of the loop"** → the residual behaviour observed over 32 iterates (the table above); neither the minima nor
+  the finals separate an inexact inner solve from the relaxation dynamics or a sensitive response map.
+
 ## 7. What this package establishes, and what it does not
 
 Established (the gates): the per-iterate archive is complete (A1); the re-run reproduces the registered run to the bit
@@ -309,6 +386,17 @@ rather than the last); a replay design that holds the accepted state on both sid
 The pathway's next item, W4b-1e (capture timing by fixed-history ablations), is not gated on these; the clay pad's flags
 stand as R-E's FAIL, with their effect on the window books now measured but not bounded.
 
+**Correction 2026-10-01 (§10).** Items 2, 3 and 5 read with §0's corrections (the monitored indicators only; the clamp
+binds on 7.8 % of window A's relaxations and on 9–13 of 31 updates in the unconverged tight attempts; the window
+differences are the booked last iterates' and carry a −35 mL inventory and +3 mL pending difference). Of the
+candidates: "keep the attempt with the smallest residual rather than the last" is WITHDRAWN as a remedy — the attempts
+after a halving have different durations, delivery rates, rain volumes and endpoint states, so ranking them by the
+interface residual compares different discrete problems (§10 finding 6 separates "the best iterate within one
+fixed-duration attempt", a flagged fallback needing state / ledger restoration tests, from "the best attempt across
+halvings", which must specify the accepted time endpoint, the delivered pending and the remaining interval's schedule);
+neither follows from this record. The next solver experiment is the host-tolerance check from identical chunk-start
+states (§10, practical step 2); W4b-1e's capture-timing experiment proceeds independently (step 3).
+
 ## 8. Reproduction (this Mac; the project venv from `technologies/infiltration-runoff-model`)
 
 ```
@@ -319,7 +407,7 @@ PARFLOW_DIR=~/parflow/install .venv/bin/python parflow/cases/w4b1dd_diag.py --ga
 PARFLOW_DIR=~/parflow/install .venv/bin/python parflow/cases/w4b1dd_diag.py --gates X1 --out ~/parflow-runs/w4b1dd
 PARFLOW_DIR=~/parflow/install .venv/bin/python parflow/cases/w4b1dd_diag.py --gates X3 --out ~/parflow-runs/w4b1dd
 PARFLOW_DIR=~/parflow/install .venv/bin/python parflow/cases/w4b1dd_diag.py --gates X4 --out ~/parflow-runs/w4b1dd
-.venv/bin/python parflow/cases/w4b1dd_diag.py --gates W4b1dd_summary --out ~/parflow-runs/w4b1dd      # W4b1dd_gates.json
+.venv/bin/python parflow/cases/w4b1dd_diag.py --gates W4b1dd_summary --out ~/parflow-runs/w4b1dd      # W4b1dd_gates.json (2026-10-01: the landing's copy kept as W4b1dd_gates__landing_2026-09-30.json; the regenerated file changes no gate value, adds the §10 readings)
 # the numbers of this record, from the JSON
 .venv/bin/python -c "import json;g=json.load(open('$HOME/parflow-runs/w4b1dd/W4b1dd_gates.json'));print({k:g[k].get('pass_',g[k].get('status')) for k in ('A1','R0','R1','T1')},g['X2']['predictions'],g['F1']['held_count'])"
 ```
@@ -334,3 +422,51 @@ registered path bit-identical). `parflow_host.py`: `restore_from(snap, src_dir)`
 `checkpoints/c<row>.npz`. `w4b1dd_diag.py`: X0–X4, the readings, the gates, `replay_ledger`. Tests: `test_w4b1dd_diag.py`
 (6). Suites after the build: network 165 passed + 3 skipped + 2 xfailed, cases 205; re-run after deviation 6's fix —
 see the landing commit.
+
+**Added 2026-10-01 (the review integrated; the registered path still bit-identical — the copies are taken only with the
+archive on, and the mock test checks the series equal with the archive off).** `coupler.py`: archive schema 2
+(`E_proposal` … `F_proposal` kept before `_correct`, `correction_applied`, `contact_dry`, `full_seg`); the ledger's
+`runoff0` / `subsurf0` / `ledger_version = 2`. `w4b_ladder.py`: `ITERATES_SCHEMA` written into `iterates.json`.
+`w4b1dd_diag.py`: `replay_ledger(Lz, Hz, hk)` migrating a schema-1 ledger once; `min_resid_iterate` and T1's `reference`
+/ `registered_reference` / `unconverged_min_resid` / `dt_from_timestamps`; `schedule_from_records` (X4's schedule from
+the archived dt); `window_limiting`; P-c's `retained_flagged_at_floor`; `_fresh_dir` (a replay never overwrites a run
+directory). Tests: `test_w4b1dd_diag.py` 6 → 10 (the proposal under a binding correction on the mock, the ledger's
+fresh / legacy reading with a nonzero baseline, the minimum-residual reading / the archived schedule / the limiting
+kinds, the fresh-directory rule).
+
+## 10. The Codex review integrated (2026-10-01; `W4b-1d-diag_critical_review__2026-09-30.md`, untracked)
+
+The review confirms A1, R0 and the corrected R1 independently (the saved gate summary recomputed from the archives;
+all 41 common numeric arrays of X0 and the W4b-1d reference identical incl. NaNs; R1's 163 + 61 iterates equal on every
+field; 1,386 archived interface evaluations over the nine runs and their 316 accepted chunks audited against the native
+solves — source totals within 5.82e-17 m³) and finds the package's capability real and its wording in places beyond its
+evidence, with two implementation defects. Every number below was reproduced here from the archives before the
+corrections above were written (counts: 643 + 192 + 68 + 90 + 59 + 90 + 45 + 140 + 59 = 1,386 records; 270 + 11 + 5 +
+5 + 4 + 5 + 3 + 9 + 4 = 316 chunks). Nothing in the registered algorithm, the gates, the targets or the archived results
+changed; no new ParFlow run.
+
+| # | Finding | Reproduced | Conceded / action |
+|---|---|---|---|
+| 1 (high) | T1 compared the booked LAST iterates, not the registered minimum-residual reference for an unconverged chunk | yes: rows 17 / 18 / 25 / 254 minima 0.222192 / 0.042422 / 0.109364 / 0.077014 mm at iterates 4 / 26 / 31 / 29, the booked last 0.313939 / 0.376073 / 0.109364 / 0.083033; window exchange +39.470 / +1.556 mL; the within-attempt net exchange between the two iterates ≤ 0.111 mL | conceded; deviation 7; the record relabelled (§0, §6); the evaluator reports the minimum iterate beside the booked last and labels the reference; T1 FAIL-INCOMPLETE kept; no trajectory reconstructed |
+| 2 (medium) | `replay_ledger` migrates unconditionally — right for the schema-1 archives, a double count on a fresh ledger | yes: A_tight 0.062028089 m³ (correct 0.000217808), B_tight 3.872193473 (correct −0.000001845) if a corrected ledger were supplied | conceded; deviation 8; `ledger_version` / `runoff0` / `subsurf0` in the coupler's ledger, the evaluator migrates only without them; tested fresh and legacy with a nonzero baseline; the landing JSON kept beside the regenerated one |
+| 3 (medium) | the archive's E / Ew / Ed / F are post-correction; the proposal lost where the correction bound; `contact` wet-side only; `s_sum` / `u_sum` sums; `network_full` chain-wide | yes: X0 row 4 a0 it1 `gap_m3` 399.825 mL with max\|E − accepted\| 1.1e-16 m³/d; 8 such X0 records; the radial model's internal seepage → noflow re-solve (`radial.py`, `step`) not observable from the archive; the per-segment full state changes on no transition of the flagged rows' attempts (segment 18 full throughout row 254) | conceded; deviation 9; schema 2 (`E_proposal` … `F_proposal`, `correction_applied`, `contact_dry`, `full_seg`, the schema in `iterates.json`); a mock test with the correction binding (a deep water table, a 2 % full chain: gap 4–11 mL per chunk); X0's archive immutable |
+| 4 (medium) | the clamp / switch / floor conclusions need narrower wording; X4's schedule from timestamp subtraction; a row-17 sensitivity observation; "never a fill head" needs its scope | yes: 11 of 141 at the floor; 0 clamped updates on the four retained flagged attempts (discarded: row 21 a0 2, row 254 a0 1); 9 / 3 / 13 / 9 of 31 in the unconverged tight attempts; the partly-wet band layer changes within attempts of rows 19 (segments 3–5), 21 (8), 22 (6), not 254 (reconstruction error 0.0 vs the archived `s_sum`); dt 0.003271000000000003 vs 0.003271 (12 of the 13 X4 chunks differ in their last bits; the archived dt tile the windows to ≤ 4e-17 d); row 17 iterate 4: inputs within 3.051e-14 m and 6.349e-16 m³/d, outputs 0.086791 mm apart, residuals 0.135401 vs 0.222192 mm, iterates 0–3 bit-equal; window B 8 fill-limited of 61 incl. row 254 a0's last (`fill:0`) | conceded; the wording corrected (§0, §4.2, §6, §7); deviation 10 (the schedule from the archived dt, X4 kept as run and labelled); the limiting kinds and the retained-attempt clamp counts added to the evaluator |
+| 5 (medium) | the replays show sensitivity, not an isolated flag-error bound; "the same forcing per chunk" not exact; F1's 3 of 4 not independent episodes; a T1 PASS would not ensure the flags cannot change C1″ | yes: row 25's delivered pending +4.234 mL (5825.244 vs 5821.010), window A's end inventory −35.064 mL, end pending +3.066 mL; the three spans overlap; F19 flags its third chunk (23.84) | conceded; §5, §6 and §7 corrected; T1's scope kept distinct from C1″ (loam) |
+| 6 | selecting the best attempt across halvings is not a justified remedy; distinguish "best iterate within one fixed-duration attempt" (a flagged fallback needing state / ledger restoration tests) from "best attempt across halvings" (a time-discretization change) | no numbers | conceded; the candidate withdrawn from §7 (correction); the host-tolerance check is the next solver experiment |
+| practical 1 | the first X1's native directories were replaced | yes (only the JSON readings were kept) | deviation 11; `_fresh_dir`: a replay never overwrites a run directory (tested) |
+
+**The call, adopted.** A1 and R0 PASS; R1 PASS on the corrected end rule with the registered miss recorded; F1 held
+under its counting rule and read as sensitivity evidence; T1 FAIL-INCOMPLETE; R-E's and C1″'s FAILs in force; the
+difficult chunks can now be examined and reproduced, their cause is not identified and their effect is not bounded.
+Next, in the review's order and without a new ladder: (1) these corrections (done here); (2) one bounded solver
+diagnostic from the original checkpoints of rows 17, 21 and 254 — the archived `dt`, the pending input, the host restart
+and carried step, the network and radial states held fixed; the baseline, then only the host's nonlinear tolerance
+tightened by pre-declared factors; the native step / iteration histories, the full residual vectors, the integrated
+exchange / capture / runoff and the endpoint inventories archived; no pressure error inferred from the host's algebraic
+residual threshold; (3) W4b-1e's isolated capture-timing experiment, which need not wait for the clay's R-E; (4) the
+physical-validation boundary kept (W4b-1f / W4b-1g before any physical inference). Arik's call between (2) and (3)
+first.
+
+**Verification of this integration.** `test_w4b1dd_diag.py` 10 tests; the evaluator regenerated `W4b1dd_gates.json`
+with every gate value equal to the landing's copy (`W4b1dd_gates__landing_2026-09-30.json`; fields added only). Suites:
+network 169 passed + 3 skipped + 2 xfailed, cases 205.

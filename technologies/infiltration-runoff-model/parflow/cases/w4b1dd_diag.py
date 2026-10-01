@@ -18,6 +18,7 @@ process (`--gates X1` etc.) from X0's checkpoints; nothing here touches ~/parflo
 import argparse
 import json
 import os
+import shutil
 import sys
 import time
 
@@ -190,6 +191,57 @@ def gate_T1(books_ref, books_tight, all_converged, limit=T1_LIMIT_M3):
     return dict(status=status, pass_=status == "PASS", diff_m3=d, within=within, limit_m3=limit, all_converged=bool(all_converged))
 
 
+def min_resid_iterate(recs, tol_p):
+    """Codex W4b-1d-diag review (2026-10-01) finding 1: prereg §3 T1 registered an UNCONVERGED tight chunk's reference as
+    its minimum-residual iterate; the implementation books the LAST iterate (the coupler retains the last one run).
+    This reads both from an attempt's records: the minimum's index and raw residual [mm], the last's, and the net /
+    absolute difference of the accepted exchange between them [m^3] -- a reading, not a reconstructed trajectory."""
+    raw = [float(r["resid_max"]) * float(tol_p) * 1e3 for r in recs]
+    j = int(np.argmin(raw))
+    a_last, a_min = np.asarray(recs[-1]["accepted"], float), np.asarray(recs[j]["accepted"], float)
+    dt = float(recs[-1]["dt"])
+    return dict(it_min=j, resid_min_mm=raw[j], it_last=len(recs) - 1, resid_last_mm=raw[-1], same=bool(j == len(recs) - 1),
+                dE_net_last_vs_min_m3=float((a_last - a_min).sum() * dt), dE_abs_last_vs_min_m3=float(np.abs(a_last - a_min).sum() * dt))
+
+
+def replay_ledger(Lz, Hz, hk):
+    """The replay's coupler ledger residual against its host's (prereg §7 deviation 6). Codex review (2026-10-01) finding 2:
+    a schema-1 ledger (no `runoff0`: the W4b-1d-diag replays, run before the coupler's start-relative fix) booked the host's
+    CUMULATIVE meters, so its residual is migrated by the checkpoint's pre-window runoff + subsurface outflow; a schema-2
+    ledger (`runoff0` present) is start-relative already and is read as it is -- never migrated twice."""
+    legacy = "runoff0" not in Lz
+    base = float(hk["runoff_out"]) + float(hk["subsurf_out"])
+    resid = float(Lz["resid"]) + (base if legacy else 0.0)
+    return dict(resid_m3=resid, rain_m3=float(Lz["rain"]), pending0_m3=float(Lz["pending0"]), pending_m3=float(Lz["pending"]),
+                resid_over_rain=(resid / float(Lz["rain"]) if float(Lz["rain"]) > 0 else None),
+                host_resid_m3=float(Hz["resid"]), gap_m3=float(abs(resid - float(Hz["resid"]))),
+                ledger_version=int(Lz.get("ledger_version", 1)), migrated=bool(legacy), archived_resid_m3=float(Lz["resid"]),
+                runoff_before_window_m3=float(hk["runoff_out"]), subsurf_before_window_m3=float(hk["subsurf_out"]))
+
+
+def schedule_from_records(records, rows, offset=0):
+    """X4's schedule = the archived chunk lengths of the retained attempts over the given X0 rows, read as the coupler used
+    them (Codex review finding 4: subtracting timestamps gave 0.003271000000000003 d for row 17 against the archived
+    0.003271; a forced-schedule baseline uses the archived `dt` exactly)."""
+    by = records_by_row(records, offset)
+    out = []
+    for i in rows:
+        atts = by[int(i)]
+        ret = atts[max(atts)]
+        if not ret[-1].get("retained", True):
+            raise ValueError(f"row {i}: the last attempt's last record is not the retained one")
+        out.append(float(ret[-1]["dt"]))
+    return out
+
+
+def window_limiting(records, rows):
+    """The limiting component's kind over the rows' iterates (every attempt): fill / far counts and the fill-limited list."""
+    by = records_by_row(records)
+    recs = [r for i in rows for a in sorted(by.get(int(i), {})) for r in by[int(i)][a]]
+    fill = [(r["k"] + 1, r["attempt"], r["it"], r["limiting"]) for r in recs if str(r["limiting"]).startswith("fill")]
+    return dict(iterates=len(recs), far=int(sum(1 for r in recs if str(r["limiting"]).startswith("far"))), fill=len(fill), fill_list=fill)
+
+
 def _seg_of(name, sids):
     """The segment index of a residual component name ('fill:<sid>' | 'far:<sid>:<j>')."""
     if name is None:
@@ -254,7 +306,11 @@ def readings(records, sids, rows, flagged=FLAGGED, window_a=None):
     wa = window_a or []
     relaxing = sum(att["relaxing"] for i in wa for att in table.get(i, {}).get("attempts", {}).values())
     floor = sum(att["omega_at_floor"] for i in wa for att in table.get(i, {}).get("attempts", {}).values())
-    pc = dict(relaxing=int(relaxing), at_floor=int(floor), fraction=(floor / relaxing if relaxing else float("nan")), held=bool(relaxing and floor / relaxing >= 0.2))
+    pc = dict(relaxing=int(relaxing), at_floor=int(floor), fraction=(floor / relaxing if relaxing else float("nan")), held=bool(relaxing and floor / relaxing >= 0.2),
+              # Codex review (2026-10-01) finding 4: the window percentage is the registered reading; the stronger local observation is
+              # the count on the flagged rows' RETAINED attempts (and on their discarded ones), reported beside it
+              retained_flagged_at_floor={str(i): int(table[i]["attempts"][max(table[i]["attempts"])]["omega_at_floor"]) for i in flagged if i in table},
+              discarded_flagged_at_floor={str(i): {str(a): int(att["omega_at_floor"]) for a, att in table[i]["attempts"].items() if a != max(table[i]["attempts"])} for i in flagged if i in table})
     preds = dict(P_a=dict(per_row=pa, held=bool(all(pa.values())) if pa else None),
                  P_b=dict(per_row=pb, count=int(sum(pb.values())), held=bool(sum(pb.values()) >= 2)),
                  P_c=pc)
@@ -281,14 +337,33 @@ def _ck(out, row):
     return load_ck(os.path.join(out, SRC_TAG, "checkpoints", f"c{row:04d}.npz"))
 
 
+def _fresh_dir(out, tag):
+    """Codex review (2026-10-01), practical step 1: a replay never overwrites an existing run directory -- the first X1's native
+    directories were replaced by its re-run (only the JSON readings were kept). An existing directory is moved aside as
+    `<tag>__superseded_<stamp>` and the new run gets a fresh one. Returns the moved-aside path or None."""
+    wd = os.path.join(out, tag)
+    if not os.path.exists(wd):
+        return None
+    dst = os.path.join(out, f"{tag}__superseded_{time.strftime('%Y%m%d-%H%M%S')}")
+    k = 0
+    while os.path.exists(dst):
+        k += 1
+        dst = os.path.join(out, f"{tag}__superseded_{time.strftime('%Y%m%d-%H%M%S')}_{k}")
+    shutil.move(wd, dst)
+    return dst
+
+
 def _replay(out, tag, row_start, t_end, feedback, schedule=None, log=print):
     cfg, kind, S = _cfg()
     ck = _ck(out, row_start)
+    moved = _fresh_dir(out, tag)
+    if moved is not None:
+        log(f"    {tag}: the existing run directory kept as {os.path.basename(moved)}")
     one = w.pair(out, tag, cfg, kind, S, log, control=False, refine=1.0, submodel_dt_frac=1.0 / 64, mapping="layers", elevation=True,
                  profile="discrete", feedback=feedback, archive_iterates=True, start=ck, src_dir=os.path.join(out, SRC_TAG),
                  schedule=schedule, t_end=float(t_end))
     one["replay"] = dict(row_start=int(row_start), t_start=float(ck["t"]), t_end=float(t_end), host_k=ck.get("host_k"), feedback=dict(feedback),
-                         schedule=(None if schedule is None else [float(x) for x in schedule]))
+                         schedule=(None if schedule is None else [float(x) for x in schedule]), superseded_dir=(None if moved is None else os.path.basename(moved)))
     _save(out, tag, one)
     return one
 
@@ -345,9 +420,14 @@ def gate_X3(out):
 
 
 def gate_X4(out):
+    """X4: the windows on X0's accepted schedule. The schedule is the archived `dt` of each row's retained attempt (Codex
+    review finding 4; the landed X4 of 2026-09-30 subtracted timestamps -- prereg §7 deviation 10 -- and is kept as run)."""
     t = _x0_times(out)
+    rec0 = load_iterates(os.path.join(out, SRC_TAG))["records"]
     for name, (a, b) in WINDOWS.items():
-        sched = [float(x) for x in np.diff(t[a - 1:b + 1])]
+        sched = schedule_from_records(rec0, range(a, b + 1))
+        if abs(sum(sched) - (t[b] - t[a - 1])) > 1e-9:
+            raise RuntimeError(f"window {name}: the archived dt do not tile the window ({sum(sched)!r} vs {t[b] - t[a - 1]!r})")
         _replay(out, f"{name}_tight", a, t[b], dict(w.FEEDBACK_1D, **TIGHT), schedule=sched)
 
 
@@ -390,6 +470,7 @@ def evaluate(out, ref_dir=OUT_1D):
     rows_all = [i for (a, b) in WINDOWS.values() for i in range(a, b + 1)]
     g["X2"] = readings(rec0, sids, rows_all, window_a=list(range(WINDOWS["A"][0], WINDOWS["A"][1] + 1)))
     g["X2"]["archived_histories_classes"] = {str(k): dict(cls=classify(v), sign_changes=sign_changes(v)) for k, v in ARCHIVED_HISTORIES.items()}
+    g["X2"]["limiting_kinds"] = {name: window_limiting(rec0, range(a, b + 1)) for name, (a, b) in WINDOWS.items()}   # Codex review finding 4: the fill-limited iterates listed
     # F1
     g["F1"] = {}
     held = 0
@@ -435,6 +516,11 @@ def evaluate(out, ref_dir=OUT_1D):
         bookst = window_books(zt, rows_t, Lt["pending0"], Lt["pending"])
         conv = bool(zt["fb_flag"][1:].sum() == 0) and len(rows_t) == len(rows_ref)
         t1 = gate_T1(books0, bookst, conv)
+        # Codex review (2026-10-01) finding 1: the books above are the BOOKED LAST-ITERATE trajectories; the registered reference for an
+        # unconverged chunk (its minimum-residual iterate, prereg §3 T1) was not implemented -- deviation 7. Read per chunk, no reconstruction.
+        t1["reference"] = "booked last iterate of every chunk (the coupler retains the last iterate run)"
+        t1["registered_reference"] = "the minimum-residual iterate for an unconverged chunk (prereg §3 T1) -- NOT implemented (prereg §7 deviation 7)"
+        t1["reference_matches_registration"] = bool(conv)
         # the linear factor per chunk and segment: |dE dt| / (g r tol_p dt), g = E/(head - far) from X0 where the wall is wet
         rt = records_by_row(load_iterates(wd)["records"], offset=a - 1)
         r0 = records_by_row(rec0)
@@ -451,8 +537,12 @@ def evaluate(out, ref_dir=OUT_1D):
                 rho_i = np.where(denom > 0, np.abs(dE) / denom, np.nan)
             rho[str(int(i))] = dict(dE_dt_m3=[float(x * ra["dt"]) for x in dE], g=[None if not np.isfinite(x) else float(x) for x in gseg],
                                     rho=[None if not np.isfinite(x) else float(x) for x in rho_i], resid_reg=float(z0["fb_resid"][i]),
-                                    resid_tight=float(zt["fb_resid"][i - a + 1]), iters_tight=int(zt["fb_iters"][i - a + 1]), flagged_tight=bool(zt["fb_flag"][i - a + 1]))
-        g["T1"][name] = dict(**t1, books_x0=books0, books_tight=bookst, per_chunk=rho, iters_tight_mean=float(zt["fb_iters"][1:].mean()), tight=TIGHT)
+                                    resid_tight=float(zt["fb_resid"][i - a + 1]), iters_tight=int(zt["fb_iters"][i - a + 1]), flagged_tight=bool(zt["fb_flag"][i - a + 1]),
+                                    dt_x0=float(ra["dt"]), dt_tight=float(rb["dt"]), dt_equal=bool(float(ra["dt"]) == float(rb["dt"])),
+                                    min_resid=min_resid_iterate(rt[i][max(rt[i])], TIGHT["tol_p"]))
+        unconv = {k: v["min_resid"] for k, v in rho.items() if v["flagged_tight"]}
+        g["T1"][name] = dict(**t1, books_x0=books0, books_tight=bookst, per_chunk=rho, iters_tight_mean=float(zt["fb_iters"][1:].mean()), tight=TIGHT,
+                             unconverged_min_resid=unconv, dt_from_timestamps=bool(any(not v["dt_equal"] for v in rho.values())))
     g["T1"]["pass_"] = bool(all(v.get("pass_") for k, v in g["T1"].items() if k != "pass_"))
     g["T1"]["status"] = {k: v.get("status") for k, v in g["T1"].items() if k not in ("pass_", "status")}
     # deviation 6: the replays' coupler ledger re-derived with the checkpoint's meters (the archived resid fields are void)
@@ -466,11 +556,7 @@ def evaluate(out, ref_dir=OUT_1D):
         zz = np.load(os.path.join(wd, "coupled.npz"), allow_pickle=True)
         Lz, Hz = json.loads(str(zz["coupler_ledger"])), json.loads(str(zz["ledger"]))
         hk = _ck(out, int(rp["row_start"]))["host"]
-        resid = Lz["resid"] + float(hk["runoff_out"]) + float(hk["subsurf_out"])
-        g["replay_ledger"][tag] = dict(resid_m3=float(resid), rain_m3=float(Lz["rain"]), pending0_m3=float(Lz["pending0"]), pending_m3=float(Lz["pending"]),
-                                       resid_over_rain=float(resid / Lz["rain"]) if Lz["rain"] > 0 else None,
-                                       host_resid_m3=float(Hz["resid"]), gap_m3=float(abs(resid - Hz["resid"])),
-                                       archived_resid_void=float(Lz["resid"]), runoff_before_window_m3=float(hk["runoff_out"]))
+        g["replay_ledger"][tag] = replay_ledger(Lz, Hz, hk)
     w.dump(out, "W4b1dd_gates", g)
     return g
 

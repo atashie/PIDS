@@ -610,8 +610,15 @@ class Coupler:
                     host=self.host.snapshot(), host_k=getattr(self.host, "k", None))
 
     def _archive_iterate(self, k, attempt, it, t, dt, inflow, V_mid, Psi, V_mid_out, Psi_out, rvec, tol_p, omega_in,
-                         E, Ew, Ed, F, accepted, gap_chunk, wets, cts, res, hs, cells_all):
-        """M17: one record per iterate (prereg §2.1). `retained` is set on the booked iterate after the chunk's loop."""
+                         E, Ew, Ed, F, accepted, gap_chunk, wets, cts, res, hs, cells_all, proposal=None):
+        """M17: one record per iterate (prereg §2.1). `retained` is set on the booked iterate after the chunk's loop.
+        Codex W4b-1d-diag review (2026-10-01) finding 3: `E` / `Ew` / `Ed` / `F` are the sub-model fluxes AFTER the
+        availability correction (`_correct` re-advances an availability-limited segment's wet model under the accepted
+        net), `accepted` is what the network gave up, and `proposal` (archive schema 2) keeps the PRE-correction copies as
+        `E_proposal` / `Ew_proposal` / `Ed_proposal` / `F_proposal`; `contact` is the WET side's wall kind, `contact_dry`
+        the dry part's as the rule of `_advance_submodels` hands it (seepage where wet < 1, else noflow) -- the radial
+        model's own per-step seepage -> noflow re-solve is NOT archived; `s_sum` / `u_sum` are the layer-weight sums;
+        `network_full` is chain-wide and `full_seg` per segment."""
         net, host = self.net, self.host
         rvec = np.asarray(rvec, float)
         if self.fb_iterates_names is None or len(self.fb_iterates_names) != rvec.size:
@@ -633,9 +640,16 @@ class Coupler:
                    omega_in=(None if omega_in is None else float(omega_in)), omega_out=None,
                    E=[float(x) for x in E], Ew=[float(x) for x in Ew], Ed=[float(x) for x in Ed], F=[float(x) for x in F],
                    accepted=[float(x) for x in accepted], gap_m3=float(gap_chunk),
+                   E_proposal=(None if proposal is None else [float(x) for x in proposal["E"]]),
+                   Ew_proposal=(None if proposal is None else [float(x) for x in proposal["Ew"]]),
+                   Ed_proposal=(None if proposal is None else [float(x) for x in proposal["Ed"]]),
+                   F_proposal=(None if proposal is None else [float(x) for x in proposal["F"]]),
+                   correction_applied=(None if proposal is None else bool(np.any(np.asarray(proposal["E"]) != np.asarray(E)))),
                    wet_frac=[float(x) for x in wets], s_sum=[float(x) for x in self._diag["s_sum"]], u_sum=[float(x) for x in self._diag["u_sum"]],
                    contact=[(cts[kk][0][0] if kk in cts else None) for kk in range(net.n)],
+                   contact_dry=[(("seepage" if wets[kk] < 1.0 - 1e-12 else "noflow") if (kk in cts and net.segments[kk].sid in self.dry) else None) for kk in range(net.n)],
                    network_full=bool(np.any(res.V[-1] >= net.V_max() * (1 - 1e-9))),
+                   full_seg=[bool(x) for x in (np.asarray(res.V[-1]) >= net.V_max() * (1 - 1e-9))],
                    host=(None if hs is None else dict(rejected=int(hs["rejected"]), scale_index=int(hs["scale_index"]),
                                                       trips_accepted=int(hs["trips_accepted"]), drain_req_m3_per_d=float(hs["drain_req_m3_per_d"]),
                                                       return_m3_per_d=float(hs["ret_total"]), spill_m3_per_d=float(sum(hs["spill"].values())),
@@ -792,6 +806,7 @@ class Coupler:
                             psi_far = np.array([0.0] * n)
                             self._crash_dump(err, t, dt, V, psi_far, times, Vs, rseg, ews, eds, fars, spills, infl, ponds)
                             raise
+                        prop = dict(E=E.copy(), Ew=Ew.copy(), Ed=Ed.copy(), F=F.copy()) if arch else None   # the PRE-correction proposal (archive schema 2)
                         E, Ew, Ed, F, gap_chunk, gap_after, accepted, proposed = self._correct(dt, V_mid, cts, E, Ew, Ed, F, states, res)
                         if E_first is None:
                             E_first = E.copy()
@@ -813,7 +828,7 @@ class Coupler:
                         n_fb = it + 1
                         if arch:
                             self._archive_iterate(k_chunk, halvings, it, t, dt, inflow, V_mid, Psi, V_mid_out, Psi_out, rvec, tol_p, om_used,
-                                                  E, Ew, Ed, F, accepted, gap_chunk, wets, cts, res, hs, cells_all)
+                                                  E, Ew, Ed, F, accepted, gap_chunk, wets, cts, res, hs, cells_all, proposal=prop)
                         if fb_resid <= 1.0:
                             converged = True
                             break
@@ -895,6 +910,7 @@ class Coupler:
         pending = float(sum(removed_prev.values()))
         led = dict(rain=rain_cum, dS_host=host.storage() - S_host0, dS_pond=host.pond_volume() - P0,
                    dS_network=float(V.sum()) - V0_sum, V_end=float(V.sum()), V0=V0_sum, runoff_out=host.runoff_out - runoff0, subsurf_out=host.subsurf_out - subsurf0,
+                   runoff0=runoff0, subsurf0=subsurf0, ledger_version=2,            # the meters' start baselines (a replay's host carries the original run's); version 2 = start-relative
                    Q_outlet=outlet_cum, pending=pending, pending0=pending0, exchange=exchange_cum, spill=spill_cum, **{"return": return_cum},
                    over_pond_on_trip=over_pond_cum, rejected=rejected, trips_accepted=trips_accepted, t_end=t,
                    exchange_proposed=proposed_cum, exchange_accepted=exchange_cum, exchange_gap=gap_cum, exchange_gap_after=gap_after_cum,
