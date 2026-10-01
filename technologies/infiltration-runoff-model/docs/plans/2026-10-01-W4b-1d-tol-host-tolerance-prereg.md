@@ -1,0 +1,180 @@
+# W4b-1d-tol pre-registration — the host-tolerance diagnostic from identical chunk-start states
+
+**Date:** 2026-10-01 (registered before any build or run). **Parent:** W4b-1d-diag (prereg
+`2026-09-30-W4b-1d-diag-iterate-archive-replay-prereg.md`, record
+`validation/sanity/W4b-1d-diag_iterate_archive_replay__2026-09-30.md` §10) and its Codex review
+(`validation/sanity/W4b-1d-diag_critical_review__2026-09-30.md`, practical step 2: "run one bounded solver diagnostic …
+hold the original accepted duration (using the archived `dt`, not timestamp subtraction), pending input, host restart and
+carried step, network and radial state fixed. Establish the baseline, then tighten only the host nonlinear tolerance by
+predeclared factors. Keep the interface budget, relaxation and sub-model settings fixed … Archive the native solver
+step/iteration histories … Do not infer a pressure error directly from the host's algebraic residual threshold").
+**Status:** FINAL when committed; deviations go in §7 before the affected gate is evaluated.
+
+**Approved by Arik 2026-10-01:** "proceed with codex's order" on the reply that put this diagnostic first in the
+review's order (step 2), ahead of W4b-1e (step 3).
+
+**Label.** W4b-1d-tol ("the host-tolerance diagnostic"). It changes nothing in the registered algorithm of W4b-1d and
+nothing in the host's registered solver settings; no gate of W4b-1d or W4b-1d-diag is re-read (R-E's and C1″'s FAILs
+stand, T1 stays FAIL-INCOMPLETE). W4b-1e, W4b-1f, W4b-1g keep their labels and follow.
+
+## 0. What this package is
+
+One bounded solver diagnostic, no physics change, no change to the registered loop, no ladder: from three ORIGINAL
+chunk-start checkpoints of the clay run X0 (rows 17, 21, 254 — the first-wetting chunk that converged, and two of the
+flagged ones), the retained attempt is replayed as ONE forced chunk with everything held fixed — the archived chunk
+length, the pending volume, the host's restart incl. its carried native step, the network and radial states, the
+interface budget / relaxation / sub-model settings — first at the registered host tolerance, where the replay must
+reproduce X0's retained attempt to the bit (the baseline), then with ONLY the host's nonlinear residual tolerance
+tightened by pre-declared factors; and, at every factor, the same chunk under a last-bit perturbation of its length (the
+perturbation the W4b-1d-diag review found in X4), so that the host's response-map spread at (nearly) identical inputs is
+measured as a function of the tolerance. What comes out: whether the host's response is irreproducible at the 0.1 mm
+level because of its tolerance (then a tighter tolerance is a candidate to register, with its measured cost), or not
+(then the next solver experiment is about the relaxation or the sub-models' accuracy), or whether the tolerance cannot
+be tightened at all with the present inner solver (then the question is the solver's configuration). Nothing here
+selects a setting for the registered algorithm.
+
+Facts from the code and the archives this registration rests on, read at registration time (NOT predictions):
+
+- **The host's native solver** (`parflow_host.build_host_run`): ParFlow's bundled KINSOL with
+  `Solver.Nonlinear.ResidualTol = cfg.tol = 1e-6` on every rung of the per-chunk retry ladder except rung 2, which sets
+  `1e-5` (`LADDER = (dict(), dict(dt_div=4.0), dict(tol=1e-5), dict(maxfail=9))`); `StepTol 1e-16`, `MaxIter 200`,
+  `EtaChoice EtaConstant 1e-3`, `Globalization LineSearch`, the analytic Jacobian, GMRES with Krylov dimension 20 and 2
+  restarts, PFMG; the native time step grows by 1.3 from the carried step `dt0 = min(ParFlow's last step, dt)`,
+  `MaxConvergenceFailures 3`. The stop test (`kinsol.c`, `KINStop`): SUCCESS (return 1) when the scaled MAX norm of the
+  residual (`KINScFNorm`) ≤ fnormtol; before that test, return 3 (`KINSOL_STEP_LT_STPTOL`) when the scaled Newton step
+  < StepTol; return 2 (`INITIAL_GUESS_OK`) when the initial residual ≤ 0.01 × fnormtol. ParFlow's wrapper
+  (`kinsol_nonlin_solver.c`) accepts returns 1 and 2 only — a return-3 step is a convergence failure, retried at a
+  smaller native step. The printed `fnorm` on the `KINSol nni=` lines is the L2 norm, not the max norm the test uses.
+  The residual's units (`nl_function_eval.c`): the discretized volume balance per cell and step [m³] — the accumulation
+  term `(s·ρ − s_old·ρ_old)·φ·vol`, the flux terms `dt·u`. A tolerance of 1e-6 m³ per cell is a VOLUME; its pressure
+  equivalent is not a fixed number (in a cell of 3.9e-3 m³ it is of the order of millimetres where the specific
+  moisture capacity is ~0.1 /m and far larger in a saturated cell, where the balance is carried by the fluxes) — the
+  review's instruction stands: no pressure error is inferred from the threshold; the experiment measures.
+- **X0's native solves** (`~/parflow-runs/w4b1dd/V2_L1/*.out.kinsol.log`, 643 host runs): 2,542 native steps, all at
+  `fnormtol 1e-6` (every run on rung 0, `a0`; no ladder retry in X0); returns 2,400 success and 142 step-tolerance stops
+  (5.6 %, each a convergence failure retried); Newton iterations per step median 3, 90th percentile 19, maximum 138,
+  with long stagnating tails (e.g. `c0016a0` step 2: 15 iterations with the L2 norm moving 4.5376e-6 → 4.5369e-6); the
+  L2 norm at termination exceeds 1e-6 on 71.8 % of the steps (the max norm, which the test uses, is not printed). The
+  three rows' runs: row 17's five host runs 5–8 steps, Newton counts up to 66 per step, one step-tolerance stop; row 21's
+  24 runs (three attempts × 8) 4–10 steps, up to 55 per step, 5 step-tolerance stops; row 254's 24 runs 3–7 steps, ≤ 6
+  per step, none.
+- **The three rows** (X0's archive and checkpoints; the series row = the host chunk + 1): row 17 — checkpoint `c0017`
+  (host k 16, ic `c0015r4a0.out.press.00001.pfb`, carried step 3.0497e-4 d, pending 11.934 L, V 111.319 L), retained
+  attempt 0, dt **0.003271** d, 5 iterates, 297.2, 150.3, 4.77, 3.47, 0.677 (converged), host runs `c0016a0` …
+  `c0016r4a0`; X0's timestamp difference t[17] − t[16] = 0.003271000000000003. Row 21 — `c0021` (k 20,
+  `c0019r22a0.out.press.00001.pfb`, carried step 1.4516e-4, pending 2.940 L, V 148.867 L), retained attempt 2 (after two
+  halvings), dt **0.0007859999999999999** (7.86e-4), 8 iterates, 401.4, 180.4, 88.8, 15.3, 87.9, 12.7, 11.2, 88.216
+  (flagged), runs `c0020r16a0` … `c0020r23a0`; timestamp difference 0.000786000000000002. Row 254 — `c0254` (k 253,
+  `c0252r5a0.out.press.00001.pfb`, carried step 7.205e-4, pending 1.994 L, V 205.118 L), retained attempt 2, dt
+  **0.0035199999999999997** (3.52e-3), 8 iterates, 111.9, 17.9, 19.0, 15.1, 11.0, 3.90, 3.31, 14.916 (flagged), runs
+  `c0253r16a0` … `c0253r23a0`; timestamp difference 0.0035199999999999676. On every row the archived dt added to the
+  checkpoint's t reproduces X0's t[row] exactly, and the timestamp difference differs from the archived dt in its last
+  bits — the registered perturbation.
+- **The X4 observation** (W4b-1d-diag record §6, correction of 2026-10-01): at row 17 under the perturbed dt the inputs
+  of iterate 4 agreed with X0's to 3.051e-14 m (far pressures), 8.7e-19 m³ (V_mid) and 6.349e-16 m³/d (accepted
+  exchange), the iterates 0–3's host outputs were bit-equal, and iterate 4's host output far pressures differed by
+  **0.086791 mm** (X0's residual 0.135401 mm, X4's 0.222192). The Aitken weight is scale-invariant in the residual, so
+  the tighter tol_p of X4 does not enter its iterates 0–4.
+- **The replay mechanism** (W4b-1d-diag M18): `run(start=ck, src_dir=, schedule=[dt], t_end=t_start + dt)` with
+  `on_limit = "flag"` (a forced schedule forbids halving). Each retained attempt was its chunk's LAST attempt (row 17 had
+  none; rows 21 and 254 had reached `max_halvings`), so a single forced chunk of the retained dt with `max_iter 8` runs
+  the same iterates from the same inputs — the baseline's reproduction of X0 is a test of this, not an assumption. R1
+  (W4b-1d-diag) established that a fresh-host replay from a checkpoint is deterministic to the bit.
+
+## 1. Questions
+
+1. **B0 — does the one-chunk replay reproduce the retained attempt?** (the construction; a gate)
+2. **B1 — does the override set the tolerance it claims?** (every native step's `fnormtol used`; a gate)
+3. **H1 — what does tightening the host's residual tolerance do** to the native solves (Newton counts, step-tolerance
+   stops, convergence failures, the ladder rung, the wall) and to the interface loop (the iterate history, the final
+   residual, the flag)? (readings with registered predictions)
+4. **H2 — does the host's response-map spread at (nearly) identical inputs shrink with the tolerance?** (the
+   discriminating reading, with a registered prediction and a registered decision reading)
+
+## 2. Construction
+
+### 2.1 M19 — the host tolerance factor and the native-solve record
+
+`ParFlowHost(..., tol_factor=1.0)`: every ladder rung's `ResidualTol` is multiplied by the factor (rung 0: 1e-6·f; rung
+2: 1e-5·f) before it is written to the pfidb; the default 1.0 leaves the written value bit-identical. `run_coupled(…,
+host_tol_factor=1.0)` passes it. Every host row carries `native`: the KINSOL log's per-step record (the step's time,
+its Newton iterations, the initial and final printed residual norm, the return code, the fnormtol used) and the run's
+summary (steps, Newton total and maximum per step, step-tolerance stops, convergence failures = returns other than 1
+and 2, the ladder rung used), parsed by `pf_logs.kinsol_steps`; the iterate archive's `host` entry carries `native` and
+the rung (archive schema 3, a superset of schema 2; `ITERATES_SCHEMA` updated).
+
+### 2.2 The run set (`parflow/cases/w4b1dt_diag.py --gates Y0,Y1,Y2,W4b1dt_summary`, `~/parflow-runs/w4b1dt/`)
+
+For each row r ∈ {17, 21, 254}, factor f ∈ {1, 0.1, 0.01, 0.001} and perturbation p ∈ {dt, dt′}: one replay
+`r<row>_f<f>_<p>` from X0's checkpoint `c<row>` with `schedule = [dt_p]`, `t_end = t_start + dt_p`, `FEEDBACK_1D` with
+`on_limit = "flag"` (otherwise unchanged: tol_p 2e-4, max_iter 8, Aitken, ω₀ 0.5), `archive_iterates = True`,
+`host_tol_factor = f`, the host restored from the checkpoint through `restore_from` (the chunk-start PFB copied from
+X0's directory). dt = the archived retained dt (`schedule_from_records`); dt′ = X0's timestamp difference t[r] − t[r−1]
+(differs from dt in the last bits on all three rows; had it not, the next representable double would have been used).
+24 one-chunk replays, each in its own fresh directory (`_fresh_dir`'s rule: an existing directory is moved aside, never
+overwritten). Gates run in their own processes: **Y0** = f = 1, both p (6 replays) → B0, the f = 1 part of B1, the
+f = 1 reading of H2; **Y1** = f ∈ {0.1, 0.01, 0.001}, p = dt (9) → B1, H1; **Y2** = f ∈ {0.1, 0.01, 0.001}, p = dt′ (9) →
+H2. A replay whose host stalls on every ladder rung (the coupler raises) is recorded as `infeasible` for that (r, f, p)
+with its native records, and the gate continues: infeasibility is a registered outcome (P-1), not a stop.
+
+Cost: X0's host runs took 0.3–0.5 s each at f = 1; a one-chunk replay ≈ 8 host runs + the fresh-host restore ≈ 15–30 s;
+at tighter tolerances a native solve may take many more Newton iterations and convergence-failure retries, and the
+ladder's rungs (step/4, the scaled tol, maxfail 9) may be used: budget ≈ 15 min wall — an expectation, not a gate.
+
+### 2.3 The readings — definitions fixed here
+
+- **Per replay:** the iterate history (scaled by tol_p 2e-4) and the final residual, converged / flagged, the retained
+  iterate's accepted exchange, capture, return and spill over the chunk, the host's runoff over the chunk, the end
+  inventories (V, pending), every host run's native summary (steps, Newton total and max per step, step-tolerance stops,
+  convergence failures, rung, wall), the fnormtol read back from every kinsol log, the replay's wall.
+- **H2 per (row, f):** the pair (p = dt, p = dt′) compared iterate by iterate: the input agreement |ΔΨ_in|max [m],
+  |ΔV_mid,in|max [m³], |Δaccepted|max [m³/d]; the output difference |ΔΨ_out|max [mm]. The **same-input divergence** = the
+  FIRST iterate at which |ΔΨ_out|max > 1e-9 m while the inputs agree to |ΔΨ_in|max ≤ 1e-10 m and |ΔV_mid,in|max ≤ 1e-12
+  m³; the **spread** = |ΔΨ_out|max at that iterate. If the pair never diverges within the attempt (the perturbation lands
+  on the same floating path), the spread reads 0 and that (row, f) carries NO H2 reading. Also reported at the divergence
+  iterate: the two host runs' native step tables (steps, Newton counts, returns) — whether the two solves took different
+  native paths.
+
+## 3. Gates (criteria fixed here; every number reported)
+
+| Gate | Statement | Criterion / registered prediction |
+|---|---|---|
+| **B0** (the construction) | each row's f = 1, p = dt replay against X0's retained attempt | PASS ⇔ the iterate count and the flag equal; every iterate's scaled residual within 1e-10 relative (floor 1e-12); the row's end `V_seg`, `exchange_wet`, `network_inflow` within 1e-10 relative; the host run names repeat X0's; every host run's native step table (step times, Newton counts, return codes) equals X0's. Prediction: PASS. If FAIL: the differing quantity reported, the construction deviation logged and fixed, Y0 re-run ONCE; a second FAIL **stops** Y1 and Y2 |
+| **B1** (the override) | every replay's kinsol logs and pfidbs | PASS ⇔ every native step's `fnormtol used` = f × the rung's registered tol (1e-6; 1e-5 on rung 2) within 1e-12 relative, AND the f = 1 replays' pfidbs equal X0's on every `Solver.*` key, AND the f < 1 replays' pfidbs differ from X0's on `Solver.Nonlinear.ResidualTol` only. Prediction: PASS. A FAIL is a construction failure: fixed, the affected gate re-run ONCE |
+| **H1** (readings; no pass / fail) | Y1 against Y0 | (P-1, feasibility) at f = 0.001 at least one of the three rows shows native solves that do not meet the tolerance within the budget — step-tolerance stops or convergence failures rising to a ladder retry (rung ≥ 1) on at least one host run, or an `infeasible` replay; (P-2, the loop, the inexact-inner-solve hypothesis's prediction) at f ≤ 0.01 the flagged rows 21 and 254 converge (final scaled residual ≤ 1 within 8 iterates) — read held / not held per row, with the registered caveat that one sequence's convergence is itself sensitive to the perturbation (X4's row 17), so P-2 is reported beside H2 and is not decisive alone |
+| **H2** (the discriminating reading; no pass / fail) | Y0 and Y2 pairs | the f = 1 pair at row 17 is a consistency check: its p = dt′ replay's iterates 0–4 equal A_tight's row 17 iterates 0–4 (W4b-1d-diag X4) to 1e-10 and the pair's same-input divergence is at iterate 4 with spread 0.086791 mm (if not, a deviation to understand before H2 is read); the prediction under the inexact-inner-solve hypothesis: on every row whose pair diverges at f = 1, the spread at f = 0.01 AND at f = 0.001 is ≤ 1/10 of the f = 1 spread (row 17: ≤ 0.0087 mm). Read held / not held per row |
+| **The decision reading** (registered here; read after H1 and H2; not a gate) | | **"host-tolerance-sensitive"** ⇔ H2's prediction held on ≥ 2 of the rows whose pair diverges at f = 1 — then a tighter host tolerance is a candidate change for a separate registration on the clay run, with its measured cost from H1. **"Not resolved by the host tolerance"** ⇔ H2's prediction not held on ≥ 2 such rows — then the next solver experiment addresses the relaxation or the sub-models' accuracy. **"Infeasible"** ⇔ at f ≤ 0.01 the tolerance cannot be met (P-1's signature on every row) — then the question is the inner solver's configuration (Jacobian, preconditioner, step control), not the tolerance alone. Fewer than 2 rows with a divergent pair at f = 1: **"no reading"** (reported as such; the perturbation did not discriminate) |
+
+## 4. What is built (TDD; mock tests without ParFlow)
+
+`pf_logs.kinsol_steps(path)` (per-step records and the summary; tested on synthetic logs with a step-tolerance stop and
+an `INITIAL_GUESS_OK` block, in `parflow/cases/test_pf_logs.py`); `ParFlowHost(tol_factor=)` and the row's `native`
+(the factor's effect on the pfidb tested by building the run object and reading its `ResidualTol` back, no ParFlow
+run; the native record on a synthetic log); `run_coupled(host_tol_factor=)`; the iterate archive's `host.native` and
+`host.rung` (schema 3); the driver `parflow/cases/w4b1dt_diag.py` (Y0–Y2, the readings of §2.3, the gates B0 / B1, the
+H1 / H2 readings, the decision reading → `W4b1dt_gates.json`, the summaries `W4b1dt.json`); its tests
+(`network/tests/test_w4b1dt_diag.py`, on the responding mock): (i) a one-chunk forced replay from a chunk-start
+checkpoint reproduces that chunk's iterate history and series (the B0 clauses), and a wrong checkpoint fails them; (ii)
+the same-input divergence and spread on synthetic iterate pairs (no divergence → no reading; divergence at the
+registered thresholds; the inputs-differ case excluded); (iii) the B1 clause on synthetic logs and key dictionaries;
+(iv) the decision reading's four outcomes on synthetic H2 / H1 inputs.
+
+## 5. Order, cost, stop rules (correctness stops only; no count or wall-time clause is a stop)
+
+1. This file committed. 2. The build with its tests; **stop** if any test of §4 fails after the build (no ParFlow). 3.
+Y0; B0 and B1's f = 1 part read. **Stop** Y1 / Y2 after a second B0 FAIL (the one fix-and-re-run of §3 used). 4. Y1,
+Y2; B1, H1, H2 and the decision reading. 5. Record `validation/sanity/W4b-1d-tol_host_tolerance_diagnostic__2026-10-01.md`,
+plan §12 row, memory, commit; stop for review. Budget: build ≈ 3 h, runs ≈ 15 min wall. The X0 archives and
+checkpoints in `~/parflow-runs/w4b1dd/` are read, never written.
+
+## 6. Out of scope, stated
+
+Any change to the registered algorithm of W4b-1d or to the host's registered solver settings (the factor is a labelled
+diagnostic on replays only; the default is bit-identical); the ladder's rules; a re-run of X4 or of any W4b-1d run; a
+re-reading of any W4b-1d or W4b-1d-diag gate; the loam pad and V3; W4b-1e's questions; a claim about the physical
+construction (W4b-1f / W4b-1g); the selection of a solver setting for the registered algorithm (a separate registration
+if the decision reading supports one); any validation claim; any retuning.
+
+## 7. Deviations (logged as they happen, before the affected gate is evaluated)
+
+(none at registration)
