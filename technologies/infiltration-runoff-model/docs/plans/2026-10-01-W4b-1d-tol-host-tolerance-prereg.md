@@ -178,3 +178,15 @@ if the decision reading supports one); any validation claim; any retuning.
 ## 7. Deviations (logged as they happen, before the affected gate is evaluated)
 
 (none at registration)
+
+1. **2026-10-01, §0's X4 fact (found while building H2's reader, before any run):** "the iterates 0–3's host outputs were
+   bit-equal" overstated the W4b-1d-diag reading (whose record §6 correction and prereg §7 deviation 10 carry the same
+   wording): read from the archives at full precision, X0's and A_tight's row-17 outputs at iterates 0–3 agree to
+   ≤ 5.7e-14 m (far pressures; the inputs to ≤ 3.1e-14 m) — rounding-level agreement, not bit equality — and iterate 4's
+   output difference is 8.679e-5 m. H2's thresholds (§2.3: inputs within 1e-10 m / 1e-12 m³, divergence above 1e-9 m)
+   are unaffected; the W4b-1d-diag record and prereg receive the same dated correction at this package's landing.
+2. **2026-10-01, the decision reading's precedence (fixed while building the evaluator, before any run):** §3 did not
+   order the four outcomes where they could overlap. Fixed: "infeasible" is read first (a spread measured at a tolerance
+   the host did not meet is not a reading of that tolerance), then "host-tolerance-sensitive" / "not resolved" on the
+   rows whose f = 1 pair diverges, else "no reading"; a split (one row held, one not) among exactly two divergent rows
+   reads "no reading".

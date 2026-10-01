@@ -142,6 +142,61 @@ def kinsol_summary(kinsol_log_path):
             "codes": dict(Counter(c for c in codes if c not in KINSOL_OK)), "last": codes[-1] if codes else None}
 
 
+def kinsol_steps(kinsol_log_path):
+    """W4b-1d-tol M19 (prereg 2026-10-01 §2.1): one record per `KINSOL starting step` block -- the step's time, its
+    Newton iterations (`nni`), the printed initial and final residual norms (the L2 norm `fnorm`, NOT the max norm the
+    stop test uses), the return code (as `kinsol_returns` reads it: 2 for an INITIAL_GUESS_OK block without a return
+    line) and the `fnormtol used`. [] without a log."""
+    if not os.path.exists(kinsol_log_path):
+        return []
+    text = open(kinsol_log_path, errors="ignore").read()
+    out = []
+    for blk in re.split(r"KINSOL starting step for time", text)[1:]:
+        rec = dict(t=float(blk.split(None, 1)[0]), nni=0, fnorm0=None, fnorm=None, ret=None, fnormtol=None)
+        m = re.search(r"fnormtol\s+used:\s+([0-9.eE+-]+)", blk)
+        if m:
+            rec["fnormtol"] = float(m.group(1))
+        m = re.search(r"KINSolInit nni=\s*\d+\s+fnorm=\s*([0-9.eE+-]+)", blk)
+        if m:
+            rec["fnorm0"] = float(m.group(1))
+        for m in re.finditer(r"KINSol nni=\s*(\d+)\s+fnorm=\s*([0-9.eE+-]+)", blk):
+            rec["nni"], rec["fnorm"] = int(m.group(1)), float(m.group(2))
+        m = re.search(r"KINSol return value\s+(-?\d+)", blk)
+        if m:
+            rec["ret"] = int(m.group(1))
+        else:
+            its = re.search(r"Nonlin\. Its\.:\s+(\d+)", blk)
+            if its and int(its.group(1)) == 0:
+                rec["ret"] = KINSOL_INITIAL_GUESS_OK
+        if rec["ret"] is not None:
+            out.append(rec)
+    return out
+
+
+def kinsol_native(kinsol_log_path):
+    """The run's native summary over `kinsol_steps`: steps, Newton total / max, step-tolerance stops (return 3),
+    failures (returns other than 1 and 2), the fnormtol values seen, the per-step lists. None without a log."""
+    st = kinsol_steps(kinsol_log_path)
+    if not st:
+        return None
+    return dict(steps=len(st), nni_total=int(sum(s["nni"] for s in st)), nni_max=int(max(s["nni"] for s in st)),
+                step_tol_stops=int(sum(1 for s in st if s["ret"] == 3)), failures=int(sum(1 for s in st if s["ret"] not in KINSOL_OK)),
+                fnormtol=sorted({s["fnormtol"] for s in st if s["fnormtol"] is not None}),
+                t=[s["t"] for s in st], nni=[s["nni"] for s in st], ret=[s["ret"] for s in st],
+                fnorm0=[s["fnorm0"] for s in st], fnorm=[s["fnorm"] for s in st])
+
+
+def read_pfidb(path):
+    """A ParFlow .pfidb as {key: value-string}: the file is a count, then (key length, key, value length, value)."""
+    lines = open(path).read().split("\n")
+    n = int(lines[0].strip())
+    out, i = {}, 1
+    for _ in range(n):
+        out[lines[i + 1]] = lines[i + 3]
+        i += 4
+    return out
+
+
 def last_solve_ok(kinsol_log_path):
     """True/False from the final KINSol return; None when there is no KINSOL log to judge from."""
     codes = kinsol_returns(kinsol_log_path)

@@ -290,8 +290,9 @@ validation claim; any retuning.
     archived `dt` (`schedule_from_records`, checked to tile the window); the landed X4 is kept as run and labelled
     (`dt_from_timestamps`). Not re-run (no re-run without a registered change; the next experiment registers it).
     Codex's row-17 observation stands as a reading of the landed X4: the two runs' inputs at iterate 4 agree to 3.1e-14 m
-    (far pressures) and 6.3e-16 m³/d (accepted exchange), their host outputs differ by 0.086791 mm, after bit-equal
-    outputs at iterates 0–3 — sensitivity to a tiny numerical perturbation in that evaluation.
+    (far pressures) and 6.3e-16 m³/d (accepted exchange), their host outputs differ by 0.086791 mm, after outputs
+    agreeing to ≤ 5.7e-14 m at iterates 0–3 (rounding-level, not bit-equal: corrected 2026-10-01, W4b-1d-tol prereg §7
+    deviation 1) — sensitivity to a tiny numerical perturbation in that evaluation.
 11. **2026-10-01, the first X1's native directories (the review's practical step 1):** the re-run of deviation 5 replaced
     `A_replay` / `B_replay` (the JSON readings were kept, the directories were not). Rule from here: a replay never
     overwrites an existing run directory — `_fresh_dir` moves it aside as `<tag>__superseded_<stamp>` (tested).

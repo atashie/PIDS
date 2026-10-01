@@ -346,8 +346,9 @@ window B: T1 FAIL-INCOMPLETE (all converged False; tight iters mean 14.75)
   pending by **+3.066 mL** — these sit beside the flux differences when the experiment is read.
 - **Sensitivity, not an isolated flag-error bound.** Rows 19, 21 and 22 converging at 0.02 mm establishes convergence
   from nearby, altered chunk-start states under the accepted durations — not from their X0 checkpoints with only a
-  tighter tolerance and a larger budget. A row-17 observation from the two archives: X0's and X4's inputs agree to the
-  bit through iterate 3 (far pressures, V_mid, the accepted exchange ≤ 1.7e-15 m³/d; the host outputs equal), at
+  tighter tolerance and a larger budget. A row-17 observation from the two archives: X0's and X4's inputs agree through iterate 3 to ≤ 2.9e-14 m (far
+  pressures), ≤ 1.0e-16 m³ (V_mid) and ≤ 1.7e-15 m³/d (the accepted exchange), with the host outputs agreeing to ≤ 5.7e-14
+  m — rounding-level, not bit-equal (corrected 2026-10-01, W4b-1d-tol prereg §7 deviation 1) — at
   iterate 4 the inputs still agree to 3.1e-14 m and 6.3e-16 m³/d, yet the host's output far pressures differ by
   **0.086791 mm** (X0's residual 0.135401 mm, X4's 0.222192) — before X0 stops. Evidence of sensitivity to a tiny
   numerical perturbation in that evaluation, which supports checking the inner solve's accuracy and the native step

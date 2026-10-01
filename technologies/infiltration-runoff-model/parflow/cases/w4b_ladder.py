@@ -819,8 +819,9 @@ def chain(cfg, kind, S_drain, r_out=R_OUT, far="ring", profile="continuous"):
 T_DD = 1.05                                                       # W4b-1c T2': the drain-downs' length [d]
 
 
-ITERATES_SCHEMA = dict(                                           # iterates.json (M17); schema 2 after the Codex W4b-1d-diag review (2026-10-01, finding 3)
-    version=2,
+ITERATES_SCHEMA = dict(                                           # iterates.json (M17); schema 2 after the Codex W4b-1d-diag review (2026-10-01, finding 3); 3 = W4b-1d-tol M19
+    version=3,
+    host_native="host.native = the host run's KINSOL record (steps, Newton total / max, step-tolerance stops, failures, fnormtol, per-step t / nni / ret / fnorm0 / fnorm; pf_logs.kinsol_native); host.rung = the ladder rung used; host.tol_used = the ResidualTol written (cfg.tol x the rung x the host's tol_factor)",
     E="the sub-models' exchange per segment [m^3/d] AFTER the availability correction (Ew / Ed / F likewise)",
     E_proposal="the exchange per segment BEFORE the availability correction (Ew_proposal / Ed_proposal / F_proposal likewise); absent (None) in schema-1 archives",
     accepted="the exchange the network actually gave up [m^3/d]; gap_m3 = sum|E_proposal - accepted| dt",
@@ -832,15 +833,16 @@ ITERATES_SCHEMA = dict(                                           # iterates.jso
 
 def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, entry_gate=True, log=None, mapping="band",
                 submodel_dt_frac=1.0 / 64, elevation=False, profile="continuous", picard=None, drain_down=None, feedback=None,
-                archive_iterates=False, checkpoints=False, start=None, src_dir=None, schedule=None, t_end=None):
+                archive_iterates=False, checkpoints=False, start=None, src_dir=None, schedule=None, t_end=None, host_tol_factor=1.0):
     """One coupled run (prereg §2): the pond-only drain with the ladder, the adaptive chunk on the extrapolated
     inflow with the 5 % margin, snapped to the rain switch, one clock; the chain with the two-part wall and the
     exchange correction; the far-field option `far` (ring | kernel | ring_uniform | ring_1m). `refine` scales the
     nominal chunks AND the adaptive ratio (the rain-off refinement check, §2.4). W4b-1d-diag (prereg 2026-09-30):
     `archive_iterates` writes iterates.json (M17), `checkpoints` writes checkpoints/c<row>.npz per chunk start (M18;
     row = the chunk's index in the archived series, 1-based), `start` / `src_dir` / `schedule` / `t_end` replay from a
-    checkpoint (the host restored through restore_from before any chunk)."""
-    host = ph.ParFlowHost(cfg, wd, ic=("hydrostatic", Z_WT))
+    checkpoint (the host restored through restore_from before any chunk). W4b-1d-tol M19: `host_tol_factor` scales the
+    host's residual tolerance on every ladder rung (a labelled diagnostic; 1.0 = the registered deck)."""
+    host = ph.ParFlowHost(cfg, wd, ic=("hydrostatic", Z_WT), tol_factor=host_tol_factor)
     net, seg_sump, seg_kernel, z_rim, spill_to, far_field, info, return_to = chain(cfg, kind, S_drain, r_out=r_out, far=far, profile=profile)
     sub = dict(soil=ph.vg_of(cfg), n=N_SUB, r_out=r_out)
     dd = drain_down is not None                                   # W4b-1c T2': no rain, the chain filled at t = 0
@@ -869,7 +871,7 @@ def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, ent
     i6 = int(np.argmin(np.abs(res.times - STORM)))
     m_s = res.times[1:] <= STORM + 1e-9
     dts = np.diff(res.times)
-    out = dict(construction=info, mapping=mapping, submodel_dt_frac=submodel_dt_frac, refine=refine, elevation=bool(elevation),
+    out = dict(construction=info, mapping=mapping, submodel_dt_frac=submodel_dt_frac, refine=refine, elevation=bool(elevation), host_tol_factor=float(host_tol_factor),
                profile=profile, picard=(dict(picard) if picard else None), drain_down=drain_down, t_end=t_end,
                feedback=(dict(feedback) if feedback else None),
                feedback_iters_mean=float(res.fb_iters[1:].mean()) if feedback else 0.0, feedback_iters_max=int(res.fb_iters[1:].max()) if feedback else 0,

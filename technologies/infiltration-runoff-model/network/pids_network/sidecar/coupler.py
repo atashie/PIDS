@@ -654,7 +654,9 @@ class Coupler:
                                                       trips_accepted=int(hs["trips_accepted"]), drain_req_m3_per_d=float(hs["drain_req_m3_per_d"]),
                                                       return_m3_per_d=float(hs["ret_total"]), spill_m3_per_d=float(sum(hs["spill"].values())),
                                                       cap_bound=[bool(b) for b in hs["cap_bound"]],
-                                                      run_name=(rows[-1].get("name") if rows else None))),
+                                                      run_name=(rows[-1].get("name") if rows else None),
+                                                      native=(rows[-1].get("native") if rows else None),     # W4b-1d-tol M19 (schema 3)
+                                                      rung=(rows[-1].get("attempt") if rows else None), tol_used=(rows[-1].get("tol_used") if rows else None))),
                    capture_diag_m3=(None if hs is None else self._capture_diag(dt, hs, cells_all)))
         self.fb_iterates.append(rec)
 

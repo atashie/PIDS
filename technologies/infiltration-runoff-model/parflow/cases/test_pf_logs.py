@@ -149,3 +149,34 @@ def test_dump_time_reads_the_dumpfile_column_and_flags_the_near_miss(tmp_path):
     assert pf_logs.dump_time(str(tmp_path / "none.out.log")) is None and not pf_logs.dump_at(str(tmp_path / "none.out.log"), 1.0)
     r = tmp_path / "x.out.log"; r.write_text(LOG)                        # the old fixture has no dump row
     assert pf_logs.dump_time(str(r)) is None
+
+
+def test_kinsol_steps_and_native_read_every_step_s_newton_count_norms_return_and_fnormtol(tmp_path):
+    # W4b-1d-tol M19 (prereg 2026-10-01 §2.1): a success, a step-tolerance stop (return 3: a convergence failure retried
+    # at a smaller step) and an INITIAL_GUESS_OK block without a return line
+    log = tmp_path / "x.out.kinsol.log"
+    log.write_text(
+        "\nKINSOL starting step for time 0.000396\nscsteptol used:        1e-16 \nfnormtol  used:        1e-06 \n"
+        "KINSolInit nni=    0  fnorm=      3.255572603632222e-05  nfe=     1 \nKINSol nni=    1 fnorm=      8.399799220933351e-06 nfe=     2\n"
+        "KINSol nni=    2 fnorm=      6.177464488917919e-06 nfe=     4\nKINSol nni=    3 fnorm=      6.010394038668499e-06 nfe=     7\n"
+        "KINSol return value 1\n---KINSOL_SUCCESS\n\n-------\n Nonlin. Its.:               3                 3\n-------\n"
+        "\nKINSOL starting step for time 0.000912\nscsteptol used:        1e-16 \nfnormtol  used:        1e-08 \n"
+        "KINSolInit nni=    0  fnorm=      4.280341659293845e-05  nfe=     1 \nKINSol nni=    1 fnorm=      7.017257415469913e-06 nfe=     2\n"
+        "KINSol return value 3\n---KINSOL_STEP_LT_STPTOL\n\n-------\n Nonlin. Its.:               1                 4\n-------\n"
+        "\nKINSOL starting step for time 0.000654\nscsteptol used:        1e-16 \nfnormtol  used:        1e-08 \n"
+        "KINSolInit nni=    0  fnorm=      7.0e-11  nfe=     1 \n\n-------\n Nonlin. Its.:               0                 4\n-------\n")
+    st = pf_logs.kinsol_steps(str(log))
+    assert [s["t"] for s in st] == [0.000396, 0.000912, 0.000654] and [s["nni"] for s in st] == [3, 1, 0] and [s["ret"] for s in st] == [1, 3, 2]
+    assert st[0]["fnorm0"] == 3.255572603632222e-05 and st[0]["fnorm"] == 6.010394038668499e-06 and st[0]["fnormtol"] == 1e-6
+    assert st[1]["fnormtol"] == 1e-8 and st[2]["fnorm"] is None and st[2]["fnorm0"] == 7e-11
+    n = pf_logs.kinsol_native(str(log))
+    assert n["steps"] == 3 and n["nni_total"] == 4 and n["nni_max"] == 3 and n["step_tol_stops"] == 1 and n["failures"] == 1
+    assert n["fnormtol"] == [1e-8, 1e-6] and n["ret"] == [1, 3, 2] and n["nni"] == [3, 1, 0]
+    assert pf_logs.kinsol_steps(str(tmp_path / "none")) == [] and pf_logs.kinsol_native(str(tmp_path / "none")) is None
+    assert pf_logs.kinsol_returns(str(log)) == [1, 3, 2]                                       # the two readers agree on the codes
+
+
+def test_read_pfidb_parses_the_count_key_value_layout(tmp_path):
+    p = tmp_path / "x.pfidb"
+    p.write_text("2\n21\nBCPressure.PatchNames\n13\nx_lower upper\n28\nSolver.Nonlinear.ResidualTol\n5\n1e-06\n")
+    assert pf_logs.read_pfidb(str(p)) == {"BCPressure.PatchNames": "x_lower upper", "Solver.Nonlinear.ResidualTol": "1e-06"}

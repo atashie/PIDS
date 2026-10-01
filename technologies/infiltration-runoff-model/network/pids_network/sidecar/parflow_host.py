@@ -415,10 +415,11 @@ def ledger_row(net_top_in, source_in, dS, dPond, overland_out):
                 overland_out=float(overland_out), resid=float(resid))
 
 
-def ladder_settings(attempt, dt0, tol, maxfail):
-    """(dt0, tol, maxfail) for ladder attempt `attempt` (0-based)."""
+def ladder_settings(attempt, dt0, tol, maxfail, tol_factor=1.0):
+    """(dt0, tol, maxfail) for ladder attempt `attempt` (0-based). W4b-1d-tol M19 (prereg 2026-10-01 §2.1):
+    `tol_factor` scales EVERY rung's residual tolerance (rung 2's own 1e-5 included); 1.0 is bit-identical."""
     s = LADDER[attempt]
-    return rnd(dt0 / s.get("dt_div", 1.0)), s.get("tol", tol), s.get("maxfail", maxfail)
+    return rnd(dt0 / s.get("dt_div", 1.0)), float(s.get("tol", tol)) * float(tol_factor), s.get("maxfail", maxfail)
 
 
 # ---- the ParFlow run -------------------------------------------------------------------------------
@@ -604,9 +605,12 @@ def specific_storage_change(cfg, press0, satur0, press1, satur1):
 class ParFlowHost:
     """The W3 host contract on ParFlow (see the module docstring). One chunk = one ParFlow run."""
 
-    def __init__(self, cfg, work_dir, psi_i=-150.0, dt0=None, keep=True, ic=None):
-        """ic = ('const', psi) [default: psi_i] | ('hydrostatic', z_wt) (W4b M1: the references' water table)."""
+    def __init__(self, cfg, work_dir, psi_i=-150.0, dt0=None, keep=True, ic=None, tol_factor=1.0):
+        """ic = ('const', psi) [default: psi_i] | ('hydrostatic', z_wt) (W4b M1: the references' water table).
+        tol_factor (W4b-1d-tol M19): a labelled diagnostic -- every ladder rung's Solver.Nonlinear.ResidualTol times
+        this factor; the default 1.0 writes the registered values bit-identically."""
         self.cfg = cfg
+        self.tol_factor = float(tol_factor)
         self.nx, self.ny, self.dx, self.dy, self.area = cfg.nx, cfg.ny, cfg.dx, cfg.dy, cfg.area
         self.work_dir = work_dir
         os.makedirs(work_dir, exist_ok=True)
@@ -783,7 +787,7 @@ class ParFlowHost:
         t0 = time.perf_counter()
         done = None
         for a in range(len(LADDER)):
-            d0, tol, mf = ladder_settings(a, dt0, cfg.tol, cfg.maxfail)
+            d0, tol, mf = ladder_settings(a, dt0, cfg.tol, cfg.maxfail, self.tol_factor)
             for m in range(DUMP_RETRIES + 1):
                 # the same rung with the first step x 0.8 per retry when ParFlow dumped before its last step (deviation 8)
                 name = (f"c{self.k:04d}a{a}" if self.rej == 0 else f"c{self.k:04d}r{self.rej}a{a}") + (f"d{m}" if m else "")
@@ -835,6 +839,7 @@ class ParFlowHost:
         net_top_in = float(top.sum() * dt * self.area)
         row = ledger_row(net_top_in, req_src, self.storage() - S_before, self.pond_volume() - P_before, over)
         row.update(t0=self.t, dt=dt, attempt=a, source_booked=booked, chunk=self.k, base_rain=base, source_file=ev, name=name,
+                   tol_used=float(tol), native=pf_logs.kinsol_native(pf_logs.kinsol_log_for(log)),   # W4b-1d-tol M19: the native solve's record
                    deviation_in=float(dev.sum() * dt * self.area), dS_ss=dS_ss, resid_ss=row["resid"] - dS_ss,
                    rejections=self.rej, p_top_min_sump=float(min((P[-1][c] for c in self.sump), default=float("nan"))))
         dry = [c for c in self.sump if top[c] < 0.0 and P[-1][c] <= 1e-9]
