@@ -13,6 +13,7 @@ and checkpoints in ~/parflow-runs/w4b1dd/ are read, never written.
     PARFLOW_DIR=~/parflow/install .venv/bin/python parflow/cases/w4b1dt_diag.py --gates Y0 --out ~/parflow-runs/w4b1dt
 """
 import argparse
+import collections
 import glob
 import json
 import os
@@ -109,12 +110,14 @@ def pair_spread(rec_a, rec_b, psi_in_tol=PSI_IN_TOL, v_in_tol=V_IN_TOL, out_div=
                 compared=len(per), per_it=per, len_a=len(rec_a), len_b=len(rec_b))
 
 
-def b0_clauses(rec0, z0, row, rec1, z1, native0=None, native1=None, tol=R_TOL, floor=R_FLOOR):
+def b0_clauses(rec0, z0, row, rec1, z1, native0=None, native1=None, tol=R_TOL, floor=R_FLOOR, require_native=True):
     """Prereg §3 B0 on in-memory inputs: X0's retained attempt (records of `row`, series z0) against the one-chunk
     replay (records of its row 1, series z1): the iterate count and flag, every iterate's scaled residual, the row's end
     V_seg / exchange_wet / network_inflow, the host run names, and every host run's native step table
     (t, nni, ret per step; LISTS of step tables in run order on both sides -- prereg §7 deviation 3: paired by position,
-    not by name -- None = no native record, equal when both are None)."""
+    not by name -- None = no native record, equal when both are None). `require_native` (Codex W4b-1d-tol review
+    finding 4, prereg §7 deviation 11): every retained host run on BOTH sides must carry a non-empty step table for the
+    clause to pass (`native.complete`); the mock tests, whose host writes no KINSOL log, pass False explicitly."""
     a = dg.records_by_row(rec0).get(row, {})
     ra = a[max(a)] if a else []
     b = dg.records_by_row(rec1).get(1, {})
@@ -145,78 +148,149 @@ def b0_clauses(rec0, z0, row, rec1, z1, native0=None, native1=None, tol=R_TOL, f
         n_cmp += 1
         if key(s0) != key(s1):
             nat_bad.append(dict(run=n, new_run=(names_b[i] if i < len(names_b) else None), ref=key(s0), new=key(s1)))
-    out["native"] = dict(compared=n_cmp, runs=len(names_a), bad=nat_bad[:10], n_bad=len(nat_bad), equal=bool(not nat_bad))
+    complete = bool(names_a and len(native0 or []) == len(names_a) == len(native1 or []) == len(names_b)
+                    and all(s for s in native0) and all(s for s in native1))
+    out["native"] = dict(compared=n_cmp, runs=len(names_a), bad=nat_bad[:10], n_bad=len(nat_bad), equal=bool(not nat_bad), complete=complete,
+                         steps=(int(sum(len(s or []) for s in (native0 or []))), int(sum(len(s or []) for s in (native1 or [])))))
     out["pass_"] = bool(out["iters_equal"] and out["flag_equal"] and out["resid_equal"] and all(v["pass_"] for v in ser.values())
-                        and out["names"]["equal"] and out["native"]["equal"])
+                        and out["names"]["equal"] and out["native"]["equal"] and (complete or not require_native))
     return out
 
 
-RUNG_KEYS = {0: set(), 1: {"TimeStep.InitialStep", "TimeStep.MinStep"}, 2: set(), 3: {"Solver.MaxConvergenceFailures"}}   # the ladder's own changes per rung
-DUMP_RETRY_KEYS = {"TimeStep.InitialStep", "TimeStep.MinStep"}                                                           # a dump retry: the first step x 0.8
+LADDER_KEYS = ("Solver.Nonlinear.ResidualTol", "TimeStep.InitialStep", "TimeStep.MinStep", "Solver.MaxConvergenceFailures")   # the keys the ladder / a dump retry set
+SOURCE_KEY = "Solver.EvapTrans.FileName"                                                                                     # carries the restore index (deviation 4)
 
 
-def b1_clauses(natives, factor, cfg_tol, pfidb_ref=None, pfidb_new=None, rel=1e-12, rungs=None):
-    """Prereg §3 B1 on in-memory inputs: `natives` = {run_name: the kinsol_native summary}; every native step's fnormtol
-    = the rung's tol x factor; the pfidbs -- LISTS of {key: value} in run order on both sides, paired by position (prereg
-    §7 deviation 4: a checkpoint replay's run names carry a different restore index) -- equal on every Solver.* key at
-    factor 1, and differ on Solver.Nonlinear.ResidualTol only at factor < 1 (by the factor); replay runs beyond the
-    reference's count (a dt' replay iterating further than X0) have no counterpart and are reported as unpaired.
-    Prereg §7 deviation 8: `rungs` = the replay runs' (rung, dump retry) in order; a run on a later ladder rung may ALSO
-    differ on that rung's own keys (rung 1 / a dump retry: the first native step; rung 2: the tolerance ratio is the rung's
-    1e-5 / cfg.tol times the factor; rung 3: the failure budget) -- the registered ladder, reported per run."""
-    bad_tol, checked = [], 0
-    for name, nat in natives.items():
-        if not nat:
-            bad_tol.append(dict(run=name, why="no native record"))
+def native_totals(steps_by_run):
+    """The native work over {run_name: [kinsol_steps records] | None}: runs, runs with a parsed step, steps, Newton total /
+    max per step, step-tolerance stops (return 3), failures (returns other than 1 / 2), the return-code counts, the rung
+    maximum over the runs with steps. Codex W4b-1d-tol review finding 3 (prereg §7 deviation 9): computed over an
+    EXPLICIT scope -- the retained runs or every log of the replay directory -- never mixed."""
+    st = {n: list(v or []) for n, v in steps_by_run.items()}
+    allsteps = [x for v in st.values() for x in v]
+    return dict(runs=len(st), runs_with_steps=int(sum(1 for v in st.values() if v)), steps=len(allsteps),
+                nni_total=int(sum(x["nni"] for x in allsteps)), nni_max=int(max((x["nni"] for x in allsteps), default=0)),
+                step_tol_stops=int(sum(1 for x in allsteps if x["ret"] == 3)), failures=int(sum(1 for x in allsteps if x["ret"] not in pf_logs.KINSOL_OK)),
+                rung_max=int(max((rung_of(n) or 0 for n, v in st.items() if v), default=0)),
+                returns={str(c): k for c, k in sorted(collections.Counter(x["ret"] for x in allsteps).items())})
+
+
+def ladder_expectations(A, rung, dump, cfg_tol, factor, ref_rung=(0, 0)):
+    """The ladder keys' expected values for a replay run on (rung, dump retry) given its reference pfidb `A` (the paired
+    X0 run), read from the host's own rule (`ph.ladder_settings`, `build_host_run`, the dump retry's x 0.8): the
+    residual tolerance, the first step rnd(step / div) x 0.8^m, the minimum step rnd(first step x 1e-3), the failure
+    budget. The first / minimum step need the reference on rung 0 without a dump retry (its InitialStep = rnd(dt0));
+    otherwise they are None (not checked, reported)."""
+    s0 = float(A["TimeStep.InitialStep"])
+    mf0 = int(float(A.get("Solver.MaxConvergenceFailures", 3)))
+    d0, tol_a, mf = ph.ladder_settings(int(rung), s0, cfg_tol, mf0, factor)
+    exp = {"Solver.Nonlinear.ResidualTol": float(tol_a), "Solver.MaxConvergenceFailures": int(mf)}
+    if tuple(ref_rung) == (0, 0):
+        step = ph.rnd(d0 * 0.8 ** int(dump))
+        exp["TimeStep.InitialStep"] = float(step)
+        exp["TimeStep.MinStep"] = float(ph.rnd(step * 1e-3))
+    else:
+        exp["TimeStep.InitialStep"] = exp["TimeStep.MinStep"] = None
+    return exp
+
+
+def b1_clauses(steps, factor, cfg_tol, pfidb_ref=None, pfidb_new=None, rel=1e-12, expected_runs=None, ref_names=None, require_evidence=True):
+    """Prereg §3 B1 on in-memory inputs, as corrected for the Codex W4b-1d-tol review's finding 4 (prereg §7 deviation
+    10 -- the landed clause counted each run's DISTINCT fnormtol values, accepted empty evidence, exempted the rung keys
+    instead of validating them and compared the retained runs' pfidbs only).
+    `steps` = {run_name: [kinsol_steps records] | None} for EVERY native log of the replay directory (the retained runs,
+    the failed ladder rungs, the dump retries): every step must carry `fnormtol used` = the run's rung tol x factor
+    (rung 2's own 1e-5 included); `steps_checked` counts REAL steps; `expected_runs` (the host runs the iterate records
+    name) must each have a non-empty table. A run without a parsed step that is not expected (an aborted rung's
+    truncated log) is reported in `empty_logs`, not a failure.
+    `pfidb_ref` = X0's retained runs' pfidbs IN ORDER (a list of dicts; `ref_names` their run names, rung 0 assumed
+    without them), `pfidb_new` = {run_name: dict} for EVERY pfidb of the replay directory. A replay run
+    c<k>[r<n>]a<a>[d<m>] pairs with the reference run at restore index n (X0's restores of a chunk differ on
+    `Solver.EvapTrans.FileName` only; a run beyond the reference's count pairs with the reference's last, reported).
+    The pair must agree on every key but the source file's name (deviation 4, reported) and the LADDER_KEYS, which are
+    validated against the host's own ladder rule (`ladder_expectations`): the tolerance to `rel`, the first and minimum
+    step within one BASE unit (the carried step is known to rnd), the failure budget exactly. `require_evidence`: an
+    empty step set, or empty pfidb sets when given, fails (the mock tests pass False explicitly)."""
+    steps = {n: v for n, v in (steps or {}).items()}
+    for n in (expected_runs or []):
+        steps.setdefault(n, None)
+    bad_tol, missing_fnormtol, missing_logs, empty_logs, checked, runs_checked = [], [], [], [], 0, 0
+    for name, st in steps.items():
+        if not st:
+            (missing_logs if name in (expected_runs or []) else empty_logs).append(name)
             continue
+        runs_checked += 1
         rung = rung_of(name)
         exp = expected_tol(rung if rung is not None else 0, cfg_tol, factor)
-        for ft in nat["fnormtol"]:
+        for j, x in enumerate(st):
             checked += 1
-            if abs(ft - exp) > rel * exp:
-                bad_tol.append(dict(run=name, rung=rung, fnormtol=ft, expected=exp))
-    out = dict(steps_checked=checked, bad_tol=bad_tol[:10], n_bad_tol=len(bad_tol), tol_pass=bool(not bad_tol and checked > 0))
-    bad_keys, unpaired, source_names, rung_changes = [], 0, [], []
+            if x.get("fnormtol") is None:
+                missing_fnormtol.append(dict(run=name, step=j, t=x.get("t")))
+            elif abs(x["fnormtol"] - exp) > rel * exp:
+                bad_tol.append(dict(run=name, step=j, rung=rung, fnormtol=x["fnormtol"], expected=exp))
+    out = dict(steps_checked=int(checked), runs_checked=int(runs_checked), runs=len(steps), bad_tol=bad_tol[:10], n_bad_tol=len(bad_tol),
+               missing_fnormtol=missing_fnormtol[:10], n_missing_fnormtol=len(missing_fnormtol), missing_logs=missing_logs, empty_logs=empty_logs)
+    out["tol_pass"] = bool(not bad_tol and not missing_fnormtol and not missing_logs and (checked > 0 or not require_evidence))
+    bad_keys, source_names, rung_changes, missing_pfidbs, beyond = [], [], [], [], []
     if pfidb_ref is not None and pfidb_new is not None:
-        pfidb_ref, pfidb_new = list(pfidb_ref), list(pfidb_new)
-        unpaired = max(len(pfidb_new) - len(pfidb_ref), 0)
-        for i, B in enumerate(pfidb_new):
-            name = i
-            if i >= len(pfidb_ref):
-                break
-            A = pfidb_ref[i]
-            rung, dump = (rungs[i] if rungs is not None and i < len(rungs) else (0, 0))
-            allowed = set(RUNG_KEYS.get(int(rung or 0), set())) | (DUMP_RETRY_KEYS if dump else set())
-            tol_ratio = factor * (expected_tol(int(rung or 0), cfg_tol, 1.0) / float(cfg_tol))
+        ref = list(pfidb_ref)
+        new = dict(pfidb_new)
+        missing_pfidbs = [n for n in (expected_runs or []) if n not in new]
+        if require_evidence and (not ref or not new):
+            bad_keys.append(dict(why="no pfidbs", ref=len(ref), new=len(new)))
+        for name in sorted(new, key=lambda n: tuple((name_parts(n) or {}).get(k, -1) for k in ("r", "a", "d"))):
+            B = new[name]
+            parts = name_parts(name)
+            if parts is None or not ref:
+                bad_keys.append(dict(run=name, why="unparsed run name" if parts is None else "no reference"))
+                continue
+            i = parts["r"]
+            if i >= len(ref):
+                beyond.append(name)
+            A = ref[min(i, len(ref) - 1)]
+            rp = name_parts(ref_names[min(i, len(ref) - 1)]) if ref_names else None
+            ref_rung = ((rp or {}).get("a", 0), (rp or {}).get("d", 0))
+            exp = ladder_expectations(A, parts["a"], parts["d"], cfg_tol, factor, ref_rung)
             diff = sorted(k for k in set(A) | set(B) if A.get(k) != B.get(k))
-            # prereg §7 deviation 4: the EvapTrans source file's name carries the host's restore index (src<k>[r<n>].pfb), which a
-            # checkpoint replay restarts -- a name, not a solver setting; reported beside the clause, not in it
-            solver_diff = [k for k in diff if k.startswith("Solver.") and k != "Solver.EvapTrans.FileName" and k not in allowed]
-            rung_diff = [k for k in diff if k in allowed]
-            if rung_diff:
-                rung_changes.append(dict(run=i, rung=rung, dump_retry=dump, keys=rung_diff, values={k: (A.get(k), B.get(k)) for k in rung_diff}))
-            if "Solver.EvapTrans.FileName" in diff:
-                source_names.append(dict(run=i, ref=A.get("Solver.EvapTrans.FileName"), new=B.get("Solver.EvapTrans.FileName")))
-            if tol_ratio == 1.0:
-                if solver_diff:
-                    bad_keys.append(dict(run=name, solver_diff=solver_diff))
-            else:
-                if solver_diff != ["Solver.Nonlinear.ResidualTol"]:
-                    bad_keys.append(dict(run=name, solver_diff=solver_diff, rung=rung))
-                else:
-                    r = float(B["Solver.Nonlinear.ResidualTol"]) / float(A["Solver.Nonlinear.ResidualTol"])
-                    if abs(r - tol_ratio) > rel * tol_ratio:
-                        bad_keys.append(dict(run=name, ratio=r, expected=tol_ratio, rung=rung))
-            other = [k for k in diff if not k.startswith("Solver.") and k != "Solver.EvapTrans.FileName" and k not in allowed]
+            other = [k for k in diff if k not in LADDER_KEYS and k != SOURCE_KEY]
             if other:
-                bad_keys.append(dict(run=name, other_diff=other))
-        out["pfidb_pass"] = bool(not bad_keys)
+                bad_keys.append(dict(run=name, other_diff=other[:10], values={k: (A.get(k), B.get(k)) for k in other[:10]}))
+            if SOURCE_KEY in diff:
+                source_names.append(dict(run=name, ref=A.get(SOURCE_KEY), new=B.get(SOURCE_KEY)))
+            vals, ok = {}, True
+            for k in LADDER_KEYS:
+                e = exp.get(k)
+                got = B.get(k)
+                if e is None:
+                    vals[k] = dict(ref=A.get(k), new=got, expected=None, ok=None)
+                    continue
+                if got is None:
+                    good = False
+                elif k == "Solver.MaxConvergenceFailures":
+                    good = int(float(got)) == int(e)
+                elif k == "Solver.Nonlinear.ResidualTol":
+                    good = abs(float(got) - e) <= rel * e
+                else:
+                    good = abs(float(got) - e) <= ph.BASE * (1 + 1e-9)
+                vals[k] = dict(ref=A.get(k), new=got, expected=e, ok=bool(good))
+                ok = ok and good
+            if not ok:
+                bad_keys.append(dict(run=name, rung=parts["a"], dump_retry=parts["d"], ladder_values={k: v for k, v in vals.items() if v["ok"] is False}))
+            changed = {k: v for k, v in vals.items() if k in diff}
+            if changed:
+                rung_changes.append(dict(run=name, rung=parts["a"], dump_retry=parts["d"], paired_with=min(i, len(ref) - 1), values=changed))
+        out["pfidb_pass"] = bool(not bad_keys and not missing_pfidbs)
     else:
         out["pfidb_pass"] = None
     out["bad_keys"] = bad_keys[:10]
-    out["unpaired_runs"] = int(unpaired)
+    out["n_bad_keys"] = len(bad_keys)
+    out["missing_pfidbs"] = missing_pfidbs
+    out["beyond_reference"] = beyond
     out["source_file_names"] = source_names[:10]
+    out["n_source_file_names"] = len(source_names)
     out["rung_changes"] = rung_changes[:20]
+    out["n_rung_changes"] = len(rung_changes)
+    out["pfidbs_compared"] = len(pfidb_new or {}) if pfidb_new is not None else 0
     out["pass_"] = bool(out["tol_pass"] and out["pfidb_pass"] is not False)
     return out
 
@@ -269,6 +343,49 @@ def steps_in_dir(wd, names):
 
 def pfidbs_in_dir(wd, names):
     return {n: pf_logs.read_pfidb(os.path.join(wd, f"{n}.pfidb")) for n in names if os.path.exists(os.path.join(wd, f"{n}.pfidb"))}
+
+
+def steps_all_in_dir(wd):
+    """{run_name: [kinsol_steps records]} for EVERY native log of a replay directory (the retained runs, the failed
+    ladder rungs, the dump retries, an aborted rung's truncated log)."""
+    return {os.path.basename(p).replace(".out.kinsol.log", ""): pf_logs.kinsol_steps(p) for p in sorted(glob.glob(os.path.join(wd, "*.out.kinsol.log")))}
+
+
+def pfidbs_all_in_dir(wd):
+    return {os.path.basename(p)[:-len(".pfidb")]: pf_logs.read_pfidb(p) for p in sorted(glob.glob(os.path.join(wd, "*.pfidb")))}
+
+
+def pair_native_inputs(wa, ra, wb, rb, it):
+    """Codex W4b-1d-tol review finding 2 (prereg §7 deviation 13): what the two replays' host runs at iterate `it` were
+    actually given and did -- the retained run names (rung / dump retry), their first steps, the maximum absolute
+    differences of the source field (`Solver.EvapTrans.FileName`), the restart pressure (`ICPressure.FileName`) and
+    the end pressure (`press.00001`) in the fields' own units [m or m/d], and whether the native paths differ (the names,
+    or the step tables' (t, return) sequences). The field differences are None without the PFB reader."""
+    na, nb = (ra[it].get("host") or {}).get("run_name"), (rb[it].get("host") or {}).get("run_name")
+    out = dict(it=int(it), runs=(na, nb), parts=(name_parts(na or ""), name_parts(nb or "")), same_run_name=bool(na == nb))
+    try:
+        da, db = pf_logs.read_pfidb(os.path.join(wa, f"{na}.pfidb")), pf_logs.read_pfidb(os.path.join(wb, f"{nb}.pfidb"))
+    except (FileNotFoundError, TypeError):
+        out.update(first_step=None, source_max_abs_diff=None, ic_max_abs_diff=None, end_pressure_max_abs_diff=None, path_equal=None)
+        return out
+    out["first_step"] = (da.get("TimeStep.InitialStep"), db.get("TimeStep.InitialStep"))
+    sa, sb = pf_logs.kinsol_steps(os.path.join(wa, f"{na}.out.kinsol.log")), pf_logs.kinsol_steps(os.path.join(wb, f"{nb}.out.kinsol.log"))
+    out["path_equal"] = bool([(x["t"], x["ret"]) for x in sa] == [(x["t"], x["ret"]) for x in sb])
+    out["steps"] = (len(sa), len(sb))
+    try:
+        from parflow.tools.io import read_pfb
+    except ImportError:
+        out.update(source_max_abs_diff=None, ic_max_abs_diff=None, end_pressure_max_abs_diff=None)
+        return out
+    def mad(fa, fb):
+        try:
+            return float(np.max(np.abs(read_pfb(fa) - read_pfb(fb))))
+        except Exception as err:                                     # a missing field: reported, not raised
+            return f"unreadable: {err}"
+    out["source_max_abs_diff"] = mad(os.path.join(wa, da[SOURCE_KEY]), os.path.join(wb, db[SOURCE_KEY])) if SOURCE_KEY in da and SOURCE_KEY in db else None
+    out["ic_max_abs_diff"] = mad(os.path.join(wa, da["Geom.domain.ICPressure.FileName"]), os.path.join(wb, db["Geom.domain.ICPressure.FileName"]))
+    out["end_pressure_max_abs_diff"] = mad(os.path.join(wa, f"{na}.out.press.00001.pfb"), os.path.join(wb, f"{nb}.out.press.00001.pfb"))
+    return out
 
 
 def _replay_one(out, out_dd, row, f, p, log=print):
@@ -336,41 +453,39 @@ def _records(out, tg):
 
 def replay_reading(out, tg, summ):
     """Prereg §2.3, per replay: the iterate history, the final residual, the flag, the chunk's books, the end inventories,
-    every host run's native summary, the fnormtol seen, the rungs, the wall."""
+    the native work in TWO labelled scopes (Codex review finding 3, deviation 9: `native_retained` = the host runs the
+    iterate records name, one per iterate; `native_all` = every native log of the replay directory incl. the failed
+    ladder rungs and dump retries -- the wall covers the latter), the fnormtol seen, the rungs, the wall. The books
+    (finding 5, deviation 12) are DISTINCT quantities: `delivered_m3` = the pending delivered to the network at the chunk
+    start (the fixed input), `new_capture_m3` = the chunk's own capture (= delivered + pending_end - pending0, the
+    W4b-1d-diag definition), `pending_end_m3`, `return_m3`, `spill_m3`, `exchange_m3`, `runoff_m3`, `V_end_m3`."""
     e = summ.get(tg) or {}
+    wd = os.path.join(out, tg)
     rec, z = _records(out, tg)
+    steps_all = steps_all_in_dir(wd) if os.path.isdir(wd) else {}
+    nat_all = native_totals(steps_all)
+    fn_all = sorted({x["fnormtol"] for v in steps_all.values() for x in (v or []) if x.get("fnormtol") is not None})
     if rec is None:
         nats = e.get("natives") or {}
         return dict(missing=True, infeasible=e.get("infeasible"), infeasible_kind=e.get("infeasible_kind"), natives=nats, replay=e.get("replay"), wall_s=e.get("wall_s"),
-                    rungs={n: rung_of(n) for n in nats}, fnormtol=sorted({ft for nat in nats.values() if nat for ft in nat["fnormtol"]}),
-                    native_totals=dict(steps=int(sum((nat or {}).get("steps", 0) for nat in nats.values())), nni_total=int(sum((nat or {}).get("nni_total", 0) for nat in nats.values())),
-                                       nni_max=int(max(((nat or {}).get("nni_max", 0) for nat in nats.values()), default=0)),
-                                       step_tol_stops=int(sum((nat or {}).get("step_tol_stops", 0) for nat in nats.values())),
-                                       failures=int(sum((nat or {}).get("failures", 0) for nat in nats.values())),
-                                       rung_max=int(max((rung_of(n) or 0 for n in nats), default=0)),
-                                       returns={str(c): n for c, n in sorted(__import__("collections").Counter(c for nat in nats.values() if nat for c in nat["ret"]).items())}),
-                    p1_signature=True)
+                    rungs={n: rung_of(n) for n in steps_all}, fnormtol=fn_all, native_retained=None, native_all=nat_all, p1_signature=True)
     by = dg.records_by_row(rec).get(1, {})
     rs = by[max(by)] if by else []
     L = json.loads(str(z["coupler_ledger"]))
     dt = float(np.diff(z["times"])[0])
     hosts = {(r.get("host") or {}).get("run_name"): (r.get("host") or {}) for r in rs}
     natives = {n: h.get("native") for n, h in hosts.items()}
+    nat_ret = native_totals({n: steps_all.get(n) for n in hosts})
+    delivered, pend0, pend1 = float(z["network_inflow"][1]), float(L["pending0"]), float(L["pending"])
     return dict(replay=e.get("replay"), infeasible=e.get("infeasible"), wall_s=e.get("wall_s"),
                 history=[float(r["resid_max"]) for r in rs], final=float(rs[-1]["resid_max"]) if rs else None, iters=len(rs),
                 flagged=bool(z["fb_flag"][1]), converged=bool(not z["fb_flag"][1]), limiting_last=(rs[-1]["limiting"] if rs else None),
-                exchange_m3=float(z["exchange_rate"][1] * dt), exchange_wet_m3=float(z["exchange_wet"][1] * dt), capture_m3=float(L["pending"]),
-                delivered_m3=float(z["network_inflow"][1]), return_m3=float(np.asarray(z["return_seg"][1]).sum() * dt), spill_m3=float(z["spill"][1]),
-                runoff_m3=float(z["runoff_rate"][1] * dt), V_end_m3=float(z["V_seg"][1].sum()), pending_end_m3=float(L["pending"]), pending0_m3=float(L["pending0"]),
+                exchange_m3=float(z["exchange_rate"][1] * dt), exchange_wet_m3=float(z["exchange_wet"][1] * dt),
+                delivered_m3=delivered, pending0_m3=pend0, pending_end_m3=pend1, new_capture_m3=float(delivered + pend1 - pend0),
+                return_m3=float(np.asarray(z["return_seg"][1]).sum() * dt), spill_m3=float(z["spill"][1]),
+                runoff_m3=float(z["runoff_rate"][1] * dt), V_end_m3=float(z["V_seg"][1].sum()),
                 natives=natives, rungs={n: h.get("rung") for n, h in hosts.items()}, tol_used={n: h.get("tol_used") for n, h in hosts.items()},
-                fnormtol=sorted({ft for nat in natives.values() if nat for ft in nat["fnormtol"]}),
-                native_totals=dict(steps=int(sum((nat or {}).get("steps", 0) for nat in natives.values())),
-                                   nni_total=int(sum((nat or {}).get("nni_total", 0) for nat in natives.values())),
-                                   nni_max=int(max(((nat or {}).get("nni_max", 0) for nat in natives.values()), default=0)),
-                                   step_tol_stops=int(sum((nat or {}).get("step_tol_stops", 0) for nat in natives.values())),
-                                   failures=int(sum((nat or {}).get("failures", 0) for nat in natives.values())),
-                                   rung_max=int(max((v for v in (h.get("rung") for h in hosts.values()) if v is not None), default=0)),
-                                   returns={str(c): n for c, n in sorted(__import__("collections").Counter(c for nat in natives.values() if nat for c in nat["ret"]).items())}),
+                fnormtol=fn_all, native_retained=nat_ret, native_all=nat_all,
                 p1_signature=bool(any((h.get("rung") or 0) >= 1 for h in hosts.values())))
 
 
@@ -398,9 +513,13 @@ def evaluate(out, out_dd=OUT_DD):
         st0, st1 = steps_in_dir(x0_dir, names0), steps_in_dir(os.path.join(out, tg), names1)
         g["B0"][str(row)] = b0_clauses(rec0, z0, row, rec1, z1, [st0[n] for n in names0], [st1[n] for n in names1])
     g["B0"]["pass_"] = bool(all(v.get("pass_") for k, v in g["B0"].items() if k != "pass_"))
-    # B1
+    # B1 (as corrected for the Codex review's finding 4, deviation 10: every native log's every step, every pfidb of the directory)
     g["B1"] = {}
     for row in ROWS:
+        a0 = dg.records_by_row(rec0).get(row, {})
+        names0 = [(r.get("host") or {}).get("run_name") for r in (a0[max(a0)] if a0 else [])]
+        p0 = pfidbs_in_dir(x0_dir, names0)
+        ref, ref_names = [p0[n] for n in names0 if n in p0], [n for n in names0 if n in p0]
         for f in FACTORS:
             for p in PERTURB:
                 tg = tag(row, f, p)
@@ -408,15 +527,13 @@ def evaluate(out, out_dd=OUT_DD):
                 if not os.path.exists(wd):
                     g["B1"][tg] = dict(pass_=False, missing=True)
                     continue
-                nat = natives_in_dir(wd)
                 rec1, _z1 = _records(out, tg)
-                names1 = [(r.get("host") or {}).get("run_name") for r in (rec1 or [])] or sorted(nat)
-                a0 = dg.records_by_row(rec0).get(row, {})
-                names0 = [(r.get("host") or {}).get("run_name") for r in (a0[max(a0)] if a0 else [])]
-                p0, p1 = pfidbs_in_dir(x0_dir, names0), pfidbs_in_dir(wd, names1)
-                rg = [((name_parts(n) or {}).get("a", 0), (name_parts(n) or {}).get("d", 0)) for n in names1 if n in p1]
-                g["B1"][tg] = b1_clauses(nat, f, cfg.tol, [p0[n] for n in names0 if n in p0], [p1[n] for n in names1 if n in p1], rungs=rg)
+                names1 = [(r.get("host") or {}).get("run_name") for r in (rec1 or [])]
+                g["B1"][tg] = b1_clauses(steps_all_in_dir(wd), f, cfg.tol, ref, pfidbs_all_in_dir(wd), expected_runs=names1, ref_names=ref_names)
     g["B1"]["pass_"] = bool(all(v.get("pass_") for k, v in g["B1"].items() if k != "pass_"))
+    g["B1"]["totals"] = dict(logs=int(sum(v.get("runs", 0) for k, v in g["B1"].items() if k not in ("pass_", "totals"))),
+                             steps_checked=int(sum(v.get("steps_checked", 0) for k, v in g["B1"].items() if k not in ("pass_", "totals"))),
+                             pfidbs_compared=int(sum(v.get("pfidbs_compared", 0) for k, v in g["B1"].items() if k not in ("pass_", "totals"))))
     # H1
     g["H1"] = {}
     for row in ROWS:
@@ -425,9 +542,13 @@ def evaluate(out, out_dd=OUT_DD):
         for f in FACTORS:
             r = g["readings"][tag(row, f, "dt")]
             per_f[ftag(f)] = dict(final=r.get("final"), iters=r.get("iters"), converged=r.get("converged"), flagged=r.get("flagged"), history=r.get("history"),
-                                  native_totals=r.get("native_totals"), p1_signature=bool(r.get("p1_signature")) or bool(r.get("infeasible")), infeasible=r.get("infeasible"),
-                                  wall_s=r.get("wall_s"), exchange_m3=r.get("exchange_m3"), capture_m3=r.get("capture_m3"), runoff_m3=r.get("runoff_m3"), V_end_m3=r.get("V_end_m3"))
+                                  completed=bool(not r.get("infeasible") and not r.get("missing")),
+                                  native_retained=r.get("native_retained"), native_all=r.get("native_all"),
+                                  p1_signature=bool(r.get("p1_signature")) or bool(r.get("infeasible")), infeasible=r.get("infeasible"),
+                                  wall_s=r.get("wall_s"), exchange_m3=r.get("exchange_m3"), delivered_m3=r.get("delivered_m3"), new_capture_m3=r.get("new_capture_m3"),
+                                  pending_end_m3=r.get("pending_end_m3"), return_m3=r.get("return_m3"), spill_m3=r.get("spill_m3"), runoff_m3=r.get("runoff_m3"), V_end_m3=r.get("V_end_m3"))
         g["H1"][str(row)] = dict(per_factor=per_f, baseline_converged=base.get("converged"),
+                                 completed_factors=[k for k, v in per_f.items() if v["completed"]], infeasible_factors=[k for k, v in per_f.items() if v["infeasible"]],
                                  p1_at_0001=bool(per_f["f0.001"]["p1_signature"]),
                                  infeasible_at_le_001=bool(per_f["f0.01"]["p1_signature"] and per_f["f0.001"]["p1_signature"]),
                                  p2_converges_at_le_001=bool(per_f["f0.01"]["converged"] or per_f["f0.001"]["converged"]))
@@ -446,6 +567,14 @@ def evaluate(out, out_dd=OUT_DD):
         held = bool(divergent and all(per_f[ftag(f)].get("spread_mm") is not None and per_f[ftag(f)]["spread_mm"] <= 0.1 * s1["spread_mm"] for f in (0.01, 0.001)))
         ent = dict(per_factor={k: {kk: vv for kk, vv in v.items() if kk != "per_it"} for k, v in per_f.items()}, per_it={k: v.get("per_it") for k, v in per_f.items()},
                    divergent_f1=divergent, held=held)
+        ent["native_inputs"] = {}                                 # deviation 13: what the host runs of the pair were given at the divergence iterate
+        for f in FACTORS:
+            ra, _ = _records(out, tag(row, f, "dt"))
+            rb, _ = _records(out, tag(row, f, "dtp"))
+            if ra is None or rb is None:
+                continue
+            it = per_f[ftag(f)].get("divergence_it")
+            ent["native_inputs"][ftag(f)] = pair_native_inputs(os.path.join(out, tag(row, f, "dt")), ra, os.path.join(out, tag(row, f, "dtp")), rb, 0 if it is None else int(it))
         if row == 17 and divergent:                               # the consistency check against X4 (A_tight's row 17, iterates 0-4)
             rb, _ = _records(out, tag(row, 1.0, "dtp"))
             at = dg.records_by_row(dg.load_iterates(os.path.join(out_dd, "A_tight"))["records"], 16).get(17, {})

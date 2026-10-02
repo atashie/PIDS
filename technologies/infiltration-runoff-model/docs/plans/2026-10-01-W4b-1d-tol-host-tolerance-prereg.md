@@ -257,3 +257,64 @@ if the decision reading supports one); any validation claim; any retuning.
    ratio to X0's 1e-6 is 10 × f; rung 3: the failure budget 9). The clause is read per run with the rung's own keys
    allowed and the tolerance ratio taken from the rung (`rung_changes` reported beside it); every native step's
    `fnormtol` clause was already rung-aware and passed on every completed replay (every step at f × the rung's tol).
+9. **2026-10-02, H1's native-work totals had an inconsistent scope (Codex W4b-1d-tol review finding 3; found on
+   re-reading the archive, no new run):** `replay_reading` summed the native record of the ONE retained host run per
+   iterate for a completed replay but every log of the directory for an infeasible one, so the H1 table's steps /
+   Newton / stops / failures omitted the discarded ladder rungs and dump retries that the wall already covered. Re-read
+   from every log of the 24 final directories (225 logs, 3,276 steps): r17_f0.01_dt 207 → 233 steps, 7,603 → 8,448
+   Newton iterations, 46 → 57 step-length stops, 56 → 69 failures; r17_f0.001_dt 592 → 943, 13,427 → 24,448, 131 → 227,
+   166 → 305; r21_f0.1_dt 128 → 140, 4,660 → 5,127, 32 → 41, 32 → 41; r21_f0.01_dt 160 → 229, 6,069 → 9,506, 43 → 101,
+   43 → 101; row 254 and the f = 1 replays unchanged (every run retained). The evaluator reports both scopes labelled
+   (`native_retained`, `native_all`); the cost reading strengthens; no gate value changes. The same finding: the record's
+   "infeasible at ×100–1000" conflated the registered P-1 SIGNATURE (held: rung ≥ 1 at f = 0.001 on rows 17 and 21) with
+   infeasibility — every row-17 replay and row 21 at ×0.01 COMPLETED (expensive: the ladder's rungs 1–3, wall 8 → 199 s,
+   no wall threshold was registered); only row 21 at ×0.001 is infeasible. The record's wording corrected.
+10. **2026-10-02, B1 was weaker than its description (finding 4; the archive re-read, no new run):** `kinsol_native`
+   stores the DISTINCT fnormtol values per run and `b1_clauses` counted those, so the record's "5, 8, … steps checked"
+   were run × distinct-value counts (r17_f1_dt: 5 runs, 28 native steps); an empty pfidb list, or a run with an empty
+   fnormtol list beside a valid one, passed; the rung keys were exempted rather than validated (deviation 8); only the
+   retained runs' pfidbs were paired. Corrected: the clause takes EVERY native log of the replay directory
+   (`steps_all_in_dir`: the retained runs, the failed rungs, the dump retries) and counts real steps, each step's
+   fnormtol required; every host run the iterate records name must have a table; every pfidb of the directory is paired
+   with X0's run at its restore index (X0's restores of a chunk differ on `Solver.EvapTrans.FileName` only — verified
+   on chunks 16 and 20; a run beyond the reference's count pairs with the last, reported) and the ladder keys are
+   VALIDATED against the host's own rule (`ladder_expectations` from `ph.ladder_settings` / `build_host_run` / the
+   dump retry's × 0.8: the tolerance, the first step rnd(step / div) × 0.8^m within one BASE unit, the minimum step
+   from it, rung 3's budget); empty evidence fails unless the mock exception is explicit (`require_evidence=False`).
+   Re-read: 225 logs, 3,276 steps, 225 pfidbs, 0 bad — every changed ladder key equals the rule's value (row 17: rung 1
+   step 7.6e-5 d, rung 2 tolerance 1e-5 × f, rung 3 budget 9, the dump retry 0.000244 d; row 21: 3.6e-5 and the dump
+   retry 2.9e-5 d). **B1 PASS unchanged**, on the amended, rung-aware construction rule (deviation 8), which the record
+   now names as such. Tests: the B1 test rewritten (real steps, missing evidence, a failed rung's pfidb and steps, each
+   ladder key's value), a test of the two native scopes.
+11. **2026-10-02, B0 permitted absent native tables on both sides (finding 4):** `b0_clauses` skipped a position with
+   None on both sides, so a replay without KINSOL logs would pass the native clause. A completeness requirement added
+   (`native.complete`: every retained run on BOTH sides carries a non-empty table; `require_native=True` by default; the
+   mock test, whose host writes no log, passes False explicitly). The archive: complete at every row (28 / 32 / 24 steps
+   on both sides at rows 17 / 21 / 254). B0 PASS unchanged.
+12. **2026-10-02, the H1 table's "capture" column was the chunk's END PENDING, not the delivered input (finding 5):**
+   record §3 said "the capture (the delivered pending) is the input and does not move" while the column read
+   `ledger['pending']` (the chunk's own new capture) and the fixed input is `network_inflow` (the delivered pending).
+   They differ (row 17: 11.933928 L delivered, 11.932547 L new capture; 21: 2.939507 / 2.914035; 254: 1.994282 /
+   1.489031) and at row 254 the new capture DOES move under the tightening (−0.105588 mL at ×0.1, with the return
+   +1.146077 mL and the spill +0.105588 mL) — the column showed it (1.4890 → 1.4889) and the sentence denied it. The
+   evaluator reports the delivered input, the new capture (= delivered + pending_end − pending0, the W4b-1d-diag
+   definition), the end pending, the return and the spill as distinct quantities; the table relabelled.
+13. **2026-10-02, "IDENTICAL inputs" at the divergent iterates is not literal (finding 2):** the interface vectors
+   (Ψ_in, V_mid_in) agree to the bit, but the chunk length enters the source field's rates, so the source PFB the host
+   reads differs at roundoff (7.11e-14 at row 17, 1.99e-13 at row 21, in the field's units; the restart pressure
+   identical, 0.0), and in three of the five divergent pairs the retained host run itself differs by a retry path: r17
+   ×0.01 `c0016a1` (rung 1) against `c0016a0`; r17 ×0.001 `c0016a3d1` (rung 3 after a dump retry) against `c0016a0`;
+   r21 ×0.1 `c0020a1` (first step 3.6e-5 d) against `c0020a1d1` — the dt′ run's rung-1 attempt dumped at 0.0007850036 d
+   before the 0.000786 d endpoint, the dump check rejected it (rightly: accepting an early dump would restore the
+   W4b-1d deviation-8 accounting defect) and the dump retry with first step 2.9e-5 d was retained; its end pressure
+   field differs from the dt run's by 75.677 mm, of which 42.804 mm is in the sampled far pressures. H2 therefore
+   measures the sensitivity of the COMPLETE host driver (the nonlinear stop, the adaptive native stepping, the retry
+   selection) to a roundoff-scale change of its inputs, not the nonlinear solver's error at identical native inputs;
+   all six repeated Y0 runs reproduce their first runs exactly, so there is no nondeterminism at identical native
+   inputs. The evaluator adds `native_inputs` per pair (the runs, rungs, first steps, the source / restart /
+   end-pressure differences, the native path); the record's wording corrected, and the "WORSE" / "contradicted" /
+   "excluded" readings narrowed (finding 1): the spreads at the first divergent iterate (iterate 4 at f = 1, iterate 0
+   tightened) are not matched-state error estimates and one pair per factor is not a distribution; what is read is
+   that the first-wetting response is sensitive at every factor, that both perturbations converge at every tightened
+   factor where one of two did at f = 1 (samples, not a remedy), and that tightening alone did not resolve row 21
+   within the registered interface budget — its mechanism unresolved, the host not excluded.
