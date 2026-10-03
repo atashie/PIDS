@@ -234,8 +234,12 @@ STORM = dict(rate=RAIN_RATE, storm_dur=STORM_DUR,
              t_end=(1.10 if TWO_STORM else (STORM_DUR + REC_DUR if REC_DUR is not None
                                             else (0.50 if STORM_DUR == 0.30 else STORM_DUR + 0.30))))
 
-N_STORM_FRAMES = 40 if (PAD_ON or FREE_OUTLET) else 20   # metered modes storm-densified (A1 #8)
-N_REC_FRAMES = 40 if (PAD_ON or FREE_OUTLET) else 20     # + rec-densified (iter-2 #4: books trapezoid)
+FRAME_MULT = int(os.environ.get("PF_FRAME_MULT", "1") or 1)  # W4b-1g §7-1: frames per phase x k (tagged _fm<k>); the deck's
+                                                              # MaxStep = dump and InitialStep = dump / SUBSTEPS, so k > 1 also refines time
+if FRAME_MULT < 1:
+    raise SystemExit("PF_FRAME_MULT must be a positive integer")
+N_STORM_FRAMES = (40 if (PAD_ON or FREE_OUTLET) else 20) * FRAME_MULT   # metered modes storm-densified (A1 #8)
+N_REC_FRAMES = (40 if (PAD_ON or FREE_OUTLET) else 20) * FRAME_MULT     # + rec-densified (iter-2 #4: books trapezoid)
 SUBSTEPS = int(os.environ.get("PF_SUBSTEPS", "5"))    # internal Growth substeps/dump; raise -> smaller dt (thin-cell CFL)
 TAG_SUBSTEPS = os.environ.get("PF_TAG_SUBSTEPS", "").strip() == "1"   # tag the storm substeps (_ss<n>, n != 5): G0 realizations at
                                                                    # ss5 and ss20 are distinct files (Codex review G0-S2-03); the
@@ -702,6 +706,8 @@ def run_scenario(soil_name, out_root):
     if REC_MAXFAIL and REC_MAXFAIL != MAXFAIL:
         pcsuf += f"_recmf{REC_MAXFAIL}"                         # recession-only budget (G0 §7.16)
     etasuf = "" if ETA == "EtaConstant" else f"_eta{ETA}"   # E2: non-default forcing tagged
+    if FRAME_MULT != 1:
+        etasuf += f"_fm{FRAME_MULT}"                            # W4b-1g §7-1: densified (and time-refined) frames
     padsuf = ""                                             # A0: pad construction + variants tagged
     if PAD_ON:
         padsuf = ("_pad" + ("" if PAD_LEN == 0.6 else f"_pl{PAD_LEN:g}")

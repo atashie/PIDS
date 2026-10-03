@@ -398,8 +398,8 @@ def _read_pfb(path):
 class ResolvedRun:
     """A loam pad reference's raw frames (`~/parflow-runs/trench_v1/runs/<name>/<name>_{storm,rec}.out.*`)."""
 
-    def __init__(self, tag, root=REF_RUNS):
-        self.tag, self.name = tag, RES_RUNS[tag]
+    def __init__(self, tag, root=REF_RUNS, name=None):
+        self.tag, self.name = tag, (RES_RUNS[tag] if name is None else name)      # W4b-1g: `name` for a rerun of the same deck
         self.dir = os.path.join(root, self.name)
         self.keys = {ph: pftcl_keys(os.path.join(self.dir, f"{self.name}_{ph}.out.pftcl")) for ph in ("storm", "rec")}
         k = self.keys["storm"]
@@ -1308,7 +1308,7 @@ def _source_volume(phases_spec, t0, t1):
     return supply_volume(sched, t0, t1)
 
 
-def c1_analyze(wd, names, label, phases_spec, S_drain=None, walls=None, log=print):
+def c1_analyze(wd, names, label, phases_spec, S_drain=None, walls=None, log=print, contact="lumped"):
     """C1's analysis of a resolved run directory: the wall meter by phase (the prescribed source in the closure, §7
     deviation 7), the fill heads, the far field on the represented ring footprint, the contact harness -> E vs W by
     phase and C1's rule. `S_drain` None (C1-on): measured from this run's own fill box (the n_f,eff of every represented
@@ -1330,7 +1330,8 @@ def c1_analyze(wd, names, label, phases_spec, S_drain=None, walls=None, log=prin
     whole = phase_meter(frames, RES_BOX_C, g, source=_source_volume(phases_spec, times[0], times[-1]))
     cfg = _rep_cfg()
     host = FieldHost(cfg, rep_ic(cfg))
-    c, net, info, _rain, _dd = w.coupler_for(cfg, "contour", S_drain, host, mapping="layers", elevation=True, profile="discrete")
+    c, net, info, _rain, _dd = w.coupler_for(cfg, "contour", S_drain, host, mapping="layers", elevation=True, profile="discrete",
+                                             contact=contact)         # W4b-1g K: the contact model under test ('lumped' = W4b-1f)
     fields = [represent_field(f["press"], cb.RES["dx"], cfg.nx, cfg.dx) for f in frames]
     Vs = [volumes_of_heads(hh, net, cb.Z_WT) for hh in heads]
     hz = contact_harness(c, host, times, fields, Vs)

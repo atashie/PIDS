@@ -116,9 +116,11 @@ def gate_T(closures, rains, paired_pair=("amp864", "base"), rel=T_RESID_REL, pai
 # ======================================================================================================================
 # T -- the stage
 # ======================================================================================================================
-def _pad_run_meter(tag, root=fl.REF_RUNS, series_dir=fl.REF_SERIES):
-    """One pad reference: its overlandsum lanes, its storage at t0 / rain-off / end, its closure."""
-    run = fl.ResolvedRun(tag, root)
+def _pad_run_meter(tag, root=fl.REF_RUNS, series_dir=fl.REF_SERIES, name=None, history=False):
+    """One pad reference (or, with `name`, a rerun of its deck): its overlandsum lanes, its storage at t0 / rain-off /
+    end, its closure; with `history` also the Manning lanes recomputed on its own frames and the closure at every frame
+    (§7 deviation 1)."""
+    run = fl.ResolvedRun(tag, root, name=name)
     edges, O = overland_intervals(run.dir, [(f"{run.name}_storm", 0.0, run.dump["storm"]), (f"{run.name}_rec", STORM, run.dump["rec"])])
     s = fl._npz(os.path.join(series_dir, f"bp0_loam_{tag}.npz"))
     gap, trench = np.asarray(s["meta_gap_cols"], int), np.asarray(s["meta_trench_cols"], int)
@@ -146,7 +148,30 @@ def _pad_run_meter(tag, root=fl.REF_RUNS, series_dir=fl.REF_SERIES):
                lanes_cum={k: v.tolist() for k, v in lanes.items()},
                manning_series=dict(gap=float(np.asarray(s["edge_gap_cum"])[-1]), all=float(np.asarray(s["edge_cum"])[-1])))
     out["outflow_from_storage"] = float(rain_end - (states["end"]["S"] - states["t0"]["S"]) - (states["end"]["pond"] - states["t0"]["pond"]))
+    if history:
+        out.update(_frame_history(run, edges, total, lanes, s, gap, row))
     return out
+
+
+def _frame_history(run, edges, total, lanes, s, gap, row):
+    """Per frame: the storage closure (rain - dS - dPond - overlandsum to date) and the Manning reconstruction of the gap /
+    all lanes on the run's own frames (feature_analysis.lane_edge_flux, the reference series' meter)."""
+    import feature_analysis as fa
+    fr = [run.frame("storm", i, False) for i in range(run.nframes["storm"])] + [run.frame("rec", i, False) for i in range(1, run.nframes["rec"])]
+    t = np.array([f["t"] for f in fr])
+    if t.size != edges.size or np.abs(t - edges).max() > 1e-9:
+        raise ValueError("frame times disagree with the overlandsum intervals")
+    S = np.array([fl.storage(f["press"], f["satur"], run.por, run.ss, run.vol) for f in fr])
+    Pd = np.array([fl.pond_volume(f["press"], run.dx, run.dy) for f in fr])
+    area = run.nx * run.dx * run.ny * run.dy
+    rain = RATE * np.minimum(t, STORM) * area
+    c = rain - (S - S[0]) - (Pd - Pd[0]) - total
+    press = np.array([f["press"] for f in fr])
+    sy, nman = float(s["meta_pad_sy"]), float(s["meta_n_man"])
+    man_gap = fa.lane_edge_flux(t, press, gap, sy, nman, run.dx)
+    man_all = fa.lane_edge_flux(t, press, np.arange(run.nx), sy, nman, run.dx)
+    return dict(closure_history=dict(t=t.tolist(), c=c.tolist()), manning_frames=dict(gap=float(man_gap[-1]), all=float(man_all[-1]),
+                gap_cum=man_gap.tolist(), all_cum=man_all.tolist()))
 
 
 def _contour_run_meter(wd, names):
@@ -256,7 +281,468 @@ def stage_A1p(out, out_1f=OUT_1F, log=print):
     return res
 
 
-STAGES = {"T": stage_T, "A1p": stage_A1p}
+# ======================================================================================================================
+# T's registered fallback (§2.1; §7 deviation 1): the three references rerun at 10x frames (time-refined), read again
+# ======================================================================================================================
+DENSE_MULT = 10
+
+
+def _run_reference_deck(name, cwd, mult=DENSE_MULT, log=print):
+    """The reference deck for one archived tag, with the reference set's environment and PF_FRAME_MULT, in `cwd`."""
+    import subprocess
+    import run_reference_set as rrs
+    env = dict(os.environ)
+    env.update(rrs.env_from_tag(name))
+    env.update(PF_FRAME_MULT=str(mult), PF_SUBSTEPS="20", OMP_NUM_THREADS="1",
+               PARFLOW_DIR=os.path.expanduser(os.environ.get("PARFLOW_DIR", "~/parflow/install")))
+    t0 = time.perf_counter()
+    with open(os.path.join(cwd, f"{name}.deck.log"), "w") as fh:
+        rc = subprocess.call([sys.executable, os.path.join(HERE, "feature_trench_tiltedv.py")], cwd=cwd, env=env, stdout=fh, stderr=subprocess.STDOUT)
+    return rc, time.perf_counter() - t0
+
+
+def stage_Tdense(out, log=print):
+    """§7 deviation 1: the densified (time-refined) reruns of the three pad references in a fresh T_dense/, read with T's
+    meter, closure and gate; the archived runs' closure history and frame-recomputed Manning beside them -> W4b1g_Tdense.json."""
+    import concurrent.futures as cf
+    import w4b1dd_diag as dd
+    if _load_json(out, "W4b1g_Tdense") is not None:
+        raise SystemExit("W4b1g_Tdense.json exists (immutable)")
+    tag = "T_dense"
+    dd._fresh_dir(out, tag)
+    wd = os.path.join(out, tag)
+    os.makedirs(os.path.join(wd, "runs")); os.makedirs(os.path.join(wd, "summaries"))
+    names = {k: fl.RES_RUNS[k] for k in ("amp864", "amp86.4", "base")}
+    dense = {k: f"{v[:v.rfind('_g')]}_fm{DENSE_MULT}{v[v.rfind('_g'):]}" for k, v in names.items()}
+    t0 = time.perf_counter()
+    with cf.ThreadPoolExecutor(max_workers=3) as ex:
+        futs = {k: ex.submit(_run_reference_deck, names[k], wd) for k in names}
+        rcs = {k: f.result() for k, f in futs.items()}
+    for k, (rc, w) in rcs.items():
+        log(f"  T_dense {k}: deck rc {rc}, {w:.0f} s -> runs/{dense[k]}")
+        if rc != 0 or not os.path.isdir(os.path.join(wd, "runs", dense[k])):
+            raise RuntimeError(f"T_dense {k}: the deck failed (rc {rc}); see {wd}/{names[k]}.deck.log")
+    runs = {k: _pad_run_meter(k, os.path.join(wd, "runs"), name=dense[k], history=True) for k in names}
+    archived = {k: _pad_run_meter(k, history=True) for k in names}
+    gate = gate_T({k: r["closure_end"] for k, r in runs.items()}, {k: r["rain"] for k, r in runs.items()})
+    b, f, f2 = runs["base"], runs["amp864"], runs["amp86.4"]
+    arrest = b["lanes_end"]["gap"] - f["lanes_end"]["gap"]
+    man = b["manning_frames"]["gap"] - f["manning_frames"]["gap"]
+    edges = np.asarray(b["edges"])
+    res = dict(prereg=PREREG, deviation=1, mult=DENSE_MULT, runs=runs, archived=archived, wall_s=time.perf_counter() - t0,
+               deck_wall_s={k: w for k, (rc, w) in rcs.items()}, gate=gate,
+               arrest_ref=arrest, arrest_ref_amp86_4=b["lanes_end"]["gap"] - f2["lanes_end"]["gap"], c=arrest / S_DRAIN,
+               band=list(band_of(arrest)), arrest_manning_dense=man, band_manning_dense=list(band_of(man)),
+               all_lanes_reduction=b["lanes_end"]["all"] - f["lanes_end"]["all"],
+               all_lanes_reduction_manning_dense=b["manning_frames"]["all"] - f["manning_frames"]["all"],
+               P_storage=(f["storage"]["end"]["S"] - f["storage"]["t0"]["S"] + f["storage"]["end"]["pond"] - f["storage"]["t0"]["pond"])
+               - (b["storage"]["end"]["S"] - b["storage"]["t0"]["S"] + b["storage"]["end"]["pond"] - b["storage"]["t0"]["pond"]),
+               archived_arrest=dict(overlandsum=archived["base"]["lanes_end"]["gap"] - archived["amp864"]["lanes_end"]["gap"],
+                                    manning_frames=archived["base"]["manning_frames"]["gap"] - archived["amp864"]["manning_frames"]["gap"]),
+               horizons={f"{h:g}": dict(gap=cum_at(h, edges, b["lanes_cum"]["gap"]) - cum_at(h, edges, f["lanes_cum"]["gap"]),
+                                        all=cum_at(h, edges, b["lanes_cum"]["all"]) - cum_at(h, edges, f["lanes_cum"]["all"])) for h in HORIZONS},
+               prediction=dict(range=list(T_PRED), held=bool(T_PRED[0] <= arrest <= T_PRED[1])))
+    res["reading"] = "target re-derived" if gate["passes"] else "no storage-validated target"
+    _save_json(out, "W4b1g_Tdense", res)
+    for k, r in runs.items():
+        log(f"  T_dense {k}: closure end {r['closure_end'] / L:+.4f} L ({abs(r['closure_end']) / r['rain']:.2e} of rain); gap {r['lanes_end']['gap'] / L:.3f} L "
+            f"(archived {archived[k]['lanes_end']['gap'] / L:.3f}); Manning on frames gap {r['manning_frames']['gap'] / L:.3f} L")
+    log(f"  T_dense: {res['reading']} (paired {gate['paired'] / L:.3f} L); arrest_ref' {arrest / L:.3f} L (dense Manning {man / L:.3f}; archived "
+        f"overlandsum {res['archived_arrest']['overlandsum'] / L:.3f}, Manning {res['archived_arrest']['manning_frames'] / L:.3f}); "
+        f"T' = [{res['band'][0] / L:.1f}, {res['band'][1] / L:.1f}] L")
+    return res
+
+
+# ======================================================================================================================
+# K -- the contact model (§2.4; §7 deviation 2)
+# ======================================================================================================================
+K_TOL = dict(zero_head=1e-3, ledger=1e-6, equiv=1e-12, baseline=1e-12)
+H1_SPEC = [("storm", 0.3, 0.0075, 1.0, 0.0), ("rec", 0.6, 0.015, 0.0, 0.0)]       # C1-on's depth at twice its intensity
+H2_SPEC = [("supply", 0.6, 0.015, 0.0, 0.25), ("rest", 0.3, 0.0075, 0.0, 0.0)]    # C1-off's volume at half its rate
+PAD_PHASES = {"amp864": ("storm",), "amp86.4": ("storm", "recession")}          # A2's validated phases
+PAD_WT_DEPTH = 0.65                                                               # the pad's terrain-parallel table
+
+
+def _zero_head(cfg, kind, press, contact="K1", chunks=60, S_drain=0.21):
+    """|E| per segment over `chunks` storm chunks at V = 0 on a fixed field (W4b-1f c0_zero_head with the contact model)."""
+    import w4b_ladder as w
+    host = fl.FieldHost(cfg, press)
+    c, net, info, _r, _d = w.coupler_for(cfg, kind, S_drain, host, mapping="layers", elevation=True, profile="discrete", contact=contact)
+    V = np.zeros(net.n)
+    Es = []
+    for _ in range(chunks):
+        E, *_ = c._advance_submodels(w.DT_STORM, V, c.contacts(V))
+        Es.append(E.copy())
+    Es = np.array(Es)
+    closure = float(c.k1.ledger_closure().max()) if contact != "lumped" else float("nan")
+    return dict(E_last=Es[-1].tolist(), E_last_max=float(np.abs(Es[-1]).max()), E_max_any=float(np.abs(Es).max()),
+                passes=bool(np.abs(Es[-1]).max() <= K_TOL["zero_head"]), ledger_closure_max=closure)
+
+
+def stage_K0(out, log=print):
+    """K0 (§2.4; §7 deviation 2): (i) zero head on the contour IC and on the flattened pad (the pad IC reported), (ii) the
+    batched column against RadialRichards(planar), (iii) the ledger -> W4b1g_K0.json."""
+    import w4b_ladder as w
+    from dataclasses import replace
+    from pids_network.exchange.planar_stack import PlanarStack, HEAD, SEEPAGE
+    from pids_network.exchange.radial import RadialRichards
+    from pids_network.sidecar import parflow_host as ph
+    if _load_json(out, "W4b1g_K0") is not None:
+        raise SystemExit("W4b1g_K0.json exists (immutable)")
+    t0 = time.perf_counter()
+    cfg_c = fl._rep_cfg()
+    contour = _zero_head(cfg_c, "contour", fl.rep_ic(cfg_c))
+    cfg_f = replace(w.box("pad", "loam", 0.25, sumps=True), sx=0.0, sy=0.0, pad=None)
+    flat = np.broadcast_to((cfg_f.centre_depth_k() - PAD_WT_DEPTH)[:, None, None], (cfg_f.nz, cfg_f.ny, cfg_f.nx)).copy()
+    pad_flat = _zero_head(cfg_f, "pad", flat)
+    cfg_p = w.box("pad", "loam", 0.25, sumps=True)
+    pad_ic = _zero_head(cfg_p, "pad", ph.initial_pressure_field(cfg_p, ("hydrostatic", w.Z_WT)))
+    # (ii) one column, four chunks of mixed walls, the controller included
+    soil = ph.vg_of(cfg_c)
+    ref = RadialRichards(soil, 0.125, 0.5, n=96, geometry="planar"); ref.set_initial(-0.3)
+    st = PlanarStack(soil, 0.125, 0.5, m=1, n=96); st.set_initial(-0.3)
+    rels = []
+    for wall, far in ((("head", 0.05), -0.3), (("head", 0.12), -0.25), (("seepage", -1 / 14.5), -0.2), (("head", -0.01), -0.4)):
+        ref.advance_to(ref.t + w.DT_STORM, wall=wall, far=("dirichlet", far))
+        st.advance([0], w.DT_STORM, [HEAD if wall[0] == "head" else SEEPAGE], [wall[1]], [far])
+        rels.append(float(np.abs(st.psi[0] - ref.psi).max() / np.abs(ref.psi).max()))
+    res = dict(prereg=PREREG, deviation=2, contour=contour, pad_flat=pad_flat, pad_ic_reported=pad_ic,
+               equivalence=dict(rel_max=max(rels), per_chunk=rels, passes=bool(max(rels) <= K_TOL["equiv"])),
+               ledger=dict(contour=contour["ledger_closure_max"], pad_flat=pad_flat["ledger_closure_max"],
+                           passes=bool(max(contour["ledger_closure_max"], pad_flat["ledger_closure_max"]) <= K_TOL["ledger"])),
+               wall_s=time.perf_counter() - t0)
+    res["passes"] = bool(contour["passes"] and pad_flat["passes"] and res["equivalence"]["passes"] and res["ledger"]["passes"])
+    _save_json(out, "W4b1g_K0", res)
+    log(f"  K0: {'PASS' if res['passes'] else 'FAIL'} -- zero head contour {contour['E_last_max']:.2e}, flat pad {pad_flat['E_last_max']:.2e} m^3/d "
+        f"(pad IC, reported: {pad_ic['E_last_max']:.2e}); equivalence {max(rels):.1e}; ledger {res['ledger']['contour']:.1e} / {res['ledger']['pad_flat']:.1e}")
+    return res
+
+
+def _phase_E(times, E_tot, phases):
+    t = np.asarray(times, float)
+    dts = np.diff(t)
+    return {k: float((E_tot[a:b] * dts[a:b]).sum()) for k, (a, b) in phases.items()}
+
+
+def pad_harness(tag, contact, root=fl.REF_RUNS, log=print):
+    """H3-H5 (§2.4; §7 deviation 2): the contact on a pad reference's resolved histories through the V2b represented
+    configuration; E by A2's phases (storm 0-0.6, recession 0.6-0.9) against A2's archived W and U, with C1's rule."""
+    import w4b_ladder as w
+    A = _load_json(OUT_1F, "W4b1f_A")
+    run = fl.ResolvedRun(tag, root)
+    fr = run.frames("storm", velocities=False) + run.frames("rec", velocities=False)[1:]
+    times = np.array([f["t"] for f in fr])
+    cfg = w.box("pad", "loam", 0.25, sumps=True, velocities=True)
+    host = fl.FieldHost(cfg, fl.represent_field(fr[0]["press"], run.dx, cfg.nx, cfg.dx))
+    c, net, info, _r, _d = w.coupler_for(cfg, "pad", w.REF["v2b_s_drain"], host, mapping="layers", elevation=True, profile="discrete", contact=contact)
+    r0, r1, c0, c1 = fl.FILL_BOX
+    top = run.zc[-1, r0:r1 + 1, c0:c1 + 1] + 0.5 * run.dz * run.dzs[-1]
+    wt_rows = top.mean(axis=1) - PAD_WT_DEPTH                       # the table under each fill row
+    rows_seg = [[j] for j in range(18)] + [[18, 19, 20]]
+    Vs = []
+    for f in fr:
+        h = fl.fill_heads(f["press"], run.zc, fl.FILL_BOX)
+        d = np.where(np.isfinite(h), h - wt_rows, 0.0)
+        Vs.append(np.array([s.n_f * s.w * s.L * min(max(float(np.mean(d[rs])), 0.0), s.D) for s, rs in zip(net.segments, rows_seg)]))
+    fields = [fl.represent_field(f["press"], run.dx, cfg.nx, cfg.dx) for f in fr]
+    hz = fl.contact_harness(c, host, times, fields, Vs)
+    E_tot = hz["E"].sum(axis=1)
+    i6 = int(np.argmin(np.abs(times - STORM)))
+    ph_idx = {"storm": (0, i6), "recession": (i6, times.size - 1)}
+    E_ph = _phase_E(times, E_tot, ph_idx)
+    Ew_ph = _phase_E(times, hz["Ew"].sum(axis=1), ph_idx)
+    Ed_ph = _phase_E(times, hz["Ed"].sum(axis=1), ph_idx)
+    keep = PAD_PHASES[tag]
+    W = {k: float(A["A2"][tag][k]["W"]) for k in keep}
+    U = {k: float(A["A2"][tag][k]["U"]) for k in keep}
+    rule = fl.c1_rule({k: E_ph[k] for k in keep}, W, U)
+    out = dict(tag=tag, contact=contact, E_by_phase=E_ph, Ew_by_phase=Ew_ph, Ed_by_phase=Ed_ph, W=W, U=U, phases_read=list(keep), rule=rule,
+               V_max_series=float(np.max([v.sum() for v in Vs])), validated={k: bool(A["A2"][tag][k]["validated"]) for k in keep})
+    log(f"  pad harness {tag} [{contact}]: E {({k: round(v / L, 3) for k, v in E_ph.items()})} L vs W {({k: round(v / L, 3) for k, v in W.items()})} -> {rule['verdict']}")
+    return out
+
+
+def stage_Kdev(out, log=print):
+    """K-dev (§2.4): the lumped baseline reproduced on C1's histories, then K1 on C1-on and C1-off -> W4b1g_Kdev.json."""
+    if _load_json(out, "W4b1g_Kdev") is not None:
+        raise SystemExit("W4b1g_Kdev.json exists (immutable)")
+    K0 = _load_json(out, "W4b1g_K0")
+    if K0 is None or not K0["passes"]:
+        raise SystemExit("K-dev needs G-K0")
+    t0 = time.perf_counter()
+    c1 = _load_json(OUT_1F, "W4b1f_C_C1r")
+    S = float(c1["S_drain"])
+    runs = dict(on=(c1["on"], fl.C_STORM), off=(c1["off"], fl.C_SUPPLY))
+    res = dict(prereg=PREREG, S_drain=S, baseline={}, K1={})
+    for lab, (r, spec) in runs.items():
+        b = fl.c1_analyze(r["wd"], r["run"], lab, spec, S_drain=S, walls=r["wall_s"], log=log, contact="lumped")
+        diff = max(abs(b["E_by_phase"][k] - r["E_by_phase"][k]) for k in r["E_by_phase"])
+        res["baseline"][lab] = dict(E_by_phase=b["E_by_phase"], archived=r["E_by_phase"], max_abs_diff=diff, reproduces=bool(diff <= K_TOL["baseline"]))
+        if not res["baseline"][lab]["reproduces"]:
+            _save_json(out, "W4b1g_Kdev", res)
+            raise SystemExit(f"K-dev: the lumped harness does not reproduce W4b1f_C_C1r on C1-{lab} ({diff!r} m^3)")
+        k1 = fl.c1_analyze(r["wd"], r["run"], lab, spec, S_drain=S, walls=r["wall_s"], log=log, contact="K1")
+        res["K1"][lab] = {q: k1[q] for q in ("phases", "E_by_phase", "Ew_by_phase", "Ed_by_phase", "rule", "meter", "Ew_total", "Ed_total", "E_series")}
+    on, off = res["K1"]["on"]["rule"]["verdict"], res["K1"]["off"]["rule"]["verdict"]
+    if on == "contact holds" and off == "contact holds":
+        reading = "K1 holds"
+    elif off == "contact holds":
+        reading = "vertical wetting under K1"
+    else:
+        reading = "no contact candidate"
+    res.update(reading=reading, wall_s=time.perf_counter() - t0,
+               prediction=dict(K1_off="contact holds", K1_on="partial or fails", held=bool(off == "contact holds" and on != "contact holds")))
+    _save_json(out, "W4b1g_Kdev", res)
+    log(f"  K-dev: C1-on {on}, C1-off {off} -> '{reading}'")
+    return res
+
+
+def stage_Khold(out, contact=None, log=print):
+    """K-hold (§2.4): H1 / H2 (new resolved contour runs, fresh) and H3-H5 (the pad references) with the dev-selected
+    candidate; the lumped contact beside it for comparison -> W4b1g_Khold.json."""
+    import w4b1dd_diag as dd
+    if _load_json(out, "W4b1g_Khold") is not None:
+        raise SystemExit("W4b1g_Khold.json exists (immutable)")
+    dev = _load_json(out, "W4b1g_Kdev")
+    sel = contact or {"K1 holds": "K1", "K2 holds": "K2"}.get(dev.get("reading_final", dev["reading"]))
+    if sel is None:
+        raise SystemExit(f"K-hold: no candidate held on dev ({dev['reading']})")
+    t0 = time.perf_counter()
+    cb = fl._cb()
+    S = float(dev["S_drain"])
+    res = dict(prereg=PREREG, candidate=sel, contour={}, pad={})
+    for lab, spec in (("H1_on2", H1_SPEC), ("H2_off2", H2_SPEC)):
+        dd._fresh_dir(out, lab)
+        wd = os.path.join(out, lab)
+        names, walls = cb.run_resolved(wd, lab, True, spec, log=log)
+        for con in (sel, "lumped"):
+            a = fl.c1_analyze(wd, names, lab, spec, S_drain=S, walls=walls, log=log, contact=con)
+            res["contour"].setdefault(lab, {})[con] = {q: a[q] for q in ("phases", "E_by_phase", "Ew_by_phase", "Ed_by_phase", "rule", "meter", "meter_whole")}
+    for tag in PAD_PHASES:
+        for con in (sel, "lumped"):
+            res["pad"].setdefault(tag, {})[con] = pad_harness(tag, con, log=log)
+    meters_ok = all(all(m["validated"] for m in v[sel]["meter"].values()) for v in res["contour"].values())
+    verd = {f"{lab}": v[sel]["rule"]["verdict"] for lab, v in res["contour"].items()}
+    verd.update({f"{tag}": v[sel]["rule"]["verdict"] for tag, v in res["pad"].items()})
+    confirmed = bool(verd["H1_on2"] == "contact holds" and verd["H2_off2"] == "contact holds"
+                     and all(v != "contact fails" for k, v in verd.items() if k in PAD_PHASES))
+    res.update(G_K=bool(meters_ok), verdicts=verd, reading=("confirmed" if (confirmed and meters_ok) else "not confirmed"), wall_s=time.perf_counter() - t0)
+    _save_json(out, "W4b1g_Khold", res)
+    log(f"  K-hold [{sel}]: {verd} -> '{res['reading']}' (G-K {'PASS' if meters_ok else 'FAIL'})")
+    return res
+
+
+# ======================================================================================================================
+# P -- the binned hydrograph and the sliver readings (§2.3)
+# ======================================================================================================================
+REF_BINS = np.concatenate([np.arange(41) * 0.015, STORM + np.arange(1, 41) * 0.0075])     # the references' frame grid
+BINS_001 = np.round(np.arange(91) * 0.01, 10)                                              # W4b-1f's 0.01-d bins
+SLIVER = dict(min_ratio=0.5, spill_ratio=1.5)
+
+
+def binned(edges, cum, bins):
+    """Volumes per bin [m^3] from a cumulative series at chunk ends, each chunk at a uniform rate (linear in the cumulative)."""
+    return np.diff(np.interp(np.asarray(bins, float), np.asarray(edges, float), np.asarray(cum, float)))
+
+
+def hydro_metrics(t_f, cum_f, t_c, cum_c, bins=REF_BINS):
+    """The binned feature hydrograph against its control: the peak rate and its bin, the control's peak, the largest
+    feature - control excess and its bin [m^3/d]."""
+    w = np.diff(bins)
+    rf, rc = binned(t_f, cum_f, bins) / w, binned(t_c, cum_c, bins) / w
+    i, j = int(np.argmax(rf)), int(np.argmax(rf - rc))
+    return dict(peak=float(rf[i]), peak_bin=[float(bins[i]), float(bins[i + 1])], control_peak=float(rc.max()),
+                max_excess=float(rf[j] - rc[j]), max_excess_bin=[float(bins[j]), float(bins[j + 1])])
+
+
+def per_chunk_peak(t, cum):
+    t, cum = np.asarray(t, float), np.asarray(cum, float)
+    r = np.diff(cum) / np.diff(t)
+    i = int(np.argmax(r))
+    return dict(peak=float(r[i]), t0=float(t[i]), dt=float(t[i + 1] - t[i]))
+
+
+def sliver_readings(times, spill, t_switch=STORM):
+    """P (i) the chunks ending at the rain switch and at the end against their predecessors (no chunk < 0.5 x its
+    neighbours' nominal), (ii) the rain-off chunk's spill rate against the mean of the three preceding storm chunks."""
+    t = np.asarray(times, float)
+    sp = np.asarray(spill, float)
+    dt = np.concatenate([[0.0], np.diff(t)])
+    j = int(np.flatnonzero(np.abs(t - t_switch) < 1e-9)[0])
+    r_sw = float(min(dt[j], dt[j - 1]) / max(dt[j - 3], dt[j - 2]))
+    r_end = float(min(dt[-1], dt[-2]) / max(dt[-4], dt[-3]))
+    rate = sp / np.where(dt > 0, dt, np.nan)
+    prev = float(np.mean(rate[j - 3:j]))
+    return dict(dt_last4_switch=dt[j - 3:j + 1].tolist(), ratio_switch=r_sw, ratio_end=r_end,
+                i_holds=bool(r_sw >= SLIVER["min_ratio"] - 1e-9 and r_end >= SLIVER["min_ratio"] - 1e-9),
+                spill_rate_switch=float(rate[j]), spill_rate_prev_mean=prev,
+                ii_holds=bool(rate[j] <= SLIVER["spill_ratio"] * prev + 1e-15) if prev > 0 else bool(rate[j] <= 1e-12))
+
+
+# ======================================================================================================================
+# The frozen set (§2.5; logged in §7 before C3' / D), C3' and D
+# ======================================================================================================================
+FROZEN = None            # dict(M23=bool, contact='lumped'|'K1'|'K2'); set by the §7 deviation that freezes it, before C3'
+C3P_LEVELS = {"L1": 1.0, "L2": 0.5, "L4": 0.25}
+SEAL_REL = 1e-3                                                   # G-M23
+
+
+def _frozen():
+    if FROZEN is None:
+        raise SystemExit("the candidate set is frozen in §7 (and in w4b1g.FROZEN) before C3' / D")
+    return FROZEN
+
+
+def _cfg(kind, seal):
+    import w4b_ladder as w
+    from dataclasses import replace
+    cfg = fl._rep_cfg() if kind == "contour" else w.box("pad", "loam", 0.25, sumps=True, velocities=True)
+    return replace(cfg, seal_footprint=True) if seal else cfg
+
+
+def _seal_check(rc, rk, zones):
+    """G-M23: the sealed column's (the sump cells below the top cell) storage change, coupled vs control, at the end."""
+    a = rc.st["end"]["zones"]["sump_col_below_top"] - rc.st["t0"]["zones"]["sump_col_below_top"]
+    b = rk.st["end"]["zones"]["sump_col_below_top"] - rk.st["t0"]["zones"]["sump_col_below_top"]
+    return dict(coupled=float(a), control=float(b), ratio=float(abs(a) / abs(b)) if b else float("inf"),
+                passes=bool(abs(a) <= SEAL_REL * abs(b)))
+
+
+def stage_C3p(out, levels=tuple(C3P_LEVELS), log=print):
+    """C3' (§2.5): the contour box's represented twin coupled with the frozen set at L1 / L2 / L4, fresh controls; the
+    resolved side = W4b-1f's archived pair (storage) and T's overlandsum -> W4b1g_C3p_<level>.json."""
+    import w4b1dd_diag as dd
+    import w4b_ladder as w
+    F = _frozen()
+    cb = fl._cb()
+    c1 = _load_json(OUT_1F, "W4b1f_C_C1r")
+    c3 = _load_json(OUT_1F, "W4b1f_C_C3")
+    T = _load_json(out, "W4b1g_T")
+    on = c1["on"]
+    S_drain = float(c1["S_drain"])
+    res_P, res_O = float(c3["resolved"]["end"]["P"]), float(T["contour"]["reduction_end"])
+    strip = float(c3["resolved"]["strip_control_end"])
+    tf, tb = T["contour"]["feature"], T["contour"]["control"]
+    for lv in levels:
+        name = f"W4b1g_C3p_{lv}"
+        if _load_json(out, name) is not None:
+            continue
+        tag = f"C3p_{lv}"
+        for t_ in (tag, tag + "_ctl"):
+            dd._fresh_dir(out, t_)
+        t0 = time.perf_counter()
+        d = w.pair(out, tag, _cfg("contour", F["M23"]), "contour", S_drain, log, ic_of=lambda cfg: ("field", fl.rep_ic(cfg)),
+                   refine=C3P_LEVELS[lv], submodel_dt_frac=1.0 / 64, mapping="layers", elevation=True, profile="discrete",
+                   feedback=dict(w.FEEDBACK_1D), capacity_law="axial", min_chunk_frac=0.5, contact=F["contact"])
+        rc = fl.RepresentedRun(os.path.join(out, tag), "coupled.npz")
+        rk = fl.RepresentedRun(os.path.join(out, tag + "_ctl"), "control.npz")
+        zones = fl.zone_masks_represented((rc.nz, rc.ny, rc.nx), sump_col=5, rows=tuple(range(10)), kernel=(4, 6), ring=(3, 7))
+        rc.st, rk.st = rc.storages(zones), rk.storages(zones)
+        V, pend = fl._network_terms(rc.z)
+        times = rc.times
+        rows = {}
+        for k in ("rain_off", "end"):
+            i = rc.st[k]["index"]
+            feat = dict(dS_host=rc.st[k]["total"] - rc.st["t0"]["total"], dV_network=float(V[i] - V[0]), pending=float(pend[i]),
+                        dPond=rc.st[k]["pond"] - rc.st["t0"]["pond"])
+            ctl = dict(dS_host=rk.st[k]["total"] - rk.st["t0"]["total"], dPond=rk.st[k]["pond"] - rk.st["t0"]["pond"])
+            rows[k] = dict(t=float(times[i]), P=fl.paired_P(feat, ctl), feature=feat, control=ctl,
+                           lane_reduction=float(np.interp(times[i], *np.asarray(rk.z["lane_all"])) - np.interp(times[i], *np.asarray(rc.z["lane_all"]))),
+                           zones={z: dict(coupled=rc.st[k]["zones"][z] - rc.st["t0"]["zones"][z], control=rk.st[k]["zones"][z] - rk.st["t0"]["zones"][z])
+                                  for z in zones})
+        ex = np.asarray(rc.z["exchange_rate"], float)[1:]
+        E_ph = {k: fl._phase_volume(times, ex, tuple(on["phases"][k])) for k in on["phases"]}
+        rule = fl.c1_rule(E_ph, {k: m["W"] for k, m in on["meter"].items()}, {k: m["U"] for k, m in on["meter"].items()})
+        within = dict(storage=bool(abs(rows["end"]["P"] - res_P) <= 0.10 * abs(res_P)),
+                      overlandsum=bool(abs(rows["end"]["lane_reduction"] - res_O) <= 0.10 * abs(res_O)))
+        led = fl._json(rc.z, "coupler_ledger")
+        import w4b1e_timing as tm
+        lane_f, lane_c = np.asarray(rc.z["lane_all"]), np.asarray(rk.z["lane_all"])
+        r = dict(level=lv, frozen=F, wall_s=time.perf_counter() - t0, states=rows, E_by_phase=E_ph, rule=rule, within_10pct=within,
+                 reading_i=bool(within["storage"] and within["overlandsum"]),
+                 Ex=dict(storage=rows["end"]["P"] - res_P, overlandsum=rows["end"]["lane_reduction"] - res_O, strip=strip),
+                 resolved=dict(P=res_P, overlandsum=res_O),
+                 G_C=dict(host_resid_over_rain=float(d["coupled"]["resid_over_rain"]), network_closure=tm.network_closure(rc.z, led),
+                          passes=bool(abs(float(d["coupled"]["resid_over_rain"])) <= 1e-3 and abs(tm.network_closure(rc.z, led)) <= 1e-8)),
+                 seal=_seal_check(rc, rk, zones) if F["M23"] else None,
+                 sliver=sliver_readings(times, np.asarray(rc.z["spill"], float)),
+                 hydro=dict(represented=hydro_metrics(lane_f[0], lane_f[1], lane_c[0], lane_c[1]),
+                            resolved=hydro_metrics(tf["edges"], tf["edge_cum"], tb["edges"], tb["edge_cum"]),
+                            per_chunk=per_chunk_peak(lane_f[0], lane_f[1])),
+                 V_rain_off=float(V[rc.st["rain_off"]["index"]]), V_end=float(V[-1]),
+                 coupled={k: v for k, v in d["coupled"].items() if not isinstance(v, (list, dict))},
+                 control={k: v for k, v in d["control"].items() if not isinstance(v, (list, dict))})
+        _save_json(out, name, r)
+        log(f"  C3' {lv}: P {rows['end']['P'] / L:.2f} L vs {res_P / L:.2f}; overlandsum {rows['end']['lane_reduction'] / L:.2f} vs {res_O / L:.2f} "
+            f"(within 10 %: {within}); E {({k: round(v / L, 2) for k, v in E_ph.items()})} -> {rule['verdict']}; "
+            f"G-C {r['G_C']['passes']}; seal {r['seal']}; {r['wall_s']:.0f} s")
+
+
+def d_runs():
+    """The D matrix from the frozen set: the full set at L1 / L2 / L4; at L4 the base {M24, M25} and each candidate alone."""
+    F = _frozen()
+    full = dict(M23=F["M23"], contact=F["contact"])
+    runs = [(f"full_{lv}", lv, full) for lv in ("L1", "L2", "L4")]
+    att = [("base_L4", "L4", dict(M23=False, contact="lumped"))]
+    if F["M23"] and F["contact"] != "lumped":
+        att += [("M23_L4", "L4", dict(M23=True, contact="lumped")), ("K_L4", "L4", dict(M23=False, contact=F["contact"]))]
+    return runs + [a for a in att if a[2] != full]
+
+
+D_REFINE = {"L1": 1.0, "L2": 0.5, "L4": 0.25}
+
+
+def stage_D(out, only=None, log=print):
+    """D (§2.6): V2b with the frozen set; each run with a fresh matched control -> W4b1g_D_<run>.json."""
+    import w4b1dd_diag as dd
+    import w4b_ladder as w
+    import w4b1e_timing as tm
+    Td = _load_json(out, "W4b1g_Tdense")
+    band = tuple(Td["band"]) if Td and Td["reading"] == "target re-derived" else None
+    for name, lv, spec in d_runs():
+        if only and name not in only.split(","):
+            continue
+        if _load_json(out, f"W4b1g_D_{name}") is not None:
+            continue
+        tag = f"D_{name}"
+        for t_ in (tag, tag + "_ctl"):
+            dd._fresh_dir(out, t_)
+        t0 = time.perf_counter()
+        d = w.pair(out, tag, _cfg("pad", spec["M23"]), "pad", w.REF["v2b_s_drain"], log, refine=D_REFINE[lv], submodel_dt_frac=1.0 / 64,
+                   mapping="layers", elevation=True, profile="discrete", feedback=dict(w.FEEDBACK_1D), capacity_law="axial",
+                   min_chunk_frac=0.5, contact=spec["contact"])
+        z = fl._npz(os.path.join(out, tag, "coupled.npz"))
+        zc = fl._npz(os.path.join(out, tag + "_ctl", "control.npz"))
+        led = fl._json(z, "coupler_ledger")
+        b = tm.books(z, led)
+        lf, lc = np.asarray(z["lane_all"]), np.asarray(zc["lane_all"])
+        gf, gc = np.asarray(z["lane_gap"]), np.asarray(zc["lane_gap"])
+        res = dict(run=name, level=lv, spec=spec, wall_s=time.perf_counter() - t0, dQ_gap_m3=d["dQ_gap_m3"], dQ_all_m3=d["dQ_all_m3"],
+                   band=list(band) if band else None, inside_band=(bool(band[0] <= d["dQ_gap_m3"] <= band[1]) if band else None),
+                   band_original=list(BAND_ORIG), inside_band_original=bool(BAND_ORIG[0] <= d["dQ_gap_m3"] <= BAND_ORIG[1]),
+                   gap_reduction_0p2=float(np.interp(0.2, *gc) - np.interp(0.2, *gf)),
+                   host_resid_over_rain=float(d["coupled"]["resid_over_rain"]), control_resid_over_rain=float(d["control"]["resid_over_rain"]),
+                   network_closure=tm.network_closure(z, led), schedule_identity=bool(d["control"]["schedule_identity"]),
+                   storm_exchange=float(b["storm"]["exchange"]), storm_exchange_wet=float(b["storm"]["exchange_wet"]),
+                   recession_exchange=float(b["recession"]["exchange"]), partition=tm.storm_partition(z, led), ledger=led,
+                   sliver=sliver_readings(np.asarray(z["times"], float), np.asarray(z["spill"], float)),
+                   hydro=dict(all=hydro_metrics(lf[0], lf[1], lc[0], lc[1]), gap=hydro_metrics(gf[0], gf[1], gc[0], gc[1]),
+                              all_001=hydro_metrics(lf[0], lf[1], lc[0], lc[1], BINS_001), per_chunk=per_chunk_peak(lf[0], lf[1])),
+                   coupled={k: v for k, v in d["coupled"].items() if not isinstance(v, (list, dict))},
+                   control={k: v for k, v in d["control"].items() if not isinstance(v, (list, dict))})
+        res["G_D"] = bool(abs(res["host_resid_over_rain"]) <= 1e-3 and abs(res["network_closure"]) <= 1e-8 and res["schedule_identity"])
+        if spec["M23"]:
+            rc = fl.RepresentedRun(os.path.join(out, tag), "coupled.npz")
+            rk = fl.RepresentedRun(os.path.join(out, tag + "_ctl"), "control.npz")
+            zones = fl.zone_masks_represented((rc.nz, rc.ny, rc.nx))
+            rc.st, rk.st = rc.storages(zones), rk.storages(zones)
+            res["seal"] = _seal_check(rc, rk, zones)
+        _save_json(out, f"W4b1g_D_{name}", res)
+        log(f"  D {name}: arrest {d['dQ_gap_m3'] / L:.3f} L (T' {band}: {res['inside_band']}; [157, 167]: {res['inside_band_original']}); "
+            f"all lanes {d['dQ_all_m3'] / L:.3f} L; storm exchange {res['storm_exchange'] / L:+.3f} L; G-D {res['G_D']}; {res['wall_s']:.0f} s")
+
+
+STAGES = {"T": stage_T, "A1p": stage_A1p, "Tdense": stage_Tdense, "K0": stage_K0, "Kdev": stage_Kdev, "Khold": stage_Khold, "C3p": stage_C3p, "D": stage_D}
 
 
 def main():

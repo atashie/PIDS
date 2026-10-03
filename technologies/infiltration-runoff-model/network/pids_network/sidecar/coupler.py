@@ -51,8 +51,30 @@ import numpy as np
 
 from ..solver import NetworkSolver
 from ..exchange.radial import RadialRichards
+from ..exchange.planar_stack import PlanarStack, HEAD as K_HEAD, SEEPAGE as K_SEEP, FLUX as K_FLUX
 from ..exchange.gate import H_AE_SAND
 from .interface_stability import aitken_omega
+
+
+class _K1View:
+    """W4b-1g K1: one segment's columns of the coupler's shared PlanarStack, with RadialRichards' state interface."""
+
+    def __init__(self, stack, idx):
+        self.stack, self.idx = stack, np.asarray(idx, int)
+
+    def state(self):
+        return self.stack.state(self.idx)
+
+    def restore(self, st):
+        self.stack.restore(st)
+
+    @property
+    def psi(self):
+        return self.stack.psi[self.idx].copy()
+
+    @property
+    def ledger_closure(self):
+        return float(self.stack.ledger_closure(self.idx).max())
 
 
 @dataclass
@@ -116,7 +138,7 @@ class Coupler:
                  chunk_rule_margin=0.0, d_s_full=None, return_to=None, far_field=None, entry_gate=False,
                  h_ae_f=H_AE_SAND, exchange_correction=False, mapping="band", submodel_dt_frac=1.0 / 64,
                  elevation=False, picard=None, feedback=None, archive_iterates=False, prescribed=None, capacity_law="registered",
-                 supply=None):
+                 supply=None, min_chunk_frac=None, footprint_sealed=False, contact="lumped"):
         """spill_to / d_s (plan §3.4 rev. 3.1): the SIDECAR spills -- at each chunk boundary the pond above the rim
         d_s in a sump cell (after the drain) is moved to spill_to[cell] as a positive top flux over the next chunk
         and removed from the sump by an equal negative flux (a kinematic pit never overtops by itself). dt_h_fn(t)
@@ -166,6 +188,10 @@ class Coupler:
         assert not (set(self.return_to.values()) & sumps), "return target must not be a sump cell"
         for s in net.segments:
             self.seg_sump.setdefault(s.sid, [])
+        sealed_cells = {c for cs in self.seg_sump.values() for c in cs} if footprint_sealed else set()
+        self._place = {sid: [c for c in cs if c not in sealed_cells] for sid, cs in seg_kernel_cells.items()}
+        if any(not v for v in self._place.values()):
+            raise ValueError("M23: a segment has no unsealed kernel cell to take its exchange")
         self.far_field = dict(far_field) if far_field else None
         if self.far_field is not None:
             self.far_field.setdefault("weights", "thickness")
@@ -219,6 +245,27 @@ class Coupler:
         # sumps and the capture -- supply(t0, t1) -> per-segment volume [m^3] over [t0, t1]; booked in the ledger as
         # `supplied` (None: the registered path, bit-identical)
         self.supply = supply
+        # W4b-1g M25 (prereg 2026-10-03 §2.3): the sliver rule -- no chunk ending at a switch or at t_end is shorter than
+        # min_chunk_frac x its nominal: a remainder r with dt < r < (1 + f) dt is split into two chunks of r / 2 (None: the
+        # registered schedule, bit-identical)
+        if min_chunk_frac is not None and not (0.0 < float(min_chunk_frac) <= 1.0):
+            raise ValueError("min_chunk_frac must be in (0, 1]")
+        self.min_chunk_frac = None if min_chunk_frac is None else float(min_chunk_frac)
+        # W4b-1g M23 (prereg 2026-10-03 §2.5): the host's sump columns are sealed below the top cell, so the exchange is placed
+        # in the kernel cells beside them only (False: the kernel as registered, bit-identical)
+        self.footprint_sealed = bool(footprint_sealed)
+        host_sealed = bool(getattr(getattr(host, "cfg", None), "seal_footprint", False))
+        if host_sealed != self.footprint_sealed:
+            raise ValueError(f"footprint_sealed={self.footprint_sealed} but the host's seal_footprint={host_sealed}")
+        # W4b-1g K1 (prereg 2026-10-03 §2.4): the contact model -- 'lumped' (one wet + one dry cylindrical model per segment, the
+        # registered W4b construction, bit-identical) | 'K1' (per segment, per side wall, per host layer below the top cell: a
+        # planar column from the wall to its own ring cell, its own initial state, far pressure (M9) and wall condition: the
+        # fill's hydrostatic head where it is submerged or inside the fill's fringe, a seepage face above; no bed contact)
+        if contact not in ("lumped", "K1"):
+            raise ValueError("contact must be lumped|K1")
+        self.contact = contact
+        if contact != "lumped" and (submodel is None or mapping != "layers" or not elevation):
+            raise ValueError("contact='K1' needs a submodel, mapping='layers' and elevation=True (M9)")
         self.prescribed = dict(prescribed) if prescribed is not None else None
         if self.prescribed is not None:
             if self.feedback is None or self.feedback["host"] or self.feedback.get("on_limit") == "halve":
@@ -252,7 +299,10 @@ class Coupler:
         self.timing = dict(submodels=0.0, correction=0.0, network=0.0, host=0.0, picard=0.0, feedback=0.0, chunks=0)   # wall seconds per stage (cost record)
         self.solver = NetworkSolver(net)
         self.subs, self.dry = {}, {}
-        if submodel is not None:
+        self._k_of_sid = {s.sid: k for k, s in enumerate(net.segments)}
+        if submodel is not None and self.contact != "lumped":
+            self._build_k1(submodel)
+        elif submodel is not None:
             for s in net.segments:
                 r_eq = (2 * s.D + s.w) / (2 * np.pi) if s.kind == "channel" else 0.5 * s.w
                 r_out = submodel["r_out"][s.sid] if isinstance(submodel["r_out"], dict) else submodel["r_out"]
@@ -270,6 +320,128 @@ class Coupler:
                     self.dry[s.sid] = md
         elif self.entry_gate or self.exchange_correction:
             raise ValueError("entry_gate / exchange_correction need a submodel")
+
+    # ---- W4b-1g K1: the depth-resolved, per-wall planar contacts ---------------------------------------------------
+    def _build_k1(self, submodel):
+        host, net = self.host, self.net
+        cfg = host.cfg
+        self._kK = np.arange(cfg.nz - 1)                                   # every layer below the top cell
+        self._cK = np.asarray(cfg.centre_depth_k(), float)[self._kK]
+        self._tK = np.asarray(cfg.thick_k(), float)[self._kK]
+        nK = self._kK.size
+        zrow = np.asarray(cfg.discrete_surface_profile(), float)
+        widths = {float(s.w) for s in net.segments}
+        r_outs = {float(submodel["r_out"][s.sid] if isinstance(submodel["r_out"], dict) else submodel["r_out"]) for s in net.segments}
+        if len(widths) != 1 or len(r_outs) != 1:
+            raise ValueError("K1: one stack needs one segment width and one far distance")
+        self._k1seg, base = {}, 0
+        for k, s in enumerate(net.segments):
+            i0 = (self.seg_sump.get(s.sid) or self.seg_kernel[s.sid])[0][1]
+            rows_seg = sorted({j for (j, _i) in self.seg_kernel[s.sid]})
+            z_seg = float(zrow[rows_seg].mean())
+            far = self._far_cells(s.sid)
+            sides = []
+            for sgn in (-1, 1):
+                fc = [c for c in far if (c[1] - i0) * sgn > 0]
+                kc = [c for c in self.seg_kernel[s.sid] if (c[1] - i0) * sgn > 0]
+                if not fc or not kc:
+                    raise ValueError(f"K1: segment {s.sid} has no far / kernel cell on side {sgn:+d}")
+                dz = cfg.row_elevation(fc, i0) + np.array([zrow[j] - z_seg for (j, _i) in fc])
+                sides.append(dict(far=fc, dz=dz, kernel=kc))
+            area = np.concatenate([self._tK * s.L, self._tK * s.L])         # one wall per column: t_k x L
+            self._k1seg[k] = dict(idx=np.arange(base, base + 2 * nK), sides=sides, area=area)
+            base += 2 * nK
+        self.k1 = PlanarStack(submodel["soil"], r_w=0.5 * widths.pop(), r_out=r_outs.pop(), m=base, n=submodel["n"])
+        self.k1.set_initial(np.concatenate([self._far_psi(s.sid) for s in net.segments]))   # each column at its own far reading
+        self._k1_E = {}
+        for k, s in enumerate(net.segments):
+            self.subs[s.sid] = _K1View(self.k1, self._k1seg[k]["idx"])
+
+    def _contacts_k1(self, V, far=None):
+        out = {}
+        for k, seg in enumerate(self.net.segments):
+            psi = self._far_psi(seg.sid) if far is None else np.asarray(far[seg.sid], float)
+            d = seg.h_of_V(V[k]) - seg.z_bed if V[k] > 0.0 else 0.0
+            p = self._cK - (seg.D - d)                                     # the fill's hydrostatic pressure at each layer centre
+            pp = np.concatenate([p, p])
+            wet = pp >= self.h_ae_f                                       # submerged or inside the fill's fringe
+            kind = np.where(wet, K_HEAD, K_SEEP)
+            val = np.where(wet, pp, self.h_ae_f)
+            A = self._k1seg[k]["area"]
+            S, U = float(A[wet].sum()), float(A[~wet].sum())
+            far_wet = float((A[wet] * psi[wet]).sum() / S) if S > 0 else float("nan")
+            far_dry = float((A[~wet] * psi[~wet]).sum() / U) if U > 0 else float("nan")
+            bc = ("head", float((A[wet] * pp[wet]).sum() / S)) if S > 0 else ("seepage", self.h_ae_f)
+            info = dict(k1=True, kind=kind, val=val, far=psi, wet=wet)
+            out[k] = (bc, S / (S + U), far_wet, far_dry, info, None)
+        return out
+
+    def _advance_k1(self, dt, V, contacts, wet_only_flux=None):
+        """K1's `_advance_submodels`: every segment's columns in one stack advance. Under `wet_only_flux` (the availability
+        correction) the flagged segments are re-advanced alone with every column under a FLUX wall: the head columns carry
+        the accepted net less the seepage part, in proportion to their proposal; the seepage columns their own proposal."""
+        net = self.net
+        n = net.n
+        E, Ew, Ed, F = np.zeros(n), np.zeros(n), np.zeros(n), np.zeros(n)
+        states, wets = {}, np.zeros(n)
+        self._diag = dict(head=np.full(n, np.nan), dS_sub=np.zeros(n), closure=np.zeros(n),
+                          far_wet=np.full(n, np.nan), far_dry=np.full(n, np.nan), s_sum=np.zeros(n), u_sum=np.zeros(n))
+        ks = [k for k in sorted(contacts) if wet_only_flux is None or k in wet_only_flux]
+        if not ks:
+            return E, Ew, Ed, F, states, wets
+        idx, kind, val, far = [], [], [], []
+        for k in ks:
+            info, seg = contacts[k][4], self._k1seg[k]
+            kd, vl = info["kind"].copy(), info["val"].astype(float).copy()
+            if wet_only_flux is not None:
+                prop, hm, A = self._k1_E[k], info["wet"], seg["area"]
+                tot = float(prop[hm].sum())
+                share = prop[hm] / tot if tot != 0.0 else A[hm] / A[hm].sum()
+                vl[hm] = wet_only_flux[k] * share / A[hm]                   # m/d per unit wall area
+                vl[~hm] = prop[~hm] / A[~hm]
+                kd[:] = K_FLUX
+            states[k] = (self.subs[net.segments[k].sid].state(), None)
+            idx.append(seg["idx"]); kind.append(kd); val.append(vl); far.append(info["far"])
+        idx = np.concatenate(idx)
+        I0, F0, S0 = self.k1.I_wall[idx].copy(), self.k1.I_far[idx].copy(), self.k1.storage_cols(idx)
+        self.k1.advance(idx, dt, np.concatenate(kind), np.concatenate(val), np.concatenate(far), dt_max_frac=self.submodel_dt_frac)
+        dI, dF, dS = self.k1.I_wall[idx] - I0, self.k1.I_far[idx] - F0, self.k1.storage_cols(idx) - S0
+        o = 0
+        for k in ks:
+            seg, (bc, wf, fw, fd, info, _u) = self._k1seg[k], contacts[k]
+            m = seg["idx"].size
+            A = seg["area"]
+            Ecol = dI[o:o + m] * A / dt
+            self._k1_E[k] = Ecol
+            hm = info["wet"]
+            Ew[k], Ed[k], E[k] = float(Ecol[hm].sum()), float(Ecol[~hm].sum()), float(Ecol.sum())
+            F[k] = float((dF[o:o + m] * A).sum() / dt)
+            wets[k] = wf
+            if bc[0] == "head":
+                self._diag["head"][k] = bc[1]
+            self._diag["far_wet"][k], self._diag["far_dry"][k] = fw, fd
+            L2 = 2.0 * net.segments[k].L
+            self._diag["s_sum"][k], self._diag["u_sum"][k] = float(A[hm].sum() / L2), float(A[~hm].sum() / L2)
+            self._diag["dS_sub"][k] = float((dS[o:o + m] * A).sum())
+            self._diag["closure"][k] = float(self.k1.ledger_closure(seg["idx"]).max())
+            o += m
+        return E, Ew, Ed, F, states, wets
+
+    def _place_k1(self, src, k, sid):
+        """K1's placement of segment k's last accepted per-column exchange: under M23 each wall's columns into ITS layer of the
+        kernel cells on its own side; otherwise each layer's total split equally over the segment's kernel cells (the
+        lumped convention's spread)."""
+        seg, Ecol, nK = self._k1seg[k], self._k1_E[k], self._kK.size
+        if self.footprint_sealed:
+            for side in (0, 1):
+                cells = seg["sides"][side]["kernel"]
+                for (j, i) in cells:
+                    src[self._kK, j, i] += Ecol[side * nK:(side + 1) * nK] / len(cells)
+        else:
+            lay = Ecol[:nK] + Ecol[nK:]
+            cells = self._place[sid]
+            for (j, i) in cells:
+                src[self._kK, j, i] += lay / len(cells)
 
     def _crash_dump(self, err, t, dt, V, psi_far, times, Vs, rseg, ews, eds, fars, spills, infl, ponds):
         wd = getattr(self.host, "work_dir", None)
@@ -314,6 +486,10 @@ class Coupler:
     def _far_psi(self, sid):
         """The far cells' pressure per band layer, averaged over the cells: at the layers' local depths (W4b-1b), or with
         `elevation` at the fill layers' ELEVATIONS -- each cell read at depth c_k + dz_cell (W4b-1c §2.1)."""
+        if getattr(self, "contact", "lumped") != "lumped" and hasattr(self, "_k1seg"):     # K1: per side wall, per layer below the top
+            seg = self._k1seg[self._k_of_sid[sid]]
+            return np.concatenate([np.array([self.host.psi_at([c], self._cK + dz)[0] for c, dz in zip(sd["far"], sd["dz"])]).mean(axis=0)
+                                   for sd in seg["sides"]])
         cells = self._far_cells(sid)
         if not self.elevation:
             return np.asarray(self.host.psi_layers(cells), float)
@@ -342,6 +518,8 @@ class Coupler:
         {sid: band-layer pressures} override of the host's chunk-start reading -- the interface loop's iterate."""
         if far is not None and self.mapping != "layers":
             raise ValueError("a far override needs mapping='layers'")
+        if self.contact != "lumped":
+            return self._contacts_k1(V, far)
         out = {}
         for k, seg in enumerate(self.net.segments):
             if seg.sid not in self.subs:
@@ -385,11 +563,19 @@ class Coupler:
                 q_max = max(q_hat.values())
             if q_max > 0.0:
                 dt = max(min(dt, self.adaptive_ratio * self.d_s / ((1.0 + self.chunk_rule_margin) * q_max)), self.dt_h_min)
-        for ts in self.switch_times:
-            if ts > t + 1e-12:
-                dt = min(dt, ts - t)
-                break
-        dt = min(dt, t_end - t)
+        if self.min_chunk_frac is not None:                       # M25: the remainder to the next boundary
+            r = t_end - t
+            for ts in self.switch_times:
+                if ts > t + 1e-12:
+                    r = min(r, ts - t)
+                    break
+            dt = 0.5 * r if dt < r < (1.0 + self.min_chunk_frac) * dt else min(dt, r)
+        else:
+            for ts in self.switch_times:
+                if ts > t + 1e-12:
+                    dt = min(dt, ts - t)
+                    break
+            dt = min(dt, t_end - t)
         quantize = getattr(self.host, "quantize", None)
         if quantize is not None:
             dt = float(quantize(dt))
@@ -400,6 +586,8 @@ class Coupler:
         (E proposed per segment [m^3/d, + = leaving the segment into the soil], E_wet, E_dry, far rate, per-segment
         states before the advance, wet fractions). wet_only_flux[k] (m^3/d) re-advances segment k's WET model under
         a flux wall instead of its head."""
+        if self.contact != "lumped":
+            return self._advance_k1(dt, V, contacts, wet_only_flux)
         net = self.net
         n = net.n
         E, Ew, Ed, F = np.zeros(n), np.zeros(n), np.zeros(n), np.zeros(n)
@@ -532,8 +720,11 @@ class Coupler:
                 else:
                     raise AssertionError(f"segment {s.sid} has no sump cells and no return_to target")
                 ret_total += overflow_rate[k]
-            kc = self.seg_kernel[s.sid]
-            if self.mapping == "band":
+            kc = self._place[s.sid]                          # = the kernel unless M23 seals the sump columns
+            if self.contact != "lumped":
+                if k in cts and k in self._k1_E:
+                    self._place_k1(src, k, s.sid)
+            elif self.mapping == "band":
                 for (j, i) in kc:
                     src[j, i] += exch_rate[k] / len(kc)
             elif k in cts:                                   # per-layer placement with the contact's own weights (prereg §2.1)

@@ -440,3 +440,41 @@ diagnosis; the fallback's construction.**
     T's closure and G-T's bounds.
   - **What T′ becomes.** If G-T passes on the dense runs, T′ is the dense `overlandsum` value under the band rule. If it
     fails, T reads "no storage-validated target" (§2.1) and D is read against [157, 167] only.
+
+**Deviation 2 (2026-10-03, at K1's build, before K0, K-dev or any C3′ / D run): K1's construction details and K0 (i)
+on the pad.** Fixed by building and testing, not by reading any K result.
+- **T's fallback has read.** `W4b1g_Tdense.json`: the 10× runs close to 4.5e-4 / 2.4e-4 / 2.4e-4 of the rain, and the
+  paired residual is 0.92 L ≤ 1.25 L, so **G-T PASSES and T reads "target re-derived"**.
+  - arrest_ref′ = 148.961 L; Manning on the same dense frames gives 148.169 L.
+  - **T′ = [142.8, 155.1] L.** The registered T prediction [145, 155] holds.
+  - The archived runs read 146.578 L (`overlandsum`) and 159.405 L (Manning).
+  - Each rerun took 70–74 s.
+- **K0 (i) on the pad.** The pad's IC is a terrain-parallel water table under TFG, which is not still (W4b-1f §2.3;
+  W4b-1c E5). At V = 0, K1's columns read the ring 2.5 cm wetter at the fill's elevation and flow toward the fill: the
+  IC's own drive, not a contact defect.
+  - K0 (i) on the pad is therefore taken on the pad geometry flattened (sx = sy = 0, no pad strips), with a still
+    hydrostatic field at the water-table depth 0.65 m: W4b-1b's E1 construction.
+  - The pad-IC value is reported, not gated.
+- **The contour's bed offset (a fact, not a change).**
+  - D_eff = 0.6225 m was set from the true plane, while the represented sump column (the pit) sits 2.5 mm above it. The
+    represented bed is therefore 2.5 mm above the water table.
+  - The lumped contact is closed at V = 0. K1's below-bed columns see the offset as a 2.5 mm head: a slow loss of
+    ≤ 4.4e-4 m³/d per segment, decaying (test `test_k1_zero_head_on_the_contour_ic`).
+  - It passes K0 (i)'s registered 1e-3, is reported with K's readings, and is not corrected.
+- **The batched solver.**
+  - `PlanarStack` reproduces `RadialRichards(geometry="planar")` column by column: bit-equal on head walls; 7.8e-16
+    relative on a seepage face, from scalar vs array evaluation of the same expressions. The registered 1e-12 holds.
+  - The Newton evaluates only the columns still iterating; the soil functions are evaluated once per call with
+    `vg.py`'s own expressions.
+  - Cost: 0.56 s per 5-min chunk on the contour's 300 columns.
+- **K1's availability correction.** A flagged segment is re-advanced alone with every column under a FLUX wall:
+  - the head columns carry the accepted net less the seepage part, in proportion to their proposal;
+  - the seepage columns carry their own proposal;
+  - so the booked E equals what the network gave, to round-off (test).
+- **The pad harness (H3–H5).**
+  - The segment's V is n_f w L × clip(d, 0, D), with d the resolved fill head's height above the water table under the
+    same rows: the box's top surface per row − 0.65 m, which is frame-independent. The rows are `chain`'s segment rows.
+  - The far field is the represented-grid mean of the resolved cells (48 → 12 columns nest), as in C1.
+  - W and U per phase are A2's archived values (`W4b1f_A.json`).
+- **The lumped baseline.** K-dev first reruns the lumped harness on C1's histories; it must reproduce
+  `W4b1f_C_C1r.json`'s phase integrals to round-off, or the harness has changed and K reads nothing.

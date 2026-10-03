@@ -876,7 +876,7 @@ ITERATES_SCHEMA = dict(                                           # iterates.jso
 
 def coupler_for(cfg, kind, S_drain, host, far="ring", r_out=R_OUT, refine=1.0, entry_gate=True, mapping="band", submodel_dt_frac=1.0 / 64,
                 elevation=False, profile="continuous", picard=None, drain_down=None, feedback=None, archive_iterates=False, prescribed=None,
-                capacity_law="registered"):
+                capacity_law="registered", min_chunk_frac=None, contact="lumped"):
     """The coupled run's Coupler on `host` (run_coupled's construction; W4b-1e M21 builds its fixed-history coupler here with
     `prescribed`, so the two cannot drift apart). Returns (coupler, net, chain info, rain, drain_down?)."""
     net, seg_sump, seg_kernel, z_rim, spill_to, far_field, info, return_to = chain(cfg, kind, S_drain, r_out=r_out, far=far, profile=profile)
@@ -889,14 +889,16 @@ def coupler_for(cfg, kind, S_drain, host, far="ring", r_out=R_OUT, refine=1.0, e
                 chunk_rule_extrapolate=True, chunk_rule_margin=0.05, d_s_full=0.0, far_field=far_field,
                 entry_gate=entry_gate, exchange_correction=True, mapping=mapping, submodel_dt_frac=submodel_dt_frac,
                 elevation=elevation, picard=picard, feedback=feedback, archive_iterates=archive_iterates, prescribed=prescribed,
-                capacity_law=capacity_law)                                # W4b-1f M24 ('registered' = the recorded runs)
+                capacity_law=capacity_law,                                # W4b-1f M24 ('registered' = the recorded runs)
+                min_chunk_frac=min_chunk_frac, footprint_sealed=bool(getattr(cfg, "seal_footprint", False)),   # W4b-1g M25, M23
+                contact=contact)                                          # W4b-1g K1 ('lumped' = the recorded runs)
     return c, net, info, rain, dd
 
 
 def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, entry_gate=True, log=None, mapping="band",
                 submodel_dt_frac=1.0 / 64, elevation=False, profile="continuous", picard=None, drain_down=None, feedback=None,
                 archive_iterates=False, checkpoints=False, start=None, src_dir=None, schedule=None, t_end=None, host_tol_factor=1.0,
-                ic=None, capacity_law="registered"):
+                ic=None, capacity_law="registered", min_chunk_frac=None, contact="lumped"):
     """One coupled run (prereg §2): the pond-only drain with the ladder, the adaptive chunk on the extrapolated
     inflow with the 5 % margin, snapped to the rain switch, one clock; the chain with the two-part wall and the
     exchange correction; the far-field option `far` (ring | kernel | ring_uniform | ring_1m). `refine` scales the
@@ -908,7 +910,8 @@ def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, ent
     host = ph.ParFlowHost(cfg, wd, ic=(("hydrostatic", Z_WT) if ic is None else ic), tol_factor=host_tol_factor)   # W4b-1f: `ic` for the contour twin
     c, net, info, rain, dd = coupler_for(cfg, kind, S_drain, host, far=far, r_out=r_out, refine=refine, entry_gate=entry_gate, mapping=mapping,
                                          submodel_dt_frac=submodel_dt_frac, elevation=elevation, profile=profile, picard=picard,
-                                         drain_down=drain_down, feedback=feedback, archive_iterates=archive_iterates, capacity_law=capacity_law)
+                                         drain_down=drain_down, feedback=feedback, archive_iterates=archive_iterates, capacity_law=capacity_law,
+                                         min_chunk_frac=min_chunk_frac, contact=contact)
     t_end = (T_DD if dd else T_END) if t_end is None else float(t_end)
     on_start = None
     if checkpoints:
@@ -928,7 +931,7 @@ def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, ent
     m_s = res.times[1:] <= STORM + 1e-9
     dts = np.diff(res.times)
     out = dict(construction=info, mapping=mapping, submodel_dt_frac=submodel_dt_frac, refine=refine, elevation=bool(elevation), host_tol_factor=float(host_tol_factor),
-               capacity_law=capacity_law,
+               capacity_law=capacity_law, min_chunk_frac=min_chunk_frac, contact=contact, seal_footprint=bool(getattr(cfg, "seal_footprint", False)),
                profile=profile, picard=(dict(picard) if picard else None), drain_down=drain_down, t_end=t_end,
                feedback=(dict(feedback) if feedback else None),
                feedback_iters_mean=float(res.fb_iters[1:].mean()) if feedback else 0.0, feedback_iters_max=int(res.fb_iters[1:].max()) if feedback else 0,

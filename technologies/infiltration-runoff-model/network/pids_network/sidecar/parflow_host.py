@@ -106,6 +106,7 @@ class HostConfig:
     pad: dict = None           # pad_geometry.build kwargs (pad_len, berm_sy, pad_sy, gap_side); None = the plain tilted-V
     velocities: bool = False   # W4b-1b M7: Solver.PrintVelocities (face Darcy fluxes at every dump, for the column balance)
     contour: float = 0.0       # W4b-1f §2.3: a plane of this grade toward x = L (S_x = -contour, S_y = 0), the edge at x = L; 0 = off
+    seal_footprint: bool = False   # W4b-1g M23: FBx / FBy / FBz = liner_mult on every face of the sump cells' columns below the top cell
     geo: dict = field(default=None, init=False, repr=False, compare=False)
 
     def __post_init__(self):
@@ -124,6 +125,8 @@ class HostConfig:
             raise ValueError("toe_rows must be >= 1")
         if self.contour and (self.pad is not None or self.toe_drop or self.y_upper != "flux0"):
             raise ValueError("the contour plane is its own construction (no pad, no toe, closed faces)")
+        if self.seal_footprint and not self.sump_cells:
+            raise ValueError("seal_footprint needs sump cells")
 
     @property
     def dx(self):
@@ -277,12 +280,40 @@ class HostConfig:
 
     def fbz_field(self):
         """FBz multiplier (nz, ny, nx): 1 everywhere, liner_mult in cell nz-2 of the sump columns (scales the
-        face between the top cell and the one below it; W3 keys record). None without sumps or liner."""
-        if not self.sump_cells or not self.liner:
+        face between the top cell and the one below it; W3 keys record). None without sumps or liner (M23's seal keeps
+        the liner face sealed whatever `liner` says)."""
+        if not self.sump_cells or not (self.liner or self.seal_footprint):
             return None
         f = np.ones((self.nz, self.ny, self.nx))
         for (j, i) in self.sump_cells:
             f[self.nz - 2, j, i] = self.liner_mult
+        return f
+
+    def fbx_field(self):
+        """W4b-1g M23: FBx (nz, ny, nx) -- ParFlow scales the face between cells i and i+1 by FBx[k, j, i]
+        (`nl_function_eval.c`) -- liner_mult on both x-faces of every sump cell below the top cell; None unless sealed."""
+        if not self.seal_footprint:
+            return None
+        f = np.ones((self.nz, self.ny, self.nx))
+        for (j, i) in self.sump_cells:
+            if i - 1 >= 0:
+                f[:self.nz - 1, j, i - 1] = self.liner_mult
+            if i + 1 < self.nx:
+                f[:self.nz - 1, j, i] = self.liner_mult
+        return f
+
+    def fby_field(self):
+        """W4b-1g M23: FBy (nz, ny, nx), the face between rows j and j+1 scaled by FBy[k, j, i]: liner_mult on the y-faces
+        from a sump cell to a non-sump row (the sump line's ends) below the top cell; None unless sealed."""
+        if not self.seal_footprint:
+            return None
+        f = np.ones((self.nz, self.ny, self.nx))
+        cells = set(self.sump_cells)
+        for (j, i) in self.sump_cells:
+            if j + 1 < self.ny and (j + 1, i) not in cells:
+                f[:self.nz - 1, j, i] = self.liner_mult
+            if j - 1 >= 0 and (j - 1, i) not in cells:
+                f[:self.nz - 1, j - 1, i] = self.liner_mult
         return f
 
 
@@ -431,7 +462,7 @@ def ladder_settings(attempt, dt0, tol, maxfail, tol_factor=1.0):
 # ---- the ParFlow run -------------------------------------------------------------------------------
 
 def build_host_run(name, cfg, work_dir, *, ic, stop, dump, dt0, max_step, top=("const", 0.0), evap_pfb=None,
-                   tol=None, maxfail=None, slopes="const", manning="const", fbz_pfb=None, script=None):
+                   tol=None, maxfail=None, slopes="const", manning="const", fbz_pfb=None, script=None, fbx_pfb=None, fby_pfb=None):
     """The G0 deck's construction as a pftools Run: `ic` = ('const', psi) | ('pfb', filename in work_dir);
     `top` = ('const', rate [ParFlow sign]) | ('pfb', filename); `slopes`/`manning` = 'const' (geom constants,
     exactly the G0 deck) | 'pfb' (the cfg fields written to work_dir). Times are rounded to BASE."""
@@ -503,6 +534,10 @@ def build_host_run(name, cfg, work_dir, *, ic, stop, dump, dt0, max_step, top=("
         r.Mannings.Type = "PFBFile"; r.Mannings.FileName = "manning.pfb"
     if fbz_pfb is not None:
         r.Solver.Nonlinear.FlowBarrierZ = True; r.FBz.Type = "PFBFile"; r.Geom.domain.FBz.FileName = fbz_pfb
+    if fbx_pfb is not None:                                                  # W4b-1g M23: the footprint seal's side faces
+        r.Solver.Nonlinear.FlowBarrierX = True; r.FBx.Type = "PFBFile"; r.Geom.domain.FBx.FileName = fbx_pfb
+    if fby_pfb is not None:
+        r.Solver.Nonlinear.FlowBarrierY = True; r.FBy.Type = "PFBFile"; r.Geom.domain.FBy.FileName = fby_pfb
     r.PhaseSources.water.Type = "Constant"; r.PhaseSources.water.GeomNames = "domain"; r.PhaseSources.water.Geom.domain.Value = 0.0
     if evap_pfb is not None:
         r.Solver.EvapTransFile = True; r.Solver.EvapTrans.FileName = evap_pfb
@@ -646,12 +681,12 @@ class ParFlowHost:
         self.dump_near_misses = []          # (chunk, run name, dump time, chunk length): the dump came before the last step
         self.rej, self.rej_chunk, self.rejected_rows = 0, -1, []   # rejections of chunk rej_chunk (drain policy); rows kept
         self.rejected_reasons, self.restores = [], {}               # W4b-1d: why each rejected row was discarded; restores per reason
-        self.fbz = None
-        f = cfg.fbz_field()
-        if f is not None:
-            from parflow.tools.io import write_pfb
-            write_pfb(os.path.join(work_dir, "fbz.pfb"), f, dx=cfg.dx, dy=cfg.dy, dz=cfg.H / cfg.nz)
-            self.fbz = "fbz.pfb"
+        self.fbz = self.fbx = self.fby = None
+        for ax, f in (("fbz", cfg.fbz_field()), ("fbx", cfg.fbx_field()), ("fby", cfg.fby_field())):
+            if f is not None:
+                from parflow.tools.io import write_pfb
+                write_pfb(os.path.join(work_dir, f"{ax}.pfb"), f, dx=cfg.dx, dy=cfg.dy, dz=cfg.H / cfg.nz)
+                setattr(self, ax, f"{ax}.pfb")
         self._S0 = None
 
     # ---- contract reads ----
@@ -800,7 +835,7 @@ class ParFlowHost:
                 r = build_host_run(name, cfg, wd, ic=self.ic, stop=dt, dump=dt, dt0=max(rnd(d0 * 0.8 ** m), BASE), max_step=dt,
                                    top=("const", -base), evap_pfb=ev, tol=tol, maxfail=mf,
                                    slopes="pfb" if cfg.uses_pfb_fields else "const", manning="pfb" if self.sump else "const",
-                                   fbz_pfb=self.fbz)
+                                   fbz_pfb=self.fbz, fbx_pfb=self.fbx, fby_pfb=self.fby)
                 with _clean_argv(__file__):
                     r.run(working_directory=wd)
                 log = os.path.join(wd, f"{name}.out.log")
