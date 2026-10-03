@@ -627,6 +627,13 @@ def column_faces(cfg, vel, cells, top_only=False):
     return out
 
 
+def vertical_convergence(cfg, velz):
+    """W4b-1g K2: each cell's vertical flux convergence [1/d] from ParFlow's velz (nz + 1, ny, nx) [m/d, + up; plane k = the
+    bottom face of cell k]: (q_in from below - q_out at the top) / the layer thickness."""
+    vz = np.asarray(velz, float)
+    return (vz[:-1] - vz[1:]) / cfg.thick_k()[:, None, None]
+
+
 def applied_source_volume(cfg, evaptranssum):
     """The volume ParFlow applied from an `evaptranssum` field [m^3]: the file is scaled by the nominal DZ
     (H/nz) while the source acts on the true cell volume, so each layer is corrected by thick_k / DZ_nominal
@@ -662,6 +669,7 @@ class ParFlowHost:
         self.ic0 = tuple(ic) if ic is not None else ("const", self.psi_i)
         self.press = initial_pressure_field(cfg, self.ic0)
         self.satur = None
+        self.vconv = np.zeros((cfg.nz, cfg.ny, cfg.nx))          # W4b-1g K2: the last chunk-end vertical convergence (0 at the IC)
         self.ic_check = None                # analytic initial storage minus ParFlow's frame 0 (first chunk)
         self.removed = np.zeros((cfg.ny, cfg.nx))
         self.inflow = np.zeros((cfg.ny, cfg.nx))
@@ -747,7 +755,8 @@ class ParFlowHost:
                     satur=None if self.satur is None else self.satur.copy(), pond=self.pond.copy(),
                     removed=self.removed.copy(), inflow=self.inflow.copy(), runoff_out=self.runoff_out,
                     subsurf_out=self.subsurf_out, source_total=self.source_total, source_booked=self.source_booked,
-                    n_rows=len(self.rows), n_attempts=len(self.attempts), dry_out=self.dry_out, n_near=len(self.dump_near_misses))
+                    n_rows=len(self.rows), n_attempts=len(self.attempts), dry_out=self.dry_out, n_near=len(self.dump_near_misses),
+                    vconv=self.vconv.copy())
 
     def restore(self, snap, reason="policy"):
         """Roll the host back to `snap` (a rejected chunk; its run files stay on disk, its row goes to
@@ -765,6 +774,8 @@ class ParFlowHost:
         self.removed, self.inflow = snap["removed"], snap["inflow"]
         self.runoff_out, self.subsurf_out = snap["runoff_out"], snap["subsurf_out"]
         self.source_total, self.source_booked, self.dry_out = snap["source_total"], snap["source_booked"], snap["dry_out"]
+        if "vconv" in snap:
+            self.vconv = snap["vconv"]
         self.rej += 1
 
     def restore_from(self, snap, src_dir=None):
@@ -890,6 +901,7 @@ class ParFlowHost:
                            else [float(v) for v in O[0, -1, :]])                # the y = W edge row per column (the lane meters)
         if cfg.velocities and self.sump:
             vel = read_velocities(wd, name, 1)
+            self.vconv = vertical_convergence(cfg, vel[2])
             row["faces_top"] = {f"{j},{i}": v for (j, i), v in column_faces(cfg, vel, self.sump, top_only=True).items()}
             row["faces_col"] = {f"{j},{i}": v for (j, i), v in column_faces(cfg, vel, self.sump, top_only=False).items()}
             row["source_top"] = {f"{j},{i}": float(dev[j, i] * self.area) for (j, i) in self.sump}       # the drain/spill sink [m^3/d]

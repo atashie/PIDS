@@ -261,11 +261,16 @@ class Coupler:
         # registered W4b construction, bit-identical) | 'K1' (per segment, per side wall, per host layer below the top cell: a
         # planar column from the wall to its own ring cell, its own initial state, far pressure (M9) and wall condition: the
         # fill's hydrostatic head where it is submerged or inside the fill's fringe, a seepage face above; no bed contact)
-        if contact not in ("lumped", "K1"):
-            raise ValueError("contact must be lumped|K1")
+        # K2 (prereg §2.4, on K-dev's 'vertical wetting under K1'): K1 + a volumetric source in the seepage-face columns, the
+        # vertical flux convergence of the column's ring cell in its layer at the chunk start (`host.vconv`), both signs; an
+        # auxiliary forcing on the columns' state only (never rain, never the network's, never moved into the host)
+        if contact not in ("lumped", "K1", "K2"):
+            raise ValueError("contact must be lumped|K1|K2")
         self.contact = contact
         if contact != "lumped" and (submodel is None or mapping != "layers" or not elevation):
-            raise ValueError("contact='K1' needs a submodel, mapping='layers' and elevation=True (M9)")
+            raise ValueError("contact='K1'/'K2' needs a submodel, mapping='layers' and elevation=True (M9)")
+        if contact == "K2" and not hasattr(host, "vconv"):
+            raise ValueError("contact='K2' needs host.vconv (the cells' vertical flux convergence)")
         self.prescribed = dict(prescribed) if prescribed is not None else None
         if self.prescribed is not None:
             if self.feedback is None or self.feedback["host"] or self.feedback.get("on_limit") == "halve":
@@ -373,6 +378,10 @@ class Coupler:
             far_dry = float((A[~wet] * psi[~wet]).sum() / U) if U > 0 else float("nan")
             bc = ("head", float((A[wet] * pp[wet]).sum() / S)) if S > 0 else ("seepage", self.h_ae_f)
             info = dict(k1=True, kind=kind, val=val, far=psi, wet=wet)
+            if self.contact == "K2":
+                vc = np.asarray(self.host.vconv, float)
+                src = np.concatenate([np.array([vc[self._kK, j, i] for (j, i) in sd["far"]]).mean(axis=0) for sd in self._k1seg[k]["sides"]])
+                info["src"] = np.where(wet, 0.0, src)                     # the seepage-face columns only
             out[k] = (bc, S / (S + U), far_wet, far_dry, info, None)
         return out
 
@@ -389,7 +398,7 @@ class Coupler:
         ks = [k for k in sorted(contacts) if wet_only_flux is None or k in wet_only_flux]
         if not ks:
             return E, Ew, Ed, F, states, wets
-        idx, kind, val, far = [], [], [], []
+        idx, kind, val, far, src = [], [], [], [], []
         for k in ks:
             info, seg = contacts[k][4], self._k1seg[k]
             kd, vl = info["kind"].copy(), info["val"].astype(float).copy()
@@ -402,9 +411,11 @@ class Coupler:
                 kd[:] = K_FLUX
             states[k] = (self.subs[net.segments[k].sid].state(), None)
             idx.append(seg["idx"]); kind.append(kd); val.append(vl); far.append(info["far"])
+            src.append(info.get("src", np.zeros(seg["idx"].size)))
         idx = np.concatenate(idx)
         I0, F0, S0 = self.k1.I_wall[idx].copy(), self.k1.I_far[idx].copy(), self.k1.storage_cols(idx)
-        self.k1.advance(idx, dt, np.concatenate(kind), np.concatenate(val), np.concatenate(far), dt_max_frac=self.submodel_dt_frac)
+        self.k1.advance(idx, dt, np.concatenate(kind), np.concatenate(val), np.concatenate(far),
+                        src=(np.concatenate(src) if self.contact == "K2" else None), dt_max_frac=self.submodel_dt_frac)
         dI, dF, dS = self.k1.I_wall[idx] - I0, self.k1.I_far[idx] - F0, self.k1.storage_cols(idx) - S0
         o = 0
         for k in ks:

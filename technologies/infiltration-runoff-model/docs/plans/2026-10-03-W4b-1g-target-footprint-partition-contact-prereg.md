@@ -478,3 +478,33 @@ on the pad.** Fixed by building and testing, not by reading any K result.
   - W and U per phase are A2's archived values (`W4b1f_A.json`).
 - **The lumped baseline.** K-dev first reruns the lumped harness on C1's histories; it must reproduce
   `W4b1f_C_C1r.json`'s phase integrals to round-off, or the harness has changed and K reads nothing.
+
+**Deviation 3 (2026-10-03, after K0 and K-dev read as registered, before K2 is run): K2's construction details.**
+- **K0 and K-dev.** `W4b1g_K0.json`, `W4b1g_Kdev.json`.
+  - **G-K0 PASSES:**
+    - zero head 2.71e-4 m³/d on the contour (the 2.5 mm bed offset) and 0 on the flattened pad; the pad IC reads
+      2.00e-3 (reported);
+    - batched = per column to 7.0e-15;
+    - ledgers ≤ 1.4e-11.
+  - **The lumped harness reproduces `W4b1f_C_C1r.json` exactly** (difference 0.0 on both runs).
+  - **K1 on C1-off: "contact holds".** Filling +65.332 vs W +75.065 L; drain-down +42.166 vs +39.143 L. The lumped model
+    gave +100.009 / +71.406.
+  - **K1 on C1-on: "contact fails".** Filling +27.127 vs −10.052 L; full +13.046 vs −1.959; drain-down +0.383 vs +0.291.
+    K1's dry faces pass 0.0 in the storm.
+  - **K-dev reads "vertical wetting under K1"**, so K2 is built as registered (§2.4). K1's prediction (C1-off holds,
+    C1-on partial or fails) is held.
+- **K2's details, fixed at its build** (tests `test_k2_*`, `test_vertical_convergence_and_the_resolved_mapping`):
+  - **The convergence field.**
+    - A cell's vertical flux convergence is (velz[k] − velz[k+1]) / t_k [1/d], with ParFlow's velz plane k the cell's
+      bottom face, + up.
+    - A column's source is the mean of its side's ring cells in its own layer index (no elevation interpolation: a rate,
+      not a pressure).
+    - It applies only to the seepage-face columns (zero on head columns), both signs, evaluated when the contacts are
+      formed (the chunk start; the interface loop's iterates read the restored host's).
+  - **In the harness.** The resolved velz is mapped to the represented grid per layer (the mean over each represented
+    cell's footprint). A frame with all-zero velocities (ParFlow's initial frame) takes the next frame's field (W4b-1f §7
+    deviation 1's rule).
+  - **In coupled runs.** The host's last chunk-end velocities (`ParFlowHost.vconv`, 0 at the IC, carried through
+    `snapshot` / `restore`).
+  - **K2's availability correction** keeps each column's source.
+  - **With a zero field K2 is K1, bit for bit** (test).

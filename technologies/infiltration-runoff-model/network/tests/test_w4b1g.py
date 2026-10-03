@@ -403,3 +403,51 @@ def test_d_matrix_follows_the_frozen_set():
         assert names == ["full_L1", "full_L2", "full_L4", "base_L4"]
     finally:
         g.FROZEN = old
+
+
+# ---- K2 (built on K-dev's 'vertical wetting under K1') ----------------------------------------------------------------
+def _contour(contact):
+    w = _ladder()
+    import w4b1f_loam as fl
+    cfg = fl._rep_cfg()
+    host = fl.FieldHost(cfg, fl.rep_ic(cfg))
+    c, net, info, _r, _d = w.coupler_for(cfg, "contour", 0.0947, host, mapping="layers", elevation=True, profile="discrete", contact=contact)
+    return c, net, cfg, host
+
+
+def test_k2_with_no_convergence_is_k1_and_the_source_feeds_the_seepage_columns_only():
+    c1, net, cfg, h1 = _contour("K1")
+    c2, _n, _c, h2 = _contour("K2")
+    V = net.V_max() * 0.4
+    for _ in range(3):
+        E1, *_ = c1._advance_submodels(1.0 / 288, V, c1.contacts(V))
+        E2, *_ = c2._advance_submodels(1.0 / 288, V, c2.contacts(V))
+    assert np.array_equal(E1, E2) and np.array_equal(c1.k1.psi, c2.k1.psi)
+    assert np.all(c2.k1.I_src == 0.0)
+    h2.vconv = np.full((cfg.nz, cfg.ny, cfg.nx), 3.0)               # strong wetting from above everywhere
+    for _ in range(6):
+        cts = c2.contacts(V)
+        E3, Ew3, Ed3, *_ = c2._advance_submodels(1.0 / 288, V, cts)
+        cts1 = c1.contacts(V)
+        c1._advance_submodels(1.0 / 288, V, cts1)
+    seep = np.concatenate([cts[k][4]["kind"] for k in range(net.n)]) == 2
+    assert np.all(c2.k1.I_src[seep] == pytest.approx(3.0 * 6 / 288 * 0.375)) and np.all(c2.k1.I_src[~seep] == 0.0)
+    assert np.all(c2.k1.psi[seep, 0] > c1.k1.psi[seep, 0] + 0.05)  # the source wets the near-wall soil of the dry columns
+    assert np.array_equal(c2.k1.psi[~seep], c1.k1.psi[~seep])       # and nothing else
+    assert c2.k1.ledger_closure().max() <= 1e-6
+
+
+def test_vertical_convergence_and_the_resolved_mapping():
+    w = _ladder()
+    import w4b1f_loam as fl
+    from pids_network.sidecar import parflow_host as ph
+    cfg = fl._rep_cfg()
+    vz = np.zeros((cfg.nz + 1, cfg.ny, cfg.nx)); vz[5] = 0.2; vz[6] = -0.1          # cell 5: in 0.2 from below, out -0.1 at its top
+    vc = ph.vertical_convergence(cfg, vz)
+    assert vc[5, 0, 0] == pytest.approx((0.2 + 0.1) / 0.0625) and vc[4, 0, 0] == pytest.approx(-0.2 / 0.0625)
+    assert vc[6, 0, 0] == pytest.approx(-0.1 / 0.0625) and np.count_nonzero(vc) == 3 * cfg.ny * cfg.nx
+    res = np.zeros((cfg.nz + 1, cfg.ny, 4 * cfg.nx)); res[5, :, 0:4] = 0.4             # one represented cell's footprint
+    frames = [dict(velz=np.zeros_like(res)), dict(velz=res)]                         # frame 0: ParFlow's zero initial frame
+    out = fl.resolved_vconv(frames, cfg, 0.0625)
+    assert np.array_equal(out[0], out[1])
+    assert out[1][5, 0, 0] == pytest.approx(0.4 / 0.0625) and out[1][4, 0, 0] == pytest.approx(-0.4 / 0.0625) and out[1][5, 0, 1] == 0.0

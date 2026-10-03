@@ -1036,6 +1036,7 @@ class FieldHost:
         self.pond = np.zeros((cfg.ny, cfg.nx)); self.removed = np.zeros((cfg.ny, cfg.nx))
         self.runoff_out = self.subsurf_out = 0.0
         self.t = 0.0
+        self.vconv = np.zeros((cfg.nz, cfg.ny, cfg.nx))          # W4b-1g K2: set per frame by the harness
 
     def storage(self):
         return 0.0
@@ -1094,7 +1095,7 @@ def volumes_of_heads(heads, net, z_wt):
     return out
 
 
-def contact_harness(coupler, host, times, fields, V_series, dts=None):
+def contact_harness(coupler, host, times, fields, V_series, dts=None, vconv=None):
     """The represented contact driven by prescribed histories (§2.3 C1): per interval [t_i, t_i+1] the host's field is
     the frame-i field, V = V_series[i], and the coupler's own contacts(V) + _advance_submodels(dt, V, cts) advance every
     sub-model (the sequential convention: the chunk-start state). `dts` = the interval lengths when they are not the
@@ -1105,11 +1106,29 @@ def contact_harness(coupler, host, times, fields, V_series, dts=None):
     E = np.zeros((n, coupler.net.n)); Ew = np.zeros_like(E); Ed = np.zeros_like(E)
     for i in range(n):
         host.press = np.asarray(fields[i], float)
+        if vconv is not None:                                    # W4b-1g K2: the frame's vertical convergence (represented grid)
+            host.vconv = np.asarray(vconv[i], float)
         V = np.asarray(V_series[i], float)
         cts = coupler.contacts(V)
         e, ew, ed, _F, _st, _w = coupler._advance_submodels(float(dts[i]), V, cts)
         E[i], Ew[i], Ed[i] = e, ew, ed
     return dict(E=E, Ew=Ew, Ed=Ed)
+
+
+def resolved_vconv(frames, cfg, res_dx):
+    """W4b-1g K2: per frame the represented-grid vertical flux convergence [1/d] from the resolved velz -- per resolved cell
+    (velz[k] - velz[k+1]) / dz_k, then the mean over each represented cell's footprint; a frame without velocities (ParFlow's
+    initial frame, W4b-1f §7 deviation 1) takes the next frame's."""
+    out, nxt = [None] * len(frames), None
+    for i in range(len(frames) - 1, -1, -1):
+        vz = np.asarray(frames[i]["velz"], float)
+        if not np.any(vz) and nxt is not None:
+            out[i] = nxt
+            continue
+        dz = cfg.thick_k()[:, None, None]
+        out[i] = represent_field((vz[:-1] - vz[1:]) / dz, res_dx, cfg.nx, cfg.dx)
+        nxt = out[i]
+    return out
 
 
 def phases_of_heads(times, H, tol=C_HEAD_TOL):
@@ -1334,7 +1353,8 @@ def c1_analyze(wd, names, label, phases_spec, S_drain=None, walls=None, log=prin
                                              contact=contact)         # W4b-1g K: the contact model under test ('lumped' = W4b-1f)
     fields = [represent_field(f["press"], cb.RES["dx"], cfg.nx, cfg.dx) for f in frames]
     Vs = [volumes_of_heads(hh, net, cb.Z_WT) for hh in heads]
-    hz = contact_harness(c, host, times, fields, Vs)
+    vc = resolved_vconv(frames, cfg, cb.RES["dx"]) if contact == "K2" else None
+    hz = contact_harness(c, host, times, fields, Vs, vconv=vc)
     E_tot = hz["E"].sum(axis=1)                                      # per interval [m^3/d]
     dts = np.diff(times)
     E_ph = {k: float((E_tot[a:b] * dts[a:b]).sum()) for k, (a, b) in ph_idx.items()}

@@ -430,7 +430,8 @@ def pad_harness(tag, contact, root=fl.REF_RUNS, log=print):
     import w4b_ladder as w
     A = _load_json(OUT_1F, "W4b1f_A")
     run = fl.ResolvedRun(tag, root)
-    fr = run.frames("storm", velocities=False) + run.frames("rec", velocities=False)[1:]
+    vel = contact == "K2"                                         # K2's source needs the resolved velz
+    fr = run.frames("storm", velocities=vel) + run.frames("rec", velocities=vel)[1:]
     times = np.array([f["t"] for f in fr])
     cfg = w.box("pad", "loam", 0.25, sumps=True, velocities=True)
     host = fl.FieldHost(cfg, fl.represent_field(fr[0]["press"], run.dx, cfg.nx, cfg.dx))
@@ -445,7 +446,7 @@ def pad_harness(tag, contact, root=fl.REF_RUNS, log=print):
         d = np.where(np.isfinite(h), h - wt_rows, 0.0)
         Vs.append(np.array([s.n_f * s.w * s.L * min(max(float(np.mean(d[rs])), 0.0), s.D) for s, rs in zip(net.segments, rows_seg)]))
     fields = [fl.represent_field(f["press"], run.dx, cfg.nx, cfg.dx) for f in fr]
-    hz = fl.contact_harness(c, host, times, fields, Vs)
+    hz = fl.contact_harness(c, host, times, fields, Vs, vconv=(fl.resolved_vconv(fr, cfg, run.dx) if vel else None))
     E_tot = hz["E"].sum(axis=1)
     i6 = int(np.argmin(np.abs(times - STORM)))
     ph_idx = {"storm": (0, i6), "recession": (i6, times.size - 1)}
@@ -497,6 +498,29 @@ def stage_Kdev(out, log=print):
     return res
 
 
+def stage_K2dev(out, log=print):
+    """K2 on C1's histories (§2.4: built on K-dev's 'vertical wetting under K1'; §7 deviation 3) -> W4b1g_K2dev.json; the
+    final dev reading 'K2 holds' iff C1-on and C1-off both hold."""
+    if _load_json(out, "W4b1g_K2dev") is not None:
+        raise SystemExit("W4b1g_K2dev.json exists (immutable)")
+    dev = _load_json(out, "W4b1g_Kdev")
+    if dev is None or dev["reading"] != "vertical wetting under K1":
+        raise SystemExit("K2 runs only on K-dev's 'vertical wetting under K1'")
+    t0 = time.perf_counter()
+    c1 = _load_json(OUT_1F, "W4b1f_C_C1r")
+    S = float(c1["S_drain"])
+    res = dict(prereg=PREREG, deviation=3, K2={})
+    for lab, (r, spec) in dict(on=(c1["on"], fl.C_STORM), off=(c1["off"], fl.C_SUPPLY)).items():
+        k2 = fl.c1_analyze(r["wd"], r["run"], lab, spec, S_drain=S, walls=r["wall_s"], log=log, contact="K2")
+        res["K2"][lab] = {q: k2[q] for q in ("phases", "E_by_phase", "Ew_by_phase", "Ed_by_phase", "rule", "meter", "Ew_total", "Ed_total", "E_series")}
+    on, off = res["K2"]["on"]["rule"]["verdict"], res["K2"]["off"]["rule"]["verdict"]
+    res.update(reading=("K2 holds" if (on == off == "contact holds") else "no contact candidate"), wall_s=time.perf_counter() - t0,
+               prediction=dict(K2="holds on both", held=bool(on == off == "contact holds")))
+    _save_json(out, "W4b1g_K2dev", res)
+    log(f"  K2-dev: C1-on {on}, C1-off {off} -> '{res['reading']}'")
+    return res
+
+
 def stage_Khold(out, contact=None, log=print):
     """K-hold (§2.4): H1 / H2 (new resolved contour runs, fresh) and H3-H5 (the pad references) with the dev-selected
     candidate; the lumped contact beside it for comparison -> W4b1g_Khold.json."""
@@ -504,7 +528,9 @@ def stage_Khold(out, contact=None, log=print):
     if _load_json(out, "W4b1g_Khold") is not None:
         raise SystemExit("W4b1g_Khold.json exists (immutable)")
     dev = _load_json(out, "W4b1g_Kdev")
-    sel = contact or {"K1 holds": "K1", "K2 holds": "K2"}.get(dev.get("reading_final", dev["reading"]))
+    k2 = _load_json(out, "W4b1g_K2dev")
+    final = k2["reading"] if (dev["reading"] == "vertical wetting under K1" and k2 is not None) else dev["reading"]
+    sel = contact or {"K1 holds": "K1", "K2 holds": "K2"}.get(final)
     if sel is None:
         raise SystemExit(f"K-hold: no candidate held on dev ({dev['reading']})")
     t0 = time.perf_counter()
@@ -742,7 +768,7 @@ def stage_D(out, only=None, log=print):
             f"all lanes {d['dQ_all_m3'] / L:.3f} L; storm exchange {res['storm_exchange'] / L:+.3f} L; G-D {res['G_D']}; {res['wall_s']:.0f} s")
 
 
-STAGES = {"T": stage_T, "A1p": stage_A1p, "Tdense": stage_Tdense, "K0": stage_K0, "Kdev": stage_Kdev, "Khold": stage_Khold, "C3p": stage_C3p, "D": stage_D}
+STAGES = {"T": stage_T, "A1p": stage_A1p, "Tdense": stage_Tdense, "K0": stage_K0, "Kdev": stage_Kdev, "K2dev": stage_K2dev, "Khold": stage_Khold, "C3p": stage_C3p, "D": stage_D}
 
 
 def main():
