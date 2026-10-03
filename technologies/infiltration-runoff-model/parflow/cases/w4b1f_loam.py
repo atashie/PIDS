@@ -1625,6 +1625,15 @@ def A1_for(out, prefix, ctl_suffix="_ctl", levels=LEVELS, root=REF_RUNS, series_
     return table_A1(rep, rep_ctl, None, meters, storages, series_dir)
 
 
+def host_resid_scaled(path):
+    """The host's own ledger residual over the run's external input: the rain, or for the rainless C2 the supplied
+    volume (§7 deviation 9)."""
+    z = _npz(path)
+    H, C = _json(z, "ledger"), _json(z, "coupler_ledger")
+    scale = C["rain"] if C["rain"] > 0 else C.get("supplied", float("nan"))
+    return float(H["resid"]) / scale
+
+
 def network_closure_npz(path):
     import w4b1e_timing as tm
     z = _npz(path)
@@ -1647,16 +1656,15 @@ def evaluate(out):
     g["B"] = dict(G_B=B["readings"]["gate"]["passes"], existing=B["readings"]["reading"], failed=B["readings"]["failed_cases"],
                   M24=BM["B_reading"] if BM else None, M24_failed=BM["readings"]["failed_cases"] if BM else None,
                   prediction_held=bool("KL-c" in B["readings"]["failed_cases"] and BM is not None and BM["B_reading"] == "M24 justified"))
-    c_net = {}
+    c_net, c_host = {}, {}
     for name in ([f"C2_{lv}" for lv in ("L1", "L4")] + [f"C3_{lv}" for lv in C_LEVELS]):
         pth = os.path.join(out, name, "coupled.npz")
         if os.path.exists(pth):
-            c_net[name] = network_closure_npz(pth)
-    host_ok = []
-    if C3:
-        host_ok += [abs(v["host_resid_over_rain"]) <= G_HOST for v in C3["represented"].values()]
+            c_net[name], c_host[name] = network_closure_npz(pth), host_resid_scaled(pth)
+    host_ok = [abs(v) <= G_HOST for v in c_host.values()]
     g["C"] = dict(G_C0=C0["passes"], zero_head=C0["zero_head"], C1_on=C1["on"]["rule"]["verdict"], C1_off=C1["off"]["rule"]["verdict"],
                   C2_holds=C2["holds"] if C2 else None, C3_holds_L4=C3["holds_L4"] if C3 else None, network_closure=c_net,
+                  host_resid_scaled=c_host, G_C_by_run={k: bool(abs(c_net[k]) <= G_NET and abs(c_host[k]) <= G_HOST) for k in c_net},
                   G_C=bool(all(abs(v) <= G_NET for v in c_net.values()) and all(host_ok)),
                   reading=reading_C(C0["passes"], C1["on"]["rule"]["verdict"], C1["off"]["rule"]["verdict"],
                                     C2["holds"] if C2 else None, C3["holds_L4"] if C3 else None),
@@ -1667,8 +1675,9 @@ def evaluate(out):
         g["D"] = dict(candidates=list(D_CANDIDATES), arrest={lv: Dl[lv]["dQ_gap_m3"] for lv in LEVELS}, band=list(D_BAND),
                       inside_L4=Dl["L4"]["inside_band"], dQ_all={lv: Dl[lv]["dQ_all_m3"] for lv in LEVELS},
                       storm_exchange={lv: Dl[lv]["storm_exchange"] for lv in LEVELS},
-                      G_D=bool(all(abs(Dl[lv]["host_resid_over_rain"]) <= G_HOST and abs(Dl[lv]["network_closure"]) <= G_NET and Dl[lv]["schedule_identity"]
-                                   for lv in LEVELS)),
+                      host_resid_scaled={lv: host_resid_scaled(os.path.join(out, f"D_V2b_{lv}", "coupled.npz")) for lv in LEVELS},
+                      G_D=bool(all(abs(host_resid_scaled(os.path.join(out, f"D_V2b_{lv}", "coupled.npz"))) <= G_HOST and abs(Dl[lv]["network_closure"]) <= G_NET
+                                   and Dl[lv]["schedule_identity"] for lv in LEVELS)),
                       books={lv: dict(host=Dl[lv]["host_resid_over_rain"], network=Dl[lv]["network_closure"], schedule=Dl[lv]["schedule_identity"]) for lv in LEVELS},
                       prediction="'with M23, V2b's end arrest in [157, 167] L at L4' -- not testable: M23 was not triggered (A 'not readable')")
     _save_json(out, "W4b1f_gates", g)
