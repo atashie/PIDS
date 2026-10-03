@@ -350,3 +350,14 @@ PARFLOW_DIR=~/parflow/install .venv/bin/python parflow/cases/w4b1f_loam.py --sta
 - network: 205 passed, 3 skipped, 2 xfailed (210 collected: the prior 176 + 3 + 2, `test_w4b1e_timing.py` 12,
   `test_w4b1f_loam.py` 17; nothing failed);
 - cases: 207 passed.
+
+## 9. Correction (2026-10-03, found while preparing W4b-1g's registration)
+
+§0 item 4 and §6 said the gap-lane bias of V2b's target "cannot be computed per lane from storage". That holds for
+storage alone, but this package missed a per-lane, solver-consistent meter that was in the archive:
+- **What exists.** ParFlow's own `overlandsum` (the boundary outflow per cell, accumulated at every solver step and
+  reset at each dump) was written for every dump interval of all three pad references: 40 storm + 40 recession files
+  each.
+- **Why it matters.** It is the represented host's lane meter, and it can be checked against storage.
+- **What follows.** W4b-1g's stage T re-derives the target on it
+  (`docs/plans/2026-10-03-W4b-1g-target-footprint-partition-contact-prereg.md` §2.1). The original text above is kept.
