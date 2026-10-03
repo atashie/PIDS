@@ -608,7 +608,7 @@ def sliver_readings(times, spill, t_switch=STORM):
 # ======================================================================================================================
 # The frozen set (§2.5; logged in §7 before C3' / D), C3' and D
 # ======================================================================================================================
-FROZEN = None            # dict(M23=bool, contact='lumped'|'K1'|'K2'); set by the §7 deviation that freezes it, before C3'
+FROZEN = dict(M23=True, contact="lumped")   # §7 deviation 4 (before C3' / D): A' 'both' -> M23; P -> M24 + M25 (always); K 'no contact candidate'
 C3P_LEVELS = {"L1": 1.0, "L2": 0.5, "L4": 0.25}
 SEAL_REL = 1e-3                                                   # G-M23
 
@@ -775,11 +775,18 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--stage", required=True)
     ap.add_argument("--out", default=OUT)
+    ap.add_argument("--levels", default=None, help="C3p: a comma list of levels")
+    ap.add_argument("--only", default=None, help="D: a comma list of run names (d_runs())")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     for s in a.stage.split(","):
         print(f"[W4b-1g {s}]", flush=True)
-        STAGES[s](a.out)
+        if s == "C3p" and a.levels:
+            stage_C3p(a.out, levels=tuple(a.levels.split(",")))
+        elif s == "D" and a.only:
+            stage_D(a.out, only=a.only)
+        else:
+            STAGES[s](a.out)
 
 
 if __name__ == "__main__":

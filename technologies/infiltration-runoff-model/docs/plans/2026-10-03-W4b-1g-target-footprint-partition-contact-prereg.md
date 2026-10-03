@@ -508,3 +508,31 @@ on the pad.** Fixed by building and testing, not by reading any K result.
     `snapshot` / `restore`).
   - **K2's availability correction** keeps each column's source.
   - **With a zero field K2 is K1, bit for bit** (test).
+
+**Deviation 4 (2026-10-03, after K2-dev read as registered, before any C3′ or D run): K's reading and the frozen
+set.**
+- **K2-dev** (`W4b1g_K2dev.json`).
+  - **C1-on: "contact fails".** Filling +17.243 vs W −10.052 L; full +0.223 vs −1.959; drain-down +0.383 vs +0.291.
+  - **C1-off: "contact holds".** Filling +64.763 vs +75.065 L; drain-down +42.026 vs +39.143 L.
+  - **K therefore reads "no contact candidate"**, and K2's registered prediction (holds on both) is not held.
+  - **K-hold is not run**: registered only for a candidate that holds on dev. H1 / H2 were not run.
+- **The storm's filling phase, by part** (reported, not read).
+
+  | | the wet part (submerged) | the dry part (above the fill level) |
+  |---|---|---|
+  | metered | +15.67 L | −25.72 L |
+  | K1 | +27.13 L | 0.0 L |
+  | K2 | +20.76 L | −3.52 L |
+
+  - K2's source opens the dry faces, but they take in 3.5 L where the resolved wall gains 25.7 L.
+  - The meter's wet / dry split is by the frame's fill head; K's is by head vs seepage columns (the fringe included).
+  - The contrast is of size, not of definition.
+- **The frozen set: {M24, M25, M23}, the contact lumped (the registered W4b construction).**
+  - P is always in: M24 and M25.
+  - M23, because A′ read "both".
+  - No contact candidate.
+  - `w4b1g.FROZEN = dict(M23=True, contact="lumped")`.
+- **D's matrix** (`w4b1g.d_runs()`): the full set at L1 / L2 / L4, plus the base {M24, M25} at L4. "M23 alone" at L4 is
+  the full set at L4.
+- **C3′:** the contour twin with the same set at L1 / L2 / L4.
+- **The runs** go in parallel lanes (3 C3′ + 4 D processes on the Mac's 10 cores) under `caffeinate -s -i`.
