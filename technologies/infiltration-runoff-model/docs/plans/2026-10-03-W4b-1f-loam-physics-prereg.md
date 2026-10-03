@@ -631,3 +631,23 @@ details.**
 - **"Fails on the exchange"** (level evolution) means the exchange does not read "contact holds".
 - **Precedence:** construction > contact (C1-off fails) > vertical wetting (C1-off holds, C1-on fails) > level evolution
   / consistent (both hold). A C1 "partial" that no registered outcome covers reads "none (C1 partial)".
+
+**Deviation 7 (2026-10-03, found by running C1; logged before the corrected C1 reading is evaluated): the wall meter
+omitted C1-off's prescribed source.**
+- **The defect.** C1-off feeds the fill through an EvapTrans source in its top cells. The meter's closure
+  (ΔS − (top − W − bottom)) and its gross intake (∫|top|) leave that source out. C1-off's filling-phase residual
+  (149.196 L) is therefore the 150 L supplied, not a meter error.
+- **What is unaffected.** W itself (face fluxes) is unaffected, and so is C1-on (no source).
+- **The fix.**
+  - The meter's closure becomes ΔS − (top − W − bottom + Q_src), and the gross intake ∫|top| + Q_src. Q_src is the
+    prescribed source volume over the phase, integrated exactly from the schedule.
+  - C1 is re-read from the SAME run directories (`C1_on`, `C1_off`; no ParFlow re-run) into a new archive
+    `W4b1f_C_C1r.json`. `W4b1f_C_C1.json` stays as the first pass.
+- **Facts seen before this entry, disclosed:**
+  - the first pass printed C1-on "contact fails" (filling: E +23.913 L vs W −10.052 L, U 2.574 L);
+  - and C1-off "contact fails" (filling E 100.009 vs W 75.065 L with the defective U 149.196 L; drain-down E 71.406 vs
+    W 39.143 L, U 1.253 L);
+  - S_drain = 94.659 L.
+- **The validation clause.** A phase with no top intake and no source (a drain-down) has a gross intake of 0. Its
+  "validated" flag is reported as such: the registered 5 % has no scale there. C1's rule uses U as registered.
+- No threshold, phase rule or reading rule changes.

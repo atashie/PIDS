@@ -148,11 +148,13 @@ def trap(times, y):
     return float(np.sum(0.5 * (y[1:] + y[:-1]) * np.diff(t)))
 
 
-def phase_meter(frames, box, geom, rel=METER_REL):
+def phase_meter(frames, box, geom, rel=METER_REL, source=0.0):
     """A2 on one phase's frames (dicts t, press, satur, velx, vely, velz). `geom`: dx, dy, dz, dzs, por, ss, vol
     (cell volumes), zc (true cell-centre elevations), psi0 (the run's initial pressure, for the band above / below the
     initial water table). Frames whose velocity files are all zero (ParFlow's initial frame: no flux is computed at the
-    IC, §7 deviation 1) take the next frame's rates. Returns the phase's integrals [m^3] and the meter's closure."""
+    IC, §7 deviation 1) take the next frame's rates. `source` = a prescribed in-box source volume over the phase [m^3]
+    (§7 deviation 7: C1-off's EvapTrans supply), in the closure and the gross intake. Returns the phase's integrals [m^3]
+    and the meter's closure."""
     walls = wall_cells(box)
     times = [f["t"] for f in frames]
     rates = []
@@ -196,8 +198,9 @@ def phase_meter(frames, box, geom, rel=METER_REL):
     S = [storage(f["press"], f["satur"], geom["por"], geom["ss"], geom["vol"], mask) for f in frames]
     out = {k: trap(times, v) for k, v in series.items()}
     out["dS"] = S[-1] - S[0]
-    out["resid"] = out["dS"] - (out["top"] - out["W"] - out["bottom"])
-    out["gross_intake"] = out.pop("top_abs")
+    out["source"] = float(source)
+    out["resid"] = out["dS"] - (out["top"] - out["W"] - out["bottom"] + out["source"])
+    out["gross_intake"] = out.pop("top_abs") + abs(out["source"])
     out["validated"] = bool(abs(out["resid"]) <= rel * out["gross_intake"])
     out["U"] = abs(out["resid"])
     out.update(t0=float(times[0]), t1=float(times[-1]), frames=len(frames), frames_without_velocity=missing,
@@ -1285,16 +1288,33 @@ def phase_integrals(times, rate_series, ph_idx):
 
 
 def c1_run(out, label, phases_spec, S_drain=None, log=print):
-    """C1 on one resolved run: the resolved feature run (fresh), its wall meter by phase, the fill heads, the far field on
-    the represented ring footprint, the contact harness -> E vs W by phase and C1's rule. `S_drain` None (C1-on): measured
-    from this run's own fill box (the n_f,eff of every represented C run, fixed here before any represented run)."""
+    """C1 on one resolved run: the resolved feature run (fresh), then `c1_analyze`."""
     import w4b1dd_diag as dd
-    import w4b_ladder as w
     cb = _cb()
     tag = f"C1_{label}"
     dd._fresh_dir(out, tag)
     wd = os.path.join(out, tag)
     names, walls = cb.run_resolved(wd, tag, True, phases_spec, log=log)
+    return c1_analyze(wd, names, label, phases_spec, S_drain=S_drain, walls=walls, log=log)
+
+
+def _source_volume(phases_spec, t0, t1):
+    """The prescribed fill supply's volume [m^3] over [t0, t1] from a run's phase list (label, dur, dump, rain, supply)."""
+    sched, ta = [], 0.0
+    for _lab, dur, _dump, _rain, sup in phases_spec:
+        if sup:
+            sched.append((ta, ta + dur, sup))
+        ta += dur
+    return supply_volume(sched, t0, t1)
+
+
+def c1_analyze(wd, names, label, phases_spec, S_drain=None, walls=None, log=print):
+    """C1's analysis of a resolved run directory: the wall meter by phase (the prescribed source in the closure, §7
+    deviation 7), the fill heads, the far field on the represented ring footprint, the contact harness -> E vs W by
+    phase and C1's rule. `S_drain` None (C1-on): measured from this run's own fill box (the n_f,eff of every represented
+    C run, fixed here before any represented run)."""
+    import w4b_ladder as w
+    cb = _cb()
     frames = resolved_series(wd, names)
     g = resolved_geom(wd, names)
     g["psi0"] = frames[0]["press"]
@@ -1306,8 +1326,8 @@ def c1_run(out, label, phases_spec, S_drain=None, log=print):
     heads = np.array([fill_heads(f["press"], g["zc"], RES_BOX_C) for f in frames])     # (frames, rows)
     H = np.array([np.nanmean(hh) if np.isfinite(hh).any() else np.nan for hh in heads])
     ph_idx = phases_of_heads(times, H)
-    meter = {k: phase_meter(frames[a:b + 1], RES_BOX_C, g) for k, (a, b) in ph_idx.items()}
-    whole = phase_meter(frames, RES_BOX_C, g)
+    meter = {k: phase_meter(frames[a:b + 1], RES_BOX_C, g, source=_source_volume(phases_spec, times[a], times[b])) for k, (a, b) in ph_idx.items()}
+    whole = phase_meter(frames, RES_BOX_C, g, source=_source_volume(phases_spec, times[0], times[-1]))
     cfg = _rep_cfg()
     host = FieldHost(cfg, rep_ic(cfg))
     c, net, info, _rain, _dd = w.coupler_for(cfg, "contour", S_drain, host, mapping="layers", elevation=True, profile="discrete")
@@ -1324,11 +1344,25 @@ def c1_run(out, label, phases_spec, S_drain=None, log=print):
                meter={k: {q: v for q, v in m.items() if q not in ("W_series", "times")} for k, m in meter.items()},
                meter_whole={q: v for q, v in whole.items() if q not in ("W_series", "times")},
                E_by_phase=E_ph, Ew_total=float((hz["Ew"].sum(axis=1) * dts).sum()), Ed_total=float((hz["Ed"].sum(axis=1) * dts).sum()),
+               Ew_by_phase={k: float((hz["Ew"].sum(axis=1)[a:b] * dts[a:b]).sum()) for k, (a, b) in ph_idx.items()},
+               Ed_by_phase={k: float((hz["Ed"].sum(axis=1)[a:b] * dts[a:b]).sum()) for k, (a, b) in ph_idx.items()},
                rule=rule, times=times.tolist(), H_mean=H.tolist(), E_series=E_tot.tolist(), W_series=whole["W_series"],
                S_fill_rise=(S_fill - S_fill[0]).tolist(), n_f_eff=float(info["n_f_eff"]), S_drain_used=S_drain,
                S_drain_measured=(None if S_series is None else S_drain))
     log(f"  C1 {label}: phases {res['phases']}; E {E_ph} vs W { {k: m['W'] for k, m in meter.items()} } -> {rule['verdict']}")
     return res
+
+
+def c1_reread(out, log=print):
+    """§7 deviation 7: C1 re-read from the existing run directories with the corrected meter -> W4b1f_C_C1r.json."""
+    first = _load_json(out, "W4b1f_C_C1")
+    on = c1_analyze(first["on"]["wd"], first["on"]["run"], "on", C_STORM, S_drain=None, walls=first["on"]["wall_s"], log=log)
+    if abs(on["S_drain_used"] - first["S_drain"]) > 0.0:
+        raise RuntimeError("the re-read's S_drain differs from the first pass's")
+    off = c1_analyze(first["off"]["wd"], first["off"]["run"], "off", C_SUPPLY, S_drain=on["S_drain_used"], walls=first["off"]["wall_s"], log=log)
+    r = dict(S_drain=on["S_drain_used"], on=on, off=off, deviation=7, first_pass="W4b1f_C_C1.json")
+    _save_json(out, "W4b1f_C_C1r", r)
+    return r
 
 
 def s_drain_of(frames, g, box=RES_BOX_C):
@@ -1517,8 +1551,10 @@ def stage_C(out, parts="C0,C1,C2,C3", log=print):
         on = c1_run(out, "on", C_STORM, S_drain=None, log=log)
         off = c1_run(out, "off", C_SUPPLY, S_drain=on["S_drain_used"], log=log)
         _save_json(out, "W4b1f_C_C1", dict(S_drain=on["S_drain_used"], on=on, off=off))
+    if "C1r" in parts:
+        c1_reread(out, log=log)
     if "C2" in parts or "C3" in parts:
-        c1 = _load_json(out, "W4b1f_C_C1")
+        c1 = _load_json(out, "W4b1f_C_C1r") or _load_json(out, "W4b1f_C_C1")
         if c1 is None:
             raise SystemExit("C2 / C3 need C1 (S_drain)")
     if "C2" in parts:

@@ -382,3 +382,14 @@ def test_C1_rule_and_C_reading():
     t = np.linspace(0, 1, 11)
     ph_ = lm.phases_of_heads(t, np.array([0.3, 0.5, 0.8, 0.9, 0.903, 0.902, 0.901, 0.7, 0.5, 0.4, 0.35]))
     assert ph_ == {"filling": (0, 3), "full": (3, 6), "drain-down": (6, 10)}
+
+
+def test_the_wall_meter_books_a_prescribed_source():
+    lm, frames, box, geom, ex = _synthetic_box()
+    q = 0.02                                                          # an in-box source of 0.02 m^3 over the phase
+    for n, f in enumerate(frames):
+        f["satur"] = f["satur"].copy(); f["satur"][3, 2, 2] += q * (n / (len(frames) - 1)) / (0.4 * 0.5 * 0.4 * 0.1)
+    bad = lm.phase_meter(frames, box, geom)
+    assert bad["resid"] == pytest.approx(q, rel=1e-9)
+    good = lm.phase_meter(frames, box, geom, source=q)
+    assert abs(good["resid"]) <= 1e-15 and good["gross_intake"] == pytest.approx(bad["gross_intake"] + q, rel=1e-12)
