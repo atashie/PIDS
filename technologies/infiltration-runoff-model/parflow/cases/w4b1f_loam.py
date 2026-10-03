@@ -1564,11 +1564,123 @@ def stage_C(out, parts="C0,C1,C2,C3", log=print):
     log(f"  C ({','.join(parts)}): {time.perf_counter() - t0:.0f} s")
 
 
+# ======================================================================================================================
+# D -- one confirmation on V2b with the frozen candidate set (§2.4; §7 deviation 8)
+# ======================================================================================================================
+D_CANDIDATES = ("M24",)                                          # frozen in §7 deviation 8 (A 'not readable', B 'M24 justified', C 'contact')
+D_BAND = (0.157, 0.167)                                          # V2b's arrest band [m^3] (plan §5; unchanged)
+D_REFINE = {"L1": 1.0, "L2": 0.5, "L4": 0.25}
+G_HOST, G_NET = 1e-3, 1e-8                                       # G-C / G-D: host resid / rain; the network closure [m^3]
+
+
+def stage_D(out, levels=LEVELS, log=print):
+    """V2b at each level with the frozen candidate set and a fresh matched control (the W4b-1d construction + M24) ->
+    W4b1f_D_<level>.json."""
+    import w4b1dd_diag as dd
+    import w4b_ladder as w
+    import w4b1e_timing as tm
+    if D_CANDIDATES != ("M24",):
+        raise SystemExit("the D driver runs the frozen set of §7 deviation 8")
+    for lv in levels:
+        tag = f"D_V2b_{lv}"
+        if _load_json(out, f"W4b1f_D_{lv}") is not None:
+            continue
+        for t_ in (tag, tag + "_ctl"):
+            dd._fresh_dir(out, t_)
+        t0 = time.perf_counter()
+        d = w.pair(out, tag, w.box("pad", "loam", 0.25, sumps=True, velocities=True), "pad", 0.210, log, refine=D_REFINE[lv],
+                   submodel_dt_frac=1.0 / 64, mapping="layers", elevation=True, profile="discrete", feedback=dict(w.FEEDBACK_1D),
+                   capacity_law="axial")
+        z = _npz(os.path.join(out, tag, "coupled.npz"))
+        led = _json(z, "coupler_ledger")
+        b = tm.books(z, led)
+        part = tm.storm_partition(z, led)
+        res = dict(level=lv, candidates=list(D_CANDIDATES), wall_s=time.perf_counter() - t0, dQ_gap_m3=d["dQ_gap_m3"], dQ_all_m3=d["dQ_all_m3"],
+                   inside_band=bool(D_BAND[0] <= d["dQ_gap_m3"] <= D_BAND[1]), band=list(D_BAND),
+                   host_resid_over_rain=float(d["coupled"]["resid_over_rain"]), control_resid_over_rain=float(d["control"]["resid_over_rain"]),
+                   network_closure=tm.network_closure(z, led), schedule_identity=bool(d["control"]["schedule_identity"]),
+                   storm_exchange_wet=float(b["storm"]["exchange_wet"]), storm_exchange=float(b["storm"]["exchange"]),
+                   recession_exchange=float(b["recession"]["exchange"]), partition=part, ledger=led,
+                   coupled={k: v for k, v in d["coupled"].items() if not isinstance(v, (list, dict))},
+                   control={k: v for k, v in d["control"].items() if not isinstance(v, (list, dict))})
+        _save_json(out, f"W4b1f_D_{lv}", res)
+        log(f"  D {lv}: arrest {d['dQ_gap_m3'] / L:.3f} L (band [157, 167]: {res['inside_band']}); all lanes {d['dQ_all_m3'] / L:.3f} L; "
+            f"storm exchange {res['storm_exchange'] / L:+.3f} L; host resid/rain {res['host_resid_over_rain']:.2e}; network closure {res['network_closure']:.2e} m^3")
+
+
+def A1_for(out, prefix, ctl_suffix="_ctl", levels=LEVELS, root=REF_RUNS, series_dir=REF_SERIES):
+    """A1's table on a set of V2b runs `<prefix><lv>` (+ `_ctl`) -- the D runs."""
+    meters, storages = {}, {}
+    for tag in ("amp864", "base"):
+        m, run, fs, fr = meter_resolved(tag, root, series_dir)
+        storages[tag] = resolved_storage(run, dict(storm=fs, rec=fr), zone_masks_resolved((run.nz, run.ny, run.nx), run.xc, run.yc, m["box_xy"]))
+        meters[tag] = m
+    rep, rep_ctl = {}, {}
+    for lv in levels:
+        rc = RepresentedRun(os.path.join(out, f"{prefix}{lv}"), "coupled.npz")
+        rk = RepresentedRun(os.path.join(out, f"{prefix}{lv}{ctl_suffix}"), "control.npz")
+        zones = zone_masks_represented((rc.nz, rc.ny, rc.nx))
+        rc.st, rk.st = rc.storages(zones), rk.storages(zones)
+        rep[lv], rep_ctl[lv] = rc, rk
+    return table_A1(rep, rep_ctl, None, meters, storages, series_dir)
+
+
+def network_closure_npz(path):
+    import w4b1e_timing as tm
+    z = _npz(path)
+    return tm.network_closure(z, _json(z, "coupler_ledger"))
+
+
+def evaluate(out):
+    """The gates and readings of the package -> W4b1f_gates.json (written once)."""
+    A = _load_json(out, "W4b1f_A")
+    B, BM = _load_json(out, "W4b1f_B"), _load_json(out, "W4b1f_B_M24")
+    C0, C1, C2, C3 = (_load_json(out, f"W4b1f_C_{p}") for p in ("C0", "C1r", "C2", "C3"))
+    Dl = {lv: _load_json(out, f"W4b1f_D_{lv}") for lv in LEVELS}
+    g = dict(prereg=PREREG)
+    g["A"] = dict(reading=A["reading"]["reading"], G_A=dict(meter_validated_storm=A["reading"]["meter_validated_storm"],
+                                                            identity_closes=A["reading"]["identity_closes"]),
+                  clauses=A["reading"]["clauses"], prediction_held=A["reading"]["prediction_held"],
+                  identity={"represented": {lv: A["A3"]["represented"][lv]["identity"] for lv in LEVELS},
+                            "resolved": {t: A["A3"]["resolved"][t]["identity"] for t in A["A3"]["resolved"]}},
+                  W_storm_amp864=A["A2"]["amp864"]["storm"]["W"], W_storm_amp86_4=A["A2"]["amp86.4"]["storm"]["W"])
+    g["B"] = dict(G_B=B["readings"]["gate"]["passes"], existing=B["readings"]["reading"], failed=B["readings"]["failed_cases"],
+                  M24=BM["B_reading"] if BM else None, M24_failed=BM["readings"]["failed_cases"] if BM else None,
+                  prediction_held=bool("KL-c" in B["readings"]["failed_cases"] and BM is not None and BM["B_reading"] == "M24 justified"))
+    c_net = {}
+    for name in ([f"C2_{lv}" for lv in ("L1", "L4")] + [f"C3_{lv}" for lv in C_LEVELS]):
+        pth = os.path.join(out, name, "coupled.npz")
+        if os.path.exists(pth):
+            c_net[name] = network_closure_npz(pth)
+    host_ok = []
+    if C3:
+        host_ok += [abs(v["host_resid_over_rain"]) <= G_HOST for v in C3["represented"].values()]
+    g["C"] = dict(G_C0=C0["passes"], zero_head=C0["zero_head"], C1_on=C1["on"]["rule"]["verdict"], C1_off=C1["off"]["rule"]["verdict"],
+                  C2_holds=C2["holds"] if C2 else None, C3_holds_L4=C3["holds_L4"] if C3 else None, network_closure=c_net,
+                  G_C=bool(all(abs(v) <= G_NET for v in c_net.values()) and all(host_ok)),
+                  reading=reading_C(C0["passes"], C1["on"]["rule"]["verdict"], C1["off"]["rule"]["verdict"],
+                                    C2["holds"] if C2 else None, C3["holds_L4"] if C3 else None),
+                  predictions=dict(C0_i_ii=bool(C0["integrability"]["passes"] and C0["still"]["passes"]),
+                                   C1_off_holds=C1["off"]["rule"]["verdict"] == "contact holds",
+                                   C1_on_holds_or_partial=C1["on"]["rule"]["verdict"] in ("contact holds", "partial")))
+    if all(Dl.values()):
+        g["D"] = dict(candidates=list(D_CANDIDATES), arrest={lv: Dl[lv]["dQ_gap_m3"] for lv in LEVELS}, band=list(D_BAND),
+                      inside_L4=Dl["L4"]["inside_band"], dQ_all={lv: Dl[lv]["dQ_all_m3"] for lv in LEVELS},
+                      storm_exchange={lv: Dl[lv]["storm_exchange"] for lv in LEVELS},
+                      G_D=bool(all(abs(Dl[lv]["host_resid_over_rain"]) <= G_HOST and abs(Dl[lv]["network_closure"]) <= G_NET and Dl[lv]["schedule_identity"]
+                                   for lv in LEVELS)),
+                      books={lv: dict(host=Dl[lv]["host_resid_over_rain"], network=Dl[lv]["network_closure"], schedule=Dl[lv]["schedule_identity"]) for lv in LEVELS},
+                      prediction="'with M23, V2b's end arrest in [157, 167] L at L4' -- not testable: M23 was not triggered (A 'not readable')")
+    _save_json(out, "W4b1f_gates", g)
+    return g
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--stage", default="A")
     ap.add_argument("--out", default=OUT)
     ap.add_argument("--parts", default="")
+    ap.add_argument("--levels", default="")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     log = lambda m: print(m, flush=True)
@@ -1581,6 +1693,12 @@ def main():
             stage_B_M24(a.out, log=log)
         elif st == "C":
             stage_C(a.out, a.parts or "C0,C1,C2,C3", log=log)
+        elif st == "D":
+            stage_D(a.out, tuple(x for x in (a.levels or "L1,L2,L4").split(",") if x), log=log)
+        elif st == "D_A1":
+            _save_json(a.out, "W4b1f_D_A1", A1_for(a.out, "D_V2b_"))
+        elif st == "W4b1f_summary":
+            evaluate(a.out)
         else:
             raise SystemExit(f"unknown stage {st}")
 

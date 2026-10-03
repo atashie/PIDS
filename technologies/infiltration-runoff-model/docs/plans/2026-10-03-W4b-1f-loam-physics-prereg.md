@@ -651,3 +651,19 @@ omitted C1-off's prescribed source.**
 - **The validation clause.** A phase with no top intake and no source (a drain-down) has a gross intake of 0. Its
   "validated" flag is reported as such: the registered 5 % has no scale there. C1's rule uses U as registered.
 - No threshold, phase rule or reading rule changes.
+
+**Deviation 8 (2026-10-03, before D runs): the candidate set frozen, and D's details.**
+- **Readings fixing the set:**
+  - A "not readable" (M23 not triggered);
+  - B "M24 justified" (`W4b1f_B_M24.json`);
+  - C "contact" (`W4b1f_C_C1r.json`: C1-off "contact fails"). That reading has precedence over the C2 / C3 outcomes,
+    so C2 / C3, still running at this entry, cannot change it. M22 is not triggered.
+- **The frozen set is {M24}**, `capacity_law="axial"`. With a single candidate there are no single-candidate L4
+  companions.
+- **D runs** the W4b-1d V2b construction unchanged otherwise (FEEDBACK_1D host=True, the layers mapping, M9, the
+  discrete profile, sub-model step 1/64), plus M24, at L1 / L2 / L4, each with a fresh matched control. D starts
+  before C2 / C3 finish.
+- **The registered D prediction ("with M23 …")** is not testable: M23 is not in the set. The record says so; no other
+  prediction is substituted.
+- **G-D** uses G-C's thresholds on every D run: host resid / rain ≤ 1e-3, network closure ≤ 1e-8 m³, the control's
+  schedule identity.
