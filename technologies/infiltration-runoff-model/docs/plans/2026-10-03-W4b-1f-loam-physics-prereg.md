@@ -494,4 +494,49 @@ reports what it has.
 
 ## 7. Deviations (logged as they happen, before the affected reading is evaluated)
 
-(none yet)
+**Deviation 1 (2026-10-03, at A's build, before A ran): the A2 meter's construction details.** Found by reading the
+frames' headers and ParFlow's source, not the meter's result:
+- ParFlow writes ALL-ZERO velocity files at each run's initial frame: the storm's frame 0 and the recession's frame 0
+  (max |v| = 0 on amp864; no flux is computed at the IC). The trapezoid's first interval in each phase therefore takes
+  the next frame's rates (constant over that interval). The frames counted are still 82 (41 per phase).
+- The references took ≈ 4.8 solver steps per dump interval (191 KINSOL steps over the amp864 storm's 40 intervals), so
+  each frame's flux is the last substep's. The trapezoid's error is what the registered 5 % allows; the closure
+  decides, as registered.
+- The top face of an OverlandFlow patch, as ParFlow writes it (`nl_function_eval.c`, the OverlandBC case:
+  v_z = the BC value + Δpond/dt + the overland divergence), is the infiltration into the top subsurface cell. ΔS_fill is
+  therefore the box's subsurface storage, the pond excluded, as registered.
+- Face indexing: `velx[:, j, c]` is the face between cells c − 1 and c (likewise y and z); the walls are the x-faces
+  22 and 26 and the y-face 21; the y-face 0 and the bottom are domain boundaries (no-flow, metered, expected 0).
+- The wet / dry split uses each cell's true elevation: the layer centre plus the column's surface offset by the face
+  rule (`face_jump`), from the box's first cell (row 0, column 22) along column 22 in y and then along the row in x,
+  with the slope fields rebuilt from the deck's TopoSlopes boxes (centre-in-box, later geometries overriding).
+
+**Deviation 2 (2026-10-03, at A's build, before A ran): A3's and A's reading's undefined details.**
+- **ΔS_col** = the subsurface storage change of column 6 over the sump rows 0–18, all 16 layers, the pond excluded.
+  The same column below its top layer is reported as a companion; it is not read.
+- **Precedence.** The registered "footprint iff …" and "both iff footprint holds and …" overlap. The reading is taken
+  in the order 'not readable' (G-A) > 'both' > 'footprint' > 'contact' > 'neither'.
+- **The represented P's terms.**
+  - ΔS_host and Δpond come from the fields. Chunk k's `c<k>a0.out.{press,satur}.00000.pfb` is the accepted end of
+    chunk k − 1: bit-equal on `V2b_L4`, chunk 0 → 1, and the final fields equal the archive's `press`.
+  - ΔV_network comes from `V_seg`; pending is the lag pending (W4b-1e's books rule).
+  - The identity is checked at the end (0.9 d) against `dQ_all_m3` (`W4b1d_V2b.json`).
+- **The resolved side.**
+  - P is checked against the edge reduction: `edge_cum` of `bp0_loam_base` minus `bp0_loam_amp864`, at the end.
+  - The resolved rain-off state is the storm's last frame (0.6 d). The represented rain-off is the first chunk end
+    ≥ 0.6 − 1e-9 d.
+- **The 0.25 m and 0.25–0.75 m zones** use the plan-view distance from a cell centre to the box's rectangle (x 1.375–
+  1.625, y 0–4.2), with the box excluded.
+
+**Deviation 3 (2026-10-03, at A's build, before A ran): A1's budgets mapped to the quantities.** The budgets are the
+registered three, and the mapping is fixed here:
+- the gap-lane reduction at every horizon: the arrest's 1.25 L;
+- the all-lanes reduction, the paired storage P and the paired pond: W5's partition, 0.5 pp of the rain to date;
+- the feature storage, capture, delivered, returned and spill: W5's network delivery, 2.5 % of the finest level's
+  value;
+- the net wall exchange (cumulative and by phase) and the fill head − far ψ: the sign rule;
+- the hydrograph (peak rate, its time, the largest per-chunk excess), the gross exchange and the dry contact: no
+  current claim, so no budget (reported).
+
+The horizons are read by linear interpolation of the cumulative series. The represented capture is the lag rule's
+chunk capture (W4b-1e books).
