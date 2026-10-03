@@ -768,7 +768,69 @@ def stage_D(out, only=None, log=print):
             f"all lanes {d['dQ_all_m3'] / L:.3f} L; storm exchange {res['storm_exchange'] / L:+.3f} L; G-D {res['G_D']}; {res['wall_s']:.0f} s")
 
 
-STAGES = {"T": stage_T, "A1p": stage_A1p, "Tdense": stage_Tdense, "K0": stage_K0, "Kdev": stage_Kdev, "K2dev": stage_K2dev, "Khold": stage_Khold, "C3p": stage_C3p, "D": stage_D}
+# ======================================================================================================================
+# The evaluator -> W4b1g_gates.json
+# ======================================================================================================================
+def evaluate(out, log=print):
+    """Every gate, reading and registered prediction of the package from its archives -> W4b1g_gates.json (written once)."""
+    if _load_json(out, "W4b1g_gates") is not None:
+        raise SystemExit("W4b1g_gates.json exists (immutable)")
+    T, Td, A1p = _load_json(out, "W4b1g_T"), _load_json(out, "W4b1g_Tdense"), _load_json(out, "W4b1g_A1p")
+    K0, Kd, K2 = _load_json(out, "W4b1g_K0"), _load_json(out, "W4b1g_Kdev"), _load_json(out, "W4b1g_K2dev")
+    C = {lv: _load_json(out, f"W4b1g_C3p_{lv}") for lv in C3P_LEVELS}
+    D = {n: _load_json(out, f"W4b1g_D_{n}") for n, _lv, _s in d_runs()}
+    D1f = {lv: _load_json(OUT_1F, f"W4b1f_D_{lv}") for lv in ("L1", "L2", "L4")}
+    band = Td["band"] if Td["reading"] == "target re-derived" else None
+    g = dict(prereg=PREREG, frozen=FROZEN)
+    g["T"] = dict(first_pass=dict(gate=T["gate"]["passes"], paired_L=T["gate"]["paired"] / L, arrest_ref_L=T["arrest_ref"] / L),
+                  fallback=dict(gate=Td["gate"]["passes"], paired_L=Td["gate"]["paired"] / L, per_run_rel={k: v["rel"] for k, v in Td["gate"]["per_run"].items()},
+                                arrest_ref_L=Td["arrest_ref"] / L, arrest_manning_dense_L=Td["arrest_manning_dense"] / L, band_L=[x / L for x in Td["band"]],
+                                band_manning_rule_L=[x / L for x in T["band_manning_rule"]], arrest_ref_amp86_4_L=Td["arrest_ref_amp86_4"] / L),
+                  reading=Td["reading"], prediction=dict(range_L=[145, 155], held=bool(Td["prediction"]["held"])))
+    g["A1p"] = dict(gate=A1p["gate_passes"], identity_rel=A1p["identity_resolved"]["rel_err"], reading=A1p["reading"]["reading"],
+                    M23_triggered=A1p["M23_triggered"], prediction=A1p["prediction"])
+    g["K"] = dict(G_K0=K0["passes"], K0=dict(contour=K0["contour"]["E_last_max"], pad_flat=K0["pad_flat"]["E_last_max"], pad_ic=K0["pad_ic_reported"]["E_last_max"],
+                                             equivalence=K0["equivalence"]["rel_max"], ledger=K0["ledger"]),
+                  baseline_reproduces=all(v["reproduces"] for v in Kd["baseline"].values()),
+                  K1={lab: dict(E_L={k: v / L for k, v in r["E_by_phase"].items()}, verdict=r["rule"]["verdict"]) for lab, r in Kd["K1"].items()},
+                  K2=({lab: dict(E_L={k: v / L for k, v in r["E_by_phase"].items()}, verdict=r["rule"]["verdict"]) for lab, r in K2["K2"].items()} if K2 else None),
+                  dev_reading=Kd["reading"], final_reading=(K2["reading"] if K2 else Kd["reading"]), hold="not run (no candidate held on dev)",
+                  predictions=dict(K1=Kd["prediction"], K2=(K2["prediction"] if K2 else None), held_out="not tested"))
+    gc = {lv: (c["G_C"] if c else None) for lv, c in C.items()}
+    g["C3p"] = {lv: (dict(P_L=c["states"]["end"]["P"] / L, overlandsum_L=c["states"]["end"]["lane_reduction"] / L, resolved_P_L=c["resolved"]["P"] / L,
+                          resolved_overlandsum_L=c["resolved"]["overlandsum"] / L, within_10pct=c["within_10pct"], reading_i=c["reading_i"],
+                          rule=c["rule"]["verdict"], E_L={k: v / L for k, v in c["E_by_phase"].items()}, Ex_L={k: v / L for k, v in c["Ex"].items()},
+                          G_C=c["G_C"], seal=c["seal"], sliver=c["sliver"], hydro=c["hydro"], wall_s=c["wall_s"]) if c else None) for lv, c in C.items()}
+    g["C3p_prediction"] = dict(reading_i_every_level=bool(all(c and c["reading_i"] for c in C.values())),
+                               rule_contact_fails=bool(all(c and c["rule"]["verdict"] == "contact fails" for c in C.values())))
+    g["D"] = {n: (dict(arrest_L=d["dQ_gap_m3"] / L, all_lanes_L=d["dQ_all_m3"] / L, inside_T=d["inside_band"], inside_original=d["inside_band_original"],
+                       gap_reduction_0p2_L=d["gap_reduction_0p2"] / L, storm_exchange_L=d["storm_exchange"] / L, recession_exchange_L=d["recession_exchange"] / L,
+                       capture_L=d["partition"].get("captured", float("nan")) / L if isinstance(d["partition"].get("captured"), (int, float)) else None,
+                       G_D=d["G_D"], host_resid_over_rain=d["host_resid_over_rain"], network_closure=d["network_closure"], schedule_identity=d["schedule_identity"],
+                       seal=d.get("seal"), sliver=d["sliver"], hydro=d["hydro"], wall_s=d["wall_s"]) if d else None) for n, d in D.items()}
+    full = {lv: D.get(f"full_{lv}") for lv in ("L1", "L2", "L4")}
+    arrests = [full[lv]["dQ_gap_m3"] for lv in full if full[lv]]
+    g["D_reading"] = dict(band_T_L=[x / L for x in band] if band else None, spread_full_L=(max(arrests) - min(arrests)) / L if arrests else None,
+                          full_inside_T={lv: (full[lv]["inside_band"] if full[lv] else None) for lv in full},
+                          full_inside_original={lv: (full[lv]["inside_band_original"] if full[lv] else None) for lv in full})
+    base, f4 = D.get("base_L4"), full["L4"]
+    g["P"] = dict(sliver_i_all=bool(all(d["sliver"]["i_holds"] for d in D.values() if d) and all(c["sliver"]["i_holds"] for c in C.values() if c)),
+                  sliver_ii_all=bool(all(d["sliver"]["ii_holds"] for d in D.values() if d) and all(c["sliver"]["ii_holds"] for c in C.values() if c)),
+                  base_vs_W4b1f_D_L4=(dict(d_arrest_L=(base["dQ_gap_m3"] - D1f["L4"]["dQ_gap_m3"]) / L,
+                                           d_storm_exchange_L=(base["storm_exchange"] - D1f["L4"]["storm_exchange"]) / L,
+                                           within_1p25L=bool(abs(base["dQ_gap_m3"] - D1f["L4"]["dQ_gap_m3"]) <= 1.25 * L)) if base else None))
+    g["D_prediction"] = dict(M23_lowers_L4_by_40_55L=(dict(value_L=(base["dQ_gap_m3"] - f4["dQ_gap_m3"]) / L,
+                                                          held=bool(40 * L <= base["dQ_gap_m3"] - f4["dQ_gap_m3"] <= 55 * L)) if (base and f4) else None),
+                             full_L4_inside_T=(bool(f4["inside_band"]) if f4 else None), contact_gain="not testable (no contact candidate)")
+    g["gates"] = dict(G_T=bool(Td["gate"]["passes"]), G_A1p=bool(A1p["gate_passes"]), G_K0=bool(K0["passes"]), G_K="not applicable",
+                      G_M23=bool(all(x["seal"]["passes"] for x in list(C.values()) + list(D.values()) if x and x.get("seal"))),
+                      G_C=bool(all(v and v["passes"] for v in gc.values())), G_D=bool(all(d and d["G_D"] for d in D.values())))
+    _save_json(out, "W4b1g_gates", g)
+    log(json.dumps(dict(gates=g["gates"], D_reading=g["D_reading"], D_prediction=g["D_prediction"], P=g["P"]), indent=1, default=float))
+    return g
+
+
+STAGES = {"T": stage_T, "A1p": stage_A1p, "Tdense": stage_Tdense, "K0": stage_K0, "Kdev": stage_Kdev, "K2dev": stage_K2dev, "Khold": stage_Khold, "C3p": stage_C3p, "D": stage_D, "W4b1g_summary": evaluate}
 
 
 def main():
