@@ -567,3 +567,67 @@ That cannot meet G-B's "reproduces KL-b exactly, to 1e-9 m³". The fix:
   1/288 d. Those coupler figures are KL-a exact; KL-b captured 100.100 L; KL-c captured 238.663 L over 0.4 d;
   KL-d captured 106.513 L against the explicit reference's 170.431 L.
 - No threshold or KL definition is changed.
+
+**Deviation 6 (2026-10-03, at C's build, before any C run): the stage-C construction and its readings' undefined
+details.**
+
+*Trigger state at this entry:*
+- A read "not readable". M23 is not built, and C3 runs in the current footprint convention only.
+- B read "M24 justified" (`W4b1f_B_M24.json`). M24 is built as `Coupler(capacity_law="axial")`; the default is
+  "registered", whose bit identity is tested.
+
+*Construction.*
+- **The resolved deck is a new module, `parflow/cases/contour_box.py`.** It is a pftools Run with the B′ references'
+  solver block, the geometry helpers and the flat-water-table IC. It is not an environment mode of
+  `feature_trench_tiltedv.py`, which stays byte-identical (the "untouched" requirement held literally).
+- **The represented twin.**
+  - `HostConfig(contour=0.02)`: S_x = −0.02 and S_y = 0, the sump column zeroed, and the edge meter on the x = L column.
+  - In `w4b_ladder`: `box("contour", …)`, `chain_contour` and `lanes`.
+  - `run_coupled` / `run_control` / `pair` take an `ic` (the default is unchanged). Each contour twin and control
+    starts from the flat-water-table IC in its own discrete frame.
+- **The pit's discrete offset.** The face rule puts the represented sump column 2.5 mm above the plane, and the
+  columns downslope of it 5 mm above. The control (no pit) lies on the plane. D_eff is kept at the registered 0.6225 m.
+- **The C1 harness.**
+  - V = n_f w L · clip(h_f − 0.35, 0, D): the bed sits at the water table.
+  - The far field is the resolved pressure averaged per layer over each represented cell's footprint (4 resolved
+    columns).
+  - The harness's sub-models start from the represented twin's IC. Its interval lengths are the resolved frame
+    intervals.
+  - The harness reproduces a sequential coupled run's Ew / Ed bit for bit (test iv).
+- **The resolved frames.**
+  - A run's phases are concatenated. A later phase's frame 0 is dropped: it is the previous phase's last state, and has
+    no velocities.
+  - The first frame takes frame 1's rates (deviation 1's rule).
+- **C2's coupler.**
+  - The registered twin's settings, with NO sump cells (no drain, capture or spill).
+  - The C1-off supply goes straight into the network, equal per segment, through a new coupler option `supply`. It is
+    booked as `supplied`, and is off = bit-identical.
+  - Chunks follow the storm rule's 5 min × refine while the supply runs, then the recession rule's; the switch is at
+    0.3 d. The interface loop is FEEDBACK_1D.
+- **C0 (ii).** The resolved runs: 0.1 d with dumps every 0.01 d. The represented runs: the ParFlowHost in 5 chunks of
+  0.02 d. The storage criterion applies to each run's subsurface storage.
+- **n_f,eff.** S_drain is the maximum rise of θ = S·φ in C1-on's fill box (feature_analysis's rule), fixed before any
+  represented C run.
+
+*Readings.*
+- **G-C0** is (i) integrability and (ii) stillness, as §3 lists. (iii) is reported. Its failure is a construction
+  finding (§2.3) and does not stop C. C reads "construction" iff G-C0 fails.
+- **The C1 phases** come from the resolved mean fill head:
+  - filling ends at the first frame within 5 mm of its maximum;
+  - full runs to the last such frame;
+  - drain-down follows.
+
+  U per phase is the meter's closure residual over that phase's frames.
+- **C2 "holds"** iff, at both L1 and L4:
+  - its exchange (∫ the chunk exchange rate over C1-off's phase windows) reads "contact holds" by C1's rule;
+  - AND the mean fill head (0.35 m + the segments' mean V/(n_f w L)) is within 0.05 m RMS of C1-off's in every phase.
+- **C3.**
+  - The exchange is read by C1's rule on C1-on's phase windows.
+  - "Within 10 %" uses the Manning reconstruction on the last column on both twins: the resolved frames and the
+    represented chunk-boundary fields. The storage-based P and the represented host's own overlandsum lanes are reported
+    beside it.
+  - C3 "holds" iff the exchange reads "contact holds" AND the reduction is within 10 %. It is read at L4; L1 and L2
+    are reported.
+- **"Fails on the exchange"** (level evolution) means the exchange does not read "contact holds".
+- **Precedence:** construction > contact (C1-off fails) > vertical wetting (C1-off holds, C1-on fails) > level evolution
+  / consistent (both hold). A C1 "partial" that no registered outcome covers reads "none (C1 partial)".

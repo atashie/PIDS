@@ -115,7 +115,8 @@ class Coupler:
                  switch_times=None, drain_q_hat_weight=0.0, drain_policy=None, chunk_rule_extrapolate=False,
                  chunk_rule_margin=0.0, d_s_full=None, return_to=None, far_field=None, entry_gate=False,
                  h_ae_f=H_AE_SAND, exchange_correction=False, mapping="band", submodel_dt_frac=1.0 / 64,
-                 elevation=False, picard=None, feedback=None, archive_iterates=False, prescribed=None):
+                 elevation=False, picard=None, feedback=None, archive_iterates=False, prescribed=None, capacity_law="registered",
+                 supply=None):
         """spill_to / d_s (plan §3.4 rev. 3.1): the SIDECAR spills -- at each chunk boundary the pond above the rim
         d_s in a sump cell (after the drain) is moved to spill_to[cell] as a positive top flux over the next chunk
         and removed from the sump by an equal negative flux (a kinematic pit never overtops by itself). dt_h_fn(t)
@@ -208,6 +209,16 @@ class Coupler:
         # psi={sid: (chunks, band layers)} the far pressures the sub-models see, handoff='lag'|'same', pending0=(n,) m^3,
         # inflow=(chunks, n) m^3/d delivered as is (the self-history path under lag)); run() then needs schedule= and runs
         # no host step (`_run_prescribed`)
+        # W4b-1f M24 (prereg 2026-10-03 §2.5): the capacity cap's law -- 'registered' (the post-solve room plus the external
+        # outlet) | 'axial' (also the segment's endpoint net outflow through its links and its wall, so a full segment that
+        # passes water downstream keeps admitting it); built on B's reading 'existing law fails'
+        if capacity_law not in ("registered", "axial"):
+            raise ValueError("capacity_law must be registered|axial")
+        self.capacity_law = capacity_law
+        # W4b-1f C2 (prereg 2026-10-03 §2.3, §7 deviation 6): an external supply straight into the network, bypassing the
+        # sumps and the capture -- supply(t0, t1) -> per-segment volume [m^3] over [t0, t1]; booked in the ledger as
+        # `supplied` (None: the registered path, bit-identical)
+        self.supply = supply
         self.prescribed = dict(prescribed) if prescribed is not None else None
         if self.prescribed is not None:
             if self.feedback is None or self.feedback["host"] or self.feedback.get("on_limit") == "halve":
@@ -494,6 +505,7 @@ class Coupler:
         cap_bound = [False] * net.n                                                  # W4b-1d-diag M17: the capacity cap binds
         h_now = net.h_of_V(V)
         q_out_now, _ = net.outlet_flows(h_now)
+        q_link_in = net.net_link_inflow(h_now) if self.capacity_law == "axial" else None
         for k, s in enumerate(net.segments):
             cs = self.seg_sump.get(s.sid, [])
             # drain no more than the segment can hold plus pass through its outlets over the chunk:
@@ -501,7 +513,11 @@ class Coupler:
             # in the host (plan §3.4) -- instead of capture -> overflow -> return -> capture circulation
             q_out_seg = float(sum(q_out_now[m] for m, (idx, _o) in enumerate(net.outlets) if idx == k))
             if cs:
-                cap = ((s.V_max - V[k]) / dt + q_out_seg) / (len(cs) * area)          # m/d per cell
+                if self.capacity_law == "axial":                 # M24: + max(links' net outflow at the end head, 0) + max(E_k, 0)
+                    q_extra = max(-float(q_link_in[k]), 0.0) + max(float(exch_rate[k]), 0.0)
+                    cap = ((s.V_max - V[k]) / dt + q_out_seg + q_extra) / (len(cs) * area)
+                else:
+                    cap = ((s.V_max - V[k]) / dt + q_out_seg) / (len(cs) * area)          # m/d per cell
                 cap_bound[k] = bool(any(drain_req[c] > max(cap, 0.0) for c in cs))
                 for c in cs:
                     drain_req[c] = min(drain_req[c], max(cap, 0.0))
@@ -729,6 +745,7 @@ class Coupler:
         S_host0, P0 = host.storage(), host.pond_volume()
         runoff0, subsurf0 = float(host.runoff_out), float(host.subsurf_out)   # a replay's host carries the original run's meters
         rain_cum = outlet_cum = 0.0
+        supplied_cum = 0.0
         exchange_cum = 0.0
         proposed_cum = gap_cum = gap_after_cum = 0.0
         wet_cum = dry_cum = far_cum = 0.0
@@ -767,6 +784,8 @@ class Coupler:
             if fb is None:
                 # ---- 1. network + sub-models over dt (the sequential scheme; with `picard` the W4b-1c fill-side feedback) ----
                 inflow = np.array([removed_prev.get(s.sid, 0.0) / dt for s in net.segments])
+                if self.supply is not None:
+                    inflow = inflow + np.asarray(self.supply(t, t + dt), float) / dt
                 cts = self.contacts(V)
                 psi_far = np.array([cts[k][2] if k in cts else 0.0 for k in range(n)])
                 tw = time.perf_counter()
@@ -811,6 +830,8 @@ class Coupler:
                 arch = self.archive_iterates
                 while True:                                       # the halving loop
                     inflow = np.array([removed_prev.get(s.sid, 0.0) / (dt_first if hold_carry else dt) for s in net.segments])
+                    if self.supply is not None:
+                        inflow = inflow + np.asarray(self.supply(t, t + dt), float) / dt
                     states0 = {k: (self.subs[s.sid].state(), self.dry[s.sid].state() if s.sid in self.dry else None)
                                for k, s in enumerate(net.segments) if s.sid in self.subs}
                     snap = host.snapshot() if fb_host else None
@@ -912,6 +933,8 @@ class Coupler:
                 q_prev[c] = q_hat[c]
                 q_hat[c] = max((captured_tot[c] + dP) / (dt * area), 0.0) if host.pond[c] > 1e-12 else 0.0
             rain_cum += r * dt * host.nx * host.ny * area
+            if self.supply is not None:
+                supplied_cum += float(np.sum(self.supply(t, t + dt)))
             return_cum += ret_total * dt
             self.timing["chunks"] += 1
             t += dt
@@ -939,6 +962,9 @@ class Coupler:
                    feedback_flagged=fb_flagged, feedback_halvings=fb_halvings_tot, feedback_host_restores=fb_restores, feedback_iters_total=fb_iters_tot)
         led["resid"] = (led["rain"] + pending0 - led["dS_host"] - led["dS_pond"] - led["dS_network"] - led["runoff_out"]
                         - led["subsurf_out"] - led["Q_outlet"] - led["pending"])
+        if self.supply is not None:                               # W4b-1f C2: the external supply is an input of the system
+            led["supplied"] = supplied_cum
+            led["resid"] += supplied_cum
         closure = max([m.ledger_closure for m in self.subs.values()] + [m.ledger_closure for m in self.dry.values()],
                       default=float("nan"))
         return CouplerResult(times=np.array(times), pond_sump=np.array(ponds), network_full=np.array(fulls),

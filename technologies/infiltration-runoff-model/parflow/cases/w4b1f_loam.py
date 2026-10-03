@@ -821,9 +821,10 @@ def _b_coupler_class():
 def run_B_coupler(case, dt, law="existing"):
     """One B run on the registered coupler path: the lag handoff, the pond-only capacity-capped drain, the rim (d_s 0.05
     m, 0 where the cap binds), the spill and every segment's return to the exit cell, the NetworkSolver at 20 substeps,
-    fixed chunks of `dt` (cut at the supply switch and the end). `law` = 'existing' (M24 is built only on B's failure)."""
-    if law != "existing":
-        raise ValueError("M24 is built only if the existing law fails a KL case (prereg §2.2)")
+    fixed chunks of `dt` (cut at the supply switch and the end). `law` = 'existing' | 'M24' (the axial-outflow cap,
+    §2.5; built on B's reading 'existing law fails', W4b1f_B.json)."""
+    if law not in ("existing", "M24"):
+        raise ValueError("law must be existing|M24")
     spec = B_CASES[case]
     host = SupplyHost(spec["supply"])
     net = b_network(case)
@@ -831,7 +832,7 @@ def run_B_coupler(case, dt, law="existing"):
     sw = sorted({b for _a, b, _r in spec["supply"] if b < spec["t_end"] - 1e-12})
     c = C(host, net, {0: [SUMP_B], 1: []}, {0: [SUMP_B], 1: [SUMP_B]}, {0: 0.0, 1: 0.0}, submodel=None, dt_h=dt, substeps=20,
           spill_to={SUMP_B: EXIT_B}, d_s=B_RIM, d_s_full=0.0, return_to={0: EXIT_B, 1: EXIT_B}, switch_times=sw,
-          drain_q_hat_weight=0.0)
+          drain_q_hat_weight=0.0, capacity_law=("axial" if law == "M24" else "registered"))
     res = c.run(spec["t_end"], rain=lambda t: 0.0)
     led = res.ledger
     times = np.asarray(res.times, float)
@@ -959,6 +960,32 @@ def b_readings(runs, refs):
     return out
 
 
+def stage_B_M24(out, log=print):
+    """M24 on B's matrix (4 cases x 3 intervals; the reference reused from W4b1f_B.json's run) -> W4b1f_B_M24.json;
+    B's reading 'M24 justified' iff the existing law failed a case and M24 passes every case and the books."""
+    t0 = time.perf_counter()
+    prev = _load_json(out, "W4b1f_B")
+    if prev is None or prev["readings"]["reading"] != "existing law fails":
+        raise SystemExit("M24 runs only after B read 'existing law fails' (W4b1f_B.json)")
+    runs, refs = {}, {}
+    for case in B_CASES:
+        runs[case] = {d: run_B_coupler(case, d, law="M24") for d in B_INTERVALS}
+        refs[case] = {d: b_reference(case, d) for d in B_DELTAS}
+        for d in B_DELTAS:
+            if abs(refs[case][d]["totals"]["captured"] - prev["reference"][case][str(d)]["captured"]) > 1e-15:
+                raise RuntimeError(f"{case}: the reference does not reproduce W4b1f_B.json")
+        log(f"  B/M24 {case}: captured " + " / ".join(f"{runs[case][d]['totals']['captured'] / L:.3f}" for d in B_INTERVALS)
+            + f" L (reference {refs[case][B_DELTAS[-1]]['totals']['captured'] / L:.3f} L)")
+    rd = b_readings(runs, refs)
+    m24_all = rd["reading"] == "existing law adequate"             # every KL case + the books, now under M24
+    reading = "M24 justified" if m24_all else "unresolved"
+    res = dict(prereg=PREREG, law="M24", readings=rd, B_reading=reading, wall_s=time.perf_counter() - t0, Q_a=Q_A,
+               runs={c: {str(d): {k: v for k, v in r.items()} for d, r in rr.items()} for c, rr in runs.items()})
+    _save_json(out, "W4b1f_B_M24", res)
+    log(f"  B/M24: KL cases {'all pass' if m24_all else 'fail ' + str(rd['failed_cases'])}; B's reading '{reading}'")
+    return res
+
+
 def stage_B(out, log=print):
     """B's run matrix for the existing law (4 cases x 3 intervals) and the reference (4 cases x 2 deltas) -> W4b1f_B.json."""
     t0 = time.perf_counter()
@@ -979,10 +1006,533 @@ def stage_B(out, log=print):
     return res
 
 
+# ======================================================================================================================
+# C -- the loam contact under matched physical conditions: the contour box (§2.3; contour_box.py; §7 deviation 6)
+# ======================================================================================================================
+C_LEVELS = {"L1": 1.0, "L2": 0.5, "L4": 0.25}
+C_TOL = dict(integrability=1e-12, still_psi=1e-3, still_S=1e-6, zero_head=1e-3)
+C_RULE = dict(agree=0.25, fail=0.5, head_rms=0.05, reduction=0.10)
+C_HEAD_TOL = 0.005                                               # §7 deviation 6: the 'full' phase = within 5 mm of the max head
+RES_BOX_C = (0, 9, 20, 23)                                       # the resolved contour fill box (rows, columns)
+C_STORM = [("storm", 0.6, 0.015, 0.5, 0.0), ("rec", 0.3, 0.0075, 0.0, 0.0)]          # C1-on / C3: 0.5 m/d x 0.6 d, then 0.3 d dry
+C_SUPPLY = [("supply", 0.3, 0.0075, 0.0, 0.5), ("rest", 0.6, 0.015, 0.0, 0.0)]       # C1-off: 0.5 m^3/d into the fill's top, 0.3 d
+C_STILL = [("still", 0.1, 0.01, 0.0, 0.0)]
+
+
+class FieldHost:
+    """The contact harness's host (§2.3 C1, §4): the represented contour twin's configuration and a represented-grid
+    pressure field `press` (nz, ny, nx) set per frame; the readers the coupler's layer mapping and M9 use, a no-op chunk
+    (HydrostaticHost's interface)."""
+
+    def __init__(self, cfg, press):
+        from pids_network.sidecar import parflow_host as ph
+        self._ph = ph
+        self.cfg, self.band = cfg, cfg.band_layers()
+        self.press = np.array(press, float)
+        self.nx, self.ny, self.area = cfg.nx, cfg.ny, cfg.area
+        self.pond = np.zeros((cfg.ny, cfg.nx)); self.removed = np.zeros((cfg.ny, cfg.nx))
+        self.runoff_out = self.subsurf_out = 0.0
+        self.t = 0.0
+
+    def storage(self):
+        return 0.0
+
+    def pond_volume(self):
+        return 0.0
+
+    def run_chunk(self, dt, top, src):
+        self.t += dt
+
+    def psi_at(self, cells, depths):
+        return self._ph.psi_at_depths(self.cfg, self.press, cells, depths)
+
+    def psi_kernel(self, cells):
+        return np.array([float(self.press[self.band, j, i].mean()) for (j, i) in cells])
+
+    def psi_band(self, cells, weights="thickness"):
+        w = self.cfg.thick_k()[self.band] if weights == "thickness" else np.ones(self.band.size)
+        w = w / w.sum()
+        return np.array([float((self.press[self.band, j, i] * w).sum()) for (j, i) in cells])
+
+    def psi_layers(self, cells):
+        return np.array([self.press[self.band, j, i] for (j, i) in cells]).mean(axis=0)
+
+
+def represent_field(p_res, res_dx, rep_nx, rep_dx):
+    """The represented-grid pressure (nz, ny, rep_nx): per layer and row, the mean of the resolved cells inside each
+    represented cell's footprint (§2.3 C1)."""
+    f = int(round(rep_dx / res_dx))
+    nz, ny, nx = p_res.shape
+    if f * rep_nx != nx:
+        raise ValueError("the grids do not nest")
+    return p_res.reshape(nz, ny, rep_nx, f).mean(axis=3)
+
+
+def fill_heads(press, zc, box):
+    """The fill head per row [m] (true elevation): the mean of z + psi over the box's saturated cells of that row (NaN
+    where none is saturated)."""
+    r0, r1, c0, c1 = box
+    out = np.full(r1 - r0 + 1, np.nan)
+    for j in range(r0, r1 + 1):
+        p = press[:, j, c0:c1 + 1]
+        m = p >= 0.0
+        if m.any():
+            out[j - r0] = float((zc[:, j, c0:c1 + 1] + p)[m].mean())
+    return out
+
+
+def volumes_of_heads(heads, net, z_wt):
+    """V per segment from the fill heads: the bed at the water table, V = n_f w L clip(h - z_wt, 0, D)."""
+    out = np.zeros(net.n)
+    for k, s in enumerate(net.segments):
+        h = heads[k]
+        d = 0.0 if not np.isfinite(h) else min(max(h - z_wt, 0.0), s.D)
+        out[k] = d * s.n_f * s.plan_area
+    return out
+
+
+def contact_harness(coupler, host, times, fields, V_series, dts=None):
+    """The represented contact driven by prescribed histories (§2.3 C1): per interval [t_i, t_i+1] the host's field is
+    the frame-i field, V = V_series[i], and the coupler's own contacts(V) + _advance_submodels(dt, V, cts) advance every
+    sub-model (the sequential convention: the chunk-start state). `dts` = the interval lengths when they are not the
+    differences of `times` to the bit (a coupled run's own chunk lengths). Returns E, Ew, Ed per interval and segment
+    [m^3/d]."""
+    n = len(times) - 1
+    dts = np.diff(np.asarray(times, float)) if dts is None else np.asarray(dts, float)
+    E = np.zeros((n, coupler.net.n)); Ew = np.zeros_like(E); Ed = np.zeros_like(E)
+    for i in range(n):
+        host.press = np.asarray(fields[i], float)
+        V = np.asarray(V_series[i], float)
+        cts = coupler.contacts(V)
+        e, ew, ed, _F, _st, _w = coupler._advance_submodels(float(dts[i]), V, cts)
+        E[i], Ew[i], Ed[i] = e, ew, ed
+    return dict(E=E, Ew=Ew, Ed=Ed)
+
+
+def phases_of_heads(times, H, tol=C_HEAD_TOL):
+    """§7 deviation 6: the C1 phases from the resolved mean fill head H(t): filling = [t_0, t_a] with t_a the first frame
+    within `tol` of the maximum; full = [t_a, t_b] with t_b the last such frame; drain-down = [t_b, t_end]. Frame indices."""
+    H = np.asarray(H, float)
+    Hm = np.nanmax(H)
+    idx = np.flatnonzero(np.isfinite(H) & (H >= Hm - tol))
+    a, b = int(idx[0]), int(idx[-1])
+    out = {}
+    if a > 0:
+        out["filling"] = (0, a)
+    if b > a:
+        out["full"] = (a, b)
+    if b < len(H) - 1:
+        out["drain-down"] = (b, len(H) - 1)
+    return out
+
+
+def c1_rule(phase_E, phase_W, phase_U, agree=C_RULE["agree"], fail=C_RULE["fail"]):
+    """C1's reading on one run (§2.3): per phase the harness's integral E [m^3] against the metered W and the meter's
+    uncertainty U. 'contact holds' iff every phase with |W| > 2U agrees in sign and every phase's |E - W| <= 0.25 max(|W|,
+    2U); 'contact fails' iff any such phase disagrees in sign or any phase's error > 0.5 max(|W|, 2U); else 'partial'."""
+    rows, holds, fails = {}, True, False
+    for ph_name in phase_W:
+        e, w_, u = float(phase_E[ph_name]), float(phase_W[ph_name]), float(phase_U[ph_name])
+        scale = max(abs(w_), 2 * u)
+        err = abs(e - w_)
+        signed = abs(w_) > 2 * u
+        sign_ok = (not signed) or (np.sign(e) == np.sign(w_))
+        rows[ph_name] = dict(E=e, W=w_, U=u, scale=scale, error=err, rel=err / scale if scale > 0 else float("inf"), sign_read=signed,
+                             sign_agrees=bool(sign_ok), marginal=_marginal(err / scale, agree) if scale > 0 else False)
+        holds &= bool(sign_ok and err <= agree * scale)
+        fails |= bool((not sign_ok) or err > fail * scale)
+    verdict = "contact fails" if fails else ("contact holds" if holds else "partial")
+    return dict(phases=rows, verdict=verdict)
+
+
+def reading_C(c0_pass, c1_on, c1_off, c2_holds, c3_holds):
+    """C's reading (§2.3, completed by §7 deviation 6): 'construction' > 'contact' > 'vertical wetting' > 'level
+    evolution' > 'consistent'; a C1 'partial' that no registered outcome covers -> 'none (C1 partial)'."""
+    if not c0_pass:
+        return "construction"
+    if c1_off == "contact fails":
+        return "contact"
+    if c1_off == "contact holds" and c1_on == "contact fails":
+        return "vertical wetting"
+    if c1_off == "contact holds" and c1_on == "contact holds":
+        if c2_holds is None or c3_holds is None:
+            return "pending"
+        return "consistent" if (c2_holds and c3_holds) else "level evolution"
+    return "none (C1 partial)"
+
+
+def _cb():
+    import contour_box
+    return contour_box
+
+
+def _rep_cfg(sumps=True):
+    import w4b_ladder as w
+    return w.box("contour", "loam", 0.25, sumps=sumps, liner=True, velocities=True)
+
+
+def c0_integrability():
+    cb = _cb()
+    sx_r, sy_r = cb.slope_fields(cb.RES["nx"], cb.RES["ny"])
+    cfg = _rep_cfg()
+    sx_p, sy_p = (f[0] for f in cfg.slope_fields())
+    cfg_c = _rep_cfg(sumps=False)
+    sx_c, sy_c = (f[0] for f in cfg_c.slope_fields())
+    vals = dict(resolved=float(np.abs(cb.loop_sums(sx_r, sy_r, cb.RES["dx"], cb.DY)).max()),
+                represented=float(np.abs(cb.loop_sums(sx_p, sy_p, cfg.dx, cfg.dy)).max()),
+                represented_control=float(np.abs(cb.loop_sums(sx_c, sy_c, cfg_c.dx, cfg_c.dy)).max()))
+    return dict(max_loop_sum=vals, passes=bool(max(vals.values()) <= C_TOL["integrability"]))
+
+
+def rep_ic(cfg):
+    """The represented twin's (or control's) flat-water-table IC in its own discrete frame (the pit included)."""
+    cb = _cb()
+    sx = cfg.slope_fields()[0][0]
+    return cb.flat_wt_field(sx, cfg.dx, nz=cfg.nz, dz=cfg.H / cfg.nz)
+
+
+def c0_still(out, log=print):
+    """C0 (ii): no rain, no supply, 0.1 d on both twins and both controls; max |dpsi| <= 1 mm, |dS| <= 1e-6 m^3."""
+    import w4b1dd_diag as dd
+    from pids_network.sidecar import parflow_host as ph
+    cb = _cb()
+    res = {}
+    for tag, feature in (("C0_res_feat", True), ("C0_res_base", False)):
+        dd._fresh_dir(out, tag)
+        wd = os.path.join(out, tag)
+        names, walls = cb.run_resolved(wd, tag, feature, C_STILL, log=log)
+        n = names[0]
+        from parflow.tools.io import read_pfb
+        p0 = np.asarray(read_pfb(os.path.join(wd, f"{n['name']}.out.press.00000.pfb")))
+        p1 = np.asarray(read_pfb(os.path.join(wd, f"{n['name']}.out.press.{n['frames'] - 1:05d}.pfb")))
+        s0 = np.asarray(read_pfb(os.path.join(wd, f"{n['name']}.out.satur.00000.pfb")))
+        s1 = np.asarray(read_pfb(os.path.join(wd, f"{n['name']}.out.satur.{n['frames'] - 1:05d}.pfb")))
+        por = np.asarray(read_pfb(os.path.join(wd, f"{n['name']}.out.porosity.pfb")))
+        vol = cb.RES["dx"] * cb.DY * cb.DZ
+        res[tag] = dict(dpsi_max=float(np.abs(p1 - p0).max()), dS=storage(p1, s1, por, cb.SS, vol) - storage(p0, s0, por, cb.SS, vol),
+                        ic_vs_frame0=float(np.abs(p0 - cb.flat_wt_field(cb.slope_fields(cb.RES["nx"], cb.RES["ny"])[0], cb.RES["dx"])).max()), wall_s=walls[0])
+    for tag, sumps in (("C0_rep_twin", True), ("C0_rep_ctl", False)):
+        dd._fresh_dir(out, tag)
+        wd = os.path.join(out, tag)
+        cfg = _rep_cfg(sumps)
+        ic = rep_ic(cfg)
+        host = ph.ParFlowHost(cfg, wd, ic=("field", ic))
+        S0 = host.storage()
+        t0 = time.perf_counter()
+        ph.drive_schedule(host, np.linspace(0.0, 0.1, 6), lambda t: 0.0)
+        res[tag] = dict(dpsi_max=float(np.abs(host.press - ic).max()), dS=host.storage() - S0, wall_s=time.perf_counter() - t0,
+                        ic_check=host.ic_check)
+        log(f"    {tag}: max |dpsi| {res[tag]['dpsi_max'] * 1e3:.4f} mm, dS {res[tag]['dS']:.2e} m^3")
+    passes = all(v["dpsi_max"] <= C_TOL["still_psi"] and abs(v["dS"]) <= C_TOL["still_S"] for v in res.values())
+    return dict(runs=res, passes=bool(passes))
+
+
+def c0_zero_head(S_drain_guess=0.11, chunks=60):
+    """C0 (iii): the represented contact at the hydrostatic state (V = 0: the bed at the water table), 60 chunks of the
+    storm rule's 5 min (the existing criterion's procedure, test_w4b_extensions.py:394-401); |E| <= 1e-3 m^3/d per segment
+    read on the last chunk; the maximum over all chunks reported. n_f does not enter at V = 0."""
+    import w4b_ladder as w
+    cfg = _rep_cfg()
+    host = FieldHost(cfg, rep_ic(cfg))
+    c, net, info, _rain, _dd = w.coupler_for(cfg, "contour", S_drain_guess, host, mapping="layers", elevation=True, profile="discrete")
+    V = np.zeros(net.n)
+    Es = []
+    for _ in range(chunks):
+        E, Ew, Ed, F, *_ = c._advance_submodels(w.DT_STORM, V, c.contacts(V))
+        Es.append(E.copy())
+    Es = np.array(Es)
+    last = Es[-1]
+    return dict(E_last=last.tolist(), E_last_max=float(np.abs(last).max()), E_max_any=float(np.abs(Es).max()),
+                passes=bool(np.abs(last).max() <= C_TOL["zero_head"]))
+
+
+def resolved_series(wd, names, box=RES_BOX_C):
+    """The concatenated frames of a resolved contour run (every phase's frames, each later phase's frame 0 dropped: it is
+    the previous phase's last state, with no velocity); per frame: t, press, satur, velocities."""
+    cb = _cb()
+    frames, t_off = [], 0.0
+    for q, n in enumerate(names):
+        for i in range(n["frames"]):
+            if q > 0 and i == 0:
+                continue
+            b = os.path.join(wd, f"{n['name']}.out")
+            frames.append(dict(t=t_off + i * n["dump"], press=_read_pfb(f"{b}.press.{i:05d}.pfb"), satur=_read_pfb(f"{b}.satur.{i:05d}.pfb"),
+                               velx=_read_pfb(f"{b}.velx.{i:05d}.pfb"), vely=_read_pfb(f"{b}.vely.{i:05d}.pfb"), velz=_read_pfb(f"{b}.velz.{i:05d}.pfb")))
+        t_off += n["duration"]
+    return frames
+
+
+def resolved_geom(wd, names, feature=True):
+    cb = _cb()
+    por = _read_pfb(os.path.join(wd, f"{names[0]['name']}.out.porosity.pfb"))
+    sx = cb.slope_fields(cb.RES["nx"], cb.RES["ny"])[0]
+    zc = cb.true_elevation(sx, cb.RES["dx"])
+    vol = np.full(por.shape, cb.RES["dx"] * cb.DY * cb.DZ)
+    return dict(dx=cb.RES["dx"], dy=cb.DY, dz=cb.DZ, dzs=np.ones(cb.NZ), por=por, ss=np.full(por.shape, cb.SS), vol=vol, zc=zc)
+
+
+def edge_rate(press, n_pf, slope, width):
+    """The Manning reconstruction of the x = L edge outflow [m^3/d] from one pressure field (feature_analysis's formula on
+    the last column)."""
+    d = np.maximum(np.asarray(press)[-1, :, -1], 0.0)
+    return float(np.sum((np.sqrt(slope) / n_pf) * d ** (5.0 / 3.0)) * width)
+
+
+def phase_integrals(times, rate_series, ph_idx):
+    """{phase: trapezoid integral over the frames [a, b]} of a per-frame rate series."""
+    t = np.asarray(times, float); r = np.asarray(rate_series, float)
+    return {k: trap(t[a:b + 1], r[a:b + 1]) for k, (a, b) in ph_idx.items()}
+
+
+def c1_run(out, label, phases_spec, S_drain=None, log=print):
+    """C1 on one resolved run: the resolved feature run (fresh), its wall meter by phase, the fill heads, the far field on
+    the represented ring footprint, the contact harness -> E vs W by phase and C1's rule. `S_drain` None (C1-on): measured
+    from this run's own fill box (the n_f,eff of every represented C run, fixed here before any represented run)."""
+    import w4b1dd_diag as dd
+    import w4b_ladder as w
+    cb = _cb()
+    tag = f"C1_{label}"
+    dd._fresh_dir(out, tag)
+    wd = os.path.join(out, tag)
+    names, walls = cb.run_resolved(wd, tag, True, phases_spec, log=log)
+    frames = resolved_series(wd, names)
+    g = resolved_geom(wd, names)
+    g["psi0"] = frames[0]["press"]
+    S_series = None
+    if S_drain is None:
+        S_drain, S_series = s_drain_of(frames, g)
+        log(f"  C1-{label}: S_drain = {S_drain / L:.3f} L -> n_f,eff for every represented C run")
+    times = np.array([f["t"] for f in frames])
+    heads = np.array([fill_heads(f["press"], g["zc"], RES_BOX_C) for f in frames])     # (frames, rows)
+    H = np.array([np.nanmean(hh) if np.isfinite(hh).any() else np.nan for hh in heads])
+    ph_idx = phases_of_heads(times, H)
+    meter = {k: phase_meter(frames[a:b + 1], RES_BOX_C, g) for k, (a, b) in ph_idx.items()}
+    whole = phase_meter(frames, RES_BOX_C, g)
+    cfg = _rep_cfg()
+    host = FieldHost(cfg, rep_ic(cfg))
+    c, net, info, _rain, _dd = w.coupler_for(cfg, "contour", S_drain, host, mapping="layers", elevation=True, profile="discrete")
+    fields = [represent_field(f["press"], cb.RES["dx"], cfg.nx, cfg.dx) for f in frames]
+    Vs = [volumes_of_heads(hh, net, cb.Z_WT) for hh in heads]
+    hz = contact_harness(c, host, times, fields, Vs)
+    E_tot = hz["E"].sum(axis=1)                                      # per interval [m^3/d]
+    dts = np.diff(times)
+    E_ph = {k: float((E_tot[a:b] * dts[a:b]).sum()) for k, (a, b) in ph_idx.items()}
+    rule = c1_rule(E_ph, {k: m["W"] for k, m in meter.items()}, {k: m["U"] for k, m in meter.items()})
+    S_fill = np.array([float((f["satur"] * g["por"] * g["vol"])[box_mask(f["press"].shape, RES_BOX_C)].sum()) for f in frames])
+    res = dict(run=names, wd=wd, wall_s=walls, phases={k: [float(times[a]), float(times[b])] for k, (a, b) in ph_idx.items()},
+               phase_index={k: [int(a), int(b)] for k, (a, b) in ph_idx.items()}, head_max=float(np.nanmax(H)),
+               meter={k: {q: v for q, v in m.items() if q not in ("W_series", "times")} for k, m in meter.items()},
+               meter_whole={q: v for q, v in whole.items() if q not in ("W_series", "times")},
+               E_by_phase=E_ph, Ew_total=float((hz["Ew"].sum(axis=1) * dts).sum()), Ed_total=float((hz["Ed"].sum(axis=1) * dts).sum()),
+               rule=rule, times=times.tolist(), H_mean=H.tolist(), E_series=E_tot.tolist(), W_series=whole["W_series"],
+               S_fill_rise=(S_fill - S_fill[0]).tolist(), n_f_eff=float(info["n_f_eff"]), S_drain_used=S_drain,
+               S_drain_measured=(None if S_series is None else S_drain))
+    log(f"  C1 {label}: phases {res['phases']}; E {E_ph} vs W { {k: m['W'] for k, m in meter.items()} } -> {rule['verdict']}")
+    return res
+
+
+def s_drain_of(frames, g, box=RES_BOX_C):
+    """The resolved fill's drainable storage: max_t of the box's storage rise (theta = satur x porosity), the way V2b's
+    S_drain was measured (feature_analysis.vessel_drainable_storage)."""
+    m = box_mask(frames[0]["press"].shape, box)
+    S = np.array([float((f["satur"] * g["por"] * g["vol"])[m].sum()) for f in frames])
+    return float((S - S[0]).max()), S - S[0]
+
+
+def _phase_volume(times, per_chunk_rate, window):
+    """The integral [m^3] over `window` of a per-chunk rate series on chunk boundaries `times` (rate[k] over chunk k)."""
+    t = np.asarray(times, float)
+    r = np.asarray(per_chunk_rate, float)
+    a, b = window
+    ov = np.clip(np.minimum(t[1:], b) - np.maximum(t[:-1], a), 0.0, None)
+    return float((r * ov).sum())
+
+
+def c2_coupler(cfg, S_drain, host, refine, supply_spec=((0.0, 0.3, 0.5),)):
+    """C2's coupler (§2.3, §7 deviation 6): the represented twin's registered construction (coupler_for's settings: the
+    layers mapping, M9, the discrete profile, the two-part wall, the exchange correction, FEEDBACK_1D, sub-model step
+    1/64, R_out 0.5, the ring far rule) with NO sump cells (no drain, no capture, no spill) and the C1-off supply
+    delivered straight into the network, equal per segment; chunks = the storm rule's while the supply runs, then the
+    recession rule's, times `refine`; the switch at the supply's end."""
+    import w4b_ladder as w
+    from pids_network.sidecar import parflow_host as ph
+    from pids_network.sidecar.coupler import Coupler
+    net, seg_sump, seg_kernel, z_rim, _spill_to, far_field, info, return_to = w.chain(cfg, "contour", S_drain, profile="discrete")
+    sub = dict(soil=ph.vg_of(cfg), n=w.N_SUB, r_out=w.R_OUT)
+    t_off = max(b for _a, b, _r in supply_spec)
+    n = net.n
+    supply = lambda t0, t1: np.full(n, supply_volume(supply_spec, t0, t1) / n)
+    c = Coupler(host, net, {k: [] for k in seg_sump}, seg_kernel, z_rim, submodel=sub, dt_h=ph.rnd(w.DT_STORM * refine), return_to=return_to,
+                dt_h_fn=lambda t: ph.rnd((w.DT_STORM if t < t_off - 1e-12 else w.DT_REC) * refine), switch_times=[t_off],
+                drain_q_hat_weight=0.0, d_s_full=0.0, far_field=far_field, entry_gate=True, exchange_correction=True, mapping="layers",
+                submodel_dt_frac=1.0 / 64, elevation=True, feedback=dict(w.FEEDBACK_1D), supply=supply)
+    return c, net, info
+
+
+def _coupled_arrays(res):
+    return dict(times=res.times, V_seg=res.V_seg, exchange_rate=res.exchange_rate, exchange_wet=res.exchange_wet, exchange_dry=res.exchange_dry,
+                return_seg=res.return_seg, network_inflow=res.network_inflow, outlet_vol=res.outlet_vol, seg_head=res.seg_head,
+                seg_psi_far=res.seg_psi_far, seg_wet=res.seg_wet, seg_dry=res.seg_dry, fb_flag=res.fb_flag, fb_iters=res.fb_iters,
+                spill=res.spill, runoff_rate=res.runoff_rate)
+
+
+def stage_C2(out, c1, log=print):
+    """C2 (§2.3): the represented coupled twin under C1-off's supply at L1 and L4 against the C1-off resolved run."""
+    import w4b1dd_diag as dd
+    from pids_network.sidecar import parflow_host as ph
+    cb = _cb()
+    S_drain = float(c1["S_drain"])
+    off = c1["off"]
+    t_res = np.array(off["times"]); H_res = np.array(off["H_mean"])
+    out_r = {}
+    for lv in ("L1", "L4"):
+        tag = f"C2_{lv}"
+        dd._fresh_dir(out, tag)
+        wd = os.path.join(out, tag)
+        cfg = _rep_cfg()
+        host = ph.ParFlowHost(cfg, wd, ic=("field", rep_ic(cfg)))
+        c, net, info = c2_coupler(cfg, S_drain, host, C_LEVELS[lv])
+        t0 = time.perf_counter()
+        res = c.run(T_END, rain=lambda t: 0.0)
+        wall = time.perf_counter() - t0
+        host.save(os.path.join(wd, "coupled.npz"), coupler_ledger=json.dumps(res.ledger), **_coupled_arrays(res))
+        times = res.times
+        d = res.V_seg / np.array([s.n_f * s.plan_area for s in net.segments])[None, :]
+        h_rep = cb.Z_WT + d.mean(axis=1)                              # the mean fill head (the bed at the water table)
+        h_at = np.interp(t_res, times, h_rep)
+        rms = {k: float(np.sqrt(np.mean((h_at[a:b + 1] - H_res[a:b + 1]) ** 2))) for k, (a, b) in off["phase_index"].items()}
+        E_ph = {k: _phase_volume(times, res.exchange_rate[1:], tuple(off["phases"][k])) for k in off["phases"]}
+        rule = c1_rule(E_ph, {k: m["W"] for k, m in off["meter"].items()}, {k: m["U"] for k, m in off["meter"].items()})
+        led = res.ledger
+        holds = bool(rule["verdict"] == "contact holds" and all(v <= C_RULE["head_rms"] for v in rms.values()))
+        out_r[lv] = dict(wall_s=wall, chunks=int(times.size - 1), ledger=led, host_resid=host.ledger()["resid"], head_rms=rms, E_by_phase=E_ph,
+                         rule=rule, holds=holds, V_end=float(res.V_seg[-1].sum()), V_peak=float(res.V_seg.sum(axis=1).max()),
+                         S_fill_res_peak=float(max(off["S_fill_rise"])), books_network_closure=float(led["resid"]),
+                         flagged=int(res.fb_flag[1:].sum()))
+        log(f"  C2 {lv}: {out_r[lv]['chunks']} chunks, {wall:.0f} s; head RMS {rms}; E {E_ph} -> {rule['verdict']}; resid {led['resid']:.2e} m^3")
+    return dict(levels=out_r, holds=bool(all(v["holds"] for v in out_r.values())), S_drain=S_drain)
+
+
+def stage_C3(out, c1, log=print):
+    """C3 (§2.3): the full forcing on both twins -- the resolved feature (= C1-on) + the resolved control; the
+    represented coupled at L1 / L2 / L4 + matched controls (the current footprint convention: A read 'not readable', so
+    M23 is not run)."""
+    import w4b1dd_diag as dd
+    import w4b_ladder as w
+    from pids_network.sidecar import parflow_host as ph
+    cb = _cb()
+    S_drain = float(c1["S_drain"])
+    on = c1["on"]
+    # the resolved control
+    tag = "C3_res_base"
+    dd._fresh_dir(out, tag)
+    wd_b = os.path.join(out, tag)
+    names_b, walls_b = cb.run_resolved(wd_b, tag, False, C_STORM, log=log)
+    fb_ = resolved_series(wd_b, names_b)
+    ff_ = resolved_series(on["wd"], on["run"])
+    gf, gb = resolved_geom(on["wd"], on["run"]), resolved_geom(wd_b, names_b)
+    tr = np.array([f["t"] for f in ff_])
+    rf = np.array([edge_rate(f["press"], cb.N_PF, cb.SLOPE, cb.DY) for f in ff_])
+    rb = np.array([edge_rate(f["press"], cb.N_PF, cb.SLOPE, cb.DY) for f in fb_])
+    cum_f, cum_b = cumtrap(tr, rf), cumtrap(tr, rb)
+    i6 = int(np.argmin(np.abs(tr - STORM)))
+    xc, yc = (np.arange(cb.RES["nx"]) + 0.5) * cb.RES["dx"], (np.arange(cb.RES["ny"]) + 0.5) * cb.DY
+    zr = zone_masks_resolved(ff_[0]["press"].shape, xc, yc, (cb.TRENCH_X[0], cb.TRENCH_X[1], 0.0, cb.W), box=RES_BOX_C)
+
+    def st(f, g):
+        return dict(total=storage(f["press"], f["satur"], g["por"], g["ss"], g["vol"]), pond=pond_volume(f["press"], cb.RES["dx"], cb.DY),
+                    zones={z: storage(f["press"], f["satur"], g["por"], g["ss"], g["vol"], m) for z, m in zr.items()})
+    resolved = {}
+    for k, i in (("rain_off", i6), ("end", len(tr) - 1)):
+        a0, a1, b0, b1 = st(ff_[0], gf), st(ff_[i], gf), st(fb_[0], gb), st(fb_[i], gb)
+        P = (a1["total"] + a1["pond"] - a0["total"] - a0["pond"]) - (b1["total"] + b1["pond"] - b0["total"] - b0["pond"])
+        resolved[k] = dict(P=P, manning_reduction=float(cum_b[i] - cum_f[i]),
+                           zones={z: dict(feature=a1["zones"][z] - a0["zones"][z], control=b1["zones"][z] - b0["zones"][z]) for z in zr})
+    resolved["strip_control_end"] = resolved["end"]["zones"]["fill"]["control"]
+    resolved["walls_s"] = walls_b
+    # the represented pairs
+    rep = {}
+    ic_of = lambda cfg: ("field", rep_ic(cfg))
+    for lv, refine in C_LEVELS.items():
+        tag = f"C3_{lv}"
+        for t_ in (tag, tag + "_ctl"):
+            dd._fresh_dir(out, t_)
+        cfg = _rep_cfg()
+        d = w.pair(out, tag, cfg, "contour", S_drain, log, ic_of=ic_of, refine=refine, submodel_dt_frac=1.0 / 64, mapping="layers",
+                   elevation=True, profile="discrete", feedback=dict(w.FEEDBACK_1D))
+        rc = RepresentedRun(os.path.join(out, tag), "coupled.npz")
+        rk = RepresentedRun(os.path.join(out, tag + "_ctl"), "control.npz")
+        zones = zone_masks_represented((rc.nz, rc.ny, rc.nx), sump_col=5, rows=tuple(range(10)), kernel=(4, 6), ring=(3, 7))
+        rc.st, rk.st = rc.storages(zones), rk.storages(zones)
+        V, pend = _network_terms(rc.z)
+        times = rc.times
+        mr = []
+        for R in (rc, rk):
+            rates = [edge_rate(R.state(i)[0], cb.N_PF, cb.SLOPE, cb.DY) for i in range(times.size)]
+            mr.append(cumtrap(times, rates))
+        row = {}
+        for k in ("rain_off", "end"):
+            i = rc.st[k]["index"]
+            feat = dict(dS_host=rc.st[k]["total"] - rc.st["t0"]["total"], dV_network=float(V[i] - V[0]), pending=float(pend[i]),
+                        dPond=rc.st[k]["pond"] - rc.st["t0"]["pond"])
+            ctl = dict(dS_host=rk.st[k]["total"] - rk.st["t0"]["total"], dPond=rk.st[k]["pond"] - rk.st["t0"]["pond"])
+            row[k] = dict(t=float(times[i]), P=paired_P(feat, ctl), manning_reduction=float(mr[1][i] - mr[0][i]), feature=feat, control=ctl,
+                          lane_reduction=float(np.interp(times[i], *np.asarray(rk.z["lane_all"])) - np.interp(times[i], *np.asarray(rc.z["lane_all"]))),
+                          zones={z: dict(coupled=rc.st[k]["zones"][z] - rc.st["t0"]["zones"][z], control=rk.st[k]["zones"][z] - rk.st["t0"]["zones"][z])
+                                 for z in zones})
+        ex = np.asarray(rc.z["exchange_rate"], float)[1:]
+        E_ph = {k: _phase_volume(times, ex, tuple(on["phases"][k])) for k in on["phases"]}
+        rule = c1_rule(E_ph, {k: m["W"] for k, m in on["meter"].items()}, {k: m["U"] for k, m in on["meter"].items()})
+        red_rep, red_res = row["end"]["manning_reduction"], resolved["end"]["manning_reduction"]
+        within = bool(abs(red_rep - red_res) <= C_RULE["reduction"] * abs(red_res))
+        led = _json(rc.z, "coupler_ledger")
+        rep[lv] = dict(pair={k: v for k, v in d.items() if k != "coupled" and k != "control"}, coupled_summary={k: d["coupled"][k] for k in ("wall_s", "chunks", "resid_over_rain") if k in d["coupled"]},
+                       control_summary={k: d["control"][k] for k in ("wall_s", "chunks", "resid_over_rain", "schedule_identity") if k in d["control"]},
+                       states=row, E_by_phase=E_ph, rule=rule, reduction_within_10pct=within, holds=bool(within and rule["verdict"] == "contact holds"),
+                       network_closure=float(led["resid"]), host_resid_over_rain=float(d["coupled"].get("resid_over_rain", float("nan"))),
+                       Ex_vs_strip=dict(Ex=row["end"]["P"] - resolved["end"]["P"], strip=resolved["strip_control_end"]),
+                       V_rain_off=float(V[rc.st["rain_off"]["index"]]), V_end=float(V[-1]),
+                       S_fill_res_rain_off=float(on["S_fill_rise"][i6]), S_fill_res_end=float(on["S_fill_rise"][-1]))
+        log(f"  C3 {lv}: reduction (Manning) rep {red_rep / L:.1f} L vs res {red_res / L:.1f} L (within 10 %: {within}); P rep "
+            f"{row['end']['P'] / L:.1f} vs res {resolved['end']['P'] / L:.1f} L; E {E_ph} -> {rule['verdict']}")
+    return dict(resolved=resolved, represented=rep, holds_L4=bool(rep["L4"]["holds"]), S_drain=S_drain)
+
+
+def stage_C(out, parts="C0,C1,C2,C3", log=print):
+    """C0 -> C1 -> C2 -> C3 (§2.3); each part -> W4b1f_C_<part>.json (written once)."""
+    t0 = time.perf_counter()
+    parts = [x for x in parts.split(",") if x]
+    if "C0" in parts:
+        r = dict(integrability=c0_integrability(), zero_head=c0_zero_head())
+        r["still"] = c0_still(out, log=log)
+        r["passes"] = bool(r["integrability"]["passes"] and r["still"]["passes"])
+        r["zero_head_note"] = "(iii) reported; a failure is a construction finding (§2.3), not a C0 gate"
+        _save_json(out, "W4b1f_C_C0", r)
+        log(f"  C0: integrability {r['integrability']['passes']}, still {r['still']['passes']}, zero-head {r['zero_head']['passes']} "
+            f"(last max |E| {r['zero_head']['E_last_max']:.2e} m^3/d)")
+    if "C1" in parts:
+        c0 = _load_json(out, "W4b1f_C_C0")
+        if c0 is None or not c0["passes"]:
+            raise SystemExit("C1 runs only after C0 passes")
+        on = c1_run(out, "on", C_STORM, S_drain=None, log=log)
+        off = c1_run(out, "off", C_SUPPLY, S_drain=on["S_drain_used"], log=log)
+        _save_json(out, "W4b1f_C_C1", dict(S_drain=on["S_drain_used"], on=on, off=off))
+    if "C2" in parts or "C3" in parts:
+        c1 = _load_json(out, "W4b1f_C_C1")
+        if c1 is None:
+            raise SystemExit("C2 / C3 need C1 (S_drain)")
+    if "C2" in parts:
+        _save_json(out, "W4b1f_C_C2", stage_C2(out, c1, log=log))
+    if "C3" in parts:
+        _save_json(out, "W4b1f_C_C3", stage_C3(out, c1, log=log))
+    log(f"  C ({','.join(parts)}): {time.perf_counter() - t0:.0f} s")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--stage", default="A")
     ap.add_argument("--out", default=OUT)
+    ap.add_argument("--parts", default="")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     log = lambda m: print(m, flush=True)
@@ -991,6 +1541,10 @@ def main():
             stage_A(a.out, log=log)
         elif st == "B":
             stage_B(a.out, log=log)
+        elif st == "B_M24":
+            stage_B_M24(a.out, log=log)
+        elif st == "C":
+            stage_C(a.out, a.parts or "C0,C1,C2,C3", log=log)
         else:
             raise SystemExit(f"unknown stage {st}")
 

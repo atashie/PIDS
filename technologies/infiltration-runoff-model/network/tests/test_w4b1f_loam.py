@@ -186,4 +186,199 @@ def test_the_B_coupler_path_books_close_and_KL_a_is_captured_whole():
     assert T["V_end"] == pytest.approx(0.06, abs=1e-12) and T["pending"] == pytest.approx(0.0, abs=1e-15)
     assert len(r["cap_bound"]) == r["chunks"]
     with pytest.raises(ValueError):
-        lm.run_B_coupler("KL-a", 1.0 / 288, law="M24")                   # built only on B's failure
+        lm.run_B_coupler("KL-a", 1.0 / 288, law="M23")
+
+
+# ---- (vii) M24: the axial-outflow cap (built on B's reading 'existing law fails', W4b1f_B.json) ----------------------
+PRE_M24 = {"KL-c": (0.23866271763041236, 1.3585595045918055, 0.1385627176113313, 0.09937067769024335),
+           "KL-d": (0.10651248334467148, 0.09348751665532853, 0.007952483344782466, 0.0985600000001323)}   # W4b1f_B.json, 1/288 d
+
+
+def test_M24_off_is_bit_identical_to_the_pre_M24_coupler():
+    lm = _lm()
+    for case, (cap, sp, ret, V) in PRE_M24.items():
+        T = lm.run_B_coupler(case, 1.0 / 288)["totals"]
+        assert (T["captured"], T["spill"], T["returned"], T["V_end"]) == (cap, sp, ret, V)
+    from pids_network.sidecar.coupler import Coupler
+    with pytest.raises(ValueError):
+        Coupler(lm.SupplyHost([]), lm.b_network("KL-a"), {0: [(0, 0)], 1: []}, {0: [(0, 0)], 1: [(0, 0)]}, {0: 0.0, 1: 0.0},
+                capacity_law="bogus")
+
+
+def test_M24_admits_the_throughflow_of_a_full_segment():
+    lm = _lm()
+    r = lm.run_B_coupler("KL-c", 1.0 / 1152, law="M24")
+    assert abs(r["totals"]["books"]) <= 1e-6 * r["totals"]["throughput"]
+    late = lm.window_rate(r["times"], r["capture"], (0.3, 0.4))
+    assert late == pytest.approx(lm.Q_A, rel=0.02)                       # the existing law: 1.080 m^3/d at 1/1152 d
+    # below capacity the cap does not bind, so M24 changes nothing: KL-a identical under both laws
+    a0, a1 = lm.run_B_coupler("KL-a", 1.0 / 288)["totals"], lm.run_B_coupler("KL-a", 1.0 / 288, law="M24")["totals"]
+    assert a0 == a1
+
+
+# ---- (v) the contour box's slope fields integrate; the pad's do not -------------------------------------------------
+def test_the_contour_fields_integrate_and_the_pads_do_not():
+    lm = _lm()
+    import contour_box as cb
+    w = _ladder()
+    sx, sy = cb.slope_fields(cb.RES["nx"], cb.RES["ny"])
+    assert np.abs(cb.loop_sums(sx, sy, cb.RES["dx"], cb.DY)).max() == 0.0
+    cfg = w.box("contour", "loam", 0.25, sumps=True)
+    sxp, syp = (f[0] for f in cfg.slope_fields())
+    assert sxp[0, 5] == 0.0 and sxp[0, 4] == -0.02 and np.all(syp == 0.0)            # the pit at the sump column
+    assert np.abs(cb.loop_sums(sxp, syp, cfg.dx, cfg.dy)).max() <= 1e-12
+    pad = w.box("pad", "loam", 0.25, sumps=True)
+    sxd, syd = (f[0] for f in pad.slope_fields())
+    assert np.abs(cb.loop_sums(sxd, syd, pad.dx, pad.dy)).max() == pytest.approx(0.025, abs=1e-9)   # the known defect
+    assert lm.c0_integrability()["passes"]
+
+
+def test_the_flat_water_table_ic_is_hydrostatic_under_the_face_rule():
+    import contour_box as cb
+    w = _ladder()
+    sx, _sy = cb.slope_fields(cb.RES["nx"], cb.RES["ny"])
+    p = cb.flat_wt_field(sx, cb.RES["dx"])
+    # the plane without pits: psi = 0.35 - (z_k - 0.02 x_i) exactly
+    x = (np.arange(cb.RES["nx"]) + 0.5) * cb.RES["dx"]
+    assert np.allclose(p, 0.35 - ((np.arange(16) + 0.5) * 0.0625)[:, None, None] + (0.02 * x)[None, None, :], atol=1e-12)
+    cfg = w.box("contour", "loam", 0.25, sumps=True)
+    sxp = cfg.slope_fields()[0][0]
+    pp = cb.flat_wt_field(sxp, cfg.dx)
+    for i in range(cfg.nx - 1):                                    # every x face carries the zero-flux jump (no lateral flow)
+        assert np.allclose(pp[:, :, i] - pp[:, :, i + 1], cb.face_jump(sxp[0, i], sxp[0, i + 1], cfg.dx), atol=1e-15)
+    assert np.allclose(pp[:-1] - pp[1:], 0.0625, atol=1e-15)       # vertical hydrostatics
+    # the pit shifts the downslope columns 5 mm above the plane (reported, §7 deviation 6)
+    E = cb.base_offsets(sxp, cfg.dx)
+    assert E[0, 6] - (-0.02 * 1.625) == pytest.approx(0.005, abs=1e-6)
+
+
+# ---- (iv) the contact harness reproduces the coupler's own exchange to the bit ----------------------------------------
+class _DriftingFieldHost:
+    """A FieldHost whose band pressures rise 4 mm per chunk (a deterministic host history), with snapshot / restore /
+    top_pressure for the coupler's drain policy."""
+    def __init__(self, lm, cfg, press):
+        self._h = lm.FieldHost(cfg, press)
+        self.cfg, self.band, self.nx, self.ny, self.area = cfg, self._h.band, cfg.nx, cfg.ny, cfg.area
+        self.pond, self.removed = self._h.pond, self._h.removed
+        self.runoff_out = self.subsurf_out = 0.0
+        self.t = 0.0
+
+    @property
+    def press(self):
+        return self._h.press
+
+    def storage(self):
+        return 0.0
+
+    def pond_volume(self):
+        return 0.0
+
+    def run_chunk(self, dt, top, src):
+        self._h.press = self._h.press + 0.004
+        self.t += dt
+
+    def snapshot(self):
+        return dict(press=self._h.press.copy(), t=self.t)
+
+    def restore(self, snap, reason="policy"):
+        self._h.press, self.t = snap["press"].copy(), snap["t"]
+
+    def top_pressure(self, cells):
+        return [float(self._h.press[-1][c]) for c in cells]
+
+    def psi_at(self, cells, depths):
+        return self._h.psi_at(cells, depths)
+
+    def psi_kernel(self, cells):
+        return self._h.psi_kernel(cells)
+
+    def psi_band(self, cells, weights="thickness"):
+        return self._h.psi_band(cells, weights)
+
+    def psi_layers(self, cells):
+        return self._h.psi_layers(cells)
+
+
+def _harness_case(lm, chunks=12):
+    from pids_network.sidecar.coupler import Coupler
+    w = _ladder()
+    from pids_network.sidecar import parflow_host as ph
+    cfg = lm._rep_cfg()
+    host = _DriftingFieldHost(lm, cfg, lm.rep_ic(cfg))
+    net, seg_sump, seg_kernel, z_rim, _sp, far_field, info, return_to = w.chain(cfg, "contour", 0.11, profile="discrete")
+    supply = lambda t0, t1: np.full(net.n, 0.5 * (t1 - t0) / net.n)
+    c = Coupler(host, net, {k: [] for k in seg_sump}, seg_kernel, z_rim, submodel=dict(soil=ph.vg_of(cfg), n=w.N_SUB, r_out=w.R_OUT),
+                dt_h=w.DT_STORM, return_to=return_to, far_field=far_field, entry_gate=True, exchange_correction=True, mapping="layers",
+                submodel_dt_frac=1.0 / 64, elevation=True, d_s_full=0.0, supply=supply)
+    fields = []
+    res = c.run(chunks * w.DT_STORM, rain=lambda t: 0.0, on_chunk_start=lambda k, ck: fields.append(ck["host"]["press"].copy()))
+    return c, res, fields, cfg, net
+
+
+def test_the_contact_harness_reproduces_the_coupler_exchange_to_the_bit():
+    lm = _lm()
+    c, res, fields, cfg, net = _harness_case(lm)
+    assert float(np.abs(res.exchange_gap[1:]).max()) <= 1e-15                     # rounding only: the correction (trigger 1e-12) never ran
+    # the supply is booked; the mock host does not absorb the exchange, so the system residual IS the exchange
+    assert abs(res.ledger["supplied"] - 0.5 * res.times[-1]) <= 1e-15
+    assert abs(res.ledger["resid"] - res.ledger["exchange"]) <= 1e-12 and res.ledger["exchange"] != 0.0
+    from pids_network.sidecar.coupler import Coupler
+    w = _ladder()
+    from pids_network.sidecar import parflow_host as ph
+    host2 = lm.FieldHost(cfg, lm.rep_ic(cfg))
+    net2, seg_sump, seg_kernel, z_rim, _sp, far_field, info, return_to = w.chain(cfg, "contour", 0.11, profile="discrete")
+    c2 = Coupler(host2, net2, {k: [] for k in seg_sump}, seg_kernel, z_rim, submodel=dict(soil=ph.vg_of(cfg), n=w.N_SUB, r_out=w.R_OUT),
+                 dt_h=w.DT_STORM, return_to=return_to, far_field=far_field, entry_gate=True, exchange_correction=True, mapping="layers",
+                 submodel_dt_frac=1.0 / 64, elevation=True, d_s_full=0.0)
+    t_end = 12 * w.DT_STORM
+    dts = [min(w.DT_STORM, t_end - t) for t in res.times[:-1]]                      # the coupler's own chunk rule, exactly
+    hz = lm.contact_harness(c2, host2, res.times, fields, res.V_seg[:-1], dts=dts)
+    assert np.array_equal(hz["Ew"], res.seg_wet[1:]) and np.array_equal(hz["Ed"], res.seg_dry[1:])
+    assert np.abs(hz["E"]).max() > 0.0                                             # a non-trivial exchange was reproduced
+
+
+def test_the_coupler_supply_option_off_is_bit_identical():
+    lm = _lm()
+    for case, (cap, sp, ret, V) in PRE_M24.items():                                # the B path builds its coupler without supply
+        T = lm.run_B_coupler(case, 1.0 / 288)["totals"]
+        assert (T["captured"], T["spill"], T["returned"], T["V_end"]) == (cap, sp, ret, V)
+
+
+def test_fill_heads_and_volumes_of_heads():
+    lm = _lm()
+    w = _ladder()
+    press = np.full((4, 3, 5), -0.3)
+    press[:2, 1, 1:3] = [[0.2, 0.1], [0.1, 0.0]]
+    zc = np.broadcast_to((np.arange(4) * 0.1)[:, None, None], (4, 3, 5))
+    h = lm.fill_heads(press, zc, (0, 2, 1, 2))
+    assert np.isnan(h[0]) and np.isnan(h[2]) and h[1] == pytest.approx(np.mean([0.2, 0.1, 0.2, 0.1]), abs=1e-15)
+    cfg = w.box("contour", "loam", 0.25, sumps=True)
+    net = w.chain(cfg, "contour", 0.11, profile="discrete")[0]
+    V = lm.volumes_of_heads(np.array([0.35, 0.45, np.nan] + [2.0] * 7), net, 0.35)
+    s = net.segments[0]
+    assert V[0] == 0.0 and V[1] == pytest.approx(0.1 * s.n_f * s.plan_area, rel=1e-12) and V[2] == 0.0
+    assert V[3] == pytest.approx(s.V_max, rel=1e-12)
+
+
+# ---- (vi) C's rules ------------------------------------------------------------------------------------------------
+def test_C1_rule_and_C_reading():
+    lm = _lm()
+    U = dict(filling=0.002, full=0.002, **{"drain-down": 0.002})
+    W = dict(filling=-0.030, full=-0.010, **{"drain-down": 0.004})
+    assert lm.c1_rule(dict(filling=-0.028, full=-0.009, **{"drain-down": 0.004}), W, U)["verdict"] == "contact holds"
+    assert lm.c1_rule(dict(filling=+0.020, full=-0.009, **{"drain-down": 0.004}), W, U)["verdict"] == "contact fails"   # sign
+    assert lm.c1_rule(dict(filling=-0.012, full=-0.009, **{"drain-down": 0.004}), W, U)["verdict"] == "contact fails"   # error 60 %
+    assert lm.c1_rule(dict(filling=-0.020, full=-0.009, **{"drain-down": 0.004}), W, U)["verdict"] == "partial"         # error 33 %
+    # a phase with |W| <= 2U is not read for sign; its error is scaled by 2U
+    assert lm.c1_rule(dict(filling=-0.028, full=-0.009, **{"drain-down": 0.003}), W, dict(U, **{"drain-down": 0.003}))["verdict"] == "contact holds"
+    R = lm.reading_C
+    assert R(False, "contact holds", "contact holds", True, True) == "construction"
+    assert R(True, "contact holds", "contact fails", None, None) == "contact"
+    assert R(True, "contact fails", "contact holds", None, None) == "vertical wetting"
+    assert R(True, "contact holds", "contact holds", True, False) == "level evolution"
+    assert R(True, "contact holds", "contact holds", True, True) == "consistent"
+    assert R(True, "partial", "contact holds", True, True) == "none (C1 partial)"
+    assert R(True, "contact holds", "partial", True, True) == "none (C1 partial)"
+    t = np.linspace(0, 1, 11)
+    ph_ = lm.phases_of_heads(t, np.array([0.3, 0.5, 0.8, 0.9, 0.903, 0.902, 0.901, 0.7, 0.5, 0.4, 0.35]))
+    assert ph_ == {"filling": (0, 3), "full": (3, 6), "drain-down": (6, 10)}

@@ -42,6 +42,8 @@ SUMP_COL = 6                                                      # the apex col
 SUMP_ROWS = tuple(range(19))                                      # the catchment rows (prereg §0.1-3)
 EXIT = (19, SUMP_COL)                                             # the exit cell beyond the line (diversion / toe)
 KERNEL_COLS, RING_COLS, RING_1M_COLS = (5, 6, 7), (4, 8), (2, 10)
+# W4b-1f §2.3: the contour plane's sump line (column 5 = x 1.25-1.50), kernel, ring, the receiving column, the fill depth
+CONTOUR_SUMP_COL, CONTOUR_KERNEL_COLS, CONTOUR_RING_COLS, CONTOUR_EXIT_COL, CONTOUR_D = 5, (4, 5, 6), (3, 7), 6, 0.6225
 REF = dict(                                                       # banked targets (validation/sanity/reference_series; prereg §4)
     b0a_q_gap_banked=3.708, b0a_q_gap_series=3.7045, b0a_q_edge_banked=3.456, b0a_q_edge_series=3.4563,
     v2_s_drain=0.210, v2_dq_ref=(0.2170, 0.2234), v2_band=(0.189, 0.231),
@@ -63,6 +65,12 @@ def box(kind, soil, dx, sumps=False, liner=True, skin=False, velocities=False):
     SeepageFace toe face, 0.35 m toe drop); uniform 62.5 mm layers (D2) or the A3-like skin."""
     nx = int(round(3.0 / dx))
     thick = a3_profile() if skin else [0.0625] * 16
+    if kind == "contour":                                         # W4b-1f §2.3: the contour plane (3 x 2 m, the trench across it)
+        if sumps and abs(dx - 0.25) > 1e-12:
+            raise ValueError("the contour sump line is defined at DX 0.25")
+        cells = tuple((j, CONTOUR_SUMP_COL) for j in range(10)) if sumps else ()
+        return ph.HostConfig(soil=soil, nx=nx, ny=10, nz=16, L=3.0, W=2.0, H=1.0, thick=thick, tfg=True, sump_cells=cells,
+                             liner=liner, band_depth=(thick[0], CONTOUR_D), velocities=velocities, contour=0.02)
     if kind == "pad":
         ny, W, kw = 24, 4.8, dict(pad=dict(PAD), y_upper="flux0")
     else:
@@ -76,7 +84,10 @@ def box(kind, soil, dx, sumps=False, liner=True, skin=False, velocities=False):
 
 
 def lanes(cfg, kind):
-    """Edge-row lanes by column: the spillway gap (pad), the trench lane, the rest; the whole row for FO."""
+    """Edge-row lanes by column: the spillway gap (pad), the trench lane, the rest; the whole row for FO; the contour
+    plane's x = L edge by row (one lane)."""
+    if kind == "contour":
+        return dict(all=list(range(cfg.ny)))
     if kind == "pad":
         gap = [int(i) for i in cfg.geo["gap_cols"]]
         trench = [int(i) for i in pad_geometry.cols_in(1.35, 1.65, cfg.nx, cfg.dx)] if cfg.nx == 48 else [SUMP_COL]
@@ -778,6 +789,8 @@ def chain(cfg, kind, S_drain, r_out=R_OUT, far="ring", profile="continuous"):
     TOP-CELL CENTRE (z_toe - dz_top/2, ParFlow's ponding datum) instead of the toe bed."""
     if profile not in ("continuous", "discrete"):
         raise ValueError("profile must be continuous|discrete")
+    if kind == "contour":
+        return chain_contour(cfg, S_drain, r_out=r_out, far=far, profile=profile)
     z = cfg.surface_profile() if profile == "continuous" else cfg.discrete_surface_profile()
     if kind == "pad":
         rows_seg = [[j] for j in range(18)] + [[18, 19, 20]]
@@ -816,6 +829,36 @@ def chain(cfg, kind, S_drain, r_out=R_OUT, far="ring", profile="continuous"):
     return net, seg_sump, seg_kernel, z_rim, spill_to, far_field, info, return_to
 
 
+def chain_contour(cfg, S_drain, r_out=R_OUT, far="ring", profile="discrete"):
+    """W4b-1f §2.3: the contour twin's chain -- one channel segment per row along the trench (y), the bed at the flat
+    water table (D = CONTOUR_D, level along y: no axial gradient), n_f from the resolved twin's S_drain, a Blocked end;
+    sump column 5, kernel 4-6, ring 3 and 7; each sump cell's spill and each segment's return to its row's downslope
+    neighbour (column 6), the 'independent receiving boundary'."""
+    z = cfg.surface_profile() if profile == "continuous" else cfg.discrete_surface_profile()
+    D, L_tot = CONTOUR_D, cfg.W
+    w = cfg.dx
+    n_f = S_drain / (w * D * L_tot)
+    segs, seg_sump, seg_kernel, seg_ring, z_rim = [], {}, {}, {}, {}
+    for k in range(cfg.ny):
+        zs = float(z[k])
+        segs.append(Segment(sid=k, kind="channel", L=cfg.dy, w=w, D=D, z_bed=zs - D, n_f=n_f, K_f=K_F))
+        seg_sump[k] = [(k, CONTOUR_SUMP_COL)]
+        seg_kernel[k] = [(k, i) for i in CONTOUR_KERNEL_COLS]
+        seg_ring[k] = [(k, i) for i in CONTOUR_RING_COLS]
+        z_rim[k] = zs
+    net = Network(segs)
+    for a, b in zip(range(len(segs) - 1), range(1, len(segs))):
+        net.connect(a, b)
+    net.add_outlet(len(segs) - 1, Blocked())
+    spill_to = {(k, CONTOUR_SUMP_COL): (k, CONTOUR_EXIT_COL) for k in range(cfg.ny)}
+    return_to = {k: (k, CONTOUR_EXIT_COL) for k in range(cfg.ny)}
+    far_field = None if far == "kernel" else dict(cells=seg_ring, weights="uniform" if far == "ring_uniform" else "thickness")
+    info = dict(n_segments=len(segs), n_f_eff=n_f, D=D, L_total=L_tot, V_max_total=float(net.V_max().sum()), outlet=dict(kind="Blocked"),
+                far=far, r_out=r_out, ring_cols=list(CONTOUR_RING_COLS), kernel_cols=list(CONTOUR_KERNEL_COLS), profile=profile,
+                z_surf=[float(v) for v in z], exit_col=CONTOUR_EXIT_COL)
+    return net, seg_sump, seg_kernel, z_rim, spill_to, far_field, info, return_to
+
+
 T_DD = 1.05                                                       # W4b-1c T2': the drain-downs' length [d]
 
 
@@ -832,7 +875,8 @@ ITERATES_SCHEMA = dict(                                           # iterates.jso
 
 
 def coupler_for(cfg, kind, S_drain, host, far="ring", r_out=R_OUT, refine=1.0, entry_gate=True, mapping="band", submodel_dt_frac=1.0 / 64,
-                elevation=False, profile="continuous", picard=None, drain_down=None, feedback=None, archive_iterates=False, prescribed=None):
+                elevation=False, profile="continuous", picard=None, drain_down=None, feedback=None, archive_iterates=False, prescribed=None,
+                capacity_law="registered"):
     """The coupled run's Coupler on `host` (run_coupled's construction; W4b-1e M21 builds its fixed-history coupler here with
     `prescribed`, so the two cannot drift apart). Returns (coupler, net, chain info, rain, drain_down?)."""
     net, seg_sump, seg_kernel, z_rim, spill_to, far_field, info, return_to = chain(cfg, kind, S_drain, r_out=r_out, far=far, profile=profile)
@@ -844,13 +888,15 @@ def coupler_for(cfg, kind, S_drain, host, far="ring", r_out=R_OUT, refine=1.0, e
                 adaptive_ratio=0.3 * refine, switch_times=([] if dd else [STORM]), drain_q_hat_weight=0.0, drain_policy=POLICY,
                 chunk_rule_extrapolate=True, chunk_rule_margin=0.05, d_s_full=0.0, far_field=far_field,
                 entry_gate=entry_gate, exchange_correction=True, mapping=mapping, submodel_dt_frac=submodel_dt_frac,
-                elevation=elevation, picard=picard, feedback=feedback, archive_iterates=archive_iterates, prescribed=prescribed)
+                elevation=elevation, picard=picard, feedback=feedback, archive_iterates=archive_iterates, prescribed=prescribed,
+                capacity_law=capacity_law)                                # W4b-1f M24 ('registered' = the recorded runs)
     return c, net, info, rain, dd
 
 
 def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, entry_gate=True, log=None, mapping="band",
                 submodel_dt_frac=1.0 / 64, elevation=False, profile="continuous", picard=None, drain_down=None, feedback=None,
-                archive_iterates=False, checkpoints=False, start=None, src_dir=None, schedule=None, t_end=None, host_tol_factor=1.0):
+                archive_iterates=False, checkpoints=False, start=None, src_dir=None, schedule=None, t_end=None, host_tol_factor=1.0,
+                ic=None, capacity_law="registered"):
     """One coupled run (prereg §2): the pond-only drain with the ladder, the adaptive chunk on the extrapolated
     inflow with the 5 % margin, snapped to the rain switch, one clock; the chain with the two-part wall and the
     exchange correction; the far-field option `far` (ring | kernel | ring_uniform | ring_1m). `refine` scales the
@@ -859,10 +905,10 @@ def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, ent
     row = the chunk's index in the archived series, 1-based), `start` / `src_dir` / `schedule` / `t_end` replay from a
     checkpoint (the host restored through restore_from before any chunk). W4b-1d-tol M19: `host_tol_factor` scales the
     host's residual tolerance on every ladder rung (a labelled diagnostic; 1.0 = the registered deck)."""
-    host = ph.ParFlowHost(cfg, wd, ic=("hydrostatic", Z_WT), tol_factor=host_tol_factor)
+    host = ph.ParFlowHost(cfg, wd, ic=(("hydrostatic", Z_WT) if ic is None else ic), tol_factor=host_tol_factor)   # W4b-1f: `ic` for the contour twin
     c, net, info, rain, dd = coupler_for(cfg, kind, S_drain, host, far=far, r_out=r_out, refine=refine, entry_gate=entry_gate, mapping=mapping,
                                          submodel_dt_frac=submodel_dt_frac, elevation=elevation, profile=profile, picard=picard,
-                                         drain_down=drain_down, feedback=feedback, archive_iterates=archive_iterates)
+                                         drain_down=drain_down, feedback=feedback, archive_iterates=archive_iterates, capacity_law=capacity_law)
     t_end = (T_DD if dd else T_END) if t_end is None else float(t_end)
     on_start = None
     if checkpoints:
@@ -882,6 +928,7 @@ def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, ent
     m_s = res.times[1:] <= STORM + 1e-9
     dts = np.diff(res.times)
     out = dict(construction=info, mapping=mapping, submodel_dt_frac=submodel_dt_frac, refine=refine, elevation=bool(elevation), host_tol_factor=float(host_tol_factor),
+               capacity_law=capacity_law,
                profile=profile, picard=(dict(picard) if picard else None), drain_down=drain_down, t_end=t_end,
                feedback=(dict(feedback) if feedback else None),
                feedback_iters_mean=float(res.fb_iters[1:].mean()) if feedback else 0.0, feedback_iters_max=int(res.fb_iters[1:].max()) if feedback else 0,
@@ -969,9 +1016,9 @@ def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, ent
     return out, res, host
 
 
-def run_control(cfg_featureless, kind, wd, times, log=None):
+def run_control(cfg_featureless, kind, wd, times, log=None, ic=None):
     """The matched featureless control: the same host without the sump line, replaying the coupled run's chunks."""
-    host = ph.ParFlowHost(cfg_featureless, wd, ic=("hydrostatic", Z_WT))
+    host = ph.ParFlowHost(cfg_featureless, wd, ic=(("hydrostatic", Z_WT) if ic is None else ic))
     t0 = time.perf_counter()
     rows = ph.drive_schedule(host, times, rain_of)
     wall = time.perf_counter() - t0
@@ -991,13 +1038,13 @@ def run_control(cfg_featureless, kind, wd, times, log=None):
     return out
 
 
-def pair(out, tag, cfg, kind, S_drain, log, control=True, **kw):
+def pair(out, tag, cfg, kind, S_drain, log, control=True, ic_of=None, **kw):
     """A coupled run and its matched control, side by side; returns the merged dict with the deltas."""
-    cpl, res, _host = run_coupled(cfg, kind, S_drain, fresh(os.path.join(out, tag)), log=log, **kw)
+    cpl, res, _host = run_coupled(cfg, kind, S_drain, fresh(os.path.join(out, tag)), log=log, ic=(ic_of(cfg) if ic_of else None), **kw)
     if not control:
         return dict(coupled=cpl)
     cfg_ctl = box(kind, cfg.soil, cfg.dx, sumps=False, liner=True, skin=(cfg.thick[0] < 0.01))
-    ctl = run_control(cfg_ctl, kind, fresh(os.path.join(out, tag + "_ctl")), res.times, log=log)
+    ctl = run_control(cfg_ctl, kind, fresh(os.path.join(out, tag + "_ctl")), res.times, log=log, ic=(ic_of(cfg_ctl) if ic_of else None))
     d = dict(coupled=cpl, control=ctl)
     if kind == "pad":
         d["dQ_gap_m3"] = ctl["gap_m3"] - cpl["gap_m3"]

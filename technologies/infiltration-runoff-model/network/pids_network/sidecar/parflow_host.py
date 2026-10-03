@@ -105,6 +105,7 @@ class HostConfig:
     toe_rows: int = 1
     pad: dict = None           # pad_geometry.build kwargs (pad_len, berm_sy, pad_sy, gap_side); None = the plain tilted-V
     velocities: bool = False   # W4b-1b M7: Solver.PrintVelocities (face Darcy fluxes at every dump, for the column balance)
+    contour: float = 0.0       # W4b-1f §2.3: a plane of this grade toward x = L (S_x = -contour, S_y = 0), the edge at x = L; 0 = off
     geo: dict = field(default=None, init=False, repr=False, compare=False)
 
     def __post_init__(self):
@@ -121,6 +122,8 @@ class HostConfig:
                 raise ValueError("the toe drop belongs to the FO construction, not the pad")
         if self.toe_drop and self.toe_rows < 1:
             raise ValueError("toe_rows must be >= 1")
+        if self.contour and (self.pad is not None or self.toe_drop or self.y_upper != "flux0"):
+            raise ValueError("the contour plane is its own construction (no pad, no toe, closed faces)")
 
     @property
     def dx(self):
@@ -156,7 +159,7 @@ class HostConfig:
     def uses_pfb_fields(self):
         """Slopes and Manning go in as PFB fields (not geom constants) whenever the construction has sumps,
         pad strips or a toe drop."""
-        return bool(self.sump_cells) or self.pad is not None or self.toe_drop > 0
+        return bool(self.sump_cells) or self.pad is not None or self.toe_drop > 0 or self.contour > 0
 
     def band_layers(self, z0=None, z1=None):
         """ParFlow layer indices whose centres lie in [z0, z1] below the surface (the source band)."""
@@ -174,7 +177,10 @@ class HostConfig:
         its geoms), the toe rows' drop, zero at the sump cells (kinematic pits)."""
         xcent = (np.arange(self.nx) + 0.5) * self.dx
         ycent = (np.arange(self.ny) + 0.5) * self.dy
-        if self.geo is not None:
+        if self.contour:                                            # W4b-1f: the contour plane
+            sx = np.full((self.ny, self.nx), -float(self.contour))
+            sy = np.zeros((self.ny, self.nx))
+        elif self.geo is not None:
             sx = np.full((self.ny, self.nx), float(self.geo["default_sx"]))
             sy = np.full((self.ny, self.nx), float(self.geo["default_sy"]))
             X, Y = np.meshgrid(xcent, ycent)
@@ -845,7 +851,8 @@ class ParFlowHost:
         dry = [c for c in self.sump if top[c] < 0.0 and P[-1][c] <= 1e-9]
         row["dry_out"] = len(dry)
         row["pond_sump"] = [float(self.pond[c]) for c in self.sump]
-        row["edge_out"] = [float(v) for v in O[0, -1, :]]                   # the y = W edge row per column (the lane meters)
+        row["edge_out"] = ([float(v) for v in O[0, :, -1]] if cfg.contour      # W4b-1f: the contour plane's x = L edge, per row
+                           else [float(v) for v in O[0, -1, :]])                # the y = W edge row per column (the lane meters)
         if cfg.velocities and self.sump:
             vel = read_velocities(wd, name, 1)
             row["faces_top"] = {f"{j},{i}": v for (j, i), v in column_faces(cfg, vel, self.sump, top_only=True).items()}
