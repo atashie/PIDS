@@ -277,7 +277,40 @@ confirmation, adoption is a later call); R-E, C1″ and T1 keep their failures.
 
 ## 7. Deviations (logged as they happen, before the affected gate is evaluated)
 
-(none yet)
+**Deviation 1 (2026-10-02, found while building, before A0 ran; affects A0-a).** The W4b-1d L1 and L2 archives lack the
+host ledger's `dump_retries` and the archive's `dump_near_misses` (verified: L1 / L2 host ledgers 19 keys, L4 20; the
+npz 48 / 48 / 49 keys): the dump near-miss retry was added by `1109ed6` after the L1 / L2 runs and before the L4 run
+(the L4 archive's one near-miss at chunk 192, `c0192a0`). §8-4's contract does not name them. Read as: on L4 both
+are compared exactly; on L1 / L2 the re-run must carry them at their no-event values (`dump_retries` = 0,
+`dump_near_misses` = []) — a near-miss on the re-run would change the path and FAILS; any other host-ledger key the
+reference lacks FAILS. Nothing else in the contract changes.
+
+**Deviation 2 (2026-10-02, while building, before any run; affects A1-c and the attribution).** §8-5 leaves four details
+of the reading undefined; fixed here before the runs. (a) A clause comparing two runs carries the LARGER of their ε
+(each run's ε = the floor, raised by its own δ_flag). (b) "Finer = larger" under lag is the pair of signed clauses
+E(L2) − E(L1) ≥ 0 and E(L4) − E(L2) ≥ 0 on the L4 history, read with the margin like any "≥" clause. (c) The
+registered reading is §8-5 as written — ANY clause within ε of its threshold makes the reading "inconclusive"; beside
+it the record reports the DETERMINATIVE reading (three-valued: a clause within ε is undecided, an outcome is undecided
+only where its own clauses leave it so, inconclusive only where the precedence cannot be decided) — reported, not
+substituted. A clause of an outcome that fails on another clause (e.g. the direction of a lag drift far below
+0.5 d_c) can make the registered reading inconclusive where the determinative one is decided; both are reported.
+(d) The attribution's labels are read with the same margins; a deciding clause within ε → "inconclusive". (e) The
+midpoint decision set of §8-5: the S = L4 runs are the self path, whose Ψ is the records' own under either
+representation — bit-identical by construction, not re-run; `HL4_SL1_lag`'s midpoint run is the registered
+`HL4_SL1_lag_mid`.
+
+**Deviation 3 (2026-10-02, while building; affects the readings, not a threshold).** Every phase volume from a rate
+series (the wet / dry / accepted exchange, the return) is rate × diff(times) on both sides — the reader of
+`run_coupled`'s `exchange_wet_storm_m3` that produced §0's 65.239 / 78.383 / 86.756 L, reproduced by the evaluator
+from the W4b-1d archives (`facts_W4b1d`). The schedules themselves are the archived dt (§8-4); diff(times) differs from
+them by ≤ 5.33e-17 d, i.e. ≤ 1e-16 m³ on these volumes.
+
+**Build notes (not deviations).** `w4b_ladder.coupler_for` is `run_coupled`'s Coupler construction extracted unchanged
+so M21 cannot drift from it (A0-a's bit identity is the check; the existing suites are unchanged: network 176 passed
++ 3 skipped + 2 xfailed, cases 207). Under `feedback host=False` the coupled loop archives no `capture_diag_m3` (its
+host step runs after the loop): the mock tests read the exact per-segment captures from the chunk-start checkpoints'
+`removed_prev`; the registered A0 runs use host=True, where the archived capture is the booked pending (asserted
+bit-equal on the mock).
 
 ## 8. Amendments before the build (the Codex review of the registration, 2026-10-02)
 

@@ -831,6 +831,23 @@ ITERATES_SCHEMA = dict(                                           # iterates.jso
     network_full="chain-wide: any segment at V_max at the chunk's end", full_seg="per segment: at V_max at the chunk's end")
 
 
+def coupler_for(cfg, kind, S_drain, host, far="ring", r_out=R_OUT, refine=1.0, entry_gate=True, mapping="band", submodel_dt_frac=1.0 / 64,
+                elevation=False, profile="continuous", picard=None, drain_down=None, feedback=None, archive_iterates=False, prescribed=None):
+    """The coupled run's Coupler on `host` (run_coupled's construction; W4b-1e M21 builds its fixed-history coupler here with
+    `prescribed`, so the two cannot drift apart). Returns (coupler, net, chain info, rain, drain_down?)."""
+    net, seg_sump, seg_kernel, z_rim, spill_to, far_field, info, return_to = chain(cfg, kind, S_drain, r_out=r_out, far=far, profile=profile)
+    sub = dict(soil=ph.vg_of(cfg), n=N_SUB, r_out=r_out)
+    dd = drain_down is not None                                   # W4b-1c T2': no rain, the chain filled at t = 0
+    rain = (lambda t: 0.0) if dd else rain_of
+    c = Coupler(host, net, seg_sump, seg_kernel, z_rim, submodel=sub, dt_h=ph.rnd((DT_REC if dd else DT_STORM) * refine), spill_to=spill_to, return_to=return_to,
+                d_s=D_S, dt_h_fn=lambda t: ph.rnd((DT_STORM if rain(t) > 0 else DT_REC) * refine),
+                adaptive_ratio=0.3 * refine, switch_times=([] if dd else [STORM]), drain_q_hat_weight=0.0, drain_policy=POLICY,
+                chunk_rule_extrapolate=True, chunk_rule_margin=0.05, d_s_full=0.0, far_field=far_field,
+                entry_gate=entry_gate, exchange_correction=True, mapping=mapping, submodel_dt_frac=submodel_dt_frac,
+                elevation=elevation, picard=picard, feedback=feedback, archive_iterates=archive_iterates, prescribed=prescribed)
+    return c, net, info, rain, dd
+
+
 def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, entry_gate=True, log=None, mapping="band",
                 submodel_dt_frac=1.0 / 64, elevation=False, profile="continuous", picard=None, drain_down=None, feedback=None,
                 archive_iterates=False, checkpoints=False, start=None, src_dir=None, schedule=None, t_end=None, host_tol_factor=1.0):
@@ -843,16 +860,9 @@ def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, ent
     checkpoint (the host restored through restore_from before any chunk). W4b-1d-tol M19: `host_tol_factor` scales the
     host's residual tolerance on every ladder rung (a labelled diagnostic; 1.0 = the registered deck)."""
     host = ph.ParFlowHost(cfg, wd, ic=("hydrostatic", Z_WT), tol_factor=host_tol_factor)
-    net, seg_sump, seg_kernel, z_rim, spill_to, far_field, info, return_to = chain(cfg, kind, S_drain, r_out=r_out, far=far, profile=profile)
-    sub = dict(soil=ph.vg_of(cfg), n=N_SUB, r_out=r_out)
-    dd = drain_down is not None                                   # W4b-1c T2': no rain, the chain filled at t = 0
-    rain = (lambda t: 0.0) if dd else rain_of
-    c = Coupler(host, net, seg_sump, seg_kernel, z_rim, submodel=sub, dt_h=ph.rnd((DT_REC if dd else DT_STORM) * refine), spill_to=spill_to, return_to=return_to,
-                d_s=D_S, dt_h_fn=lambda t: ph.rnd((DT_STORM if rain(t) > 0 else DT_REC) * refine),
-                adaptive_ratio=0.3 * refine, switch_times=([] if dd else [STORM]), drain_q_hat_weight=0.0, drain_policy=POLICY,
-                chunk_rule_extrapolate=True, chunk_rule_margin=0.05, d_s_full=0.0, far_field=far_field,
-                entry_gate=entry_gate, exchange_correction=True, mapping=mapping, submodel_dt_frac=submodel_dt_frac,
-                elevation=elevation, picard=picard, feedback=feedback, archive_iterates=archive_iterates)
+    c, net, info, rain, dd = coupler_for(cfg, kind, S_drain, host, far=far, r_out=r_out, refine=refine, entry_gate=entry_gate, mapping=mapping,
+                                         submodel_dt_frac=submodel_dt_frac, elevation=elevation, profile=profile, picard=picard,
+                                         drain_down=drain_down, feedback=feedback, archive_iterates=archive_iterates)
     t_end = (T_DD if dd else T_END) if t_end is None else float(t_end)
     on_start = None
     if checkpoints:

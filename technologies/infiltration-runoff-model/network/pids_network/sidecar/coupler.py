@@ -97,6 +97,9 @@ class CouplerResult:
     fb_omega: np.ndarray = field(default_factory=lambda: np.zeros(0))         # (chunks + 1,) the last Aitken weight
     fb_shift: np.ndarray = field(default_factory=lambda: np.zeros(0))         # (chunks + 1,) max |E_booked - E_iterate0| [m^3/d]
     fb_host_restores: np.ndarray = field(default_factory=lambda: np.zeros(0)) # (chunks + 1,) host restores made by the loop
+    capture: np.ndarray = field(default_factory=lambda: np.zeros(0))          # W4b-1e M21: (chunks + 1,) m^3 captured during each chunk (prescribed)
+    seg_capture: np.ndarray = field(default_factory=lambda: np.zeros(0))      # W4b-1e M21: (chunks + 1, n) the same per segment [m^3]
+    seg_inflow: np.ndarray = field(default_factory=lambda: np.zeros(0))       # W4b-1e M21: (chunks + 1, n) m^3 delivered to each segment per chunk
 
     def first_time(self, mask):
         idx = np.flatnonzero(np.asarray(mask))
@@ -112,7 +115,7 @@ class Coupler:
                  switch_times=None, drain_q_hat_weight=0.0, drain_policy=None, chunk_rule_extrapolate=False,
                  chunk_rule_margin=0.0, d_s_full=None, return_to=None, far_field=None, entry_gate=False,
                  h_ae_f=H_AE_SAND, exchange_correction=False, mapping="band", submodel_dt_frac=1.0 / 64,
-                 elevation=False, picard=None, feedback=None, archive_iterates=False):
+                 elevation=False, picard=None, feedback=None, archive_iterates=False, prescribed=None):
         """spill_to / d_s (plan §3.4 rev. 3.1): the SIDECAR spills -- at each chunk boundary the pond above the rim
         d_s in a sump cell (after the drain) is moved to spill_to[cell] as a positive top flux over the next chunk
         and removed from the sump by an equal negative flux (a kinematic pit never overtops by itself). dt_h_fn(t)
@@ -201,6 +204,18 @@ class Coupler:
         self.archive_iterates = bool(archive_iterates)
         self.fb_iterates, self.fb_iterates_names = [], None
         self.fb_last = None                                       # the last measured iterate's inputs/outputs (tests)
+        # W4b-1e M21 (prereg 2026-10-02 §2.1, §8-4): the fixed-history mode -- dict(capture=(chunks, n) m^3 captured per chunk,
+        # psi={sid: (chunks, band layers)} the far pressures the sub-models see, handoff='lag'|'same', pending0=(n,) m^3,
+        # inflow=(chunks, n) m^3/d delivered as is (the self-history path under lag)); run() then needs schedule= and runs
+        # no host step (`_run_prescribed`)
+        self.prescribed = dict(prescribed) if prescribed is not None else None
+        if self.prescribed is not None:
+            if self.feedback is None or self.feedback["host"] or self.feedback.get("on_limit") == "halve":
+                raise ValueError("prescribed= needs feedback= with host=False and on_limit != 'halve'")
+            if self.prescribed.get("handoff", "lag") not in ("lag", "same"):
+                raise ValueError("handoff must be lag|same")
+            if self.prescribed.get("inflow") is not None and self.prescribed.get("handoff", "lag") != "lag":
+                raise ValueError("an explicit inflow is the lag handoff's self-history path")
         if mapping == "layers":
             for need in ("cfg", "band", "psi_layers"):
                 if not hasattr(host, need):
@@ -665,6 +680,10 @@ class Coupler:
         W4b-1d-diag M18: `start` = a checkpoint() to resume from (the host restored through restore_from(snap, src_dir)
         when it has one, else restore(snap)); `schedule` = the chunk lengths forced (must tile [t_start, t_end] on the
         host clock; needs on_limit != 'halve'); `on_chunk_start(k, ck)` receives every chunk's checkpoint."""
+        if self.prescribed is not None:                           # W4b-1e M21: the fixed-history mode (no host step)
+            if start is not None or on_chunk_start is not None:
+                raise ValueError("prescribed= runs from t = 0 without checkpoints")
+            return self._run_prescribed(t_end, schedule, V0=V0)
         host, net = self.host, self.net
         n = net.n
         area = host.area
@@ -934,3 +953,171 @@ class Coupler:
                              picard_iters=np.array(pics), picard_change=np.array(picc), picard_shift=np.array(picf),
                              fb_iters=np.array(fbi), fb_resid=np.array(fbr), fb_flag=np.array(fbf), fb_halvings=np.array(fbh),
                              fb_omega=np.array(fbo), fb_shift=np.array(fbs), fb_host_restores=np.array(fbn))
+
+    # ---- W4b-1e M21 (prereg 2026-10-02 §2.1, §8-3, §8-4): the fixed-history mode -------------------------------------
+    def _run_prescribed(self, t_end, schedule, V0=None):
+        """The registered interface loop with host=False on a PRESCRIBED history, no host step. Per chunk k the far band
+        pressures the sub-models see are `psi[sid][k]` and the capture during the chunk is `capture[k]` [m^3 per segment].
+        The handoff: 'lag' (the registered rule) delivers chunk k - 1's capture during chunk k (chunk 0: `pending0`) and
+        leaves the last chunk's capture pending; 'same' delivers chunk k's own capture during chunk k (chunk 0 plus
+        `pending0`) and leaves nothing pending. `inflow` [(chunks, n) m^3/d], when given, is delivered as is (the
+        self-history path under lag: the archived records' own rates, no arithmetic). The loop is the registered one with
+        the far side fixed: x = V_mid, the fill-side residual h(V_mid,out) - h(V_mid) over tol_p, Aitken from omega0, at
+        the limit the last iterate booked FLAGGED (no halving: the schedule is forced). No read-back, no spill; the
+        network's overflow (the 'return') leaves the system. Ledger: delivered = dS_network + Q_outlet + return +
+        exchange + resid_network; captured + pending0 = delivered + pending (capture_identity); resid = both together."""
+        pr, net, fb = self.prescribed, self.net, self.feedback
+        n = net.n
+        if schedule is None:
+            raise ValueError("prescribed= needs schedule=")
+        sched = [float(x) for x in schedule]
+        m = len(sched)
+        quantize = getattr(self.host, "quantize", None)
+        if abs(sum(sched) - t_end) > 1e-9 or any(x <= 0 for x in sched) or \
+                (quantize is not None and any(abs(float(quantize(x)) - x) > 1e-12 for x in sched)):
+            raise ValueError("schedule= does not tile [0, t_end] on the host clock")
+        C = np.asarray(pr["capture"], float)
+        if C.shape != (m, n) or not np.all(np.isfinite(C)) or np.any(C < 0.0):
+            raise ValueError(f"capture must be a finite non-negative (chunks, n) = {(m, n)} array, got {C.shape}")
+        handoff = pr.get("handoff", "lag")
+        P0 = np.zeros(n) if pr.get("pending0") is None else np.asarray(pr["pending0"], float)
+        rates = None if pr.get("inflow") is None else np.asarray(pr["inflow"], float)
+        if rates is not None and (rates.shape != (m, n) or not np.all(np.isfinite(rates)) or np.any(rates < 0.0)):
+            raise ValueError("inflow must be a finite non-negative (chunks, n) array")
+        psi = {int(sid): np.asarray(v, float) for sid, v in pr["psi"].items()}
+        for s in net.segments:
+            if s.sid in self.subs and (s.sid not in psi or psi[s.sid].shape[0] != m or not np.all(np.isfinite(psi[s.sid]))):
+                raise ValueError(f"psi for segment {s.sid} must be finite with {m} chunks")
+        V = np.zeros(n) if V0 is None else np.asarray(V0, float).copy()
+        V0_sum = float(V.sum())
+        t = 0.0
+        outlet_cum = exchange_cum = proposed_cum = gap_cum = gap_after_cum = 0.0
+        wet_cum = dry_cum = far_cum = return_cum = delivered_cum = captured_cum = 0.0
+        fb_flagged = fb_iters_tot = 0
+        times, fulls, rets, outs, exs, infl = [t], [False], [0.0], [0.0], [0.0], [0.0]
+        ews, eds, fars, gaps, Vs, rseg = [0.0], [0.0], [0.0], [0.0], [V.copy()], [np.zeros(n)]
+        qvol, s_wet, s_dry, s_far, s_psi, s_wf, s_head, s_dS, s_cl = ([0.0], [np.zeros(n)], [np.zeros(n)], [np.zeros(n)], [np.zeros(n)],
+                                                                      [np.zeros(n)], [np.full(n, np.nan)], [np.zeros(n)], [np.zeros(n)])
+        s_psi_dry, s_ss, s_us = [np.full(n, np.nan)], [np.zeros(n)], [np.zeros(n)]
+        fbi, fbr, fbf, fbo, fbs = [0], [0.0], [False], [0.0], [0.0]
+        caps, s_cap, s_inf = [0.0], [np.zeros(n)], [np.zeros(n)]
+        arch = self.archive_iterates
+        tol_p = float(fb["tol_p"])
+        for k_chunk in range(m):
+            dt = sched[k_chunk]
+            if rates is not None:
+                inflow = rates[k_chunk].copy()
+            elif handoff == "lag":
+                inflow = (P0 if k_chunk == 0 else C[k_chunk - 1]) / dt
+            else:
+                inflow = ((C[k_chunk] + P0) if k_chunk == 0 else C[k_chunk]) / dt
+            tw_fb = time.perf_counter()
+            states0 = {k: (self.subs[s.sid].state(), self.dry[s.sid].state() if s.sid in self.dry else None)
+                       for k, s in enumerate(net.segments) if s.sid in self.subs}
+            Psi = {s.sid: psi[s.sid][k_chunk].copy() for s in net.segments if s.sid in self.subs}
+            V_mid = V.copy()
+            om, r_prev, E_first, converged, hist, om_used = float(fb["omega0"]), None, None, False, [], None
+            for it in range(int(fb["max_iter"])):
+                if it > 0:
+                    self._restore_submodels(states0)
+                try:
+                    cts, E, Ew, Ed, F, states, wets, res = self._iterate(dt, V, inflow, V_mid, Psi)
+                except RuntimeError as err:
+                    self._crash_dump(err, t, dt, V, np.zeros(n), times, Vs, rseg, ews, eds, fars, [0.0] * len(times), infl, [0.0] * len(times))
+                    raise
+                prop = dict(E=E.copy(), Ew=Ew.copy(), Ed=Ed.copy(), F=F.copy()) if arch else None
+                E, Ew, Ed, F, gap_chunk, gap_after, accepted, proposed = self._correct(dt, V_mid, cts, E, Ew, Ed, F, states, res)
+                if E_first is None:
+                    E_first = E.copy()
+                V_end = res.V[-1]
+                V_mid_out = 0.5 * (V + V_end)
+                rvec = (net.h_of_V(V_mid_out) - net.h_of_V(V_mid)) / tol_p
+                fb_resid = float(np.abs(rvec).max()) if rvec.size else 0.0
+                hist.append(fb_resid)
+                n_fb = it + 1
+                if arch:
+                    self._archive_iterate(k_chunk, 0, it, t, dt, inflow, V_mid, Psi, V_mid_out, Psi, rvec, tol_p, om_used,
+                                          E, Ew, Ed, F, accepted, gap_chunk, wets, cts, res, None, [], proposal=prop)
+                    self.fb_iterates[-1]["capture_prescribed_m3"] = {str(s.sid): float(C[k_chunk, k]) for k, s in enumerate(net.segments)}
+                if fb_resid <= 1.0:
+                    converged = True
+                    break
+                if it == int(fb["max_iter"]) - 1:
+                    break
+                if fb.get("relax") == "aitken" and r_prev is not None:
+                    om = aitken_omega(om, r_prev, rvec)
+                if arch:
+                    self.fb_iterates[-1]["omega_out"] = float(om)
+                om_used = om
+                r_prev = rvec
+                V_mid = V_mid + om * (V_mid_out - V_mid)
+            fb_flag = not converged
+            if arch and self.fb_iterates:
+                self.fb_iterates[-1]["retained"] = True
+            fb_shift = float(np.abs(E - E_first).max())
+            if fb_flag:
+                self.fb_log.append(dict(t=float(t), dt=float(dt), resid=[float(x) for x in hist], iters=int(n_fb), halvings=0, omega=float(om)))
+            fb_flagged += int(fb_flag); fb_iters_tot += n_fb
+            psi_far = np.array([cts[k][2] if k in cts else 0.0 for k in range(n)])
+            self.timing["feedback"] += time.perf_counter() - tw_fb
+            proposed_cum += proposed
+            V = res.V[-1]
+            outlet_chunk = float(res.outlet_cum[-1].sum())
+            outlet_cum += outlet_chunk
+            overflow_rate = res.overflow_cum[-1] / dt
+            exchange_cum += float(res.exchange_cum[-1].sum())
+            gap_cum += gap_chunk
+            gap_after_cum += gap_after
+            wet_cum += float(Ew.sum() * dt); dry_cum += float(Ed.sum() * dt); far_cum += float(F.sum() * dt)
+            ret_total = 0.0
+            for k in range(n):                              # the registered return's sum (`_host_step`), booked as an exit
+                if overflow_rate[k] > 0:
+                    ret_total += overflow_rate[k]
+            return_cum += ret_total * dt
+            delivered_cum += float(inflow.sum()) * dt
+            captured_cum += float(C[k_chunk].sum())
+            self.timing["chunks"] += 1
+            t += dt
+            times.append(t)
+            fulls.append(bool(np.any(V >= net.V_max() * (1 - 1e-9))))
+            rets.append(ret_total); outs.append(float(res.outlet_rate[-1].sum())); exs.append(float(accepted.sum()))
+            infl.append(float(inflow.sum()) * dt)
+            ews.append(float(Ew.sum())); eds.append(float(Ed.sum())); fars.append(float(F.sum()))
+            gaps.append(gap_chunk); Vs.append(V.copy()); rseg.append(overflow_rate.copy())
+            qvol.append(outlet_chunk); s_wet.append(Ew.copy()); s_dry.append(Ed.copy()); s_far.append(F.copy()); s_psi.append(psi_far.copy())
+            s_psi_dry.append(self._diag["far_dry"].copy()); s_ss.append(self._diag["s_sum"].copy()); s_us.append(self._diag["u_sum"].copy())
+            s_wf.append(wets.copy()); s_head.append(self._diag["head"].copy()); s_dS.append(self._diag["dS_sub"].copy()); s_cl.append(self._diag["closure"].copy())
+            fbi.append(n_fb); fbr.append(fb_resid); fbf.append(fb_flag); fbo.append(om); fbs.append(fb_shift)
+            caps.append(float(C[k_chunk].sum())); s_cap.append(C[k_chunk].copy()); s_inf.append(inflow * dt)
+        pending = float(C[-1].sum()) if (handoff == "lag" and m) else 0.0
+        if handoff == "lag" and m == 0:
+            pending = float(P0.sum())
+        led = dict(prescribed=True, handoff=handoff, explicit_inflow=rates is not None,
+                   rain=0.0, dS_host=0.0, dS_pond=0.0, dS_network=float(V.sum()) - V0_sum, V_end=float(V.sum()), V0=V0_sum,
+                   runoff_out=0.0, subsurf_out=0.0, runoff0=0.0, subsurf0=0.0, ledger_version=2,
+                   Q_outlet=outlet_cum, pending=pending, pending0=float(P0.sum()), exchange=exchange_cum, spill=0.0, **{"return": return_cum},
+                   delivered=delivered_cum, captured=captured_cum,
+                   over_pond_on_trip=0.0, rejected=0, trips_accepted=0, t_end=t,
+                   exchange_proposed=proposed_cum, exchange_accepted=exchange_cum, exchange_gap=gap_cum, exchange_gap_after=gap_after_cum,
+                   exchange_wet=wet_cum, exchange_dry=dry_cum, far_field=far_cum,
+                   feedback_flagged=fb_flagged, feedback_halvings=0, feedback_host_restores=0, feedback_iters_total=fb_iters_tot)
+        led["resid_network"] = led["delivered"] - led["dS_network"] - led["Q_outlet"] - led["return"] - led["exchange"]
+        led["capture_identity"] = led["captured"] + led["pending0"] - led["pending"] - led["delivered"]
+        led["resid"] = (led["captured"] + led["pending0"] - led["pending"] - led["dS_network"] - led["Q_outlet"] - led["return"]
+                        - led["exchange"])
+        closure = max([mm.ledger_closure for mm in self.subs.values()] + [mm.ledger_closure for mm in self.dry.values()],
+                      default=float("nan"))
+        z0 = np.zeros(len(times))
+        return CouplerResult(times=np.array(times), pond_sump=z0.copy(), network_full=np.array(fulls),
+                             return_rate=np.array(rets), runoff_rate=z0.copy(), outlet_rate=np.array(outs),
+                             ledger=led, submodel_closure=closure, exchange_rate=np.array(exs), network_inflow=np.array(infl),
+                             exchange_wet=np.array(ews), exchange_dry=np.array(eds), far_rate=np.array(fars),
+                             exchange_gap=np.array(gaps), V_seg=np.array(Vs), spill=z0.copy(), return_seg=np.array(rseg),
+                             outlet_vol=np.array(qvol), seg_wet=np.array(s_wet), seg_dry=np.array(s_dry), seg_far=np.array(s_far),
+                             seg_psi_far=np.array(s_psi), seg_wet_frac=np.array(s_wf), seg_head=np.array(s_head),
+                             seg_dS_sub=np.array(s_dS), seg_closure=np.array(s_cl), seg_psi_far_dry=np.array(s_psi_dry),
+                             seg_s_sum=np.array(s_ss), seg_u_sum=np.array(s_us),
+                             picard_iters=np.zeros(len(times), int), picard_change=z0.copy(), picard_shift=z0.copy(),
+                             fb_iters=np.array(fbi), fb_resid=np.array(fbr), fb_flag=np.array(fbf), fb_halvings=np.zeros(len(times), int),
+                             fb_omega=np.array(fbo), fb_shift=np.array(fbs), fb_host_restores=np.zeros(len(times), int),
+                             capture=np.array(caps), seg_capture=np.array(s_cap), seg_inflow=np.array(s_inf))
