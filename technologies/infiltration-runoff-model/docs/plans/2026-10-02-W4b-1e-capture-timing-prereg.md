@@ -305,6 +305,22 @@ series (the wet / dry / accepted exchange, the return) is rate × diff(times) on
 from the W4b-1d archives (`facts_W4b1d`). The schedules themselves are the archived dt (§8-4); diff(times) differs from
 them by ≤ 5.33e-17 d, i.e. ≤ 1e-16 m³ on these volumes.
 
+**Deviation 4 (2026-10-03, found while A1 ran, BEFORE A1-b was evaluated; affects A1-b's residual clause).** The network
+solver closes each backward-Euler substep to its Newton tolerance (`rtol` 1e-12 × max(V_max, dt·|S|) per segment) and
+its clips at 0 and V_max, so its ledger residual accumulates over the run. Measured on the REGISTERED coupled runs (A0,
+`~/parflow-runs/w4b1e/V2b_<level>`: Σ network_inflow − dS_network − Q_outlet − return − exchange from the coupler
+ledger): **6.546e-10 / 1.508e-9 / 3.044e-9 m³** at L1 / L2 / L4 (0.6 / 1.2 / 2.2e-9 of the delivered volume). A1-b's
+"|residual| ≤ 1e-9 m³" was registered without this measurement and lies below the registered path's own closure at
+L2 and L4. Seen before this note: one ablation's value (`HL1_SL1_lag`, 4.933e-10 m³). Treatment, fixed now: (a) the
+clause is evaluated AS REGISTERED; a miss is recorded as a miss; (b) beside every run's residual the record reports the
+registered path's closure on the SAME schedule (A0 at S), and labels a residual ≤ 2 × that value "the solver's closure,
+as on the registered path" and a larger one "unexplained — diagnose"; (c) A1-b's other clauses (the conservation of
+the prescribed capture, the phase identities, no negative inflow, the representation checks) are exact accounting of
+M21's own handoff and keep their registered tolerances; (d) the decision reading is read only if A1-a passes and
+every A1-b miss is a residual-clause miss labelled "the solver's closure"; it is then reported LABELLED "A1-b missed on
+the network-closure clause at the solver's tolerance". Any other A1-b miss: the decision reading is not read (stop
+and diagnose). No threshold is changed.
+
 **Build notes (not deviations).** `w4b_ladder.coupler_for` is `run_coupled`'s Coupler construction extracted unchanged
 so M21 cannot drift from it (A0-a's bit identity is the check; the existing suites are unchanged: network 176 passed
 + 3 skipped + 2 xfailed, cases 207). Under `feedback host=False` the coupled loop archives no `capture_diag_m3` (its

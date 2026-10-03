@@ -292,6 +292,13 @@ def test_the_A1b_clauses_pass_on_closed_books_and_fail_on_each_defect(r_c):
     assert not tm.gate_A1b(b, dict(L2, handoff="same", pending=1e-6), info, res2.seg_inflow)["pass_"]   # a "same" run with a pending
     bb = json.loads(json.dumps(b)); bb["storm"]["identity"] = 3e-9
     assert not tm.gate_A1b(bb, L2, info, res2.seg_inflow)["pass_"]
+    # §7 deviation 4: the residual clause read as registered, labelled against the registered path's closure on the schedule
+    r = tm.gate_A1b(b, dict(L2, resid_network=2.5e-9), info, res2.seg_inflow, closure_ref=3.0e-9)
+    assert not r["pass_"] and r["other_clauses_pass"] and not r["resid_clause_pass"] and r["resid_label"].startswith("the solver")
+    r = tm.gate_A1b(b, dict(L2, resid_network=7e-9), info, res2.seg_inflow, closure_ref=3.0e-9)
+    assert r["resid_label"].startswith("unexplained")
+    r = tm.gate_A1b(bb, dict(L2, resid_network=2.5e-9), info, res2.seg_inflow, closure_ref=3.0e-9)
+    assert not r["other_clauses_pass"]
 
 
 # ---- (iv) the decision reading -------------------------------------------------------------------------------------

@@ -299,8 +299,8 @@ def spec_of(tag):
     sp = ablation_specs()
     if tag in sp:
         return dict(sp[tag])
-    if tag.endswith("_it16") and tag[:-5] in sp:
-        return dict(sp[tag[:-5]], max_iter=16)
+    if tag.endswith("_it16"):
+        return dict(spec_of(tag[:-5]), max_iter=16)                 # any ablation's companion, the midpoint runs' included
     if tag.endswith("_mid") and tag[:-4] in DECISION_TAGS:
         return dict(sp[tag[:-4]], psi_rep="mid")
     raise KeyError(tag)
@@ -388,7 +388,13 @@ def gate_A1a(z_self, z_cpl, b_self, b_cpl, rel=A1A_REL):
                 E_s_self=b_self["E_s"], E_s_coupled=b_cpl["E_s"], dE_s=dE, abs_dE_s=abs(dE), rel=rel_d, limit=rel)
 
 
-def gate_A1b(b, ledger, info, seg_inflow, tol=TOL_BOOKS):
+def network_closure(z, ledger):
+    """The network's own books on a run: delivered - dS_network - Q_outlet - return - exchange [m^3] (§7 deviation 4: the
+    solver closes each substep to its Newton tolerance; on the registered coupled runs 6.5e-10 / 1.5e-9 / 3.0e-9 m^3)."""
+    return float(np.asarray(z["network_inflow"], float).sum()) - ledger["dS_network"] - ledger["Q_outlet"] - ledger["return"] - ledger["exchange"]
+
+
+def gate_A1b(b, ledger, info, seg_inflow, tol=TOL_BOOKS, closure_ref=None):
     """A1-b (§3 amended, §8-3, §8-6): |the network ledger's residual| <= 1e-9 m^3; CONSERVATION of the prescribed capture
     (lag: sum delivered + pending_end = sum C; same: sum delivered = sum C) against the history's own capture; 0 negative
     inflows; the phase identities delivered = captured + pending_start - pending_end; missing or non-finite = FAIL."""
@@ -400,10 +406,20 @@ def gate_A1b(b, ledger, info, seg_inflow, tol=TOL_BOOKS):
     vals["recession_identity"] = b["recession"]["identity"]
     finite = all(v is not None and np.isfinite(v) for v in vals.values())
     neg = int((np.asarray(seg_inflow, float) < 0).sum()) if seg_inflow is not None else None
-    ok = finite and neg == 0 and all(abs(v) <= tol for v in vals.values()) and info.get("checks", {}).get("pass_", False)
-    if ledger.get("handoff") == "same" and abs(float(ledger.get("pending", 0.0))) > 0.0:
-        ok = False
-    return dict(pass_=bool(ok), values=vals, negative_inflows=neg, tol=tol, representation=info.get("checks"))
+    others = {k: v for k, v in vals.items() if k != "resid_network"}
+    other_ok = (finite and neg == 0 and all(abs(v) <= tol for v in others.values()) and info.get("checks", {}).get("pass_", False)
+                and not (ledger.get("handoff") == "same" and abs(float(ledger.get("pending", 0.0))) > 0.0))
+    resid = vals["resid_network"]
+    resid_ok = resid is not None and np.isfinite(resid) and abs(resid) <= tol
+    # §7 deviation 4 (b): the residual against the registered path's own closure on the same schedule
+    if resid_ok:
+        label = "within the registered tolerance"
+    elif resid is not None and np.isfinite(resid) and closure_ref is not None and abs(resid) <= 2.0 * abs(closure_ref):
+        label = "the solver's closure, as on the registered path"
+    else:
+        label = "unexplained - diagnose"
+    return dict(pass_=bool(other_ok and resid_ok), other_clauses_pass=bool(other_ok), resid_clause_pass=bool(resid_ok), resid_label=label,
+                closure_ref_m3=closure_ref, values=vals, negative_inflows=neg, tol=tol, representation=info.get("checks"))
 
 
 def clause(value, op, threshold, eps):
@@ -636,7 +652,8 @@ def evaluate(out, ref_dir=OUT_1D):
             z = _npz(os.path.join(wd, "coupled.npz"))
             cpl[lv] = (z, books(z, _json(z, "coupler_ledger")))
     g["coupled_A0"] = {lv: dict(E_s_L=b["E_s"] / L, E_rec_L=b["E_rec"] / L, throughput=b["throughput"], drawdown_rec_L=b["drawdown_rec"] / L,
-                                storm=b["storm"], recession=b["recession"]) for lv, (_z, b) in cpl.items()}
+                                network_closure_m3=network_closure(z, _json(z, "coupler_ledger")), storm=b["storm"], recession=b["recession"])
+                       for lv, (z, b) in cpl.items()}
     # A1-a and the floor
     g["A1a"] = {}
     for tag, lv in (("HL1_SL1_lag", "L1"), ("HL4_SL4_lag", "L4")):
@@ -654,22 +671,29 @@ def evaluate(out, ref_dir=OUT_1D):
     g["A1b"] = {}
     for t, e in entries.items():
         zs = _npz(os.path.join(out, t, "coupled.npz"))
-        g["A1b"][t] = gate_A1b(e["books"], e["ledger"], e["info"], zs["seg_inflow"])
-    g["A1b"]["pass_"] = bool(entries) and all(v["pass_"] for k, v in g["A1b"].items() if k != "pass_")
+        g["A1b"][t] = gate_A1b(e["books"], e["ledger"], e["info"], zs["seg_inflow"],
+                               closure_ref=g["coupled_A0"].get(e["spec"]["S"], {}).get("network_closure_m3"))
+    runs_b = {k: v for k, v in g["A1b"].items() if k != "pass_"}
+    g["A1b"]["pass_"] = bool(entries) and all(v["pass_"] for v in runs_b.values())
+    # §7 deviation 4 (d): the decision reading is read only if every A1-b miss is a residual-clause miss at the solver's closure
+    g["A1b_readable"] = bool(entries) and all(v["other_clauses_pass"] and (v["resid_clause_pass"] or v["resid_label"].startswith("the solver"))
+                                              for v in runs_b.values())
+    g["A1b_resid_misses"] = sorted(k for k, v in runs_b.items() if not v["resid_clause_pass"])
     # §8-5: the flag companions and the representation sensitivity
     need = []
     eps_tag = {}
-    for t in ablation_specs():
-        if t in entries:
-            e = entries[t]
-            ep = eps0
-            if e["books"]["flagged_storm"] > 0:
-                comp = f"{t}_it16"
-                if comp in entries:
-                    ep = max(ep, abs(entries[comp]["books"]["E_s"] - e["books"]["E_s"]))
-                else:
-                    need.append(comp)
-            eps_tag[t] = ep
+    for t in sorted(entries):                                   # every ablation, the midpoint decision runs included
+        if t.endswith("_it16"):
+            continue
+        e = entries[t]
+        ep = eps0
+        if e["books"]["flagged_storm"] > 0:
+            comp = f"{t}_it16"
+            if comp in entries:
+                ep = max(ep, abs(entries[comp]["books"]["E_s"] - e["books"]["E_s"]))
+            else:
+                need.append(comp)
+        eps_tag[t] = ep
     delta_mid = None
     if "HL4_SL1_lag_mid" in entries and "HL4_SL1_lag" in entries:
         delta_mid = abs(entries["HL4_SL1_lag_mid"]["books"]["E_s"] - entries["HL4_SL1_lag"]["books"]["E_s"])
@@ -682,21 +706,25 @@ def evaluate(out, ref_dir=OUT_1D):
     g["companions_owed"] = sorted(set(need))
     # A1-c and the attribution
     E = {t: e["books"]["E_s"] / L for t, e in entries.items()}
-    if all(t in E for t in DECISION_TAGS + ("HL1_SL4_lag",)) and np.isfinite(eps0):
+    if all(t in E for t in DECISION_TAGS + ("HL1_SL4_lag",)) and np.isfinite(eps0) and g["A1a"]["pass_"] and g["A1b_readable"]:
         g["A1c"] = decision(E, lambda t: eps_tag.get(t, eps0) / L)
+        if not g["A1b"]["pass_"]:
+            g["A1c"]["label"] = "A1-b missed on the network-closure clause at the solver's tolerance (§7 deviation 4)"
         if delta_mid is not None and delta_mid > eps0:
             Em = dict(E)
+            eps_mid = dict(eps_tag)
             ok = True
             for t in DECISION_TAGS:
                 if spec_of(t)["S"] == "L4":
                     continue                                    # the self path: the midpoint psi IS the record's own (identical run)
                 src = "HL4_SL1_lag_mid" if t == "HL4_SL1_lag" else f"{t}_mid"
-                if src in entries:
+                if src in entries and src in eps_tag:
                     Em[t] = entries[src]["books"]["E_s"] / L
+                    eps_mid[t] = eps_tag[src]                   # the midpoint run's own floor (its own flag companion)
                 else:
                     ok = False
             if ok:
-                dm = decision(Em, lambda t: eps_tag.get(t, eps0) / L)
+                dm = decision(Em, lambda t: eps_mid.get(t, eps0) / L)
                 g["A1c_mid"] = dm
                 if dm["reading"] != g["A1c"]["reading"]:
                     g["A1c"]["reading_registered_both"] = "inconclusive"
