@@ -403,4 +403,40 @@ and logged in §7 before D runs.
 
 ## 7. Deviations (logged as they happen, before the affected reading is evaluated)
 
-(none yet)
+**Deviation 1 (2026-10-03, after T and A′ ran as registered, before the fallback's build or run): G-T failed; its
+diagnosis; the fallback's construction.**
+- **What T found** (`~/parflow-runs/w4b1g/W4b1g_T.json`).
+  - The `overlandsum` closes per run: c = −0.487 / −1.119 / +3.498 L of the 4,320 L rain (amp864 / amp86.4 / base),
+    i.e. 1.1e-4 / 2.6e-4 / 8.1e-4, each inside 1e-3.
+  - The paired residual |c(amp864) − c(base)| = 3.99 L > 1.25 L, so **G-T fails and T reads "meter not validated"**, as
+    registered.
+  - No outflow is booked off the edge row (0.0000 L).
+  - The values are reported, not read: the `overlandsum` gap-lane arrest is 146.578 L (Manning 159.405 L); the band rule
+    would give [140.2, 153.0] L.
+- **A′ ran as registered and passes G-A′**: P 143.273 L vs the `overlandsum` all-lanes reduction 139.287 L, +2.86 %
+  against 5 %. A′ reads "both", so M23 is triggered (`W4b1g_A1p.json`).
+  - That 2.86 % is G-T's paired residual itself: P − M = c(base) − c(amp864) = 3.99 L.
+  - A′'s registered prediction (within 0.5 %) is not held.
+- **The diagnosis** (the closure's time history; `scratchpad/t_diag.py` run on the same files).
+  - The base run's residual forms in the first 0.15 d: −1.47 L at 0.075 d, +3.44 L at 0.15 d, with the largest
+    per-interval steps −2.25 L (0–0.015 d) and +1.70 L (0.075–0.09 d). From 0.15 d to 0.9 d it is flat within ±0.05 L.
+  - The restart between the storm and recession runs is exact (max |Δp| = 0, ΔS = 0).
+  - amp864's residual stays within ±0.5 L throughout.
+  - The miss is therefore the base reference's own mass balance (its storage against its fluxes) while its surface
+    first saturates and ponds. It is not the meter, and not the restart. Any meter checked against that storage
+    inherits it.
+- **The registered fallback runs as written**, with these construction details fixed now:
+  - **The knob.** `PF_FRAME_MULT=k` in `feature_trench_tiltedv.py` multiplies the frames per phase (40 + 40 → 400 + 400:
+    dumps 0.0015 / 0.00075 d), tagged `_fm<k>`. The default 1 leaves every existing tag and deck unchanged.
+  - **What else it changes.** The deck sets `TimeStep.MaxStep` = the dump and `TimeStep.InitialStep` = the dump /
+    `PF_SUBSTEPS` (20, as the reference set ran: InitialStep 0.00075 = 0.015 / 20). The densified rerun is therefore
+    also time-refined, by up to 10×: a more resolved realization of the same reference, not the archived run with more
+    output. Its arrest is compared with the archived one (both meters) and reported as the reference's time-step
+    sensitivity.
+  - **Where it runs.** The three runs go into the fresh directory `~/parflow-runs/w4b1g/T_dense/` (the deck's
+    `runs/` + `summaries/` under it), with the reference set's environment recovered from each tag
+    (`run_reference_set.env_from_tag`) plus `PF_FRAME_MULT=10`.
+  - **What it reads.** The dense runs' `overlandsum` lanes and the Manning reconstruction on their dense frames, each with
+    T's closure and G-T's bounds.
+  - **What T′ becomes.** If G-T passes on the dense runs, T′ is the dense `overlandsum` value under the band rule. If it
+    fails, T reads "no storage-validated target" (§2.1) and D is read against [157, 167] only.
