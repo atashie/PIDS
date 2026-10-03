@@ -142,3 +142,48 @@ def test_A1_adequacy_budgets():
     assert lm.adequacy([1.015, 1.221, 1.373], "delivery")[2] is False
     assert lm.adequacy([0.065, 0.078, 0.087], "sign")[2] and not lm.adequacy([-0.001, 0.002, 0.003], "sign")[2]
     assert lm.adequacy([1.0, 2.0, 3.0], None)[1] is None
+
+
+# ---- (iii) B: SupplyHost, the reference, the coupler's books --------------------------------------------------------
+def test_supply_host_conserves_and_integrates_the_supply_exactly():
+    lm = _lm()
+    h = lm.SupplyHost([(0.0, 0.06, 1.0), (0.2, 0.3, 2.0)])
+    assert lm.supply_volume(h.schedule, 0.05, 0.25) == pytest.approx(0.01 + 0.1, abs=1e-15)
+    top = np.zeros((1, 2))
+    h.run_chunk(0.05, top, None)                                          # 50 L into the pond
+    top[0, 0], top[0, 1] = -0.03 / 0.05, 0.01 / 0.05                      # drain 30 L, 10 L into the exit
+    h.run_chunk(0.05, top, None)                                          # + 10 L supplied in [0.05, 0.06]
+    assert h.supplied == pytest.approx(0.06, abs=1e-15)
+    assert h.removed[0, 0] == pytest.approx(0.03, abs=1e-15)
+    assert h.pond_volume() == pytest.approx(0.06 - 0.03, abs=1e-15) and h.runoff_out == pytest.approx(0.01, abs=1e-15)
+    top[0, 0], top[0, 1] = -1.0, 0.0                                      # a request beyond the pond removes the pond only
+    h.run_chunk(0.05, top, None)
+    assert h.removed[0, 0] == pytest.approx(0.03, abs=1e-15) and h.pond_volume() == 0.0
+
+
+def test_the_B_reference_reproduces_KL_a_KL_b_exactly_and_KL_c_steady_rates():
+    lm = _lm()
+    a = lm.b_reference("KL-a", 1e-5)["totals"]
+    assert abs(a["captured"] - 0.06) <= 1e-9 and abs(a["V_end"] - 0.06) <= 1e-9 and a["spill"] <= 1e-9 and a["returned"] <= 1e-9
+    b = lm.b_reference("KL-b", 1e-5)["totals"]
+    vmax = 2 * 0.308 * 0.25 * 1.0 * 0.65
+    assert abs(b["captured"] - vmax) <= 1e-9 and b["returned"] == 0.0 and abs(b["books"]) <= 1e-9
+    # the registered explicit room overflows by O(delta) at a full segment (§7 deviation 5)
+    bx = lm.b_reference("KL-b", 1e-5, room="explicit")["totals"]
+    assert bx["returned"] > 1e-9
+    c = lm.b_reference("KL-c", 1e-5)
+    assert lm.window_rate(c["t"], c["capture"], (0.3, 0.4)) == pytest.approx(lm.Q_A, rel=1e-3)
+    assert lm.window_rate(c["t"], c["returned"], (0.3, 0.4)) == pytest.approx(lm.Q_A, rel=1e-3)
+    assert lm.window_rate(c["t"], c["spill"], (0.3, 0.4)) == pytest.approx(4.0 - lm.Q_A, rel=1e-3)
+    assert lm.Q_A == pytest.approx(2.808, abs=1e-12)
+
+
+def test_the_B_coupler_path_books_close_and_KL_a_is_captured_whole():
+    lm = _lm()
+    r = lm.run_B_coupler("KL-a", 1.0 / 288)
+    T = r["totals"]
+    assert abs(T["books"]) <= 1e-12 and T["spill"] == 0.0 and T["captured"] == pytest.approx(0.06, abs=1e-12)
+    assert T["V_end"] == pytest.approx(0.06, abs=1e-12) and T["pending"] == pytest.approx(0.0, abs=1e-15)
+    assert len(r["cap_bound"]) == r["chunks"]
+    with pytest.raises(ValueError):
+        lm.run_B_coupler("KL-a", 1.0 / 288, law="M24")                   # built only on B's failure

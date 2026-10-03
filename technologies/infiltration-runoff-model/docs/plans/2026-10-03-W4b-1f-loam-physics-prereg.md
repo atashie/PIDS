@@ -540,3 +540,30 @@ registered three, and the mapping is fixed here:
 
 The horizons are read by linear interpolation of the cumulative series. The represented capture is the lag rule's
 chunk capture (W4b-1e books).
+
+**Deviation 4 (2026-10-03, a note logged AFTER A ran; A's reading is unchanged): two registered texts disagree on a
+failed identity.**
+- §2.1 A3 says that when the paired identity misses its 5 %, "A3 reports the meter disagreement beside its readings,
+  which use P".
+- §2.1's reading rule and §3 G-A say that A3's identity not closing makes the reading "not readable".
+- The driver implemented the reading rule and G-A, and A ran on them. The resolved identity missed: P = 143.273 L
+  against the Manning edge reduction 154.164 L, −7.06 %. A's registered reading is therefore **"not readable"**.
+- The clause values are reported beside it, labelled as not the reading (record).
+- This note changes nothing. Whether A3's sentence should have governed is a question for review; it is not answered
+  by re-reading here.
+
+**Deviation 5 (2026-10-03, at B's build, before any B reading was evaluated): the reference's room.** A smoke run of
+the reference as registered (room = (V_max,0 − V_0)/δ + segment 0's net outflow at the step's START head) returned
+5.014 mL on KL-b at δ = 1e-5 d, where the exact answer is 0. The cause:
+- the room is taken at the start head, but the network step is implicit;
+- on equal beds the start-head outflow over-predicts the end-head outflow, so segment 0 overflows by O(δ).
+
+That cannot meet G-B's "reproduces KL-b exactly, to 1e-9 m³". The fix:
+- **The reference's room is taken at the step's END head.** The step is taken with the whole available intake; segment
+  0's overflow (the part that does not fit) stays in the pond, so only segment 1's overflow is a return. This is the
+  same law in its time-continuous limit.
+- G-B and B's readings use the corrected reference. The registered explicit variant is run beside it and reported.
+- Smoke-run facts seen before this entry, to be disclosed: the reference totals of all four cases, and the coupler at
+  1/288 d. Those coupler figures are KL-a exact; KL-b captured 100.100 L; KL-c captured 238.663 L over 0.4 d;
+  KL-d captured 106.513 L against the explicit reference's 170.431 L.
+- No threshold or KL definition is changed.

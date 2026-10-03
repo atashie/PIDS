@@ -718,6 +718,267 @@ def _P_of(rep, rep_ctl, lv, k):
     return paired_P(feat, ctl)
 
 
+# ======================================================================================================================
+# B -- capture / capacity as an interacting subsystem (mock host; no ParFlow) (§2.2)
+# ======================================================================================================================
+B_FILL = dict(L=1.0, w=0.25, D=0.65, n_f=0.308, K_f=864.0)      # the V2b fill (prereg §2.2)
+B_AREA, B_RIM = 1.0, 0.05                                        # the sump cell [m^2] and its rim [m]
+SUMP_B, EXIT_B = (0, 0), (0, 1)
+B_INTERVALS = (1.0 / 288, 1.0 / 576, 1.0 / 1152)                 # the loam storm rule's 5 / 2.5 / 1.25 min
+B_DELTAS = (1e-5, 5e-6)                                          # the reference's steps
+Q_A = 864.0 * 0.25 * 0.65 * 0.02 / 1.0                           # KL-c's analytic throughflow, 2.808 m^3/d
+B_CASES = {
+    "KL-a": dict(dz=0.0, supply=[(0.0, 0.06, 1.0)], t_end=0.10),
+    "KL-b": dict(dz=0.0, supply=[(0.0, 0.20, 1.0)], t_end=0.25),
+    "KL-c": dict(dz=0.02, supply=[(0.0, 0.40, 4.0)], t_end=0.40),
+    "KL-d": dict(dz=0.02, supply=[(0.0, 0.05, 4.0)], t_end=0.20),
+}
+B_REL = dict(kl_b=0.01, kl_c=0.02, kl_d=0.02, kl_d_ratio=1.5, books=1e-6, ref_resolve=1e-4, ref_exact=1e-9, ref_steady=1e-3)
+B_LATE = (0.3, 0.4)                                              # KL-c's late-time window [d]
+
+
+def supply_volume(schedule, t0, t1):
+    """The supplied volume [m^3] over [t0, t1] of a piecewise-constant schedule [(start, end, rate m^3/d)], exactly."""
+    return float(sum(r * max(min(t1, b) - max(t0, a), 0.0) for a, b, r in schedule))
+
+
+class SupplyHost:
+    """B's deterministic mock host (prereg §2.2): a 1 x 2 grid -- the sump cell (0, 0) of area 1 m^2 with a pond, and
+    the exit cell (0, 1) that keeps what it receives (spill + return; the meter `runoff_out`). No soil, no rain. A
+    prescribed supply q_s(t) [m^3/d] enters the sump pond as run-on within the chunk, integrated exactly; a negative net
+    top flux removes min(request dt, pond) at the chunk's end (the PondingHost rule)."""
+
+    def __init__(self, schedule, area=B_AREA):
+        self.schedule = [tuple(map(float, x)) for x in schedule]
+        self.ny, self.nx, self.area = 1, 2, float(area)
+        self.pond = np.zeros((1, 2))
+        self.removed = np.zeros((1, 2))
+        self.t = 0.0
+        self.runoff_out = self.subsurf_out = 0.0
+        self.supplied = 0.0
+
+    def run_chunk(self, dt, top, src):
+        top = np.asarray(top, float)
+        sup = supply_volume(self.schedule, self.t, self.t + dt)
+        self.supplied += sup
+        self.removed[:] = 0.0
+        self.pond[SUMP_B] += sup / self.area
+        f = float(top[SUMP_B])
+        if f >= 0.0:
+            self.pond[SUMP_B] += f * dt
+        else:
+            rem = min(-f * dt, float(self.pond[SUMP_B]))
+            self.pond[SUMP_B] -= rem
+            self.removed[SUMP_B] = rem * self.area
+        g = float(top[EXIT_B])
+        if g < -1e-15:
+            raise RuntimeError(f"SupplyHost: a negative flux {g!r} at the exit cell")
+        self.runoff_out += max(g, 0.0) * dt * self.area
+        self.t += dt
+
+    def storage(self):
+        return 0.0
+
+    def pond_volume(self):
+        return float(self.pond[SUMP_B]) * self.area
+
+
+def b_network(case):
+    """The two-segment chain (prereg §2.2): segment 0 under the sump, connected 0 -> 1, a Blocked outlet on segment 1;
+    KL-c / KL-d with segment 0's bed dz above segment 1's."""
+    from pids_network.geometry import Segment
+    from pids_network.graph import Network
+    from pids_network.outlets import Blocked
+    dz = B_CASES[case]["dz"]
+    f = B_FILL
+    segs = [Segment(sid=0, kind="channel", L=f["L"], w=f["w"], D=f["D"], z_bed=dz, n_f=f["n_f"], K_f=f["K_f"]),
+            Segment(sid=1, kind="channel", L=f["L"], w=f["w"], D=f["D"], z_bed=0.0, n_f=f["n_f"], K_f=f["K_f"])]
+    net = Network(segs)
+    net.connect(0, 1)
+    net.add_outlet(1, Blocked())
+    return net
+
+
+def _b_coupler_class():
+    from pids_network.sidecar.coupler import Coupler
+
+    class RecordingCoupler(Coupler):
+        """The registered Coupler with a RECORDER on `_host_step` (instrumentation only: per chunk the start pond, the
+        drain request before the cap, the cap binding and the drain applied)."""
+        def __init__(self, *a, **kw):
+            super().__init__(*a, **kw)
+            self.rec = []
+
+        def _host_step(self, dt, r, V, overflow_rate, exch_rate, Ew, Ed, cts, q_hat, cells_all):
+            hs = super()._host_step(dt, r, V, overflow_rate, exch_rate, Ew, Ed, cts, q_hat, cells_all)
+            self.rec.append(dict(dt=float(dt), P_before=float(hs["P_before"][SUMP_B]) * self.host.area,
+                                 requested=float(hs["P_before"][SUMP_B]) * self.host.area, applied=float(hs["drain"][SUMP_B]) * dt * self.host.area,
+                                 cap_bound=bool(hs["cap_bound"][0]), spill=float(hs["spill"][SUMP_B]) * dt * self.host.area, V_post=[float(x) for x in V]))
+            return hs
+    return RecordingCoupler
+
+
+def run_B_coupler(case, dt, law="existing"):
+    """One B run on the registered coupler path: the lag handoff, the pond-only capacity-capped drain, the rim (d_s 0.05
+    m, 0 where the cap binds), the spill and every segment's return to the exit cell, the NetworkSolver at 20 substeps,
+    fixed chunks of `dt` (cut at the supply switch and the end). `law` = 'existing' (M24 is built only on B's failure)."""
+    if law != "existing":
+        raise ValueError("M24 is built only if the existing law fails a KL case (prereg §2.2)")
+    spec = B_CASES[case]
+    host = SupplyHost(spec["supply"])
+    net = b_network(case)
+    C = _b_coupler_class()
+    sw = sorted({b for _a, b, _r in spec["supply"] if b < spec["t_end"] - 1e-12})
+    c = C(host, net, {0: [SUMP_B], 1: []}, {0: [SUMP_B], 1: [SUMP_B]}, {0: 0.0, 1: 0.0}, submodel=None, dt_h=dt, substeps=20,
+          spill_to={SUMP_B: EXIT_B}, d_s=B_RIM, d_s_full=0.0, return_to={0: EXIT_B, 1: EXIT_B}, switch_times=sw,
+          drain_q_hat_weight=0.0)
+    res = c.run(spec["t_end"], rain=lambda t: 0.0)
+    led = res.ledger
+    times = np.asarray(res.times, float)
+    dts = np.diff(times)
+    deliv = np.asarray(res.network_inflow, float)[1:]
+    cap = np.append(deliv[1:], float(led["pending"]))              # the chunk's capture (the lag rule)
+    ret = (np.asarray(res.return_seg, float)[1:] * dts[:, None])
+    spill = np.asarray(res.spill, float)[1:]
+    V = np.asarray(res.V_seg, float)
+    transfer = np.diff(V[:, 1]) + ret[:, 1]                        # segment 1's only inflow is the link from segment 0
+    books = host.supplied - (host.pond_volume() + float(V[-1].sum() - V[0].sum()) + float(led["pending"]) + host.runoff_out + float(led["Q_outlet"]))
+    return dict(case=case, dt=float(dt), law=law, chunks=int(dts.size), times=times.tolist(), capture=cap.tolist(), delivered=deliv.tolist(),
+                returned=ret.sum(axis=1).tolist(), spill=spill.tolist(), transfer=transfer.tolist(), V=V.tolist(),
+                cap_bound=[r["cap_bound"] for r in c.rec], requested=[r["requested"] for r in c.rec],
+                totals=dict(supplied=host.supplied, captured=float(cap.sum()), delivered=float(deliv.sum()), pending=float(led["pending"]),
+                            spill=float(spill.sum()), returned=float(ret.sum()), V_end=float(V[-1].sum()), pond_end=host.pond_volume(),
+                            exit=host.runoff_out, books=books, throughput=host.supplied, cap_bound_chunks=int(sum(r["cap_bound"] for r in c.rec))))
+
+
+def b_reference(case, delta, room="implicit"):
+    """The independent monolithic fine-step integrator (prereg §2.2, §7 deviation 5): per step the intake into segment
+    0 is min(q_s + P / delta, room); the pond advanced with the rim law (d_s; 0 where the intake is room-limited); the
+    network one backward-Euler step with that intake (NetworkSolver.step). room = 'explicit' (as registered):
+    (V_max,0 - V_0) / delta + segment 0's net outflow at the step's START head; 'implicit' (deviation 5): the same
+    with the step's END head -- the step is taken with the whole available intake and segment 0's overflow (the
+    part that does not fit) stays in the pond, so segment 0 never overflows and only segment 1's overflow is a return.
+    Returns per-step series and the totals."""
+    from pids_network.solver import NetworkSolver
+    spec = B_CASES[case]
+    net = b_network(case)
+    sol = NetworkSolver(net)
+    Vmax0 = float(net.V_max()[0])
+    V = np.zeros(2)
+    P = 0.0
+    n = int(round(spec["t_end"] / delta))
+    if abs(n * delta - spec["t_end"]) > 1e-12:
+        raise ValueError("delta must tile t_end")
+    tot = dict(supplied=0.0, captured=0.0, spill=0.0, returned=0.0)
+    t_s, cap_s, ret_s, spill_s = np.zeros(n + 1), np.zeros(n), np.zeros(n), np.zeros(n)
+    for k in range(n):
+        t0, t1 = k * delta, (k + 1) * delta
+        sup = supply_volume(spec["supply"], t0, t1)
+        h = net.h_of_V(V)
+        rates, _q = net.rates(h)
+        avail = sup / delta + P / delta
+        if room == "explicit":
+            rm = (Vmax0 - V[0]) / delta - float(rates[0])           # -rates[0] = segment 0's net outflow at the start head
+            intake = max(min(avail, rm), 0.0)
+            V_new, _qo, over, _E, _it = sol.step(V, delta, np.array([intake, 0.0]), np.zeros(2))
+        else:
+            V_new, _qo, over, _E, _it = sol.step(V, delta, np.array([avail, 0.0]), np.zeros(2))
+            intake = avail - float(over[0])                       # segment 0 pinned at V_max: its overflow is what did not fit
+            over = np.array([0.0, float(over[1])])
+        limited = intake < avail * (1 - 1e-12)
+        P = P + sup - intake * delta
+        rim = 0.0 if limited else B_RIM * B_AREA
+        sp = max(P - rim, 0.0)
+        P -= sp
+        V = V_new
+        tot["supplied"] += sup; tot["captured"] += intake * delta; tot["spill"] += sp; tot["returned"] += float(over.sum()) * delta
+        t_s[k + 1], cap_s[k], ret_s[k], spill_s[k] = t1, intake * delta, float(over.sum()) * delta, sp
+    tot.update(V_end=float(V.sum()), pond_end=P, books=tot["supplied"] - (P + float(V.sum()) + tot["spill"] + tot["returned"]), steps=n, delta=delta,
+               room=room)
+    return dict(totals=tot, t=t_s, capture=cap_s, returned=ret_s, spill=spill_s)
+
+
+def window_rate(times, vols, window):
+    """The mean rate [m^3/d] over `window` of per-interval volumes on `times` (each interval's volume spread uniformly)."""
+    t = np.asarray(times, float)
+    v = np.asarray(vols, float)
+    a, b = window
+    ov = np.clip(np.minimum(t[1:], b) - np.maximum(t[:-1], a), 0.0, None)
+    return float((v / np.diff(t) * ov).sum() / (b - a))
+
+
+def b_readings(runs, refs):
+    """B's readings (§2.2, fixed): runs[case][dt] = run_B_coupler; refs[case][delta] = b_reference totals (+ series)."""
+    out = dict(cases={}, gate=dict())
+    V_MAX_TOT = 2 * B_FILL["n_f"] * B_FILL["w"] * B_FILL["L"] * B_FILL["D"]
+    # G-B: the reference resolves and reproduces KL-a / KL-b exactly; the coupler's books close on every run
+    ref_res = {}
+    for case, rr in refs.items():
+        a, b = (rr[d]["totals"] for d in B_DELTAS)
+        rel = {k: abs(b[k] - a[k]) / max(abs(b[k]), 1e-12) for k in ("captured", "spill", "returned", "V_end")}
+        ref_res[case] = dict(rel_change=rel, resolved=bool(all(v <= B_REL["ref_resolve"] or abs(b[k] - a[k]) <= B_REL["ref_exact"] for k, v in rel.items())),
+                             books=max(abs(rr[d]["totals"]["books"]) for d in B_DELTAS))
+    fine = {case: refs[case][B_DELTAS[-1]] for case in refs}
+    ka, kb = fine["KL-a"]["totals"], fine["KL-b"]["totals"]
+    exact_a = bool(abs(ka["captured"] - 0.06) <= B_REL["ref_exact"] and abs(ka["V_end"] - 0.06) <= B_REL["ref_exact"] and ka["spill"] <= B_REL["ref_exact"]
+                   and ka["returned"] <= B_REL["ref_exact"])
+    exact_b = bool(abs(kb["captured"] - V_MAX_TOT) <= B_REL["ref_exact"] and kb["returned"] <= B_REL["ref_exact"] and abs(kb["books"]) <= B_REL["ref_exact"])
+    rc = fine["KL-c"]
+    steady = dict(capture=window_rate(rc["t"], rc["capture"], B_LATE), returned=window_rate(rc["t"], rc["returned"], B_LATE),
+                  spill=window_rate(rc["t"], rc["spill"], B_LATE))
+    steady_ok = bool(abs(steady["capture"] / Q_A - 1) <= B_REL["ref_steady"] and abs(steady["returned"] / Q_A - 1) <= B_REL["ref_steady"]
+                     and abs(steady["spill"] / (4.0 - Q_A) - 1) <= B_REL["ref_steady"])
+    books_max = max(abs(r["totals"]["books"]) / r["totals"]["throughput"] for case in runs for r in runs[case].values())
+    out["gate"] = dict(reference=ref_res, exact_KL_a=exact_a, exact_KL_b=exact_b, KL_c_reference_steady=steady, KL_c_reference_steady_ok=steady_ok,
+                       coupler_books_max_rel=books_max, books_ok=bool(books_max <= B_REL["books"]),
+                       passes=bool(all(v["resolved"] for v in ref_res.values()) and exact_a and exact_b and steady_ok and books_max <= B_REL["books"]))
+    # the KL readings
+    dts = sorted(runs["KL-a"], reverse=True)
+    out["cases"]["KL-a"] = dict(spill={str(d): runs["KL-a"][d]["totals"]["spill"] for d in dts},
+                                passes=bool(all(runs["KL-a"][d]["totals"]["spill"] <= 1e-6 for d in dts)))
+    kb_rel = {str(d): runs["KL-b"][d]["totals"]["captured"] / V_MAX_TOT - 1 for d in dts}
+    out["cases"]["KL-b"] = dict(captured_rel_to_Vmax=kb_rel, passes=bool(all(abs(v) <= B_REL["kl_b"] for v in kb_rel.values())
+                                                                          and all(abs(runs["KL-b"][d]["totals"]["books"]) <= B_REL["books"] * runs["KL-b"][d]["totals"]["throughput"] for d in dts)))
+    late = {str(d): window_rate(runs["KL-c"][d]["times"], runs["KL-c"][d]["capture"], B_LATE) for d in dts}
+    err = [abs(late[str(d)] / Q_A - 1) for d in dts]
+    out["cases"]["KL-c"] = dict(late_capture_rate=late, Q_a=Q_A, rel_error=dict(zip(map(str, dts), err)),
+                                late_return_rate={str(d): window_rate(runs["KL-c"][d]["times"], runs["KL-c"][d]["returned"], B_LATE) for d in dts},
+                                late_spill_rate={str(d): window_rate(runs["KL-c"][d]["times"], runs["KL-c"][d]["spill"], B_LATE) for d in dts},
+                                monotone=bool(err[0] > err[1] > err[2]), passes=bool(err[-1] <= B_REL["kl_c"] and err[0] > err[1] > err[2]))
+    rd = fine["KL-d"]["totals"]
+    kd = {}
+    for q in ("captured", "spill", "returned"):
+        e = [abs(runs["KL-d"][d]["totals"][q] - rd[q]) / max(abs(rd[q]), 1e-12) for d in dts]
+        kd[q] = dict(values={str(d): runs["KL-d"][d]["totals"][q] for d in dts}, reference=rd[q], rel_error=dict(zip(map(str, dts), e)),
+                     within=bool(e[-1] <= B_REL["kl_d"]), ratios=[e[0] / e[1] if e[1] else float("inf"), e[1] / e[2] if e[2] else float("inf")],
+                     converges=bool(e[-1] <= B_REL["kl_d"] and all((e[i] / e[i + 1] if e[i + 1] else float("inf")) >= B_REL["kl_d_ratio"] for i in range(2))))
+    out["cases"]["KL-d"] = dict(quantities=kd, passes=bool(all(v["converges"] for v in kd.values())))
+    every = all(v["passes"] for v in out["cases"].values()) and out["gate"]["books_ok"]
+    out["reading"] = "existing law adequate" if every else "existing law fails"
+    out["failed_cases"] = [c for c, v in out["cases"].items() if not v["passes"]]
+    return out
+
+
+def stage_B(out, log=print):
+    """B's run matrix for the existing law (4 cases x 3 intervals) and the reference (4 cases x 2 deltas) -> W4b1f_B.json."""
+    t0 = time.perf_counter()
+    runs, refs, refs_explicit = {}, {}, {}
+    for case in B_CASES:
+        runs[case] = {d: run_B_coupler(case, d) for d in B_INTERVALS}
+        refs[case] = {d: b_reference(case, d) for d in B_DELTAS}
+        refs_explicit[case] = {d: b_reference(case, d, room="explicit")["totals"] for d in B_DELTAS}
+        log(f"  B {case}: captured " + " / ".join(f"{runs[case][d]['totals']['captured'] / L:.3f}" for d in B_INTERVALS)
+            + f" L (reference {refs[case][B_DELTAS[-1]]['totals']['captured'] / L:.3f} L)")
+    rd = b_readings(runs, refs)
+    res = dict(prereg=PREREG, readings=rd, wall_s=time.perf_counter() - t0, Q_a=Q_A,
+               runs={c: {str(d): {k: v for k, v in r.items()} for d, r in rr.items()} for c, rr in runs.items()},
+               reference={c: {str(d): r["totals"] for d, r in rr.items()} for c, rr in refs.items()},
+               reference_explicit_as_registered={c: {str(d): r for d, r in rr.items()} for c, rr in refs_explicit.items()})
+    _save_json(out, "W4b1f_B", res)
+    log(f"  B: gate {'PASS' if rd['gate']['passes'] else 'FAIL'}; reading '{rd['reading']}' (failed: {rd['failed_cases']})")
+    return res
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--stage", default="A")
@@ -728,6 +989,8 @@ def main():
     for st in a.stage.split(","):
         if st == "A":
             stage_A(a.out, log=log)
+        elif st == "B":
+            stage_B(a.out, log=log)
         else:
             raise SystemExit(f"unknown stage {st}")
 
