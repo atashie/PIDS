@@ -433,3 +433,35 @@ def test_the_A0b_identity_on_synthetic_records():
     assert not tm.identity_A0b(recs, dict(pending=4e-4), sids)["pass_"]
     with pytest.raises(ValueError):
         tm.retained([dict(k=1, retained=True)])
+
+
+def _partition_series():
+    """A two-segment coupled series on 0 / 0.3 / 0.6 / 0.9 d: the captures 2.0 / 1.0 / 0.5 delivered one chunk late, the
+    exchange 0 / 1.0 / 0.5 per day, segment 0 returning 1.0 per day in chunk 2, the network volume from its own books."""
+    z = dict(times=np.array([0.0, 0.3, 0.6, 0.9]), network_inflow=np.array([0.0, 0.0, 2.0, 1.0]),
+             exchange_rate=np.array([0.0, 0.0, 1.0, 0.5]), exchange_wet=np.array([0.0, 0.0, 1.0, 0.5]), exchange_dry=np.zeros(4),
+             return_seg=np.array([[0.0, 0.0], [0.0, 0.0], [1.0, 0.0], [0.0, 0.0]]), outlet_vol=np.zeros(4),
+             V_seg=np.array([[0.0, 0.0], [0.0, 0.0], [1.0, 0.4], [2.0, 0.25]]), spill=np.array([0.0, 0.2, 0.1, 0.0]),
+             runoff_rate=np.array([0.0, 1.0, 1.0, 1.0]), fb_flag=np.zeros(4, bool), fb_iters=np.ones(4))
+    return z, dict(pending=0.5, rain=4.0, runoff_out=0.9)
+
+
+def test_the_storm_partition_closes_its_balance_and_is_written_once(tmp_path):
+    tm = _tm()
+    z, led = _partition_series()
+    p = tm.storm_partition(z, led)
+    st = p["storm"]
+    assert (st["captured"], st["returned"], st["V_rain_off"], st["pending_rain_off"]) == pytest.approx((3.0, 0.3, 1.4, 1.0), abs=1e-15)
+    assert st["captured_minus_returned"] == pytest.approx(2.7, abs=1e-15) and st["exchange_net"] == pytest.approx(0.3, abs=1e-15)
+    assert abs(st["balance_resid"]) <= 1e-15 and st["captured_plus_spill"] == pytest.approx(3.3, abs=1e-15)
+    assert p["whole_run"]["runoff_series"] == pytest.approx(0.9, abs=1e-15) and p["whole_run"]["rain"] == 4.0
+    z2 = dict(z, V_seg=z["V_seg"] + np.array([[0, 0], [0, 0], [0.01, 0], [0.01, 0]]))
+    assert tm.storm_partition(z2, led)["storm"]["balance_resid"] == pytest.approx(-0.01, abs=1e-15)
+    for lv, zz in (("L1", z), ("L2", z2)):
+        os.makedirs(tmp_path / f"V2b_{lv}")
+        np.savez(tmp_path / f"V2b_{lv}" / "coupled.npz", coupler_ledger=json.dumps(led), **zz)
+    g = tm.partition_reading(str(tmp_path), ("L1", "L2"))
+    assert g["increments"]["L1->L2"]["V_rain_off"] == pytest.approx(0.01, abs=1e-15)
+    assert json.load(open(tmp_path / "W4b1e_partition.json"))["levels"]["L1"]["storm"]["captured"] == pytest.approx(3.0)
+    with pytest.raises(SystemExit):
+        tm.partition_reading(str(tmp_path), ("L1", "L2"))

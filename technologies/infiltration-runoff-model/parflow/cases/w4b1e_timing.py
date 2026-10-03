@@ -10,6 +10,7 @@ experiment, stage A -- the isolated handoff test on prescribed histories.
          <tag>_mid for the six decision runs when delta_mid > eps)
          -> A1-a (construction; the floor eps), A1-b (the books), A1-c (the decision reading), the attribution
     W4b1e_summary   the readings + the gates -> W4b1e_gates.json
+    partition       the storm partition of A0's coupled runs (the Codex review of stage A, finding 2) -> W4b1e_partition.json
 
 Every run directory is fresh (an existing one is moved aside, never overwritten). The histories are read from A0's
 archives (the W4b-1d archives lack the per-segment capture and the per-layer far pressures, prereg §0).
@@ -374,6 +375,55 @@ def books(z, ledger):
                flagged=int(flags.sum()), flagged_storm=st["flagged"], iters_mean=float(iters.mean()), chunks=int(len(dts)),
                return_segments=[int(k) for k in np.flatnonzero(np.asarray(st["return_by_segment"]) > 1e-9)], i_rain_off=i_rf)
     return out
+
+
+def storm_partition(z, ledger):
+    """The storm partition of a coupled run (the Codex review of stage A, 2026-10-03, finding 2; prereg §7 deviation 5 --
+    a reading added after the landing, no gate): the gross capture, the network overflow returned to the host, captured
+    minus returned, the network inventory and pending at rain-off, the net wall exchange, the spill; the storm balance
+    captured - returned = dS_network + exchange + (pending_end - pending_start) + outlet + residual; the whole-run ledger
+    terms. INTERNAL diagnostics: captured - returned includes pending and inventory and is not recharge or a runoff
+    reduction (no matched control here). Volumes in m^3."""
+    b = books(z, ledger)
+    st = b["storm"]
+    Vt = np.asarray(z["V_seg"], float).sum(axis=1)
+    cmr = st["captured"] - st["return_"]
+    resid = cmr - (st["dS"] + st["exchange"] + st["pending_end"] - st["pending_start"] + st["outlet"])
+    times = np.asarray(z["times"], float)
+    runoff = float((np.asarray(z["runoff_rate"], float)[1:] * np.diff(times)).sum())
+    storm = dict(captured=st["captured"], returned=st["return_"], captured_minus_returned=cmr, V_rain_off=float(Vt[b["i_rain_off"]]),
+                 exchange_net=st["exchange"], exchange_wet=st["exchange_wet"], exchange_dry=st["exchange_dry"], pending_rain_off=st["pending_end"],
+                 pending_start=st["pending_start"], outlet=st["outlet"], spill=st["spill"], captured_plus_spill=st["captured"] + st["spill"],
+                 balance_resid=resid)
+    whole = {k: ledger.get(k) for k in ("rain", "dS_host", "dS_pond", "dS_network", "runoff_out", "subsurf_out", "Q_outlet", "pending",
+                                        "exchange", "spill", "return", "resid")}
+    whole["runoff_series"] = runoff
+    return dict(storm=storm, whole_run=whole)
+
+
+def partition_reading(out, levels=tuple(LEVELS), name="W4b1e_partition"):
+    """The storm partition of A0's coupled runs and its increments between levels -> <out>/<name>.json (a new file; an
+    existing one is never overwritten)."""
+    path = os.path.join(out, f"{name}.json")
+    if os.path.exists(path):
+        raise SystemExit(f"{path} exists; archives are not overwritten")
+    rows = {}
+    for lv in levels:
+        z = _npz(os.path.join(out, f"{RUNG}_{lv}", "coupled.npz"))
+        rows[lv] = storm_partition(z, _json(z, "coupler_ledger"))
+    inc = {}
+    pairs = [(a, b_) for i, a in enumerate(levels) for b_ in levels[i + 1:]]
+    for a, b_ in pairs:
+        sa, sb = rows[a]["storm"], rows[b_]["storm"]
+        d = {k: sb[k] - sa[k] for k in sa}
+        d["returned_share_of_capture_increment"] = d["returned"] / d["captured"] if d["captured"] else float("nan")
+        inc[f"{a}->{b_}"] = d
+    ro = [rows[lv]["whole_run"]["runoff_out"] for lv in levels]
+    ex = [rows[lv]["storm"]["exchange_net"] for lv in levels]
+    g = dict(source="A0 coupled runs (<out>/V2b_<level>/coupled.npz)", review="validation/sanity/W4b-1e_stage_A_critical_review__2026-10-03.md",
+             storm_edge_d=STORM_EDGE, levels=rows, increments=inc, runoff_out_spread=max(ro) - min(ro), storm_exchange_span=max(ex) - min(ex))
+    _save_json(out, name, g)
+    return g
 
 
 def gate_A1a(z_self, z_cpl, b_self, b_cpl, rel=A1A_REL):
@@ -760,6 +810,8 @@ def main():
                 run_ablation(a.out, t, hists, log=log)
         elif gate == "W4b1e_summary":
             evaluate(a.out)
+        elif gate == "partition":
+            partition_reading(a.out, tuple(x for x in a.levels.split(",") if x))
         else:
             raise SystemExit(f"unknown gate {gate}")
 

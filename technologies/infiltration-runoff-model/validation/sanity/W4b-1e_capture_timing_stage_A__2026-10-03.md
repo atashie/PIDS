@@ -41,6 +41,34 @@ law remains a candidate, not an identified cause. Across schedules the Ψ averag
 representation, the network's dt / substeps and the sub-models' step cap also change. The lag / same pair at a fixed
 schedule is the direct handoff comparison. A1-b's conservation is not evidence of convergence.
 
+**Corrections 2026-10-03 (the Codex review of stage A, §7).** The gates, the reading "other" and the prediction's miss
+stand. Five statements above overreach the evidence and are narrowed; the originals are kept above.
+
+1. Finding 1's "a same-chunk handoff removes it" holds under the dt-weighted mean Ψ only. Under the midpoint Ψ the
+   same-chunk storm wet exchange on the L4 history is 88.178 / 88.043 / 88.724 L on the L1 / L2 / L4 schedules: a
+   0.681 L span (§2). That is still far below the lag's 5.867 L, but the claim depends on the representation. ε =
+   0.0117 L is the decision floor A1-a measured. It is not a bound on all numerical error or on the crossed-history
+   effects.
+2. Findings 2–3's quarter / three-quarter split is a conditional decomposition along one path, not a causal
+   attribution. 5.520 + 16.007 = 21.527 L moves along the schedule at the L1 history, then along the history at the
+   L4 schedule; the other order gives 15.660 + 5.867 L (73 % / 27 %). Both reconstruct the endpoint difference.
+   Neither says what a coupled same-chunk solve would remove: such a solve would change the histories, which the
+   lagged coupled model generated through its capacity cap, axial routing, overflow, host response and lag feedback.
+   Neither shows that the rest originates in the intake law.
+3. "It is not mainly pressure" (finding 3's heading) is withdrawn. With the registered definitions both contrasts sit
+   at the high-history corner, so Δ_H = Δ_C + Δ_Ψ − I = 30.990 − 15.224 + 0.240 = 16.007 L. The pressure contrast
+   offsets 49 % of the capture contrast, and its magnitude is 95 % of the joint effect. The reading is "mixed, with
+   opposing contributions". It is no reason to defer the pressure and geometry work the loam sign needs.
+4. Finding 4's "the larger part is the chunk dependence of the capture history itself" reads the gross capture as if
+   it were retained water. It is not: 94 % of its increase returns to the host (§4's correction).
+5. The A1-b row's 1.03e-9 – 4.59e-9 m³ is the range of the 23 misses; over all 24 runs the range is 4.93e-10 –
+   4.59e-9 m³, and each miss is ≤ 1.67 × the registered path's closure on its schedule. The label "the solver's
+   closure" is a comparison rule: the residuals are consistent in scale with the baseline numerical closure. It is
+   not an experiment showing that the Newton tolerance causes them; the solver also clips at 0 and V_max and handles
+   active sets. Deviation 4 was written after the A1 runs had begun and before A1-b was evaluated, with what had been
+   seen disclosed. It was committed with the landing, so that order rests on this session's account, not on a
+   committed timestamp. It is a transparent exploratory allowance, not an untouched prospective gate. A1-b stays FAIL.
+
 ## 1. A0 — the registered path re-run with the iterate archive
 
 | level | chunks | interface iterates archived | flagged | coupled wall [s] | resid / rain |
@@ -142,6 +170,59 @@ dense-vs-sparse comparison, not a residual of this pad box. That is the case for
 test into the next package rather than registering it as another sub-package. The next step is Arik's call (§3
 "other").
 
+**Corrections 2026-10-03 (the Codex review, §7 findings 2–4).** Five statements of this section are narrowed or
+withdrawn; the originals are kept above.
+
+(a) "≤ 0.07 L across a 4× change of chunk" holds for the mean-Ψ representation only; the midpoint one spans 0.681 L.
+
+(b) "That direct effect accounts for about a quarter" is a path decomposition (26 % or 27 % by the order), not the share
+a coupled same-chunk solve would remove (§0 correction 2).
+
+(c) **The gross storm capture is not the volume an impact assessment reads first, and it is not water retained by the
+feature.** The storm partition of the A0 runs below is read from `~/parflow-runs/w4b1e/W4b1e_partition.json`
+(`w4b1e_timing.py --gates partition`, prereg §7 deviation 5). The review's table reproduces to the mL. Storm = chunks
+ending at or before 0.6 + 1e-9 d; volumes in L.
+
+| quantity | L1 | L2 | L4 |
+|---|---:|---:|---:|
+| gross captured | 1015.148 | 1220.939 | 1373.118 |
+| network overflow returned to the host | 740.422 | 933.475 | 1077.126 |
+| captured − returned | 274.726 | 287.464 | 295.992 |
+| network inventory at rain-off | 206.158 | 206.772 | 208.653 |
+| net wall exchange | 65.239 | 78.383 | 86.756 |
+| pending at rain-off | 3.329 | 2.310 | 0.582 |
+| spill | 1470.054 | 1280.506 | 1140.177 |
+| balance residual [m³] | 6.5e-10 | 1.5e-9 | 3.0e-9 |
+
+- **The balance.** captured − returned = inventory change + net wall exchange + pending change + residual. This chain
+  has no outlet. The residual is the network's own closure (§7 deviation 4).
+- **Where the extra capture goes.** From L2 to L4 the capture rises 152.178 L and the return 143.651 L: 94.4 % of the
+  increase goes back to the host. From L1 to L4 the figures are 357.970 and 336.704 L, 94.1 %. That leaves +8.527 L
+  (+21.266 L) in captured − returned, which is the wall exchange's +8.374 L (+21.518 L), plus the inventory's
+  +1.882 L (+2.496 L), minus the pending's 1.728 L (2.747 L).
+- **The spill shift.** The spill falls by almost what the capture gains: −140.329 L (−329.876 L). The return and the
+  spill both go to the exit cell (`Coupler._host_step`, W4b prereg §7-4). So at finer chunks more of the run-on is
+  routed through the network and back out rather than past it.
+- **What the partition is not.** It is a throughput and bypass partition, not a 36 % increase in retention, and these
+  numbers do not show repeated recapture of the same water. Captured − returned is not recharge or a runoff
+  reduction either: it holds pending and inventory, and exchanged water can later drain. An impact reading needs a
+  matched control and a stated horizon.
+- **The whole-run totals.** Whole-run raw host runoff is 3350.301 / 3352.110 / 3351.283 L (spread 1.809 L). The
+  host's storage change is 773.146 / 773.105 / 773.075 L. Meanwhile the storm wall exchange spans 21.518 L. That
+  calls for inspecting compensating partitions. It is not evidence that the internal errors are harmless: a stable
+  runoff total cannot validate an exchange of the wrong sign.
+
+(d) **"Sparse mode at acre scale would run longer chunks" is withdrawn.** The plan defines sparse mode by its grid
+(DX = 1 m) and the fractional-coverage capture closure (plan §3.1, §6 W5). The chunk is a prospective cost choice, and
+acre size does not by itself set the local exchange timescale. W5 compares dense and sparse on a common, sufficiently
+accurate communication schedule first. It then evaluates the cheaper sparse schedule with its own error and cost
+reading.
+
+(e) **The recommendation that followed is withdrawn:** "the capture law's chunk convergence is a prerequisite for W5",
+and a capture-law convergence test placed ahead of the loam physics. The review's pathway (§7) replaces it. The
+capture / capacity treatment is tested, bounded, as an interacting subsystem inside the one physics package. The
+gross capture stays an internal diagnostic, and the outcome metrics are read separately.
+
 ## 5. Reproduction
 
 ```
@@ -165,3 +246,44 @@ The build (`20f89d6`) is described in its commit message. After it, before the a
 - A test of the residual labels.
 - Suites: network 176 passed + 3 skipped + 2 xfailed before the build, unchanged by it; `test_w4b1e_timing.py` 11
   passed.
+
+## 7. The Codex review (2026-10-03) integrated 2026-10-03
+
+**The review.** `validation/sanity/W4b-1e_stage_A_critical_review__2026-10-03.md` (untracked, Codex's file). Its
+disposition is adopted: accept stage A as diagnostic evidence, keep A1-b FAIL and the reading "other", keep the agreed
+move to one larger physics package with a bounded capture / capacity diagnostic inside it, and do not make the gross
+capture's convergence the objective. Every number it cites was reproduced from the archives before any text changed.
+The originals above are kept and the dated corrections follow them (§0, §4). Prereg §7 carries a note on deviation 4
+and a new deviation 5 (a reading added, no gate).
+
+| # | finding | reproduced | action |
+|---|---|---|---|
+| §1 | what holds: A0's 41 arrays bit-equal, NaNs included, and the A0-a contract; A0-b 1.08e-19 / 5.42e-20 / 2.71e-20 m³; the 24 A1 runs re-integrated (23 closure misses, full range 4.93e-10 – 4.59e-9 m³, the capture identity 2.43e-16 m³); "other" on both readings; the six flag companions 0.000058 – 0.000485 L | from `W4b1e_gates.json`, the run JSON and the 24 A1 `coupled.npz`: misses 1.0253e-9 – 4.5878e-9, `HL1_SL1_lag` 4.9329e-10 m³, max ratio to the baseline closure 1.67; the whole-run capture identity ≤ 2.22e-16 m³ in this summation (roundoff either way); the companions 5.83e-5 – 4.85e-4 L | none |
+| 2 HIGH | gross capture is not retained water or the primary impact metric: 94.4 % of the L2 → L4 capture increment returns to the host; whole-run runoff spread 1.809 L against the 21.518 L exchange span | every entry of its table to the mL (`W4b1e_partition.json`), the 94.4 % / 8.527 L, the L1 → L4 357.970 / 336.704 L, the runoff 3350.301 / 3352.110 / 3351.283 L; also the spill shift (−329.876 L L1 → L4) and the return's destination (the exit cell, as the spill's) | §4 correction (c)–(e); `storm_partition` / `partition_reading` in the driver and their test; the recommendation withdrawn |
+| 3 HIGH | the quarter / three-quarter split is a conditional decomposition, not causal attribution; Δ_H = Δ_C + Δ_Ψ − I; the pressure effect offsets about half the capture effect | 5.520 + 16.007 and 15.660 + 5.867 L (both paths = 21.527 L); 30.990 − 15.224 + 0.240 = 16.007 L; Δ_Ψ / Δ_C = −0.49, \|Δ_Ψ\| / Δ_H = 0.95 | §0 corrections 2–3 ("not mainly pressure" withdrawn), §4 (b) |
+| 4 MEDIUM | schedule independence holds under the mean Ψ only (midpoint same 88.1776 / 88.0427 / 88.7238 L, span 0.6811 L); ε is a decision floor, not an error bound; "the solver's closure" is a comparison rule, not proof of cause (clips, active sets); deviation 4 was introduced after the runs began | midpoint values and span from the gates JSON; the cap / clip code (`NetworkSolver`'s clips at 0 and V_max); deviation 4's text says "found while A1 ran"; it was committed only with the landing | §0 corrections 1 and 5, §4 (a); prereg §7 note on deviation 4 |
+| §5 | the practical next package: A the decision table and its budget from existing archives; B capture / capacity as an interacting subsystem (common external supply, a responding sump and network, an independently time-resolved reference, three communication intervals, the existing law first, one named correction, the two-sided conservation contract for any same-chunk implementation); C the loam sign under matched physical conditions (a consistent elevation field, an independent receiving boundary, matched initial state; exchange under common imposed fill and far-field heads first, then the released fill; a zero-flow geometry check first; the vertical-wetting hypothesis one off / on comparison with a conservation contract); D one confirmation at three intervals, then the ladder with claim limits | the cap's description verified in `Coupler._host_step`: `cap = ((V_max − V[k]) / dt + q_out_seg) / (n · area)` from the post-solve volume and the external-outlet rate at the end-of-chunk head; in this no-outlet chain `q_out_seg` = 0 and the axial transfer creates vacancy only through the next solve; sparse mode defined by DX and the fractional-coverage closure (plan §3.1, §6 W5), no chunk length | adopted as the shape of the next package (plan §12 row); its pre-registration follows, before any build or run |
+
+**Pushback (stated to Arik).** None on the facts. One emphasis, not a dispute: the wall exchange is the quantity that
+carries the drift (+21.518 L, 33 %, L1 → L4), and it is the feature's route into the soil. It stays an internal
+quantity until a matched control reads it as an outcome. Its chunk dependence remains the defect that matters for a
+recharge claim, which the review's §2 states too ("stable net runoff alone cannot validate a model whose internal
+exchange has the wrong sign").
+
+**The call.** Stage A stands as registered:
+- A0-a / A0-b / A1-a PASS;
+- A1-b FAIL (the closure clause; deviation 4 an exploratory allowance);
+- reading "other";
+- the prediction not held;
+- M20 not built.
+
+Five readings are narrowed: the representation-dependent schedule independence, the path decomposition, the "mixed"
+attribution with opposing parts, the gross capture as throughput, and sparse mode's chunk. Nothing physical, no gate,
+no threshold and no archive changed. `W4b1e_gates.json` is untouched; `W4b1e_partition.json` is a new file.
+
+**Reproduction of the partition.**
+`.venv/bin/python parflow/cases/w4b1e_timing.py --gates partition --out ~/parflow-runs/w4b1e` (reads A0's three
+`coupled.npz`, refuses to overwrite).
+
+**Tests.** `test_w4b1e_timing.py` 11 → 12: the partition's balance on a synthetic two-segment series, a volume defect,
+and the write-once rule.

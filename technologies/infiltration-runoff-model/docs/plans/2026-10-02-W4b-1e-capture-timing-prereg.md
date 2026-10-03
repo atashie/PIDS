@@ -321,6 +321,30 @@ every A1-b miss is a residual-clause miss labelled "the solver's closure"; it is
 the network-closure clause at the solver's tolerance". Any other A1-b miss: the decision reading is not read (stop
 and diagnose). No threshold is changed.
 
+**Note on deviation 4 (2026-10-03, the Codex review of stage A, finding 4).** Deviation 4 was written after the A1 runs
+had begun, while they ran, and before A1-b was evaluated. What had been seen was disclosed. It was committed with the
+landing (`7ee0b6e`), not before the evaluation, so the order rests on the session's account. It is a transparent
+EXPLORATORY allowance, not an untouched prospective gate. A1-b stays FAIL as registered.
+
+The label "the solver's closure, as on the registered path" is a comparison rule. The residuals are consistent in
+scale with the baseline numerical closure (each miss ≤ 1.67 × it). It does not show that the Newton tolerance causes
+them: the solver also clips at 0 and V_max and handles active sets. No native tolerance campaign is warranted for a
+discrepancy of ≤ 4.59 µL.
+
+**Deviation 5 (2026-10-03, after the landing, the Codex review of stage A, finding 2; no gate affected).** A reading is
+added: the storm partition of A0's coupled runs, written to a new file `W4b1e_partition.json` by
+`w4b1e_timing.py --gates partition`. It reports:
+- the gross capture;
+- the overflow returned to the host;
+- captured − returned;
+- the inventory and pending at rain-off;
+- the net wall exchange;
+- the spill;
+- the storm balance residual;
+- the whole-run ledger.
+
+It is post hoc and internal: a diagnostic, not an outcome metric and not a gate. `W4b1e_gates.json` is unchanged.
+
 **Build notes (not deviations).** `w4b_ladder.coupler_for` is `run_coupled`'s Coupler construction extracted unchanged
 so M21 cannot drift from it (A0-a's bit identity is the check; the existing suites are unchanged: network 176 passed
 + 3 skipped + 2 xfailed, cases 207). Under `feedback host=False` the coupled loop archives no `capture_diag_m3` (its
