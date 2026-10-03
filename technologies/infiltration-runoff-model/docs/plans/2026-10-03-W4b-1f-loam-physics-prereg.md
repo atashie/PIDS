@@ -667,3 +667,12 @@ omitted C1-off's prescribed source.**
   prediction is substituted.
 - **G-D** uses G-C's thresholds on every D run: host resid / rain ≤ 1e-3, network closure ≤ 1e-8 m³, the control's
   schedule identity.
+
+**Deviation 9 (2026-10-03, while C2 / C3 / D run, before G-C / G-D are evaluated): G-C's host term on C2.**
+- **The scale.** C2 has no rain, so "host resid / rain" has no denominator there. The host term is read against the
+  run's only external input, the supplied volume (150 L). On C3 and D it is read against the rain, as registered.
+- **The network term:** ≤ 1e-8 m³ on every run, as registered.
+- **Disclosed before this entry:** C2 L1's run log printed the coupler's whole-system residual, 2.22e-4 m³
+  (1.5e-3 of the supply).
+- **A failed G-C** on C2 means C2 is not read (its values are reported, labelled). C's reading ("contact", from C1)
+  does not depend on C2.
