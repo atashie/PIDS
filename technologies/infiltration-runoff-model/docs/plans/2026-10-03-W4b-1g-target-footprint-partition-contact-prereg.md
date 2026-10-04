@@ -536,3 +536,18 @@ set.**
   the full set at L4.
 - **C3′:** the contour twin with the same set at L1 / L2 / L4.
 - **The runs** go in parallel lanes (3 C3′ + 4 D processes on the Mac's 10 cores) under `caffeinate -s -i`.
+
+## 8. Post-landing review note (2026-10-04)
+
+**Source.** The Codex review `validation/sanity/W4b-1g_critical_review__2026-10-04.md` (untracked), integrated in the
+record's §11.
+
+**Nothing registered changed:**
+- no gate, reading, prediction or target;
+- no cited archive.
+
+**Corrected here:** deviation 4's sentence "the contrast is of size, not of definition" is wrong.
+- The meter's −25.72 L "dry part" includes −20.82 L in the top layer, which K does not model.
+- On K's layers and K's fringe split the matched resolved value is −7.09 L.
+- Below the top cell the resolved filling flux is a +10.76 L loss, the same sign as K1 and K2.
+- K's registered reading ("no contact candidate") and K1's and K2's C1-rule failures stand.

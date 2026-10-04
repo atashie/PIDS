@@ -9,6 +9,8 @@ the capture partition and the contact model.
     C3p  the contour box with the frozen set -> W4b1g_C3p_<level>.json
     D    V2b with the frozen set (L1 / L2 / L4 + attribution at L4) -> W4b1g_D_<run>.json
     W4b1g_summary   the gates and readings -> W4b1g_gates.json
+    review          the Codex review's diagnostics from the archives (record §11) -> W4b1g_review.json, W4b1g_D_A1_v2.json
+    review_storage  the paired storage over matched control volumes (record §11.6) -> W4b1g_review_storage.json
 
 Every run directory is fresh (an existing one is moved aside, never overwritten); a JSON once written is not rewritten.
 
@@ -830,7 +832,359 @@ def evaluate(out, log=print):
     return g
 
 
-STAGES = {"T": stage_T, "A1p": stage_A1p, "Tdense": stage_Tdense, "K0": stage_K0, "Kdev": stage_Kdev, "K2dev": stage_K2dev, "Khold": stage_Khold, "C3p": stage_C3p, "D": stage_D, "W4b1g_summary": evaluate}
+# ======================================================================================================================
+# The Codex review (validation/sanity/W4b-1g_critical_review__2026-10-04.md; record §11): diagnostics from the archives
+# only -- no gate, reading, target or cited archive changes
+# ======================================================================================================================
+H_AE_FILL = -1.0 / 14.5                                          # the fill's air entry [m]: K1's fringe threshold (h_ae,f)
+PAD_BANDS = {"0-5": list(range(0, 6)), "6-14": list(range(6, 15)), "15": [15]}     # below the band / the lumped band / the top cell
+
+
+def wall_layer_partition(frames, box, geom, h_ae=H_AE_FILL, bands=None):
+    """A2's wall meter on one phase's frames split by layer: the same face rates, initial zero-velocity replacement, signs
+    (+ = fill -> soil) and trapezoid as `fl.phase_meter`. Totals over all layers, the top layer and the layers below it; per
+    wall; by the meter's water level (wet: zc < the fill head); by K1's fringe threshold (above the fringe: zc > the fill
+    head - h_ae, every face when the fill holds no saturated cell); per layer band."""
+    walls = fl.wall_cells(box)
+    t = np.array([f["t"] for f in frames], float)
+    rates = []
+    for f in frames:
+        ok = bool(np.any(f["velx"]) or np.any(f["vely"]) or np.any(f["velz"]))
+        rates.append(fl.face_rates(f["velx"], f["vely"], f["velz"], box, geom["dx"], geom["dy"], geom["dz"], geom["dzs"]) if ok else None)
+    for i in reversed(range(len(rates))):
+        if rates[i] is None:
+            if i + 1 >= len(rates) or rates[i + 1] is None:
+                raise ValueError(f"frame {i}: no velocity field and no later frame to take it from")
+            rates[i] = rates[i + 1]
+    nz = frames[0]["press"].shape[0]
+    lay, wet, above = (np.zeros((len(frames), nz)) for _ in range(3))
+    by_wall = {w: np.zeros((len(frames), nz)) for w in fl.WALLS}
+    for n, (f, r) in enumerate(zip(frames, rates)):
+        h = fl.fill_head(f["press"], geom["zc"], box)
+        for part in fl.WALLS:
+            q = r[part]
+            jj, ii = walls[part]
+            zc = geom["zc"][:, jj, ii]
+            m_wet = (zc < h) if h is not None else np.zeros_like(zc, bool)
+            m_above = (zc > h - h_ae) if h is not None else np.ones_like(zc, bool)
+            by_wall[part][n] = q.sum(axis=1)
+            lay[n] += q.sum(axis=1)
+            wet[n] += np.where(m_wet, q, 0.0).sum(axis=1)
+            above[n] += np.where(m_above, q, 0.0).sum(axis=1)
+    w = 0.5 * np.diff(t)
+    integ = lambda y: (w[:, None] * (y[1:] + y[:-1])).sum(axis=0)          # per layer [m^3]
+    L_, W_, A_ = integ(lay), integ(wet), integ(above)
+    out = dict(all=float(L_.sum()), top=float(L_[-1]), below_top=float(L_[:-1].sum()), per_layer=L_.tolist(),
+               wet=float(W_.sum()), dry=float((L_ - W_).sum()), wet_top=float(W_[-1]), dry_top=float(L_[-1] - W_[-1]),
+               wet_below_top=float(W_[:-1].sum()), dry_below_top=float((L_ - W_)[:-1].sum()),
+               above_fringe_below_top=float(A_[:-1].sum()), fringe_or_wet_below_top=float((L_ - A_)[:-1].sum()),
+               by_wall={k: dict(all=float(integ(v).sum()), top=float(integ(v)[-1]), below_top=float(integ(v)[:-1].sum())) for k, v in by_wall.items()},
+               t0=float(t[0]), t1=float(t[-1]), frames=len(frames), h_ae=h_ae)
+    if bands:
+        out["bands"] = {k: float(L_[list(idx)].sum()) for k, idx in bands.items()}
+    return out
+
+
+def _paired_at(t, ctl, feat):
+    """The paired reduction control - feature at times t; each cumulative (times, values) linear inside its intervals."""
+    return np.interp(t, *ctl) - np.interp(t, *feat)
+
+
+def curve_gap(rep, res):
+    """The largest |represented - resolved| paired reduction on the union of the four series' time axes (inside the common
+    span); rep / res = (control (t, cum), feature (t, cum))."""
+    axes = [np.asarray(a[0], float) for a in rep + res]
+    t = np.unique(np.concatenate(axes))
+    t = t[(t >= max(a[0] for a in axes)) & (t <= min(a[-1] for a in axes))]
+    d = _paired_at(t, *rep) - _paired_at(t, *res)
+    i = int(np.argmax(np.abs(d)))
+    return dict(max_abs=float(abs(d[i])), signed=float(d[i]), t=float(t[i]), n=int(t.size))
+
+
+def flag_table(z):
+    """The interface loop's flagged booked chunks: index (chunk ending at times[index]), end time, scaled residual, the
+    booked attempt's iterations and halvings."""
+    f = np.asarray(z["fb_flag"], bool)
+    idx = np.flatnonzero(f)
+    return dict(count=int(idx.size), chunks=int(f.size - 1),
+                flagged=[dict(index=int(i), t_end=float(z["times"][i]), resid=float(z["fb_resid"][i]), iters=int(z["fb_iters"][i]),
+                              halvings=int(z["fb_halvings"][i])) for i in idx])
+
+
+def barrier_counts(wd):
+    """The reduced faces (< 1) in a run's FlowBarrier fields."""
+    return {k: int((fl._read_pfb(os.path.join(wd, f"{k}.pfb")) < 1.0).sum()) for k in ("fbx", "fby", "fbz")}
+
+
+def _dense_name(tag):
+    v = fl.RES_RUNS[tag]
+    return f"{v[:v.rfind('_g')]}_fm{DENSE_MULT}{v[v.rfind('_g'):]}"
+
+
+def _review_contact(out_1f=OUT_1F, log=print):
+    """§1 of the review: C1-on / C1-off's resolved walls by layer and fringe on W4b-1f's phase endpoints; K-dev beside."""
+    c1 = _load_json(out_1f, "W4b1f_C_C1r")
+    res = {}
+    for lab in ("on", "off"):
+        r = c1[lab]
+        frames = fl.resolved_series(r["wd"], r["run"])
+        g = fl.resolved_geom(r["wd"], r["run"])
+        ph = {}
+        for k, (a, b) in r["phase_index"].items():
+            p = wall_layer_partition(frames[a:b + 1], fl.RES_BOX_C, g)
+            p["reproduces_meter_W"] = bool(abs(p["all"] - r["meter"][k]["W"]) <= 1e-12)
+            p["reproduces_meter_dry"] = bool(abs(p["dry"] - r["meter"][k]["W_dry"]) <= 1e-12)
+            ph[k] = p
+            log(f"  review C1-{lab} {k}: all {p['all'] / L:+.3f} top {p['top'] / L:+.3f} below {p['below_top'] / L:+.3f} L; dry {p['dry'] / L:+.3f} "
+                f"(top {p['dry_top'] / L:+.3f}); above the fringe below the top {p['above_fringe_below_top'] / L:+.3f} L")
+        res[lab] = ph
+    Kd, K2 = _load_json(OUT, "W4b1g_Kdev"), _load_json(OUT, "W4b1g_K2dev")
+    res["K"] = dict(K1={lab: dict(E=r["E_by_phase"], Ew=r.get("Ew_by_phase"), Ed=r.get("Ed_by_phase")) for lab, r in Kd["K1"].items()},
+                    K2={lab: dict(E=r["E_by_phase"], Ew=r.get("Ew_by_phase"), Ed=r.get("Ed_by_phase")) for lab, r in K2["K2"].items()})
+    return res
+
+
+def _review_pad(out, log=print):
+    """§1 and §4 of the review: the pad references' storm walls by layer and band (archived amp864 / amp86.4, dense amp864),
+    and A2's meter on the dense amp864 storm and recession (W and the whole-fill closure)."""
+    res = {}
+    for key, tag, root, name in (("amp864_archived", "amp864", fl.REF_RUNS, None), ("amp86.4_archived", "amp86.4", fl.REF_RUNS, None),
+                                 ("amp864_dense", "amp864", os.path.join(out, "T_dense", "runs"), _dense_name("amp864"))):
+        run = fl.ResolvedRun(tag, root, name=name)
+        fs = run.frames("storm")
+        g = run.geom(fs[0]["press"])
+        p = wall_layer_partition(fs, fl.FILL_BOX, g, bands=PAD_BANDS)
+        m = fl.phase_meter(fs, fl.FILL_BOX, g)
+        p["meter_storm"] = {k: m[k] for k in ("W", "W_wet", "W_dry", "dS", "top", "bottom", "resid", "gross_intake", "validated")}
+        if key == "amp864_dense":
+            fr = run.frames("rec")
+            mr = fl.phase_meter(fr, fl.FILL_BOX, g)
+            p["meter_recession"] = {k: mr[k] for k in ("W", "W_wet", "W_dry", "dS", "top", "bottom", "resid", "gross_intake", "validated")}
+            p["recession"] = wall_layer_partition(fr, fl.FILL_BOX, g, bands=PAD_BANDS)
+            del fr
+        del fs
+        res[key] = p
+        log(f"  review pad {key} storm: all {p['all'] / L:+.3f} top {p['top'] / L:+.3f} below {p['below_top'] / L:+.3f} L; bands "
+            f"{ {k: round(v / L, 3) for k, v in p['bands'].items()} }; meter W {p['meter_storm']['W'] / L:+.3f} resid {p['meter_storm']['resid'] / L:+.3f} L")
+    A = _load_json(OUT_1F, "W4b1f_A")
+    res["archived_A2"] = {tag: dict(W=A["A2"][tag]["storm"]["W"], resid=A["A2"][tag]["storm"]["resid"]) for tag in ("amp864", "amp86.4")}
+    return res
+
+
+def _review_runs(out):
+    """§2 and §3 of the review: the seven coupled runs' end / 0.2-d reductions, storm exchange, flags; the barrier fields."""
+    res = {}
+    for tag in [f"D_{n}" for n, _lv, _s in d_runs()] + [f"C3p_{lv}" for lv in C3P_LEVELS]:
+        z = fl._npz(os.path.join(out, tag, "coupled.npz"))
+        res[tag] = dict(flags=flag_table(z))
+        if tag.startswith("D_"):
+            d = _load_json(out, f"W4b1g_{tag}")
+            res[tag].update(arrest=d["dQ_gap_m3"], gap_reduction_0p2=d["gap_reduction_0p2"], storm_exchange=d["storm_exchange"],
+                            per_chunk_peak=d["hydro"]["per_chunk"])
+    res["barriers"] = {tag: barrier_counts(os.path.join(out, tag)) for tag in ("D_full_L4", "C3p_L4")}
+    return res
+
+
+def table_A1_v2(out, Td, pad, levels=("L1", "L2", "L4"), prefix="D_full_"):
+    """The D comparison against the corrected (dense, overlandsum) reference at every horizon, by phase increment and over
+    the whole curve; the archived overlandsum and the superseded Manning series beside it; storage components from the
+    dense references' fields (W4b1g_D_A1.json is kept as cited)."""
+    b, f = Td["runs"]["base"], Td["runs"]["amp864"]
+    ab, af = Td["archived"]["base"], Td["archived"]["amp864"]
+    res_d = {k: ((b["edges"], b["lanes_cum"][k]), (f["edges"], f["lanes_cum"][k])) for k in ("gap", "all")}
+    res_a = {k: ((ab["edges"], ab["lanes_cum"][k]), (af["edges"], af["lanes_cum"][k])) for k in ("gap", "all")}
+    res_m = {k: ((ab["edges"], ab["manning_frames"][f"{k}_cum"]), (af["edges"], af["manning_frames"][f"{k}_cum"])) for k in ("gap", "all")}
+    rep, rows = {}, []
+    for lv in levels:
+        z = fl._npz(os.path.join(out, f"{prefix}{lv}", "coupled.npz"))
+        zc = fl._npz(os.path.join(out, f"{prefix}{lv}_ctl", "control.npz"))
+        rc = fl.RepresentedRun(os.path.join(out, f"{prefix}{lv}"), "coupled.npz")
+        rk = fl.RepresentedRun(os.path.join(out, f"{prefix}{lv}_ctl"), "control.npz")
+        zones = fl.zone_masks_represented((rc.nz, rc.ny, rc.nx))
+        rc.st, rk.st = rc.storages(zones), rk.storages(zones)
+        rep[lv] = dict(lanes={k: ((np.asarray(zc[f"lane_{k}"])[0], np.asarray(zc[f"lane_{k}"])[1]), (np.asarray(z[f"lane_{k}"])[0], np.asarray(z[f"lane_{k}"])[1]))
+                              for k in ("gap", "all")}, rc=rc, rk=rk)
+    at = lambda pair, h: float(_paired_at(np.array([h]), *pair)[0])
+    rain_to = lambda h: RATE * min(h, STORM) * 3.0 * 4.8
+
+    def add(name, label, budget, vals, dense=None, archived=None, manning=None, scale=None, unit="m^3", **extra):
+        spread, bud, ok = fl.adequacy(vals, budget, scale) if budget else (float(max(vals) - min(vals)), None, None)
+        rows.append(dict(quantity=name, label=label, unit=unit, values=dict(zip(levels, map(float, vals))), spread=spread, budget_kind=budget,
+                         budget=bud, adequate=ok, resolved_dense=dense, resolved_archived=archived, resolved_manning_superseded=manning,
+                         discrepancy_dense=(None if dense is None else float(vals[-1] - dense)), **extra))
+
+    for k, kind in (("gap", "arrest"), ("all", "pp")):
+        for h in (0.1, 0.2, 0.3, 0.6, 0.9):
+            add(f"dQ_{k} @{h:g}d", "OUTCOME", kind, [at(rep[lv]["lanes"][k], h) for lv in levels], at(res_d[k], h), at(res_a[k], h), at(res_m[k], h),
+                scale=rain_to(h) if kind == "pp" else None)
+        for ph, (h0, h1) in (("storm", (0.0, STORM)), ("recession", (STORM, T_END))):
+            add(f"dQ_{k} increment, {ph}", "OUTCOME", kind, [at(rep[lv]["lanes"][k], h1) - at(rep[lv]["lanes"][k], h0) for lv in levels],
+                at(res_d[k], h1) - at(res_d[k], h0), at(res_a[k], h1) - at(res_a[k], h0), at(res_m[k], h1) - at(res_m[k], h0),
+                scale=rain_to(h1) if kind == "pp" else None)
+        gaps = {lv: curve_gap(rep[lv]["lanes"][k], res_d[k]) for lv in levels}
+        add(f"dQ_{k}: largest |represented - dense| on the union of times", "OUTCOME", None, [gaps[lv]["max_abs"] for lv in levels],
+            None, None, None, at_time={lv: gaps[lv]["t"] for lv in levels}, signed={lv: gaps[lv]["signed"] for lv in levels})
+    # paired storage and its components at rain-off and the end (represented: A3's convention; resolved: the dense fields)
+    for kst, h in (("rain_off", STORM), ("end", T_END)):
+        comps = {}
+        for lv in levels:
+            rc, rk = rep[lv]["rc"], rep[lv]["rk"]
+            V, pend = fl._network_terms(rc.z)
+            i = rc.st[kst]["index"]
+            comps[lv] = dict(dS_host=rc.st[kst]["total"] - rc.st["t0"]["total"], dV_network=float(V[i] - V[0]), pending=float(pend[i]),
+                             dPond=rc.st[kst]["pond"] - rc.st["t0"]["pond"], ctl_dS_host=rk.st[kst]["total"] - rk.st["t0"]["total"],
+                             ctl_dPond=rk.st[kst]["pond"] - rk.st["t0"]["pond"])
+        P = [fl.paired_P({q: comps[lv][q] for q in ("dS_host", "dV_network", "pending", "dPond")},
+                         dict(dS_host=comps[lv]["ctl_dS_host"], dPond=comps[lv]["ctl_dPond"])) for lv in levels]
+        dres = {}
+        for which, R in (("dense", Td["runs"]), ("archived", Td["archived"])):
+            s = lambda tag, q: R[tag]["storage"][kst][q] - R[tag]["storage"]["t0"][q]
+            dres[which] = dict(feature_dS=s("amp864", "S"), feature_dPond=s("amp864", "pond"), control_dS=s("base", "S"), control_dPond=s("base", "pond"))
+            dres[which]["P"] = (dres[which]["feature_dS"] + dres[which]["feature_dPond"]) - (dres[which]["control_dS"] + dres[which]["control_dPond"])
+        add(f"paired storage P {kst}", "OUTCOME", "pp", P, dres["dense"]["P"], dres["archived"]["P"], None, scale=rain_to(h),
+            components=comps, resolved_components=dres)
+    # the storm / recession wall exchange (represented + = network -> host; resolved W + = fill -> soil), by layer on the reference
+    for ph, mkey, pkey in (("storm", "meter_storm", None), ("recession", "meter_recession", "recession")):
+        vals = []
+        for lv in levels:
+            d = _load_json(out, f"W4b1g_{prefix}{lv}")
+            vals.append(float(d["storm_exchange"] if ph == "storm" else d["recession_exchange"]))
+        part = pad["amp864_dense"] if ph == "storm" else pad["amp864_dense"]["recession"]
+        A = _load_json(OUT_1F, "W4b1f_A")
+        add(f"wall exchange net, {ph}", "INTERNAL", None, vals, pad["amp864_dense"][mkey]["W"], A["A2"]["amp864"][ph]["W"], None,
+            resolved_dense_by_layer=dict(top=part["top"], below_top=part["below_top"], bands=part.get("bands")))
+    return dict(rows=rows, levels=list(levels),
+                note=("represented = W4b-1g D_full_<lv> + _ctl (lane_gap / lane_all); resolved_dense = W4b1g_Tdense.json's overlandsum lanes and "
+                      "storage on the 10x reruns (the target's meter); resolved_archived = the same meter on the archived 40 + 40 frames; "
+                      "resolved_manning_superseded = the Manning series W4b1g_D_A1.json used; cumulative series linear inside their "
+                      "intervals; discrepancy_dense = L4 - dense. Supersedes nothing: W4b1g_D_A1.json is kept as cited."))
+
+
+def paired_decomposition(rep, res):
+    """The paired storage P (feature - control: host + network + pending + pond) of the represented and the resolved side,
+    and P_rep - P_res split over matched control volumes (each term + = the represented side holds more):
+    network_vs_fill = the network's content - the resolved fill's rise; footprint_<part> = the represented footprint part's
+    feature - control + the resolved control's loam rise in the matching part of the fill (sealed <-> rows of the sump line
+    below the top cell; top <-> their top cell; tail <-> the fill rows past the sump line); outside = the represented
+    (feature - control) outside the footprint - the resolved one outside the fill; pond. rep: f(sealed, sump_top, tail,
+    outside, pond, network), c(sealed, sump_top, tail, outside, pond); res: f(fill, outside, pond), c(fill_sealed, fill_top,
+    fill_tail, outside, pond) -- storage changes from t = 0 [m^3]."""
+    rf, rc, sf, sc = rep["f"], rep["c"], res["f"], res["c"]
+    P_rep = sum(rf[k] for k in ("sealed", "sump_top", "tail", "outside", "pond", "network")) - sum(rc[k] for k in ("sealed", "sump_top", "tail", "outside", "pond"))
+    P_res = sum(sf[k] for k in ("fill", "outside", "pond")) - sum(sc[k] for k in ("fill_sealed", "fill_top", "fill_tail", "outside", "pond"))
+    return dict(P_rep=P_rep, P_res=P_res, excess=P_rep - P_res, network_vs_fill=rf["network"] - sf["fill"],
+                footprint_sealed=(rf["sealed"] - rc["sealed"]) + sc["fill_sealed"], footprint_top=(rf["sump_top"] - rc["sump_top"]) + sc["fill_top"],
+                footprint_tail=(rf["tail"] - rc["tail"]) + sc["fill_tail"],
+                outside=(rf["outside"] - rc["outside"]) - (sf["outside"] - sc["outside"]), pond=(rf["pond"] - rc["pond"]) - (sf["pond"] - sc["pond"]))
+
+
+def _rep_parts(shape, col=fl.SUMP_COL, rows=fl.SUMP_ROWS, fill_rows=21):
+    """The represented pad's footprint parts: the sealed cells (the sump line below the top cell), the sump line's top
+    cells, the tail (the sump column's rows past the sump line inside the fill's 4.2 m), the rest."""
+    nz = shape[0]
+    m = {k: np.zeros(shape, bool) for k in ("sealed", "sump_top", "tail")}
+    rows = list(rows)
+    m["sealed"][:nz - 1, rows, col] = True
+    m["sump_top"][nz - 1, rows, col] = True
+    m["tail"][:, rows[-1] + 1:fill_rows, col] = True
+    m["outside"] = ~(m["sealed"] | m["sump_top"] | m["tail"])
+    return m
+
+
+def _res_parts(shape, box=fl.FILL_BOX, line_rows=len(fl.SUMP_ROWS)):
+    """The resolved fill (FILL_BOX: rows 0-20, columns 22-25, every layer -- the fill cells by permeability) split as the
+    represented footprint: rows of the sump line below the top cell, their top cells, the rows past the line; the rest."""
+    r0, r1, c0, c1 = box
+    nz = shape[0]
+    fill = fl.box_mask(shape, box)
+    m = {k: np.zeros(shape, bool) for k in ("fill_sealed", "fill_top", "fill_tail")}
+    m["fill_sealed"][:nz - 1, r0:r0 + line_rows, c0:c1 + 1] = True
+    m["fill_top"][nz - 1, r0:r0 + line_rows, c0:c1 + 1] = True
+    m["fill_tail"][:, r0 + line_rows:r1 + 1, c0:c1 + 1] = True
+    return dict(fill=fill, outside=~fill, **m)
+
+
+def stage_review_storage(out, levels=("L1", "L2", "L4"), log=print):
+    """Record §11.6: the paired storage at rain-off and the end over matched control volumes (D's full set against the dense
+    reference; the base run beside it) -> W4b1g_review_storage.json (written once)."""
+    if _load_json(out, "W4b1g_review_storage") is not None:
+        raise SystemExit("W4b1g_review_storage.json exists (immutable)")
+    dense = os.path.join(out, "T_dense", "runs")
+    res_side = {}
+    for tag in ("amp864", "base"):
+        run = fl.ResolvedRun(tag, dense, name=_dense_name(tag))
+        K = run._field("storm", "perm_x")
+        parts = _res_parts((run.nz, run.ny, run.nx))
+        if tag == "amp864" and not np.array_equal(K > K.min(), parts["fill"]):
+            raise ValueError("FILL_BOX is not the fill (by permeability)")
+        st = lambda f, m: fl.storage(f["press"], f["satur"], run.por, run.ss, run.vol, m)
+        f0 = run.frame("storm", 0, False)
+        res_side[tag] = {}
+        for k, (ph, i) in (("rain_off", ("storm", run.nframes["storm"] - 1)), ("end", ("rec", run.nframes["rec"] - 1))):
+            f = run.frame(ph, i, False)
+            res_side[tag][k] = {q: st(f, m) - st(f0, m) for q, m in parts.items()}
+            res_side[tag][k]["pond"] = fl.pond_volume(f["press"], run.dx, run.dy) - fl.pond_volume(f0["press"], run.dx, run.dy)
+            res_side[tag][k]["t"] = f["t"]
+            res_side[tag][k]["min_satur_outside"] = float(f["satur"][parts["outside"]].min())
+    out_d = dict(prereg=PREREG, review="validation/sanity/W4b-1g_critical_review__2026-10-04.md", resolved=res_side, runs={})
+    for name in [f"full_{lv}" for lv in levels] + ["base_L4"]:
+        rc = fl.RepresentedRun(os.path.join(out, f"D_{name}"), "coupled.npz")
+        rk = fl.RepresentedRun(os.path.join(out, f"D_{name}_ctl"), "control.npz")
+        parts = _rep_parts((rc.nz, rc.ny, rc.nx))
+        V, pend = fl._network_terms(rc.z)
+        sides = {}
+        for lab, rr in (("f", rc), ("c", rk)):
+            p0, s0 = rr.state(0)
+            sides[lab] = {}
+            for k in ("rain_off", "end"):
+                i = rr.index_rain_off() if k == "rain_off" else rr.times.size - 1
+                p, s = rr.state(i)
+                d = {q: fl.storage(p, s, rr.por, rr.ss, rr.vol, m) - fl.storage(p0, s0, rr.por, rr.ss, rr.vol, m) for q, m in parts.items()}
+                d["pond"] = fl.pond_volume(p, rr.dx, rr.dy) - fl.pond_volume(p0, rr.dx, rr.dy)
+                d["t"] = float(rr.times[i])
+                d["min_satur_outside"] = float(s[parts["outside"]].min())
+                if lab == "f":
+                    d["network"] = float(V[i] - V[0] + pend[i])
+                sides[lab][k] = d
+        dec = {}
+        for k in ("rain_off", "end"):
+            rf = {q: sides["f"][k][q] for q in ("sealed", "sump_top", "tail", "outside", "pond", "network")}
+            rcc = {q: sides["c"][k][q] for q in ("sealed", "sump_top", "tail", "outside", "pond")}
+            sf = dict(fill=res_side["amp864"][k]["fill"], outside=res_side["amp864"][k]["outside"], pond=res_side["amp864"][k]["pond"])
+            sc = {q: res_side["base"][k][q] for q in ("fill_sealed", "fill_top", "fill_tail", "outside", "pond")}
+            dec[k] = paired_decomposition(dict(f=rf, c=rcc), dict(f=sf, c=sc))
+            log(f"  storage {name} {k}: P_rep {dec[k]['P_rep'] / L:.3f} P_res {dec[k]['P_res'] / L:.3f} excess {dec[k]['excess'] / L:+.3f} L = "
+                + ", ".join(f"{q} {dec[k][q] / L:+.3f}" for q in ("network_vs_fill", "footprint_sealed", "footprint_top", "footprint_tail", "outside", "pond")))
+        out_d["runs"][name] = dict(sides=sides, decomposition=dec)
+    out_d["units"] = "m^3 (storage change from t = 0); + = the represented side holds more"
+    _save_json(out, "W4b1g_review_storage", out_d)
+    return out_d
+
+
+def stage_review(out, log=print):
+    """The Codex review's diagnostics (record §11) -> W4b1g_review.json and W4b1g_D_A1_v2.json (each written once)."""
+    if _load_json(out, "W4b1g_review") is not None:
+        raise SystemExit("W4b1g_review.json exists (immutable)")
+    t0 = time.perf_counter()
+    Td = _load_json(out, "W4b1g_Tdense")
+    contact = _review_contact(log=log)
+    pad = _review_pad(out, log=log)
+    runs = _review_runs(out)
+    target = dict(closures_dense={k: r["closure_end"] for k, r in Td["runs"].items()},
+                  closures_archived={k: r["closure_end"] for k, r in Td["archived"].items()}, paired_dense=Td["gate"]["paired"],
+                  arrest_dense=Td["arrest_ref"], arrest_archived=Td["archived_arrest"]["overlandsum"],
+                  arrest_change=Td["arrest_ref"] - Td["archived_arrest"]["overlandsum"])
+    res = dict(prereg=PREREG, review="validation/sanity/W4b-1g_critical_review__2026-10-04.md", contact=contact, pad=pad, runs=runs,
+               target=target, units="m^3; W + = fill -> soil; represented exchange + = network -> host")
+    res["wall_s"] = time.perf_counter() - t0
+    _save_json(out, "W4b1g_review", res)
+    if _load_json(out, "W4b1g_D_A1_v2") is None:
+        _save_json(out, "W4b1g_D_A1_v2", table_A1_v2(out, Td, pad))
+    log(f"  review: {res['wall_s']:.0f} s")
+    return res
+
+
+STAGES = {"T": stage_T, "A1p": stage_A1p, "Tdense": stage_Tdense, "K0": stage_K0, "Kdev": stage_Kdev, "K2dev": stage_K2dev, "Khold": stage_Khold, "C3p": stage_C3p, "D": stage_D, "W4b1g_summary": evaluate, "review": stage_review, "review_storage": stage_review_storage}
 
 
 def main():

@@ -451,3 +451,102 @@ def test_vertical_convergence_and_the_resolved_mapping():
     out = fl.resolved_vconv(frames, cfg, 0.0625)
     assert np.array_equal(out[0], out[1])
     assert out[1][5, 0, 0] == pytest.approx(0.4 / 0.0625) and out[1][4, 0, 0] == pytest.approx(-0.4 / 0.0625) and out[1][5, 0, 1] == 0.0
+
+
+# ---- the Codex review's partitions (record §11, 2026-10-04) -------------------------------------------------------
+def _box_frames(nz=3, ny=4, nx=5, box=(0, 1, 1, 2), heads=(None, 0.8, 1.6)):
+    """Synthetic frames on a 1 m grid: per-layer side-wall rates (+ = out of the box) set through velx; frame 0 all zero
+    (ParFlow's initial frame), the fill head per frame set through the box's pressure."""
+    r0, r1, c0, c1 = box
+    zc = (np.arange(nz) + 0.5)[:, None, None] * np.ones((nz, ny, nx))
+    frames = []
+    for i, h in enumerate(heads):
+        velx, vely, velz = np.zeros((nz, ny, nx + 1)), np.zeros((nz, ny + 1, nx)), np.zeros((nz + 1, ny, nx))
+        if i > 0:
+            for k in range(nz):
+                velx[k, r0:r1 + 1, c1 + 1] = (k + 1) * i        # side_hi: + out
+                velx[k, r0:r1 + 1, c0] = 0.5 * i                 # side_lo: + into the box (-> a gain of 0.5 i per row)
+        press = -np.ones((nz, ny, nx))
+        if h is not None:
+            press[:, r0:r1 + 1, c0:c1 + 1] = np.where(zc[:, r0:r1 + 1, c0:c1 + 1] < h, h - zc[:, r0:r1 + 1, c0:c1 + 1], -0.5)
+        frames.append(dict(t=0.1 * i, press=press, satur=np.ones((nz, ny, nx)), velx=velx, vely=vely, velz=velz))
+    geom = dict(dx=1.0, dy=1.0, dz=1.0, dzs=np.ones(nz), por=np.full((nz, ny, nx), 0.4), ss=np.zeros((nz, ny, nx)),
+                vol=np.ones((nz, ny, nx)), zc=zc, psi0=-np.ones((nz, ny, nx)))
+    return frames, box, geom
+
+
+def test_wall_layer_partition_reproduces_the_meter_and_splits_it():
+    g = _g()
+    import w4b1f_loam as fl
+    frames, box, geom = _box_frames()
+    m = fl.phase_meter(frames, box, geom)
+    p = g.wall_layer_partition(frames, box, geom, h_ae=-0.25, bands={"0": [0], "1-2": [1, 2]})
+    assert p["all"] == pytest.approx(m["W"], abs=1e-15)
+    assert p["wet"] + p["dry"] == pytest.approx(m["W"], abs=1e-15) and p["wet"] == pytest.approx(m["W_wet"], abs=1e-15)
+    assert p["top"] + p["below_top"] == pytest.approx(p["all"], abs=1e-15)
+    assert sum(p["per_layer"]) == pytest.approx(p["all"], abs=1e-15)
+    assert sum(p["bands"].values()) == pytest.approx(p["all"], abs=1e-15)
+    # per layer: frame 0 takes frame 1's rates (2 rows x ((k + 1) - 0.5) x i); trapezoid over 0.1-d frames with i = 1, 1, 2
+    per = [2 * ((k + 1) - 0.5) * (0.1 * (1 + 1) / 2 + 0.1 * (1 + 2) / 2) for k in range(3)]
+    assert np.allclose(p["per_layer"], per, atol=1e-15)
+    assert p["top"] == pytest.approx(per[2]) and p["below_top"] == pytest.approx(per[0] + per[1])
+    # K1's fringe: above it = zc > head - h_ae (head 0.8: zc 1.5, 2.5 above 1.05; head 1.6: zc 2.5 above 1.85); no head -> all
+    w = np.array([2 * ((k + 1) - 0.5) for k in range(3)])
+    above = [w * 1, w * 1 * np.array([0, 1, 1]), w * 2 * np.array([0, 0, 1])]          # frames 0 (= frame 1's rates, no head), 1, 2
+    series = [a[:2].sum() for a in above]
+    want = 0.1 * (series[0] + series[1]) / 2 + 0.1 * (series[1] + series[2]) / 2
+    assert p["above_fringe_below_top"] == pytest.approx(want, abs=1e-15)
+    assert p["above_fringe_below_top"] + p["fringe_or_wet_below_top"] == pytest.approx(p["below_top"], abs=1e-15)
+    assert p["by_wall"]["side_lo"]["all"] < 0 < p["by_wall"]["side_hi"]["all"]
+
+
+def test_curve_gap_on_the_union_of_both_time_axes():
+    g = _g()
+    ctl_r = (np.array([0.0, 0.5, 1.0]), np.array([0.0, 5.0, 6.0]))
+    feat_r = (np.array([0.0, 0.5, 1.0]), np.array([0.0, 1.0, 2.0]))            # reduction 0, 4, 4
+    ctl_x = (np.array([0.0, 0.25, 1.0]), np.array([0.0, 4.0, 7.0]))
+    feat_x = (np.array([0.0, 0.25, 1.0]), np.array([0.0, 1.0, 4.0]))           # reduction 0, 3, 3
+    c = g.curve_gap((ctl_r, feat_r), (ctl_x, feat_x))
+    # on the union {0, 0.25, 0.5, 1}: rep 0, 2, 4, 4; res 0, 3, 3, 3 -> the largest |gap| 1.0 at 0.25 (first of the ties)
+    assert c["n"] == 4 and c["max_abs"] == pytest.approx(1.0) and c["t"] == pytest.approx(0.25) and c["signed"] == pytest.approx(-1.0)
+
+
+def test_flag_table_reads_the_booked_flags():
+    g = _g()
+    z = dict(times=np.array([0.0, 0.1, 0.2, 0.3]), fb_flag=np.array([False, False, True, False]),
+             fb_resid=np.array([0.0, 0.5, 3.2, 0.1]), fb_iters=np.array([0, 3, 8, 2]), fb_halvings=np.array([0, 0, 2, 0]))
+    t = g.flag_table(z)
+    assert t["count"] == 1 and t["chunks"] == 3
+    assert t["flagged"] == [dict(index=2, t_end=0.2, resid=3.2, iters=8, halvings=2)]
+
+
+def test_barrier_counts(tmp_path):
+    from parflow.tools.io import write_pfb
+    g = _g()
+    a = np.ones((2, 3, 4))
+    a[0, 1, 2] = a[1, 1, 2] = 1e-6
+    write_pfb(str(tmp_path / "fbx.pfb"), a, dx=1.0, dy=1.0, dz=1.0)
+    write_pfb(str(tmp_path / "fby.pfb"), np.ones((2, 3, 4)), dx=1.0, dy=1.0, dz=1.0)
+    b = np.ones((2, 3, 4)); b[0, 0, 0] = 1e-6
+    write_pfb(str(tmp_path / "fbz.pfb"), b, dx=1.0, dy=1.0, dz=1.0)
+    assert g.barrier_counts(str(tmp_path)) == dict(fbx=2, fby=0, fbz=1)
+
+
+def test_paired_decomposition_closes_and_names_the_footprint_parts():
+    g = _g()
+    rep = dict(f=dict(sealed=0.0, sump_top=0.4, tail=2.0, outside=10.0, pond=0.3, network=20.0),
+               c=dict(sealed=4.0, sump_top=0.4, tail=2.0, outside=10.5, pond=0.2))
+    res = dict(f=dict(fill=21.0, outside=10.2, pond=0.1),
+               c=dict(fill_sealed=4.0, fill_top=0.5, fill_tail=2.2, outside=10.4, pond=0.3))
+    d = g.paired_decomposition(rep, res)
+    P_rep = (rep["f"]["sealed"] + rep["f"]["sump_top"] + rep["f"]["tail"] + rep["f"]["outside"] + rep["f"]["network"] + rep["f"]["pond"]) \
+        - (rep["c"]["sealed"] + rep["c"]["sump_top"] + rep["c"]["tail"] + rep["c"]["outside"] + rep["c"]["pond"])
+    P_res = (res["f"]["fill"] + res["f"]["outside"] + res["f"]["pond"]) \
+        - (res["c"]["fill_sealed"] + res["c"]["fill_top"] + res["c"]["fill_tail"] + res["c"]["outside"] + res["c"]["pond"])
+    assert d["P_rep"] == pytest.approx(P_rep) and d["P_res"] == pytest.approx(P_res)
+    parts = ("network_vs_fill", "footprint_sealed", "footprint_top", "footprint_tail", "outside", "pond")
+    assert sum(d[k] for k in parts) == pytest.approx(P_rep - P_res, abs=1e-12)
+    assert d["network_vs_fill"] == pytest.approx(20.0 - 21.0)
+    assert d["footprint_sealed"] == pytest.approx((0.0 - 4.0) + 4.0)          # sealed on both sides
+    assert d["footprint_top"] == pytest.approx((0.4 - 0.4) + 0.5)             # the host keeps the top cell's loam
+    assert d["footprint_tail"] == pytest.approx((2.0 - 2.0) + 2.2)            # ... and the rows without a sump cell
