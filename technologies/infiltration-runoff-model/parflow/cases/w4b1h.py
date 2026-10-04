@@ -10,6 +10,7 @@ accounting, the trench interface, and where the contact errs.
     D     V2b with {M23, M24, M25, M26} at L1 / L2 / L4 + the tail-only attribution at L4 -> W4b1h_D_<run>.json
     I2m   I-2 on D full L4 with M26 -> W4b1h_I2_M26.json
     W4b1h_summary   the gates and readings -> W4b1h_gates.json
+    review  archives only: the Codex review's numbers recomputed (record §10) -> W4b1h_review.json
 
 Every run directory is fresh (an existing one is moved aside, never overwritten); a JSON once written is not rewritten.
 W4b-1g's archives (~/parflow-runs/w4b1g) are read only.
@@ -958,9 +959,237 @@ def evaluate(out, log=print):
     return res
 
 
+# ======================================================================================================================
+# The Codex review (validation/sanity/W4b-1h_critical_review__2026-10-04.md): read only, every number recomputed from the
+# archives -> W4b1h_review.json (record §10). No native run; no gate, reading or cited archive changes.
+# ======================================================================================================================
+REVIEW = "validation/sanity/W4b-1h_critical_review__2026-10-04.md"
+C1_GROUPS = {"0-5": list(range(0, 6)), "6-11": list(range(6, 12)), "12-14": list(range(12, 15))}
+TOP_TIMES = (0.050344, 0.100688, 0.129766, 0.2005, 0.9)                 # the review's §2 states on D m26 L4 [d]
+
+
+def depth_errors(model, resolved, groups=C1_GROUPS):
+    """Per-layer model - resolved over the same layers [m^3]: the net error, the sum of |layer errors| (what the net hides)
+    and the grouped-depth values and errors."""
+    m, r = np.asarray(model, float), np.asarray(resolved, float)
+    e = m - r
+    grp = {k: dict(model=float(m[list(ix)].sum()), resolved=float(r[list(ix)].sum()), error=float(e[list(ix)].sum())) for k, ix in groups.items()}
+    return dict(net=float(e.sum()), abs_sum=float(np.abs(e).sum()), groups=grp, grouped_abs_sum=float(sum(abs(v["error"]) for v in grp.values())))
+
+
+def wall_parts_by_layer(frames, box, k0, k1, geom):
+    """Per wall part (fl.WALLS) and layer k0..k1, the phase integral [m^3] (+ = out of the volume): cv_meter's face rates,
+    initial zero-velocity rule and trapezoid, kept apart by part."""
+    t = np.array([f["t"] for f in frames], float)
+    rates = []
+    for f in frames:
+        ok = bool(np.any(f["velx"]) or np.any(f["vely"]) or np.any(f["velz"]))
+        rates.append(cv_rates(f["velx"], f["vely"], f["velz"], box, k0, k1, geom["dx"], geom["dy"], geom["dz"], geom["dzs"]) if ok else None)
+    for i in reversed(range(len(rates))):
+        if rates[i] is None:
+            if i + 1 >= len(rates) or rates[i + 1] is None:
+                raise ValueError(f"frame {i}: no velocity field and no later frame to take it from")
+            rates[i] = rates[i + 1]
+    w = 0.5 * np.diff(t)
+    out = {}
+    for part in fl.WALLS:
+        y = np.array([r[part].sum(axis=1) for r in rates])                 # (frames, layers)
+        out[part] = (w[:, None] * (y[1:] + y[:-1])).sum(axis=0).tolist()
+    return out
+
+
+def bands_by_part(parts, bands, k0=0):
+    """{band: sides, ends, end_lo, end_hi, all} from wall_parts_by_layer's per-layer integrals [m^3]."""
+    out = {}
+    for b, idx in bands.items():
+        ix = [k - k0 for k in idx]
+        v = {q: float(np.asarray(parts[q])[ix].sum()) for q in fl.WALLS}
+        out[b] = dict(sides=v["side_lo"] + v["side_hi"], ends=v["end_lo"] + v["end_hi"], end_lo=v["end_lo"], end_hi=v["end_hi"])
+        out[b]["all"] = out[b]["sides"] + out[b]["ends"]
+    return out
+
+
+def capacity_law_removed(C, S_drain, V):
+    """M26 (b) in the vessel: at the heads where the M26 chain holds V, the chain on S_drain holds V S_drain / (S_drain - C);
+    the storage removed = C V / (S_drain - C) [m^3]. It equals C only at full storage."""
+    return C * V / (S_drain - C)
+
+
+def uniform_depth_shift(V, S_drain, C, w, D, L_tot):
+    """The depth difference at a uniform inventory V, the M26 vessel minus the vessel on S_drain [m]."""
+    n0, nf = S_drain / (w * D * L_tot), (S_drain - C) / (w * D * L_tot)
+    return V / (nf * w * L_tot) - V / (n0 * w * L_tot)
+
+
+def paired_components(rep, res, t):
+    """The paired reduction's discrepancy at t split by lane; rep / res = (control (t, cum), feature (t, cum)) [m^3]:
+    discrepancy = rep reduction - res reduction = control (rep - res) - feature (rep - res)."""
+    at = lambda s: float(np.interp(t, *s))
+    c, f = at(rep[0]) - at(res[0]), at(rep[1]) - at(res[1])
+    return dict(t=float(t), control=c, feature=f, discrepancy=c - f, rep_reduction=at(rep[0]) - at(rep[1]), res_reduction=at(res[0]) - at(res[1]))
+
+
+def _review_contact(out):
+    """Review §1: K1's and the replay's C1 exchange against the resolved walls by layer (0-14) and grouped depth; the
+    moving-mask split beside it (L: interval-start masks; resolved: frame masks, trapezoid)."""
+    rv, Lr = _load_json(OUT_1G, "W4b1g_review"), _load_json(out, "W4b1h_L")
+    res = {}
+    for lab in ("on", "off"):
+        res[lab] = {}
+        for name, ph in Lr["runs"][lab]["phases"].items():
+            r = np.asarray(rv["contact"][lab][name]["per_layer"], float)[:len(ph["K1"]["per_layer"])]
+            d = dict(resolved_per_layer=r.tolist(), reproduces_W=bool(abs(r.sum() - ph["W_below_top"]) <= 1e-12),
+                     masks=dict(resolved_above_fringe=ph["W_above_fringe"], resolved_fringe_or_wet=ph["W_fringe_or_wet"],
+                                K1_above_fringe=ph["K1"]["res_above_fringe"], K1_fringe_or_wet=ph["K1"]["res_fringe_or_wet"],
+                                replay_above_fringe=ph["replay"]["res_above_fringe"], replay_fringe_or_wet=ph["replay"]["res_fringe_or_wet"]))
+            for m in ("K1", "replay"):
+                d[m] = dict(depth_errors(ph[m]["per_layer"], r), per_layer=ph[m]["per_layer"])
+            res[lab][name] = d
+    return res
+
+
+def _review_top_storage(out):
+    """Review §2: on D m26 L4, the 21 open top cells' storage rise against the storage M26 (b) removes from the vessel law at
+    the same heads; the depth shift at a uniform 100 L."""
+    w = _w()
+    d = _load_json(out, "W4b1h_D_m26_L4")
+    C, S = float(d["M26"]["C_top"]), float(d["M26"]["S_drain"])
+    rr = fl.RepresentedRun(os.path.join(out, "D_m26_L4"), "coupled.npz")
+    V, pend = fl._network_terms(rr.z)
+    m = np.zeros((rr.nz, rr.ny, rr.nx), bool)
+    for (j, i) in top_cells("pad"):
+        m[rr.nz - 1, j, i] = True
+    p0, s0 = rr.state(0)
+    b0 = fl.storage(p0, s0, rr.por, rr.ss, rr.vol, m)
+    rows = []
+    for tq in TOP_TIMES:
+        i = int(np.argmin(np.abs(rr.times - tq)))
+        p, s = rr.state(i)
+        inv = float(V[i] - V[0])
+        rows.append(dict(t=float(rr.times[i]), index=i, vessel_inventory=inv, pending=float(pend[i]),
+                         top_storage=fl.storage(p, s, rr.por, rr.ss, rr.vol, m) - b0, removed_from_vessel_law=capacity_law_removed(C, S, inv)))
+    cfg = m26_cfg("pad")
+    info = w.chain(cfg, "pad", S - C, profile="discrete")[6]
+    return dict(run="D_m26_L4", C_top=C, S_drain=S, rows=rows, D=info["D"], L_total=info["L_total"], w=cfg.dx,
+                depth_shift_at_100L=uniform_depth_shift(0.1, S, C, cfg.dx, info["D"], info["L_total"]),
+                note="vessel_inventory = V(t) - V(0) without pending; top_storage = the 21 top cells' storage rise (fl.storage)")
+
+
+def _review_pad(out, log=print):
+    """Review §3: the dense reference's below-top bands split side-only / ends (end_lo = row 0's face, end_hi = row 20 | 21);
+    the like-position intake comparisons (surface; below the top layer) on the registered run and on M26."""
+    I2, I2m = _load_json(out, "W4b1h_I2"), _load_json(out, "W4b1h_I2_M26")
+    dense = os.path.join(OUT_1G, "T_dense", "runs")
+    run = fl.ResolvedRun("amp864", dense, name=g._dense_name("amp864"))
+    res = {}
+    for ph, key in (("storm", "storm"), ("recession", "rec")):
+        fr = run.frames(key)
+        geom = run.geom(fr[0]["press"])
+        lo = bands_by_part(wall_parts_by_layer(fr, fl.FILL_BOX, PAD_FB[0], PAD_FB[1], geom), dict(PAD_BANDS_FB, below_top=list(range(PAD_FB[0], PAD_FB[1] + 1))), k0=PAD_FB[0])
+        top = bands_by_part(wall_parts_by_layer(fr, fl.FILL_BOX, PAD_FT[0], PAD_FT[1], geom), {"top": [PAD_FT[0]]}, k0=PAD_FT[0])["top"]
+        fb, ft = I2["resolved"][ph]["FB"], I2["resolved"][ph]["FT"]
+        ok = bool(all(abs(lo[k]["all"] - fb["bands"][k]) <= 1e-12 for k in PAD_BANDS_FB) and abs(lo["below_top"]["ends"] - fb["ends"]) <= 1e-12
+                  and abs(lo["below_top"]["sides"] - fb["sides"]) <= 1e-12 and abs(top["all"] - ft["walls"]) <= 1e-12)
+        res[ph] = dict(below_top=lo, top=top, reproduces_I2=ok)
+        log(f"  review pad {ph}: " + "; ".join(f"{k} sides {v['sides'] / L:+.3f} ends {v['ends'] / L:+.3f} (row 0 {v['end_lo'] / L:+.3f}, "
+                                               f"row 20|21 {v['end_hi'] / L:+.3f}) all {v['all'] / L:+.3f}" for k, v in lo.items())
+            + f"; top layer sides {top['sides'] / L:+.3f} ends {top['ends'] / L:+.3f}; reproduces I-2 {ok}")
+        del fr
+    like = {}
+    for k, t in (("W4b1g_full_L4", matched_table(I2["resolved"], I2["represented"])), ("m26_L4", I2m["matched"])):
+        st = t["storm"]
+        like[k] = dict(surface=dict(represented=st["surface_intake"]["represented"], resolved=st["surface_intake"]["resolved"]),
+                       below_top=dict(represented=st["cut"]["represented"], resolved=st["cut"]["resolved"]),
+                       mixed_registered=dict(represented=st["surface_intake"]["represented_capture_net"], resolved=st["surface_intake"]["resolved"]))
+        for q in like[k].values():
+            q["gap"] = q["represented"] - q["resolved"]
+        log(f"  review like positions {k}: " + "; ".join(f"{q} {v['represented'] / L:.2f} vs {v['resolved'] / L:.2f} ({v['gap'] / L:+.2f})" for q, v in like[k].items()))
+    res["like_positions"] = like
+    return res
+
+
+def _review_closures(out, log=print):
+    """Review §4: every I-2 sub-volume's closure on the dense reference; the C1 below-top (layers 0-14) volumes' closure by
+    phase on the new meter against C1's whole-fill U."""
+    I2, Lr = _load_json(out, "W4b1h_I2"), _load_json(out, "W4b1h_L")
+    i2 = {ph: {cv: dict(closure=v["closure"], gross_intake=v["gross_intake"], rel=(v["closure"] / v["gross_intake"] if v["gross_intake"] else None),
+                        validated=v["validated"]) for cv, v in I2["resolved"][ph].items()} for ph in ("storm", "recession")}
+    c1 = _load_json(OUT_1F, "W4b1f_C_C1r")
+    cvs = {}
+    for lab in ("on", "off"):
+        r = c1[lab]
+        frames = fl.resolved_series(r["wd"], r["run"])
+        geo = fl.resolved_geom(r["wd"], r["run"])
+        nz = frames[0]["press"].shape[0]
+        cvs[lab] = {}
+        for name, (a, b) in r["phase_index"].items():
+            cv = cv_meter(frames[a:b + 1], fl.RES_BOX_C, 0, nz - 2, geo)
+            cvs[lab][name] = dict(closure=cv["closure"], gross_intake=cv["gross_intake"], validated=cv["validated"], walls=cv["walls"], cut=cv["cut"],
+                                  dS=cv["dS"], U_whole_fill=float(r["meter"][name]["U"]),
+                                  walls_reproduce_W=bool(abs(cv["walls"] - Lr["runs"][lab]["phases"][name]["W_below_top"]) <= 1e-12))
+            log(f"  review C1-{lab} {name} below-top CV: closure {cv['closure'] / L:+.3f} L on gross {cv['gross_intake'] / L:.3f} L "
+                f"(whole-fill U {cvs[lab][name]['U_whole_fill'] / L:.3f}); walls = W_b {cvs[lab][name]['walls_reproduce_W']}")
+        del frames
+    return dict(I2=i2, C1_below_top=cvs)
+
+
+def _review_early(out, log=print):
+    """Review §5: the paired gap discrepancy at each level's largest-curve-gap time split control / feature; the all-lane
+    discrepancy at the same time; the storm increments (rain-off) beside the dense reference."""
+    Td = _load_json(OUT_1G, "W4b1g_Tdense")
+    b, f = Td["runs"]["base"], Td["runs"]["amp864"]
+    res_d = {k: ((b["edges"], b["lanes_cum"][k]), (f["edges"], f["lanes_cum"][k])) for k in ("gap", "all")}
+    rows = {r["quantity"]: r for r in _load_json(out, "W4b1h_D_A1")["rows"]}
+    cg = rows["dQ_gap: largest |represented - dense| on the union of times"]
+    res = dict(levels={})
+    for lv in LEVELS:
+        z = fl._npz(os.path.join(out, f"D_m26_{lv}", "coupled.npz"))
+        zc = fl._npz(os.path.join(out, f"D_m26_{lv}_ctl", "control.npz"))
+        rep = {k: ((np.asarray(zc[f"lane_{k}"])[0], np.asarray(zc[f"lane_{k}"])[1]), (np.asarray(z[f"lane_{k}"])[0], np.asarray(z[f"lane_{k}"])[1]))
+               for k in ("gap", "all")}
+        t = float(cg["at_time"][lv])
+        gp, al = paired_components(rep["gap"], res_d["gap"], t), paired_components(rep["all"], res_d["all"], t)
+        res["levels"][lv] = dict(t=t, gap=gp, all=al, reproduces_curve_gap=bool(abs(gp["discrepancy"] - cg["signed"][lv]) <= 1e-12))
+        log(f"  review early {lv} @ {t:.6f} d: gap {gp['discrepancy'] / L:+.3f} = control {gp['control'] / L:+.3f} - feature {gp['feature'] / L:+.3f} L; "
+            f"all lanes {al['discrepancy'] / L:+.3f} L; reproduces {res['levels'][lv]['reproduces_curve_gap']}")
+    inc = rows["dQ_gap increment, storm"]
+    res["storm_increment"] = dict(values=inc["values"], dense=inc["resolved_dense"])
+    return res
+
+
+def stage_review(out, log=print):
+    """The Codex review's numbers from the archives -> W4b1h_review.json (written once)."""
+    if _load_json(out, "W4b1h_review") is not None:
+        raise SystemExit("W4b1h_review.json exists (immutable)")
+    t0 = time.perf_counter()
+    r = dict(review=REVIEW, prereg=PREREG, contact=_review_contact(out), top_storage=_review_top_storage(out))
+    for lab, ph in r["contact"].items():
+        for name, d in ph.items():
+            log(f"  review C1-{lab} {name}: " + "; ".join(f"{m} net {d[m]['net'] / L:+.3f} |layers| {d[m]['abs_sum'] / L:.3f} "
+                                                        f"(12-14 {d[m]['groups']['12-14']['model'] / L:+.3f} vs {d[m]['groups']['12-14']['resolved'] / L:+.3f})"
+                                                        for m in ("K1", "replay"))
+                + f"; masks res above {d['masks']['resolved_above_fringe'] / L:+.3f} replay above {d['masks']['replay_above_fringe'] / L:+.3f}")
+    for row in r["top_storage"]["rows"]:
+        log(f"  review top storage @ {row['t']:.6f} d: vessel {row['vessel_inventory'] / L:.3f} L, top cells {row['top_storage'] / L:.3f} L, "
+            f"removed from the vessel law {row['removed_from_vessel_law'] / L:.3f} L")
+    log(f"  review depth shift at a uniform 100 L: {r['top_storage']['depth_shift_at_100L'] * 1e3:.2f} mm")
+    r["pad"] = _review_pad(out, log=log)
+    r["closures"] = _review_closures(out, log=log)
+    r["early"] = _review_early(out, log=log)
+    r["reproduced"] = dict(contact_W=all(d["reproduces_W"] for ph in r["contact"].values() for d in ph.values()),
+                           pad_bands=all(r["pad"][ph]["reproduces_I2"] for ph in ("storm", "recession")),
+                           C1_walls=all(d["walls_reproduce_W"] for ph in r["closures"]["C1_below_top"].values() for d in ph.values()),
+                           curve_gap=all(v["reproduces_curve_gap"] for v in r["early"]["levels"].values()))
+    r["units"] = "m^3; walls + = out of the volume (fill -> soil); the represented exchange + = network -> host"
+    r["wall_s"] = time.perf_counter() - t0
+    _save_json(out, "W4b1h_review", r)
+    log(f"  review: reproduced {r['reproduced']}; {r['wall_s']:.0f} s")
+    return r
+
+
 STAGES = {"I1": stage_I1, "I2": stage_I2, "L": stage_L, "C3pp": stage_C3pp, "D": stage_D, "Dstore": stage_Dstore, "A1": stage_A1,
           "I2m": lambda out, log=print: stage_I2(out, run_dir=os.path.join(out, "D_m26_L4"), name="W4b1h_I2_M26", log=log),
-          "W4b1h_summary": evaluate}
+          "W4b1h_summary": evaluate, "review": stage_review}
 
 
 def main():

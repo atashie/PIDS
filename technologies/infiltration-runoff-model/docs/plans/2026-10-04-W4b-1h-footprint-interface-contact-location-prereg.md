@@ -338,3 +338,23 @@ I-2's "capture net of spill and return" subtracts the spill, which is not a netw
   - L reads **"nothing to locate"** on C1-off (K1 agrees on both phases).
   - I-1's prediction holds (the contour's top-cell term +4.47 L at every level).
   - These are the registered readings; nothing is re-run.
+
+## 8. Post-landing review note (2026-10-04)
+
+**Source.** The Codex review `validation/sanity/W4b-1h_critical_review__2026-10-04.md` (untracked), integrated in the
+record's §10.
+
+**Nothing registered changed:**
+- no gate, reading, prediction or target;
+- no cited archive.
+
+**Qualified here:**
+- **Deviation 1's corrected reading compares different boundaries.** captured − return (+291.89 L) is the net transfer
+  into the network, a below-top position. FT `top_in` (140.63 L) is the fill's surface intake. The reading (+151.26 L,
+  held) is kept as recorded. At like positions on the same run the gaps are:
+  - +162.78 L at the surface (RT's reconstructed surface terms 303.40 L);
+  - +100.16 L below the top layer (FT → FB 191.73 L).
+  These are post hoc, not re-gated.
+- **I-2's "the matched volumes close within A2's 5 %"** holds for the gated volumes, FT and FB whole. One sub-volume, the
+  recession's FT rows 0–18, does not (−15.9 %).
+- **§2.1's "trench end" pathway is inside the depth bands**, which integrate all four walls.

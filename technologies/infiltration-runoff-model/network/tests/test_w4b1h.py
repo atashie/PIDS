@@ -218,3 +218,62 @@ def test_l_reading_rule():
     # a phase K1 already agrees on does not vote
     r = h.l_reading({"a": ph(10.0, 1.0, 27.0, 12.0), "b": ph(-1.0, 5.0, 1.0, 9.0)})
     assert r["verdict"] == "wall pressure" and not r["phases"]["b"]["votes"]
+
+
+# ---- the Codex review's read-only recomputation (record §10) --------------------------------------------------------
+def test_depth_errors_expose_cancellation():
+    h = _h()
+    e = h.depth_errors([1.0, 2.0, 3.0], [2.0, 2.0, 2.0], groups={"lo": [0], "hi": [1, 2]})
+    assert e["net"] == pytest.approx(0.0, abs=1e-15) and e["abs_sum"] == pytest.approx(2.0)
+    assert e["groups"]["lo"]["error"] == pytest.approx(-1.0) and e["groups"]["hi"]["error"] == pytest.approx(1.0)
+    assert e["groups"]["hi"]["model"] == pytest.approx(5.0) and e["groups"]["hi"]["resolved"] == pytest.approx(4.0)
+    assert e["grouped_abs_sum"] == pytest.approx(2.0)
+
+
+def test_wall_parts_by_layer_partition_the_cv_walls():
+    h = _h()
+    import w4b1f_loam as fl
+    frames, box, geom = _box_frames()
+    rng = np.random.default_rng(3)
+    for f in frames[1:]:                                                   # the ends and the cut carry flow too
+        f["vely"] = rng.normal(size=f["vely"].shape)
+        f["velz"] = rng.normal(size=f["velz"].shape)
+    nz = frames[0]["press"].shape[0]
+    bands = {"0": [0], "1": [1]}
+    cv = h.cv_meter(frames, box, 0, nz - 2, geom, bands=bands)
+    p = h.wall_parts_by_layer(frames, box, 0, nz - 2, geom)
+    assert set(p) == set(fl.WALLS)
+    assert np.allclose(sum(np.asarray(p[k]) for k in fl.WALLS), cv["per_layer"], rtol=0, atol=1e-14)
+    assert sum(np.sum(p[k]) for k in ("side_lo", "side_hi")) == pytest.approx(cv["sides"], abs=1e-14)
+    assert sum(np.sum(p[k]) for k in ("end_lo", "end_hi")) == pytest.approx(cv["ends"], abs=1e-14)
+    b = h.bands_by_part(p, bands, k0=0)
+    for k in bands:                                                        # the bands hold the ends: side-only + ends = the band
+        assert b[k]["sides"] + b[k]["ends"] == pytest.approx(cv["bands"][k], abs=1e-14)
+        assert b[k]["end_lo"] + b[k]["end_hi"] == pytest.approx(b[k]["ends"], abs=1e-15)
+
+
+def test_capacity_law_removed_is_the_vessel_laws_difference():
+    h = _h()
+    S, C, w_, D, Lt = 0.210, 9.6248e-3, 0.25, 0.65, 4.2
+    n0, nf = S / (w_ * D * Lt), (S - C) / (w_ * D * Lt)
+    for V in (0.0, 0.01, 0.1, S - C):
+        depth = V / (nf * w_ * Lt)                                         # the M26 vessel's depth at inventory V
+        assert h.capacity_law_removed(C, S, V) == pytest.approx(n0 * w_ * Lt * depth - V, abs=1e-15)
+    assert h.capacity_law_removed(C, S, S - C) == pytest.approx(C, abs=1e-15)      # exact at full storage only
+    assert h.capacity_law_removed(C, S, 0.01) < C                          # partial while the vessel is filling
+    assert h.uniform_depth_shift(0.1, S, C, w_, D, Lt) == pytest.approx(0.1 / (nf * w_ * Lt) - 0.1 / (n0 * w_ * Lt), abs=1e-15)
+    assert h.uniform_depth_shift(0.1, S, C, w_, D, Lt) > 0
+
+
+def test_paired_components_split_the_discrepancy():
+    h = _h()
+    import w4b1g as g
+    t = np.array([0.0, 1.0, 2.0])
+    rep = ((t, np.array([0.0, 5.0, 9.0])), (t, np.array([0.0, 3.0, 4.0])))     # (control, feature) cumulative
+    res = ((t, np.array([0.0, 4.0, 8.0])), (t, np.array([0.0, 1.0, 3.0])))
+    c = h.paired_components(rep, res, 1.5)
+    assert c["control"] == pytest.approx(1.0) and c["feature"] == pytest.approx(1.5)
+    assert c["discrepancy"] == pytest.approx(-0.5)
+    d = g._paired_at(np.array([1.5]), *rep)[0] - g._paired_at(np.array([1.5]), *res)[0]
+    assert c["discrepancy"] == pytest.approx(d, abs=1e-15)
+    assert c["rep_reduction"] - c["res_reduction"] == pytest.approx(d, abs=1e-15)

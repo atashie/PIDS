@@ -22,6 +22,9 @@ are `W4b1h_I1.json`, `W4b1h_I2.json`, `W4b1h_I2_M26.json`, `W4b1h_L.json`, `W4b1
    - All lanes: 140.753 L against the reference's 141.934 L.
    - Attribution at L4: the tail seal −5.10 L, the capacity deduction −8.66 L.
    - Every D prediction holds. The rain-off storage excess at L4 is +0.83 L (it was +14.93 L).
+   > **Review 2026-10-04 (§10.2):** scoped. M26 completes the footprint **at full storage**. The 21 top cells
+   > saturate by 0.05 d while the vessel is still filling, and the scalar deduction removes C_top only when the vessel
+   > is full. M26 is not a general storage law for partial filling, drying or repeated events.
 2. **The contour box confirms it on a geometry M26 was not derived from.**
    - Its remaining footprint term is the 10 top cells' loam: +4.47 L at every level, equal to their capacity (4.468 L).
      It is 111–126 % of C3′'s excess.
@@ -35,6 +38,10 @@ are `W4b1h_I1.json`, `W4b1h_I2.json`, `W4b1h_I2_M26.json`, `W4b1h_L.json`, `W4b1
    - The storage agrees at rain-off only because the soil outside the footprint is saturated on both sides.
    - Both models circulate water along the trench. The resolved fill carries about 655 L across the face between rows 18
      and 19 and discharges 621 L at rows 19–20. The represented network returns 1,279 L at the exit.
+   > **Review 2026-10-04 (§10.3):** the comparison mixes boundaries. "291.9 L net from the surface" is the net transfer
+   > into the network, a below-top position. At like positions, the surface intake is 303.4 vs 140.6 L and the transfer
+   > below the top layer is 291.9 vs 191.7 L. The band values include the trench end (+2.9 L each). On the side walls
+   > alone, the storm's layers 6–14 gain 15.7 L and layers 0–5 lose 16.1 L. The sign problem survives.
 4. **K1's C1 error is located by the replay, but the registered reading is "mixed", not the predicted "soil
    column".** The registered prediction is not held.
    - Without rain (C1-off), imposing the resolved fill's own head at the wall reproduces the resolved walls closely:
@@ -44,10 +51,17 @@ are `W4b1h_I1.json`, `W4b1h_I2.json`, `W4b1h_I2_M26.json`, `W4b1h_L.json`, `W4b1
      "full" phase's 0.28 share is carry-over from the replay's wetter filling.
    - The wall-adjacent soil's vertical flux convergence in the top layers reaches +2.1 /d during filling. A horizontal
      column has no such supply.
+   > **Review 2026-10-04 (§10.1):** "located" is withdrawn. On C1-off filling the replay's close total (−0.59 L)
+   > hides a depth error larger than K1's: Σ|layer error| is 14.81 L against K1's 9.61 L. Layers 12–14 carry
+   > 10.85 L against the resolved 3.97 L. The replay's +13.9 L above the fringe is six times the resolved +2.32 L
+   > there. The registered readings stand ("mixed", "nothing to locate").
 5. **Not converged:** the mid-storm.
    - The gap reduction at 0.2 d is 173.4 / 164.6 / 160.3 L (dense 158.0), a spread of 13.0 L, as registered.
    - The early storm is a **converged deficit**: at 0.1 d 105.6–106.2 L against 124.7 L, and the largest curve gap is
      31.2–31.8 L, represented below, at 0.129 d at every level.
+   > **Review 2026-10-04 (§10.5):** "converged" means insensitive to the tested chunk refinements. There is no spatial
+   > convergence result. The deficit is on the feature side. At L4 it is −31.81 L = control +0.27 − feature +32.07 L,
+   > and across all lanes −32.39 L.
 
 **Gates:** G-I1, G-I2, G-L, G-M26 (×7), G-C (×3) and G-D (×4) all pass. The suites: network 243 passed + 3 skipped
 + 2 xfailed; cases 207.
@@ -74,6 +88,8 @@ W4b-1f C3's 69.531 L and P_rep reproduces C3′'s, both to 1e-9 m³.
 
 **The resolved fill** (the dense amp864 reference): FT is the top layer, FB the layers below it. Every control volume
 closes within A2's 5 %. On the storm: FT +0.248 L of 4,235 L gross intake; FB +0.178 L of 2,980 L.
+> **Review 2026-10-04 (§10.4):** narrowed to the gated volumes (FT and FB whole, both phases; G-I2 passes). One
+> sub-volume fails A2's rule: the recession's FT rows 0–18, −0.385 L on 2.425 L gross intake (−15.9 %).
 
 | storm, L | resolved | represented (W4b-1g full L4) | represented (M26 L4) |
 |---|---|---|---|
@@ -84,6 +100,12 @@ closes within A2's 5 %. On the storm: FT +0.248 L of 4,235 L gross intake; FB +0
 | the deeper walls, layers 0–5 | **+18.98** | none (the bed at the table) | none |
 | the trench end (row 20 \| 21, below the top) | +5.79 | tail column walls +4.02, the exchange placed there +6.10 | +0.02, 0 |
 | storage | FT +24.37, FB +185.42 (= 209.79) | RT +9.62, network +208.86, tail +4.49 (= 222.97) | RT +9.62, network +199.31, tail −0.01 (= 208.92) |
+
+> **Review 2026-10-04 (§10.3):** the "trench end" row is a subset of the two band rows above it, not a separate
+> pathway: the bands are integrated over all four walls. All of it crosses the row 20 | 21 face; row 0's face carries
+> 0.000. On the side walls only, the storm's bands are −15.716 L (layers 6–14) and +16.067 L (layers 0–5). Rows 1 and
+> 2 are at different boundaries: the surface (FT `top_in` vs RT's reconstructed surface terms) and below the top layer
+> (FT → FB vs captured − return). The table is a pathway inventory, not a matched contact surface.
 
 **The recession:**
 - **Resolved:** the fill gains 10.4 L below its top layer (band −7.0, deeper −3.4) and pushes 15.2 L up through its
@@ -96,6 +118,9 @@ closes within A2's 5 %. On the storm: FT +0.248 L of 4,235 L gross intake; FB +0
   - As written ("capture net of spill and return"): −822.25 L. Not held, because the formula is wrong: the spill is a
     host move inside RT (§7 deviation 1).
   - Corrected (captured − return − FT `top_in`): **+151.26 L**. Held.
+  > **Review 2026-10-04 (§10.3):** the deviated reading stands, but it compares a below-top quantity with a surface
+  > one. At like positions on the same run the gaps are +162.78 L at the surface and +100.16 L below the top layer.
+  > This is post hoc and not a re-gated reading.
 - **F6 confirmed.** Under M23 the last segment placed 6.10 L of its exchange into the unsealed tail column, whose loam
   rose 4.49 L (its capacity). The tail's closure, with the placed exchange, is −0.006 L. Under M26 both are zero.
 - **The resolved fill is a conduit along the trench.** In the storm about 655 L crosses the face between rows 18 and 19
@@ -135,6 +160,9 @@ closes within A2's 5 %. On the storm: FT +0.248 L of 4,235 L gross intake; FB +0
   +0.76, +2.08 /d: rain supplied from above.
 - **C1-off.** With the resolved wall pressure, the horizontal columns reproduce the resolved walls to −0.8 % (filling) and
   +0.4 % (drain-down). The soil column is adequate without rain.
+  > **Review 2026-10-04 (§10.1, §10.4):** "adequate" is withdrawn. The totals agree by cancellation across depth. On
+  > drain-down, the below-top volume's own closure (+1.82 L, failing A2's rule) is twelve times the replay's 0.15 L
+  > discrepancy.
 - **Where K1's error lies.**
   - Without rain, it is K1's fringe-switched wall. Above the fill's fringe, K1 shuts the face (seepage, soil → fill
     only). But the resolved unsaturated fill there (layers 12–14: −0.13 to −0.17 m, mean over C1-off's filling) still
@@ -142,6 +170,16 @@ closes within A2's 5 %. On the storm: FT +0.248 L of 4,235 L gross intake; FB +0
     passes as 0.
   - With rain, it is the soil column's missing vertical supply.
   - This is the direction K2 took (W4b-1g: K2's "full"-phase loss 0.2 L against K1's 13.0 L).
+
+> **Review 2026-10-04 (§10.1, §10.4):** narrowed.
+> - **Without rain.** What survives is that the resolved unsaturated fill wets the soil above the fringe (+2.32 L on
+>   C1-off filling), so a permanently one-way seepage face excludes a real pathway. Its size, whether the horizontal
+>   column is adequate, and a predictive wall-pressure rule are open.
+> - **With rain.** Missing vertical redistribution is plausible and supported. On C1-on filling, the resolved layers
+>   12–14 gain 8.51 L, where K1 loses 3.06 L and the replay 7.32 L. It does not exclude errors in the initial state, the
+>   horizontal profile, the far boundary or the forcing.
+> - **The replay itself** imposes the resolved history, so it diagnoses but cannot predict.
+> - **The U column** is C1's whole-fill uncertainty. It is not a bound for layers 0–14 or for any mask.
 
 ## 4. M26 and C3″ — the contour box (`W4b1h_C3pp_<lv>.json`)
 
@@ -216,6 +254,10 @@ closes within A2's 5 %. On the storm: FT +0.248 L of 4,235 L gross intake; FB +0
 - **Two transients.**
   - **A converged early-storm deficit:** −19 L at 0.1 d and about −32 L at 0.129 d at every level. W4b-1g's was about
     −28.5 L.
+    > **Review 2026-10-04 (§10.5):** this is insensitive to the tested chunk refinements; there is no spatial
+    > convergence. It is the feature side's: the represented feature run sheds 32.07 L more by 0.129 d (L4), and the
+    > control differs by 0.27 L. The end agreement is not hydrograph validation. The storm increments (174.18 / 162.82
+    > / 160.57 vs 158.49 L) unwind in the recession.
   - **A chunk-dependent mid-storm overshoot:** +15.4 / +6.6 / +2.3 L at 0.2 d.
 - The end is converged and on the reference.
 
@@ -235,12 +277,19 @@ closes within A2's 5 %. On the storm: FT +0.248 L of 4,235 L gross intake; FB +0
   - It brings V2b's end arrest onto the dense reference (+0.94 L at L4, converged to 0.16 L).
   - It brings the contour within 1.2 %.
   - The prediction was registered from the construction (F4), not fitted.
+  > **Review 2026-10-04 (§10.2):** this is established at full storage. The deduction matches the top cells' storage
+  > only once the vessel is full. At a uniform 100 L, M26's vessel also stands 14.9 mm higher than the old law.
 - **The represented storm interface has the wrong pathways.**
   - The band loses 82–84 L where the resolved band gains 12.8 L.
   - The represented side has no top-layer lateral gain (−75.7 L resolved) and no deeper loss (+19.0 L).
   - On this event the end outcome is insensitive to them, because the soil saturates.
+  > **Review 2026-10-04 (§10.3):** a pathway inventory. On the side walls only, layers 6–14 gain 15.7 L. The trench end
+  > (+5.8 L) is inside the band values.
 - **K1's error, located (post hoc, on the registered runs).** Without rain it is the wall: the fringe-switched face. The
   replay reproduces C1-off to ≤ 0.8 %. With rain it is the soil column's missing vertical supply: the replay does not help.
+  > **Review 2026-10-04 (§10.1):** withdrawn as stated; it moves to "not established". The ≤ 0.8 % is cancellation
+  > across depth. The two mechanisms (an over-restrictive unsaturated wall; missing vertical redistribution) remain
+  > candidates, not locations.
 
 **Not established:**
 - **The registered L reading on C1-on is "mixed".** The "soil column" prediction is a registered miss, and the post-hoc
@@ -250,6 +299,8 @@ closes within A2's 5 %. On the storm: FT +0.248 L of 4,235 L gross intake; FB +0
   is not resolved here.
 - **That M26 transfers** to events where the soil outside does not saturate. On the contour it does not saturate, and
   M26 still worked there.
+  > **Review 2026-10-04 (§10.2):** the untested case is different: a case where the top cells or the vessel do not
+  > fill. The contour's top cells saturate too.
 
 **The next choices (Arik's call):**
 - **(a)** Adopt {M23, M24, M25, M26} with the binned hydrograph as the **scoped dense baseline** for V2b-type
@@ -262,6 +313,10 @@ closes within A2's 5 %. On the storm: FT +0.248 L of 4,235 L gross intake; FB +0
 - **(c)** Diagnose the early-storm deficit from the archives first: when the top cells saturate and capture starts,
   against the resolved fill's first intake and its top-layer lateral gain.
 - **(d)** Climb: V4 / V8 and the sparse closure on {M23–M26}, with (a)'s limitations named.
+
+> **Review 2026-10-04 (§10.6):** revised. Adopt (a) now with the scope narrowed. Do (c) before any contact candidate,
+> extended into one disjoint-budget diagnostic. (b) is narrowed to at most one deployable candidate, on (c)'s evidence.
+> (d) may proceed in parallel, with a test case that leaves the top cells and the vessel unfilled.
 
 ## 8. Cost and reproduction
 
@@ -297,3 +352,232 @@ PARFLOW_DIR=~/parflow/install .venv/bin/python parflow/cases/w4b1h.py --stage D 
 - **Suites on the final code:**
   - network 243 passed + 3 skipped + 2 xfailed (the prior 227 + the review's 5 + `test_w4b1h.py` 11);
   - cases 207.
+
+## 10. Codex review integration (2026-10-04)
+
+**The review.** `validation/sanity/W4b-1h_critical_review__2026-10-04.md` (untracked, like every review file).
+
+**How it was integrated.**
+- Every number in the review was recomputed from the archives by one new read-only stage, `w4b1h.py --stage review`.
+  It wrote `W4b1h_review.json` beside the cited archives in 4 s. No native solver ran.
+- Its reproduction checks all pass, each to 1e-12 m³:
+  - the C1 resolved layers 0–14 sum to L's W_b;
+  - the side / end split sums to I-2's archived bands, ends, sides and FT walls;
+  - the C1 below-top volumes' walls equal W_b;
+  - the control / feature split reproduces A1's signed curve gap.
+- No gate, registered reading, prediction, target or cited archive changed. Corrections to the text above are marked in
+  place ("Review 2026-10-04"), with the original wording kept.
+
+**Disposition.** No pushback on the facts. Every value reproduces, and one more failing closure was found (§10.4).
+
+| # | review finding | reproduced | disposition |
+|---|---|---|---|
+| 1 | the replay's close C1-off total hides larger errors across depth | yes, every value | accepted. "Located" and "the soil column is adequate without rain" are withdrawn. L's registered readings stand (§10.1) |
+| 2 | M26 fixes full capacity, not the transient storage–level relation | yes, including the 14.9 mm | accepted. "Completes the footprint" is scoped to full storage (§10.2) |
+| 3 | the interface table is not a disjoint budget; the intake comparison mixes boundaries | yes | accepted. The end row is a subset of the bands; like-position comparisons added (§10.3) |
+| 4 | the closure and precision claims are broader than the gates | yes, plus one more failing volume | accepted. Narrowed to the gated volumes (§10.4) |
+| 5 | the early deficit is robust enough to prioritise; the end is not hydrograph validation | yes | accepted (§10.5) |
+| — | the practical next package | — | accepted. §7's choices revised (§10.6) |
+
+### 10.1 The replay's close C1-off total (review §1)
+
+**Per layer below the top** (layers 0–14; model − resolved):
+- Source: `W4b1h_review.json` → `contact`. The resolved layers come from `W4b1g_review.json`; K1 and the replay from
+  `W4b1h_L.json`.
+- Groups: 0–5, 6–11, 12–14.
+
+| C1 phase, model | net error, L | Σ \|layer error\|, L | Σ \|group error\|, L | layers 12–14, model vs resolved, L |
+|---|---|---|---|---|
+| off filling, K1 | −9.437 | 9.613 | 9.437 | +2.981 vs +3.967 |
+| off filling, replay | −0.594 | **14.812** | **14.354** | **+10.847** vs +3.967 |
+| off drain-down, K1 | +3.026 | 3.952 | 3.026 | +2.092 vs +0.653 |
+| off drain-down, replay | +0.148 | 4.051 | 1.073 | +0.198 vs +0.653 |
+| on filling, K1 | +16.364 | 20.144 | 18.903 | +3.056 vs **−8.513** |
+| on filling, replay | +21.525 | 25.269 | 24.068 | +7.315 vs −8.513 |
+| on full, K1 | +13.881 | 13.881 | 13.881 | +11.247 vs −0.690 |
+| on full, replay | +9.983 | 9.983 | 9.983 | +7.793 vs −0.690 |
+
+**The moving fringe masks.** The conventions differ: L uses interval-start masks; the resolved side uses frame masks with
+the trapezoid.
+
+| phase and mask, L | resolved | K1 | replay |
+|---|---|---|---|
+| C1-off filling, above the fringe | +2.320 | 0.000 | +13.939 |
+| C1-off filling, fringe or wet | +72.449 | +65.332 | +60.236 |
+| C1-on filling, above the fringe | −7.087 (a gain) | 0.000 | +9.209 |
+| C1-off drain-down, above the fringe | −0.565 | −0.032 | −1.526 |
+
+**Readings.**
+- **C1-off filling: cancellation.** The replay's close total comes from errors that cancel across depth. It overstates the
+  upper layers' loss and understates the lower layers'. Its depth error exceeds K1's (Σ|group| 14.35 vs 9.44 L).
+- **C1-off drain-down: a genuine improvement.** The replay beats K1 by group too (1.07 vs 3.03 L). The volume's own
+  closure there fails A2's rule, though (§10.4).
+- **The 13.9 L above the fringe is not an omission measured against K1.** It is six times the resolved +2.32 L on that
+  route.
+- **What survives without rain:** the resolved unsaturated fill wets the soil above the fringe, so a permanently one-way
+  seepage face excludes a real pathway. Three things stay open: that pathway's size, whether the horizontal column is
+  adequate, and a predictive wall-pressure rule.
+- **With rain (C1-on), missing vertical redistribution is plausible and supported.**
+  - During filling the resolved soil above the fringe feeds the fill (−7.09 L), and layers 12–14 gain 8.51 L.
+  - There K1 loses 3.06 L and the replay 7.32 L.
+  - This does not exclude errors in the initial state, the horizontal profile, the far boundary or the temporal forcing.
+- **The replay imposes the resolved pressure history.** It is a diagnostic, not a deployable way to predict those
+  pressures.
+- **Unchanged:** C1-on reads "mixed" (a registered miss) and C1-off "nothing to locate". These diagnostics are not
+  retrospective gates.
+
+### 10.2 M26 at full storage, not along the trajectory (review §2)
+
+**D m26 L4** (`W4b1h_review.json` → `top_storage`). The vessel inventory is V(t) − V(0) without pending. "Removed" is
+C_top·V / (S_drain − C_top), the storage M26 (b) takes out of the original vessel law at the same heads.
+
+| t, d | vessel inventory, L | top cells' storage rise, L | removed from the vessel law, L | difference, L |
+|---|---|---|---|---|
+| 0.050344 | 8.976 | 9.625 | 0.431 | +9.194 |
+| 0.100688 | 98.004 | 9.625 | 4.708 | +4.917 |
+| 0.129766 | 158.169 | 9.625 | 7.597 | +2.028 |
+| 0.200500 | 198.781 | 9.625 | 9.548 | +0.077 |
+| 0.900000 | 187.887 | 9.508 | 9.025 | +0.483 |
+
+- **The top cells saturate by 0.05 d, while the vessel is still filling.** The deduction equals C_top only at full
+  storage. The difference column is measured against the old vessel law. It is not a resolved-storage error or a
+  conservation failure.
+- **M26 also changes the hydraulics.** At a uniform 100 L, the M26 vessel stands 14.87 mm higher than the vessel on
+  S_drain (w 0.25 m, D 0.65 m, L 4.2 m).
+- **The registration excluded a transient correction, so its prediction stands.** But a scalar C_top is not a general
+  storage contract for partial filling, drying or repeated wetting.
+- **The contour does not test this:** its top cells saturate too.
+- **Carried into §10.6:**
+  - retain M26;
+  - put the actual top-cell storage, the vessel's head and volume, and the resolved fill's storage into the early-storm
+    diagnostic;
+  - do not change effective porosity again to fit a hydrograph.
+
+### 10.3 The interface table (review §3)
+
+**The resolved walls below the top, by face group** (the dense reference; `W4b1h_review.json` → `pad`). All of the
+end-face flow crosses row 20 | 21; row 0's face carries 0.000 L.
+
+| L | storm: side walls | storm: ends | storm: §2's band | recession: side walls | recession: ends |
+|---|---|---|---|---|---|
+| layers 6–14 | **−15.716** | +2.875 | −12.841 | −7.757 | +0.753 |
+| layers 0–5 | **+16.067** | +2.911 | +18.977 | −3.786 | +0.406 |
+| below the top | +0.350 | +5.786 | +6.136 | −11.543 | +1.159 |
+| the top layer (lateral) | −75.259 | −0.462 | −75.721 | −0.808 | +0.085 |
+
+- **§2's "trench end" row (+5.79 L) is a subset** of the two band rows above it, not a separate pathway.
+- **The deeper loss holds on the side walls alone** (+16.07 L ≥ 15 L). The registered reading was taken on the band and
+  is unchanged.
+- **The sign problem survives:** the side walls in layers 6–14 gain 15.72 L; the represented band loses 82–84 L.
+- **The represented contact has its own bed and perimeter.** The table is a pathway inventory, not a matched contact
+  surface.
+
+**Like positions** (storm, L; `like_positions`). The represented surface value is reconstructed from RT's balance
+(`top_in` + residual), not read from a printed overland face.
+
+| | registered run (W4b-1g full L4) | M26 L4 | resolved |
+|---|---|---|---|
+| surface → the footprint | 303.40 (gap +162.78) | 293.49 (+152.86) | FT `top_in` 140.63 |
+| below the top layer / into the network | 291.89 (+100.16) | 284.33 (+92.60) | FT → FB 191.73 |
+| deviation 1's corrected reading (mixed positions) | 291.89 vs 140.63 (+151.26) | 284.33 vs 140.63 (+143.70) | — |
+
+- **Deviation 1's reading stands as recorded** (+151.26 L, held), but it compares a below-top quantity with a surface
+  quantity.
+- **At like positions the gaps are +162.78 L (surface) and +100.16 L (below the top).** The second is under the
+  registered +120 L. That is a post-hoc observation, not a re-gated reading.
+- **Neither gap is a pure capture-law error.** The top layer's storage and lateral exchange sit between the two
+  boundaries.
+- **The next budget will be additive**, with one owner for every face, the top storage, capture, return and any vertical
+  supply.
+
+### 10.4 Closure and precision (review §4)
+
+**§2's "every control volume closes within 5 %" is wrong.** One of I-2's 12 resolved volumes fails A2's rule: the
+recession's FT rows 0–18, −0.385 L on 2.425 L of gross intake (−15.9 %, `validated` false). G-I2 gates only the whole FT
+and FB, and both pass in both phases (recession: FT −2.2 %, FB −1.0 %). G-I2 stands.
+
+**L's U column is C1's whole-fill meter uncertainty**, but W in L covers layers 0–14. The below-top volumes on the new
+meter (`closures` → `C1_below_top`):
+
+| C1 phase | closure, L | gross intake, L | relative | A2's 5 % | whole-fill U, L |
+|---|---|---|---|---|---|
+| on filling | −3.529 | 95.685 | −3.7 % | pass | 2.574 |
+| on full | −0.158 | 653.188 | −0.0 % | pass | 9.457 |
+| on drain-down | −0.011 | 0.300 | −3.7 % | pass | 0.027 |
+| off filling | +1.448 | 147.686 | +1.0 % | pass | 0.804 |
+| off drain-down | +1.823 | 5.385 | **+33.9 %** | **fails** | 1.253 |
+
+- **New, beyond the review:** C1-off drain-down's below-top volume fails A2's rule. Its closure (1.82 L) is twelve times
+  the replay's net discrepancy there (0.15 L). The replay's sub-litre agreement is not evidence of sub-litre accuracy.
+- **Neither the closures nor U are flux-error bounds** for single layers or masks.
+- **This package keeps its registered tolerances.**
+- **The next registration** specifies matched-volume closure on a useful absolute scale. It assesses the depth and pathway
+  quantities used to choose a model separately.
+
+### 10.5 The early deficit and the end (review §5)
+
+| at the largest curve gap (0.129 d), L | L1 | L2 | L4 |
+|---|---|---|---|
+| paired gap discrepancy (represented − dense) | −31.572 | −31.210 | −31.805 |
+| control: represented − resolved runoff | +0.083 | +0.868 | +0.270 |
+| feature: represented − resolved runoff | +31.655 | +32.077 | +32.074 |
+| all lanes | −32.113 | −31.779 | −32.385 |
+
+- **The deficit is the feature side's.** By 0.129 d the represented feature run sheds about 32 L more than the
+  resolved one. It is not a bad control subtraction, and moving water between the gap and the other lanes does not
+  explain it.
+- **"Converged" means insensitive to the tested chunk refinements** (L1 / L2 / L4). There is no spatial-convergence
+  result.
+- **The storm / recession split is chunk-sensitive.** The storm increments are 174.18 / 162.82 / 160.57 L against the
+  dense 158.49 L. The end values agree within 0.16 L partly because those differences unwind in the recession.
+- **A binned hydrograph does not remove the 32 L cumulative error.**
+- **The endpoint prediction stands as a success.** It was registered from the construction. At L4 the gap is +0.94 L
+  and all lanes are −1.18 L against the finite-resolution reference.
+- **The review independently confirmed** identical coupled / control schedules at every level on both geometries.
+
+### 10.6 The next package and the choices (the review's practical next package)
+
+**§7's choices, revised:**
+- **(a) Adopt now.** {M23–M26} plus the binned hydrograph as the **scoped baseline** for end-of-event comparisons on these
+  constructions.
+  - Its limitations are named separately:
+    - transient timing (the 32 L feature-side deficit; the chunk-sensitive mid-storm);
+    - the contact pathways;
+    - extrapolation to incomplete saturation (M26 is a full-capacity correction).
+  - No claim about retention across arbitrary storms or antecedent conditions.
+- **(c) Before any contact candidate: one bounded archive diagnostic.** At common times (first intake, 0.05, 0.10,
+  0.129 and 0.20 d) it shows:
+  - disjoint surface / top-layer / below-top budgets, one owner per face;
+  - the actual top-cell storage, and the vessel's and the fill's storage and heads;
+  - capture, pending, return and spill;
+  - the feature and control runoff discrepancies, separately;
+  - the C1 errors by depth group beside the totals.
+  It is one analysis, not another ladder.
+- **(b) Narrowed.** Freeze at most one deployable candidate, and only if (c) justifies it.
+  - The candidates: missing vertical redistribution, or an over-restrictive unsaturated wall. The evidence does not
+    compel a 2-D near-wall model.
+  - The candidate needs a predictive fill-side pressure rule and explicit owners for soil storage and vertical supply.
+    Resolved pressure histories may diagnose it but cannot drive it.
+  - Develop on C1. Freeze the rule and the matched meters, then test on H1–H5 untouched, with no tuning to their
+    results.
+  - A successful candidate gets one coupled confirmation, with endpoint, transient and pathway readings.
+- **(d) May proceed in parallel on the frozen baseline.**
+  - Transfer validation must include a case that does not fully wet the top cells or fill the vessel, and eventually a
+    second event without resetting state.
+  - Sparse / dense comparisons share forcing, boundaries, horizons and runoff meters before any temporal or spatial
+    coarsening.
+
+**Recommended order:** (a) now, then (c); (b) only on (c)'s evidence; (d) in parallel with the stated scope. Arik's call.
+
+### 10.7 Files
+
+- **Code.**
+  - `w4b1h.py`: `depth_errors`, `wall_parts_by_layer`, `bands_by_part`, `capacity_law_removed`, `uniform_depth_shift`,
+    `paired_components`, and the stage `review`.
+  - `test_w4b1h.py`: +4 tests (15 passed); with `test_w4b1g.py`, 42 passed (58 s). Cases: 207 passed.
+  - No library code changed.
+- **Archives** (new, beside the cited ones): `W4b1h_review.json`, `review.log`.
+
+```
+.venv/bin/python parflow/cases/w4b1h.py --stage review --out ~/parflow-runs/w4b1h
+```
