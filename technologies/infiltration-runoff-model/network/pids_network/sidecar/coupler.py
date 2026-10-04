@@ -188,7 +188,8 @@ class Coupler:
         assert not (set(self.return_to.values()) & sumps), "return target must not be a sump cell"
         for s in net.segments:
             self.seg_sump.setdefault(s.sid, [])
-        sealed_cells = {c for cs in self.seg_sump.values() for c in cs} if footprint_sealed else set()
+        sealed_cells = ({c for cs in self.seg_sump.values() for c in cs}                      # M23: the sump cells' columns
+                        | {tuple(c) for c in getattr(getattr(host, "cfg", None), "seal_extra", ())}) if footprint_sealed else set()   # W4b-1h M26 (a)
         self._place = {sid: [c for c in cs if c not in sealed_cells] for sid, cs in seg_kernel_cells.items()}
         if any(not v for v in self._place.values()):
             raise ValueError("M23: a segment has no unsealed kernel cell to take its exchange")

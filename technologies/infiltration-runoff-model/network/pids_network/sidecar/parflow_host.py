@@ -107,6 +107,7 @@ class HostConfig:
     velocities: bool = False   # W4b-1b M7: Solver.PrintVelocities (face Darcy fluxes at every dump, for the column balance)
     contour: float = 0.0       # W4b-1f §2.3: a plane of this grade toward x = L (S_x = -contour, S_y = 0), the edge at x = L; 0 = off
     seal_footprint: bool = False   # W4b-1g M23: FBx / FBy / FBz = liner_mult on every face of the sump cells' columns below the top cell
+    seal_extra: tuple = ()     # W4b-1h M26 (a): ((j, i), ...) more footprint columns sealed below the top cell as M23 seals the sump cells (not pits)
     geo: dict = field(default=None, init=False, repr=False, compare=False)
 
     def __post_init__(self):
@@ -127,6 +128,10 @@ class HostConfig:
             raise ValueError("the contour plane is its own construction (no pad, no toe, closed faces)")
         if self.seal_footprint and not self.sump_cells:
             raise ValueError("seal_footprint needs sump cells")
+        if self.seal_extra and not self.seal_footprint:
+            raise ValueError("seal_extra needs seal_footprint")
+        if set(map(tuple, self.seal_extra)) & set(map(tuple, self.sump_cells)):
+            raise ValueError("seal_extra cells are not sump cells")
 
     @property
     def dx(self):
@@ -281,21 +286,26 @@ class HostConfig:
     def fbz_field(self):
         """FBz multiplier (nz, ny, nx): 1 everywhere, liner_mult in cell nz-2 of the sump columns (scales the
         face between the top cell and the one below it; W3 keys record). None without sumps or liner (M23's seal keeps
-        the liner face sealed whatever `liner` says)."""
+        the liner face sealed whatever `liner` says, and W4b-1h M26 adds `seal_extra`'s columns)."""
         if not self.sump_cells or not (self.liner or self.seal_footprint):
             return None
         f = np.ones((self.nz, self.ny, self.nx))
-        for (j, i) in self.sump_cells:
+        for (j, i) in self._sealed_columns() if self.seal_footprint else self.sump_cells:
             f[self.nz - 2, j, i] = self.liner_mult
         return f
 
+    def _sealed_columns(self):
+        """M23's sealed columns (the sump cells) and M26's `seal_extra`."""
+        return tuple(self.sump_cells) + tuple(tuple(c) for c in self.seal_extra)
+
     def fbx_field(self):
         """W4b-1g M23: FBx (nz, ny, nx) -- ParFlow scales the face between cells i and i+1 by FBx[k, j, i]
-        (`nl_function_eval.c`) -- liner_mult on both x-faces of every sump cell below the top cell; None unless sealed."""
+        (`nl_function_eval.c`) -- liner_mult on both x-faces of every sealed column's cell below the top cell (the sump cells; W4b-1h M26: and
+        `seal_extra`); None unless sealed."""
         if not self.seal_footprint:
             return None
         f = np.ones((self.nz, self.ny, self.nx))
-        for (j, i) in self.sump_cells:
+        for (j, i) in self._sealed_columns():
             if i - 1 >= 0:
                 f[:self.nz - 1, j, i - 1] = self.liner_mult
             if i + 1 < self.nx:
@@ -304,12 +314,12 @@ class HostConfig:
 
     def fby_field(self):
         """W4b-1g M23: FBy (nz, ny, nx), the face between rows j and j+1 scaled by FBy[k, j, i]: liner_mult on the y-faces
-        from a sump cell to a non-sump row (the sump line's ends) below the top cell; None unless sealed."""
+        from a sealed column to an unsealed row (the sealed line's ends) below the top cell; None unless sealed."""
         if not self.seal_footprint:
             return None
         f = np.ones((self.nz, self.ny, self.nx))
-        cells = set(self.sump_cells)
-        for (j, i) in self.sump_cells:
+        cells = set(self._sealed_columns())
+        for (j, i) in self._sealed_columns():
             if j + 1 < self.ny and (j + 1, i) not in cells:
                 f[:self.nz - 1, j, i] = self.liner_mult
             if j - 1 >= 0 and (j - 1, i) not in cells:

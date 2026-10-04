@@ -985,7 +985,7 @@ def _review_runs(out):
     return res
 
 
-def table_A1_v2(out, Td, pad, levels=("L1", "L2", "L4"), prefix="D_full_"):
+def table_A1_v2(out, Td, pad, levels=("L1", "L2", "L4"), prefix="D_full_", json_prefix="W4b1g_"):
     """The D comparison against the corrected (dense, overlandsum) reference at every horizon, by phase increment and over
     the whole curve; the archived overlandsum and the superseded Manning series beside it; storage components from the
     dense references' fields (W4b1g_D_A1.json is kept as cited)."""
@@ -1047,7 +1047,7 @@ def table_A1_v2(out, Td, pad, levels=("L1", "L2", "L4"), prefix="D_full_"):
     for ph, mkey, pkey in (("storm", "meter_storm", None), ("recession", "meter_recession", "recession")):
         vals = []
         for lv in levels:
-            d = _load_json(out, f"W4b1g_{prefix}{lv}")
+            d = _load_json(out, f"{json_prefix}{prefix}{lv}")                       # W4b-1h: its own JSON names
             vals.append(float(d["storm_exchange"] if ph == "storm" else d["recession_exchange"]))
         part = pad["amp864_dense"] if ph == "storm" else pad["amp864_dense"]["recession"]
         A = _load_json(OUT_1F, "W4b1f_A")
