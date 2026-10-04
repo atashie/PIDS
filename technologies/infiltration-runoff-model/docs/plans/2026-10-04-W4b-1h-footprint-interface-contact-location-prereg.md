@@ -312,4 +312,29 @@ it has. The attribution pair is dropped first if needed, logged in §7 before D 
 
 ## 7. Deviations (logged as they happen, before the affected reading is evaluated)
 
-None yet.
+**Deviation 1 (2026-10-04, after I-1, I-2 and L ran as registered, before C3″ / D are read and before the evaluator):
+I-2's "capture net of spill and return" subtracts the spill, which is not a network flux.**
+- **What ran.** I-1 (`W4b1h_I1.json`), I-2 (`W4b1h_I2.json`) and L (`W4b1h_L.json`) ran as registered; G-I1, G-I2 and G-L
+  pass. I-2's stage evaluated the registered formula on the log line: capture 1,570.87 − spill 973.51 − return 1,278.98
+  − the resolved surface intake 140.63 = **−822.25 L, "not held"**. That literal value was seen before this deviation.
+- **The error.** The spill moves pond water from a sump top cell to the exit cell (19, 6). Both cells are in RT, so the
+  spill never enters the network; the coupler books it as a host move, not as capture.
+  - The archive shows it: RT's EvapTrans over the storm is −291.891 L, and −EvapTrans = captured − return to 3e-11 L.
+  - The network's books close on captured = ΔV + return + E (+ pending) with no spill term (balance residual 3.0e-9 m³).
+- **The correction.** The registered quantity's intent (§1 H-pathways: the represented capture exceeds the resolved
+  fill's surface intake by about the two wall pathways) is the net surface → network transfer, **captured − return**.
+  - On D full L4's storm: 1,570.868 − 1,278.977 = **291.891 L** against FT's `top_in` 140.629 L, a gap of **+151.26 L**.
+  - The record reports both: the prediction as written is not held (−822.25 L, a definitional error); on the corrected
+    definition it holds (+151.26 ≥ +120 L).
+- **The matched table** (§2.1) is corrected the same way:
+  - "surface intake to the trench's storage" (represented) = RT's surface terms (`top_in` + RT's residual);
+  - "the cut" (represented) = captured − return, the net into the network, with the gross capture and the return
+    reported beside it.
+  The evaluator recomputes both from `W4b1h_I2.json`'s archived books (the JSON stays as written). `I2m` (on the M26
+  run) uses the corrected code.
+- **Also seen, unchanged:**
+  - L reads **"mixed"** on C1-on (shares: filling −0.315, full 0.281). The registered prediction ("soil column") is
+    **not held**.
+  - L reads **"nothing to locate"** on C1-off (K1 agrees on both phases).
+  - I-1's prediction holds (the contour's top-cell term +4.47 L at every level).
+  - These are the registered readings; nothing is re-run.

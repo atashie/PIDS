@@ -264,7 +264,9 @@ def stage_I1(out, levels=tuple(LEVELS), log=print):
     c1 = _load_json(OUT_1F, "W4b1f_C_C1r")
     c3 = _load_json(OUT_1F, "W4b1f_C_C3")
     res_side = {}
-    for lab, (wd, names) in (("f", (c1["on"]["wd"], c1["on"]["run"])), ("c", (c3["resolved"]["base_wd"], c3["resolved"]["base_run"]))):
+    base_wd = os.path.join(OUT_1F, "C3_res_base")                  # W4b-1f stage_C3's resolved control: C1-on's phases, no fill
+    base_names = [dict(n, name=n["name"].replace("C1_on", "C3_res_base"), evap=None) for n in c1["on"]["run"]]
+    for lab, (wd, names) in (("f", (c1["on"]["wd"], c1["on"]["run"])), ("c", (base_wd, base_names))):
         frames = fl.resolved_series(wd, names)
         geo = fl.resolved_geom(wd, names)
         parts = contour_res_parts(frames[0]["press"].shape)
@@ -316,6 +318,9 @@ def stage_I1(out, levels=tuple(LEVELS), log=print):
             log(f"  I-1 {tag} {k}: P_rep {dec[k]['P_rep'] / L:.3f} P_res {dec[k]['P_res'] / L:.3f} excess {dec[k]['excess'] / L:+.3f} L = "
                 + ", ".join(f"{q} {dec[k][q] / L:+.3f}" for q in ("network_vs_fill", "footprint_sealed", "footprint_top", "footprint_tail", "outside", "pond")))
         C3 = _load_json(OUT_1G, f"W4b1g_C3p_{lv}")
+        for k in ("rain_off", "end"):                               # the resolved side is W4b-1f C3's P, the represented C3''s
+            dec[k]["P_res_matches_C3"] = bool(abs(dec[k]["P_res"] - float(c3["resolved"][k]["P"])) <= 1e-9)
+            dec[k]["P_rep_matches_C3p"] = bool(abs(dec[k]["P_rep"] - float(C3["states"][k]["P"])) <= 1e-9)
         top = dec["end"]["footprint_top"]
         excess = float(C3["Ex"]["storage"])
         out_d["runs"][tag] = dict(sides=sides, decomposition=dec, C3p_excess_storage=excess,
@@ -323,7 +328,8 @@ def stage_I1(out, levels=tuple(LEVELS), log=print):
                                                share_of_excess=(top / excess if excess else None),
                                                holds=bool(3.5 * L <= top <= 4.6 * L and excess > 0 and top >= 0.75 * excess)))
     out_d["prediction_holds"] = all(r["reading"]["holds"] for r in out_d["runs"].values())
-    out_d["G_I1"] = all(r["decomposition"][k]["parts_close"] for r in out_d["runs"].values() for k in ("rain_off", "end"))
+    out_d["G_I1"] = all(r["decomposition"][k][q] for r in out_d["runs"].values() for k in ("rain_off", "end")
+                        for q in ("parts_close", "P_res_matches_C3", "P_rep_matches_C3p"))
     out_d["units"] = "m^3 (storage change from t = 0); + = the represented side holds more"
     _save_json(out, "W4b1h_I1", out_d)
     return out_d
@@ -419,12 +425,13 @@ def matched_table(res, rep):
     for ph in ("storm", "recession"):
         ft, fb = res[ph]["FT"], res[ph]["FB"]
         bk, RT, TL = rep["books"][ph], rep[ph]["RT"], rep[ph]["tail"]
-        capture_net = bk["captured"] - bk["spill"] - bk["return_"]
+        capture_net = bk["captured"] - bk["return_"]              # §7 deviation 1: the spill is a host move inside RT, not a network flux
         out[ph] = dict(
-            surface_intake=dict(resolved=ft["top_in"], represented=capture_net + RT["top_in"] + RT["surface_residual"],
+            surface_intake=dict(resolved=ft["top_in"], represented=RT["top_in"] + RT["surface_residual"],
                                 represented_capture_net=capture_net),
             top_layer_lateral=dict(resolved=ft["walls"], represented=RT["walls"]),
-            cut=dict(resolved=ft["cut"], represented=bk["delivered"]),
+            cut=dict(resolved=ft["cut"], represented=capture_net, represented_gross_capture=bk["captured"], represented_return=bk["return_"],
+                     represented_spill_host_move=bk["spill"]),
             contact_range=dict(resolved=fb["bands"]["6-14"], resolved_above_fringe=None, represented=bk["exchange"],
                                represented_wet=bk["exchange_wet"], represented_dry=bk["exchange_dry"]),
             deeper=dict(resolved=fb["bands"]["0-5"], represented=0.0),
@@ -452,7 +459,8 @@ def stage_I2(out, run_dir=None, name="W4b1h_I2", log=print):
     st = tab["storm"]
     pred = dict(deeper_loss=st["deeper"]["resolved"], deeper_holds=bool(st["deeper"]["resolved"] >= 15 * L),
                 intake_gap=st["surface_intake"]["represented_capture_net"] - st["surface_intake"]["resolved"],
-                intake_gap_holds=bool(st["surface_intake"]["represented_capture_net"] - st["surface_intake"]["resolved"] >= 120 * L))
+                intake_gap_holds=bool(st["surface_intake"]["represented_capture_net"] - st["surface_intake"]["resolved"] >= 120 * L),
+                definition="captured - return (§7 deviation 1)")
     r = dict(prereg=PREREG, run=run_dir, resolved=res, represented=rep, matched=tab, G_I2=G, predictions=pred,
              units="m^3; walls + = out of the volume (fill -> soil); bottom / cut + = downward out; top_in + = in",
              wall_s=time.perf_counter() - t0)
@@ -921,9 +929,14 @@ def evaluate(out, log=print):
     tail = D["tail_L4"]["dQ_gap_m3"] - _load_json(OUT_1G, "W4b1g_D_full_L4")["dQ_gap_m3"]
     g02 = {lv: D[f"m26_{lv}"]["gap_reduction_0p2"] for lv in LEVELS}
     ro = ST["runs"]["m26_L4"]["decomposition"]["rain_off"]["excess"]
+    bk, ft = I2["represented"]["books"]["storm"], I2["resolved"]["storm"]["FT"]
+    gap_lit = bk["captured"] - bk["spill"] - bk["return_"] - ft["top_in"]
+    gap_cor = bk["captured"] - bk["return_"] - ft["top_in"]                 # §7 deviation 1
+    I2_tab = matched_table(I2["resolved"], I2["represented"])               # the corrected matched table from the archived books
     pred = dict(
         I1=I1["prediction_holds"],
-        I2=dict(deeper=I2["predictions"]["deeper_holds"], intake_gap=I2["predictions"]["intake_gap_holds"]),
+        I2=dict(deeper=I2["predictions"]["deeper_holds"], intake_gap_as_written=gap_lit, intake_gap_as_written_holds=bool(gap_lit >= 120 * L),
+                intake_gap_corrected=gap_cor, intake_gap_corrected_holds=bool(gap_cor >= 120 * L), matched_corrected=I2_tab),
         L=dict(on_soil_column=bool(Lr["runs"]["on"]["reading"]["verdict"] == "soil column"), on_verdict=Lr["runs"]["on"]["reading"]["verdict"],
                off_verdict=Lr["runs"]["off"]["reading"]["verdict"], off_calls=calls,
                off_unchanged=bool(all(c["K1"] == c["replay"] for c in calls.values()))),
