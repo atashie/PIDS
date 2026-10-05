@@ -5,7 +5,7 @@
 review's "one bounded archive diagnostic before selecting the contact correction".
 
 **Committed before any build or run.** The archives are read only, and no native solver runs. Cited archives are not
-rewritten.
+rewritten. (§7 deviation 1: the represented controls are re-run once with velocity output, under G-ctl.)
 
 **Units.** L (1 L = 1e-3 m³). Wall fluxes + = out of the footprint (fill / network → soil). The represented exchange
 + = network → host.
@@ -171,4 +171,25 @@ linearly between the bracketing chunk ends. Every level is read; **L4 is the reg
 
 ## 7. Deviations (logged as they happen, before the affected reading is evaluated)
 
-(none yet)
+**Deviation 1 (2026-10-04, during the build, before any stage ran and before any reading): the represented controls
+have no face velocities.**
+- **What was found.** `D_m26_<lv>_ctl` archived only pressure and saturation. `w4b_ladder.pair` builds the control host
+  as `box(kind, soil, dx, sumps=False, liner=True, skin=...)`, whose `velocities` defaults to False.
+  - The identity (§1) needs every run's L_FP, and so does each region's paired intake.
+  - The resolved controls (the dense base) have velocities at every frame; the represented ones do not.
+- **The fix.** Re-run each represented control once with velocity output:
+  - `run_control(replace(cfg_ctl, velocities=True), "pad", ~/parflow-runs/w4b1i/ctl_<lv>, times)`, where `times` is the
+    archived `control.npz` schedule. The directory is fresh; nothing is re-run into a shared directory.
+  - This is a native run, but of an already-archived run, with one output flag changed.
+  - Cost: the archived controls took 49 / 82 / 130 s with no retries.
+- **A new gate, G-ctl.** The rerun must reproduce the archived control:
+  - the same chunk count and no retries;
+  - the schedule identity;
+  - pressure and saturation at every chunk end equal to the archived ones (max |Δp| ≤ 1e-10 m, max |ΔS| ≤ 1e-12);
+  - the `lane_gap` / `lane_all` series equal to 1e-12 m³.
+  If it fails, the stage stops and no reading uses the rerun's faces.
+- **What each part uses.** The represented controls' faces come from the rerun. Their storage terms and lanes come from
+  the archive (equal by G-ctl).
+- **Rejected:** taking the represented control's L_FP to be the resolved control's. That is an assumption on exactly
+  the split being read.
+- **Nothing registered changes,** and no reading has been seen. §5's cost ceiling (1 h) stands.
