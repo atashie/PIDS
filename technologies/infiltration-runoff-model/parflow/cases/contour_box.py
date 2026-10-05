@@ -120,21 +120,31 @@ def _rnd(x):
     return max(round(float(x) / BASE_UNIT) * BASE_UNIT, BASE_UNIT)
 
 
-def build_resolved_run(name, wd, *, feature, ic_pfb, stop, dump, rain, evap_pfb=None, substeps=5):
+def _grid(grid):
+    """W4b-1j: a grid dict(nx, dx, nz, dz); None = the archived resolved grid (RES, NZ, DZ)."""
+    g = dict(nx=RES["nx"], dx=RES["dx"], nz=NZ, dz=DZ)
+    if grid is not None:
+        g.update({k: grid[k] for k in ("nx", "dx", "nz", "dz")})
+    return g
+
+
+def build_resolved_run(name, wd, *, feature, ic_pfb, stop, dump, rain, evap_pfb=None, substeps=5, grid=None):
     """The resolved twin as a pftools Run: loam (+ the fill box, full depth, when `feature`), TFG with constant S_x =
     -0.02 / S_y = 0, Manning 0.05, Ss 1e-6, the IC from `ic_pfb`, every subsurface face FluxConst 0, the top
     OverlandFlow at `rain` [m/d, + down]; `evap_pfb` = an EvapTrans source field (C1-off's fill supply). The solver block
     is the B' references' (KINSol, analytic Jacobian, ResidualTol 1e-6, EtaConstant 1e-3, LineSearch, PFMG, Growth 1.3,
-    first step dump / 5, max step = dump). Velocities printed at every dump."""
+    first step dump / 5, max step = dump). Velocities printed at every dump. `grid` (W4b-1j): dict(nx, dx, nz, dz); None =
+    the archived grid."""
     from parflow import Run
     with _clean_argv(__file__):
         r = Run(name, __file__)
-    nx, ny, dx = RES["nx"], RES["ny"], RES["dx"]
+    gd = _grid(grid)
+    nx, ny, dx, nz, dz = gd["nx"], RES["ny"], gd["dx"], gd["nz"], gd["dz"]
     r.FileVersion = 4
     r.Process.Topology.P, r.Process.Topology.Q, r.Process.Topology.R = 1, 1, 1
     r.ComputationalGrid.Lower.X = r.ComputationalGrid.Lower.Y = r.ComputationalGrid.Lower.Z = 0.0
-    r.ComputationalGrid.DX, r.ComputationalGrid.DY, r.ComputationalGrid.DZ = dx, DY, DZ
-    r.ComputationalGrid.NX, r.ComputationalGrid.NY, r.ComputationalGrid.NZ = nx, ny, NZ
+    r.ComputationalGrid.DX, r.ComputationalGrid.DY, r.ComputationalGrid.DZ = dx, DY, dz
+    r.ComputationalGrid.NX, r.ComputationalGrid.NY, r.ComputationalGrid.NZ = nx, ny, nz
     r.GeomInput.Names = "domain_input" + (" feature_input" if feature else "")
     r.GeomInput.domain_input.InputType = "Box"; r.GeomInput.domain_input.GeomName = "domain"
     r.Geom.domain.Lower.X = r.Geom.domain.Lower.Y = r.Geom.domain.Lower.Z = 0.0
@@ -205,32 +215,39 @@ def build_resolved_run(name, wd, *, feature, ic_pfb, stop, dump, rain, evap_pfb=
     return r
 
 
-def fill_supply_field(rate_m3_per_d, nx=RES["nx"], ny=RES["ny"], dx=RES["dx"]):
-    """C1-off's EvapTrans source [1/d] (nz, ny, nx): `rate` [m^3/d] spread uniformly over the fill's TOP cells."""
+def fill_supply_field(rate_m3_per_d, nx=RES["nx"], ny=RES["ny"], dx=RES["dx"], grid=None):
+    """C1-off's EvapTrans source [1/d] (nz, ny, nx): `rate` [m^3/d] spread uniformly over the fill's TOP cells. `grid`
+    (W4b-1j) overrides nx / dx and sets nz / dz."""
+    nz, dz = NZ, DZ
+    if grid is not None:
+        gd = _grid(grid)
+        nx, dx, nz, dz = gd["nx"], gd["dx"], gd["nz"], gd["dz"]
     cols = trench_cols(nx, dx)
-    f = np.zeros((NZ, ny, nx))
-    vol = len(cols) * ny * dx * DY * DZ
-    f[NZ - 1][:, cols] = rate_m3_per_d / vol
+    f = np.zeros((nz, ny, nx))
+    vol = len(cols) * ny * dx * DY * dz
+    f[nz - 1][:, cols] = rate_m3_per_d / vol
     return f
 
 
-def run_resolved(wd, tag, feature, phases, log=print):
+def run_resolved(wd, tag, feature, phases, log=print, grid=None):
     """Run the resolved twin through `phases` = [(label, duration, dump, rain, supply m^3/d)] from the flat-water-table IC,
-    each phase restarted from the previous phase's last pressure (no splice). Returns the phase run names and timings."""
+    each phase restarted from the previous phase's last pressure (no splice). Returns the phase run names and timings.
+    `grid` (W4b-1j): dict(nx, dx, nz, dz); None = the archived grid."""
     import pf_logs
     from parflow.tools.io import write_pfb
     os.makedirs(wd, exist_ok=True)
-    sx, _sy = slope_fields(RES["nx"], RES["ny"])
-    ic = flat_wt_field(sx, RES["dx"])
-    write_pfb(os.path.join(wd, "ic_flat.pfb"), ic, dx=RES["dx"], dy=DY, dz=DZ)
+    gd = _grid(grid)
+    sx, _sy = slope_fields(gd["nx"], RES["ny"])
+    ic = flat_wt_field(sx, gd["dx"], gd["nz"], gd["dz"])
+    write_pfb(os.path.join(wd, "ic_flat.pfb"), ic, dx=gd["dx"], dy=DY, dz=gd["dz"])
     ic_name, names, walls = "ic_flat.pfb", [], []
     for label, dur, dump, rain, supply in phases:
         name = f"{tag}_{label}"
         ev = None
         if supply:
             ev = f"{name}_src.pfb"
-            write_pfb(os.path.join(wd, ev), fill_supply_field(supply), dx=RES["dx"], dy=DY, dz=DZ)
-        r = build_resolved_run(name, wd, feature=feature, ic_pfb=ic_name, stop=dur, dump=dump, rain=rain, evap_pfb=ev)
+            write_pfb(os.path.join(wd, ev), fill_supply_field(supply, grid=grid), dx=gd["dx"], dy=DY, dz=gd["dz"])
+        r = build_resolved_run(name, wd, feature=feature, ic_pfb=ic_name, stop=dur, dump=dump, rain=rain, evap_pfb=ev, grid=grid)
         t0 = time.perf_counter()
         with _clean_argv(__file__):
             r.run(working_directory=wd)
