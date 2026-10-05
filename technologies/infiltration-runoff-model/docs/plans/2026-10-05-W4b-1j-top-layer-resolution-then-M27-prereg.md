@@ -217,7 +217,27 @@ Cost ceiling for R: 30 min awake compute. The runs are seconds to minutes each.
 
 ## 7. Deviations (logged as they happen, before the affected reading is evaluated)
 
-(none yet)
+**Deviation 1 (2026-10-05, during stage R's runs, before any reading): the archived linear-solver block fails on G1.**
+- **What happened.** G0's three runs completed. G1's C1-on storm phase stopped at 0.1509 d, as the fill reached full:
+  `KINSOL_KRYLOV_FAILURE`, return 8 (`~/parflow-runs/w4b1j/R/G1_on/R_G1_on_storm.out.kinsol.log`). The linear solve
+  had already failed in 243 of the run's 269 Newton iterations. G-runs failed, so R stopped as registered. No quantity
+  has been read.
+- **The change: the linear block only, on the refined grids.**
+  - The archived block is KrylovDimension 20, MaxRestart 2, PFMG on ParFlow's default preconditioner matrix.
+  - The refined grids (G1, G2, Gz) take the first block of this ladder whose G2 C1-on storm phase completes:
+    1. KrylovDimension 60, MaxRestart 6;
+    2. KrylovDimension 100, MaxRestart 10;
+    3. (2) with `Solver.Linear.Preconditioner.PCMatrixType = FullJacobian`.
+  - The probe runs in `~/parflow-runs/w4b1j/R_probe/` → `W4b1j_R_probe.json`. It reads no quantity, only whether the
+    phase completes.
+- **Unchanged:** the nonlinear block (ResidualTol 1e-6, EtaConstant 1e-3, LineSearch, the analytic Jacobian), the time
+  stepping, the physics, the phases and the dumps.
+- **G0 keeps the archived block,** so G-id stays bit for bit.
+- **One extra grid, G0L:** G0 with the chosen block, all three cases. It measures the block's own effect.
+- **New gate G-lin.** For every quantity a registered reading uses, |Q_G0L − Q_G0| ≤ 0.1 τ |Q_G0|: 1 % for the pathways,
+  0.5 % for the outcome. If it fails, the readings that use that quantity are "not readable" (→ "not converged"),
+  because the solver change matters at the tolerance's scale.
+- **The readings still use G0's archived-block values.**
 
 ## 8. M27's construction (registered only under (i), before any M27 code)
 
