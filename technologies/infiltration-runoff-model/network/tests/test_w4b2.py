@@ -616,3 +616,32 @@ def test_drywell_kernel_is_checked_against_the_3d_seal():
     with pytest.raises(ValueError):
         Coupler(host, net2, ss, sk, zr, submodel=dict(soil=ph.vg_of(cfg), n=16, r_out=0.5), far_field=ff, mapping="layers",
                 return_to=rt, footprint_sealed=True, drywells=bad)
+
+
+# ---- the summary ----------------------------------------------------------------------------------------------------
+def _gr(ok=True):
+    return dict(G_run=dict(passes=ok, values={}), G_gap=True)
+
+
+def test_summary_logic():
+    w2 = _w2()
+    J = {}
+    for lv in ("L1", "L2"):
+        J[f"W4b2_V8_open_{lv}"] = dict(readings=dict(ratio=1.27, s_eq_0p5=0.956), criteria=dict(ratio=True, s_eq=False), **_gr())
+        J[f"W4b2_V8_amp_{lv}"] = dict(readings=dict(gain_formula=0.056), criteria=dict(gain=False), **_gr())
+    v8 = w2.v8_summary(J.get)
+    assert not v8["passes"] and v8["criteria_both_levels"] == dict(ratio=True, s_eq=False, gain=False)
+    J["W4b2_Nref"], J["W4b2_Nref2"] = dict(reading="no target"), dict(reading="target")
+    for lv, ok in (("L1", True), ("L2", False), ("L4", False)):
+        J[f"W4b2_N_{lv}"] = dict(readings=dict(inside_band=True, arrest=0.061, d_arrest=-0.012), prediction=dict(held=True), **_gr(ok))
+    assert w2.n_summary(J.get)["reading"] == "construction failure at L2,L4"
+    R = {("clay", "dry"): (2.7, 1.9), ("clay", "wet"): (2.2, 1.5), ("loam", "dry"): (3.4, 2.6), ("loam", "wet"): (3.38, 2.5)}
+    for lv in ("L1", "L2"):
+        for (soil, ic), (rc, rf) in R.items():
+            J[f"W4b2_V4_rc_{soil}_{ic}_{lv}"] = dict(R=rc, coupled=dict(wall_s=50 * 60), **_gr())
+            J[f"W4b2_V4_rc_fo_{soil}_{ic}_{lv}"] = dict(R=rf, **_gr())
+    v4 = w2.v4_summary(J.get)
+    assert v4["clay_single_level"] and v4["levels"]["clay"] == ["L1"] and v4["passes"]
+    assert v4["criteria"]["loam_L2"]["order_ok"] and v4["criteria"]["clay_L1"]["coupled_gt_control"] == dict(dry=True, wet=True)
+    J["W4b2_V4_rc_loam_wet_L2"] = dict(R=3.0, **_gr())                                   # loam dry vs wet 13 %: fails
+    assert not w2.v4_summary(J.get)["passes"]

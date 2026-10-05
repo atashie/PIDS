@@ -567,6 +567,109 @@ def stage_V4long(out, only=None, log=print):
     return stage_V4(out, only=only, log=log, long=True)
 
 
+
+# ---- the summary (prereg §3) ----------------------------------------------------------------------------------------
+V4_PROBE_LIMIT_S = 45 * 60
+
+
+def _readable(r):
+    return bool(r is not None and r["G_run"]["passes"] and r["G_gap"])
+
+
+def v8_summary(get):
+    out, ok = {}, True
+    for lv in ("L1", "L2"):
+        o, a = get(f"W4b2_V8_open_{lv}"), get(f"W4b2_V8_amp_{lv}")
+        e = dict(open_readable=_readable(o), amp_readable=_readable(a))
+        if o is not None:
+            e.update(ratio=o["readings"]["ratio"], s_eq=o["readings"]["s_eq_0p5"], ratio_ok=o["criteria"]["ratio"], s_eq_ok=o["criteria"]["s_eq"])
+        if a is not None:
+            e.update(gain=a["readings"]["gain_formula"], gain_ok=a["criteria"]["gain"])
+        crit = [e.get("ratio_ok"), e.get("s_eq_ok"), e.get("gain_ok")]
+        e["passes"] = bool(e["open_readable"] and e["amp_readable"] and all(c is True for c in crit))
+        ok = ok and e["passes"]
+        out[lv] = e
+    out["passes"] = bool(ok)
+    out["criteria_both_levels"] = {k: bool(all(out[lv].get(f"{k}_ok") is True for lv in ("L1", "L2"))) for k in ("ratio", "s_eq", "gain")}
+    return out
+
+
+def n_summary(get):
+    ref, ref2 = get("W4b2_Nref"), get("W4b2_Nref2")
+    out = dict(N_reading=(ref or {}).get("reading"), N_prime_reading=(ref2 or {}).get("reading"), levels={})
+    for lv in LEVELS:
+        r = get(f"W4b2_N_{lv}")
+        if r is None:
+            out["levels"][lv] = None
+            continue
+        out["levels"][lv] = dict(readable=_readable(r), inside_band=r["readings"]["inside_band"], arrest=r["readings"]["arrest"],
+                                 d_arrest=r["readings"]["d_arrest"], prediction_held=r["prediction"]["held"],
+                                 G_run_values=r["G_run"]["values"])
+    lv_ok = [v for v in out["levels"].values() if v is not None]
+    unread = [lv for lv, v in out["levels"].items() if v is not None and not v["readable"]]
+    if out["N_prime_reading"] != "target":
+        out["reading"] = out["N_prime_reading"] or "missing"
+    elif len(lv_ok) < len(LEVELS):
+        out["reading"] = "incomplete"
+    elif unread:
+        out["reading"] = f"construction failure at {','.join(unread)}"
+    else:
+        out["reading"] = "PASS" if all(v["inside_band"] for v in lv_ok) else "FAIL"
+    return out
+
+
+def v4_summary(get):
+    probe = get("W4b2_V4_rc_clay_dry_L1")
+    probe_s = float(probe["coupled"]["wall_s"]) if probe else None
+    single = bool(probe_s is not None and probe_s > V4_PROBE_LIMIT_S)
+    levels = {soil: (["L1"] if (single and soil == "clay") else ["L1", "L2"]) for soil in ("clay", "loam")}
+    out = dict(probe_wall_s=probe_s, clay_single_level=single, levels=levels, readings={}, criteria={})
+    allok = True
+    for soil in ("clay", "loam"):
+        for lv in levels[soil]:
+            R, Rc, rd = {}, {}, True
+            for ic in ("dry", "wet"):
+                c, f = get(f"W4b2_V4_rc_{soil}_{ic}_{lv}"), get(f"W4b2_V4_rc_fo_{soil}_{ic}_{lv}")
+                if c is None or f is None:
+                    rd = None
+                    break
+                R[ic], Rc[ic] = c["R"], f["R"]
+                rd = rd and _readable(c) and _readable(f)
+            key = f"{soil}_{lv}"
+            if rd is None:
+                out["criteria"][key] = dict(status="missing")
+                allok = False
+                continue
+            cc = {ic: R[ic] > Rc[ic] for ic in R}
+            ratio = {ic: R[ic] / Rc[ic] - 1.0 for ic in R}
+            dw = R["dry"] / R["wet"] - 1.0
+            e = dict(readable=bool(rd), R=R, R_control=Rc, coupled_over_control=ratio, coupled_gt_control=cc, dry_over_wet=dw,
+                     ref_coupled_over_control={ic: V4_REF_R[(soil, ic)] / V4_REF_R_CTL[(soil, ic)] - 1.0 for ic in R},
+                     ref_dry_over_wet=V4_REF_R[(soil, "dry")] / V4_REF_R[(soil, "wet")] - 1.0)
+            e["order_ok"] = bool(dw > 0) if soil == "clay" else bool(abs(dw) < V4_LOAM_TOL)
+            e["passes"] = bool(rd and all(cc.values()) and e["order_ok"])
+            e["prediction"] = dict(coupled_over_control=all(V4_PRED["coupled_over_control"][0] <= v <= V4_PRED["coupled_over_control"][1] for v in ratio.values()),
+                                   order=(V4_PRED["clay_dry_over_wet"][0] <= dw <= V4_PRED["clay_dry_over_wet"][1]) if soil == "clay" else (abs(dw) < V4_PRED["loam_abs"]))
+            out["criteria"][key] = e
+            allok = allok and e["passes"]
+    out["passes"] = bool(allok)
+    return out
+
+
+def stage_summary(out, log=print):
+    """The W4b-2 gates and readings from the archived JSONs -> W4b2_gates.json (prereg §3)."""
+    import w4b1f_loam as fl
+    if fl._load_json(out, "W4b2_gates") is not None:
+        raise SystemExit("W4b2_gates.json exists (immutable)")
+    get = lambda name: fl._load_json(out, name)
+    res = dict(prereg=PREREG, V8=v8_summary(get), N=n_summary(get), V4=v4_summary(get))
+    res["W4b2_passes"] = bool(res["V8"]["passes"] and res["V4"]["passes"])
+    fl._save_json(out, "W4b2_gates", res)
+    log(f"  W4b-2: V8 {res['V8']['passes']} {res['V8']['criteria_both_levels']}; N {res['N']['reading']}; V4 {res['V4']['passes']} "
+        f"(clay single level {res['V4']['clay_single_level']}); W4b-2 PASS {res['W4b2_passes']}")
+    return res
+
+
 def stage_Nref2(out, log=print):
     """§7 deviation 3: N' -- N's references at ResidualTol 1e-7 -> W4b2_Nref2.json."""
     return stage_Nref(out, log=log, names=N_REF2, json_name="W4b2_Nref2", tag="N_ref2")
@@ -575,7 +678,7 @@ def stage_Nref2(out, log=print):
 N_TARGET_JSON = "W4b2_Nref2"
 
 
-STAGES = {"V8": stage_V8, "Nref": stage_Nref, "Nref2": stage_Nref2, "N": stage_N, "V4": stage_V4, "V4long": stage_V4long}
+STAGES = {"V8": stage_V8, "Nref": stage_Nref, "Nref2": stage_Nref2, "N": stage_N, "V4": stage_V4, "V4long": stage_V4long, "summary": stage_summary}
 
 
 def main():
