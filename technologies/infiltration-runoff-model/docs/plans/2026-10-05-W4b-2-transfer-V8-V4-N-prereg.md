@@ -514,6 +514,24 @@ This changes the junction's construction before any V4 run. It is not a reading.
   drywell and the back-up rule returns it to the channel. That is an internal circulation with zero net flow; the books
   close to 1e-15. It is booked in `routed_cum` and has no other effect.
 
+**Deviation 3 (2026-10-05, after N's G-T reading, before any N′ run and before any represented N run):
+N′, the references at a tighter solver tolerance.**
+
+- **N's reading, as registered, is "no target"**, and it stands (`W4b2_Nref.json`):
+  - G-T's per-run clause fails on the trench reference: closure 1.224 L = 2.1e-3 of the 576 L of rain, against 1e-3;
+  - the base run closes to 0.391 L (6.8e-4), and the paired residual of 0.832 L passes (≤ 1.25 L);
+  - the absolute closure is the size W4b-1g's 10× runs had (≈ 1.9 L on 4.32 m³). The relative clause bites because the
+    0.08 d storm brings a seventh of the rain.
+- **What is known at this point** (disclosed): N's references at 1e-6 read arrest 72.833 L, band [59.1, 86.6] L, vessel
+  peak 0.483 S_drain, top-layer saturation max 0.337. They did not fill.
+- **N′ (registered now):** the same two decks with the nonlinear ResidualTol **1e-7** (`PF_TOL=1e-7`, tagged
+  `_tol1e-7`; the G0 record §7.15 measured a 21× smaller books error at 1e-7), 10× frames. Unchanged: the meter, **G-T**,
+  the validity rule, the band rule.
+  - If G-T passes and the case is valid, the represented N runs are read against N′. Those runs are §2.3's construction
+    exactly, which does not depend on the reference's tolerance, and none has been made.
+  - If N′ fails G-T, N remains "no target" and no further reference variant is run in this package.
+- **Unchanged:** N's prediction (§3.2) and criterion.
+
 ## 8. The scoped baseline's limitations (its §4), restated, and what each rung does to them
 
 1. **Transient timing.**

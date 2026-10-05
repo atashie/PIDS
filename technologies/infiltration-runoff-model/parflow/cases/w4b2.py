@@ -218,6 +218,7 @@ def stage_V8(out, only=None, log=print):
 # ---- N: the non-filling event's references (prereg §2.3) -----------------------------------------------------------
 N_STORM, N_T_END = 0.08, 0.38
 N_REF = dict(amp864="loam_feat_w0.3_sb3_pad_ps0.1_sd0.08_g48x24x16", base="loam_base_pad_ps0.1_sd0.08_g48x24x16")
+N_REF2 = {k: v.replace("_sd0.08_", "_sd0.08_tol1e-7_") for k, v in N_REF.items()}   # §7 deviation 3: N', ResidualTol 1e-7
 N_DENSE = 10
 N_FILL = (slice(0, 21), slice(22, 26))                            # the sb3 fill's rows 0-20 x trench columns 22-25 (centre-in-box)
 N_VALID = dict(vessel_frac_max=0.90, top_sat_max=0.99)
@@ -305,40 +306,41 @@ def n_validity(meter_f, S_ref):
     return v
 
 
-def stage_Nref(out, log=print):
+def stage_Nref(out, log=print, names=None, json_name="W4b2_Nref", tag="N_ref"):
     """N's resolved references (prereg §2.3): the loam sb3 amp864 trench and the base at the 0.08 d storm, 10x frames, in a
-    fresh N_ref/; T's meter and G-T; arrest_N, the band, the validity -> W4b2_Nref.json."""
+    fresh N_ref/; T's meter and G-T; arrest_N, the band, the validity -> W4b2_Nref.json. §7 deviation 3: `names` = N_REF2
+    (ResidualTol 1e-7) -> W4b2_Nref2.json in N_ref2/."""
     import concurrent.futures as cf
     import w4b1dd_diag as dd
     import w4b1f_loam as fl
     import w4b1g as g
-    if fl._load_json(out, "W4b2_Nref") is not None:
-        raise SystemExit("W4b2_Nref.json exists (immutable)")
-    tag = "N_ref"
+    names = N_REF if names is None else names
+    if fl._load_json(out, json_name) is not None:
+        raise SystemExit(f"{json_name}.json exists (immutable)")
     dd._fresh_dir(out, tag)
     wd = os.path.join(out, tag)
     os.makedirs(os.path.join(wd, "runs")); os.makedirs(os.path.join(wd, "summaries"))
-    dense = {k: n_dense_name(v) for k, v in N_REF.items()}
+    dense = {k: n_dense_name(v) for k, v in names.items()}
     t0 = time.perf_counter()
     with cf.ThreadPoolExecutor(max_workers=2) as ex:
-        futs = {k: ex.submit(g._run_reference_deck, N_REF[k], wd, N_DENSE) for k in N_REF}
+        futs = {k: ex.submit(g._run_reference_deck, names[k], wd, N_DENSE) for k in names}
         rcs = {k: f.result() for k, f in futs.items()}
     for k, (rc, wl) in rcs.items():
-        log(f"  N_ref {k}: deck rc {rc}, {wl:.0f} s -> runs/{dense[k]}")
+        log(f"  {tag} {k}: deck rc {rc}, {wl:.0f} s -> runs/{dense[k]}")
         if rc != 0 or not os.path.isdir(os.path.join(wd, "runs", dense[k])):
-            raise RuntimeError(f"N_ref {k}: the deck failed (rc {rc}); see {wd}/{N_REF[k]}.deck.log")
-    runs = {k: n_ref_meter(k, os.path.join(wd, "runs"), dense[k]) for k in N_REF}
+            raise RuntimeError(f"{tag} {k}: the deck failed (rc {rc}); see {wd}/{names[k]}.deck.log")
+    runs = {k: n_ref_meter(k, os.path.join(wd, "runs"), dense[k]) for k in names}
     gate = g.gate_T({"amp864": runs["amp864"]["closure_end"], "base": runs["base"]["closure_end"]},
                     {"amp864": runs["amp864"]["rain"], "base": runs["base"]["rain"]})
     S_ref = float(fl._npz(os.path.join(SERIES, "bp0_loam_amp864.npz"))["s_drain"])
     arrest = runs["base"]["lanes_end"]["gap"] - runs["amp864"]["lanes_end"]["gap"]
-    res = dict(prereg=PREREG, storm=N_STORM, t_end=N_T_END, mult=N_DENSE, runs=runs, gate=gate, wall_s=time.perf_counter() - t0,
+    res = dict(prereg=PREREG, names=names, storm=N_STORM, t_end=N_T_END, mult=N_DENSE, runs=runs, gate=gate, wall_s=time.perf_counter() - t0,
                deck_wall_s={k: wl for k, (rc, wl) in rcs.items()}, arrest=arrest, c=arrest / g.S_DRAIN, band=list(g.band_of(arrest)),
                all_lanes_reduction=runs["base"]["lanes_end"]["all"] - runs["amp864"]["lanes_end"]["all"],
                S_ref=S_ref, validity=n_validity(runs["amp864"], S_ref))
     res["reading"] = ("no target" if not gate["passes"] else ("filled" if not res["validity"]["valid"] else "target"))
-    fl._save_json(out, "W4b2_Nref", res)
-    log(f"  N_ref: {res['reading']}; arrest {arrest / L:.3f} L, band [{res['band'][0] / L:.1f}, {res['band'][1] / L:.1f}] L; "
+    fl._save_json(out, json_name, res)
+    log(f"  {tag}: {res['reading']}; arrest {arrest / L:.3f} L, band [{res['band'][0] / L:.1f}, {res['band'][1] / L:.1f}] L; "
         f"vessel peak {res['validity']['vessel_frac_peak']:.3f} S; top sat max {res['validity']['top_sat_max']:.3f}; "
         f"G-T {gate['passes']} (paired {gate['paired'] / L:.3f} L)")
     return res
@@ -386,9 +388,9 @@ def stage_N(out, only=None, log=print):
     import w4b1dd_diag as dd
     import w4b1f_loam as fl
     import w4b1g as g
-    ref = fl._load_json(out, "W4b2_Nref")
+    ref = fl._load_json(out, N_TARGET_JSON)                       # §7 deviation 3: N' (N's own reading is 'no target')
     if ref is None:
-        raise SystemExit("N needs W4b2_Nref.json (stage Nref first)")
+        raise SystemExit(f"N needs {N_TARGET_JSON}.json (stage Nref2 first)")
     if not ref["gate"]["passes"]:
         raise SystemExit("N: no target -- G-T failed on the references (prereg §3.2)")
     for lv in LEVELS:
@@ -410,7 +412,7 @@ def stage_N(out, only=None, log=print):
         cpl, ctl = d["coupled"], d["control"]
         rd = n_readings(z, zc, ref)
         gap = float(cpl["exchange_gap_after_over_exchange"])
-        res = dict(run=lv, prereg=PREREG, S_drain=S_drain, S_eff=S_eff, C_top=C, wall_s=time.perf_counter() - t0, readings=rd,
+        res = dict(run=lv, prereg=PREREG, reference=N_TARGET_JSON, S_drain=S_drain, S_eff=S_eff, C_top=C, wall_s=time.perf_counter() - t0, readings=rd,
                    reference_reading=ref["reading"], validity=ref["validity"], exchange_gap_after_over_exchange=gap,
                    G_gap=bool(gap <= 0.01), G_run=g_run(cpl, ctl, z, led),
                    G_M26=dict(C_top=C, C_registered=h.F4["pad"], C_ok=bool(abs(C - h.F4["pad"]) <= 1e-6),
@@ -426,7 +428,15 @@ def stage_N(out, only=None, log=print):
             f"gap {gap:.2e}; G-run {res['G_run']['passes']}; {res['wall_s']:.0f} s")
 
 
-STAGES = {"V8": stage_V8, "Nref": stage_Nref, "N": stage_N}
+def stage_Nref2(out, log=print):
+    """§7 deviation 3: N' -- N's references at ResidualTol 1e-7 -> W4b2_Nref2.json."""
+    return stage_Nref(out, log=log, names=N_REF2, json_name="W4b2_Nref2", tag="N_ref2")
+
+
+N_TARGET_JSON = "W4b2_Nref2"
+
+
+STAGES = {"V8": stage_V8, "Nref": stage_Nref, "Nref2": stage_Nref2, "N": stage_N}
 
 
 def main():

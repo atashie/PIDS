@@ -370,3 +370,13 @@ def _loam_soil():
     w = _ladder()
     from pids_network.sidecar import parflow_host as ph
     return ph.vg_of(w.box("pad", "loam", 0.25))
+
+
+def test_n_prime_references_differ_only_in_the_tolerance():
+    w2 = _w2()
+    import run_reference_set as rrs
+    for k in ("amp864", "base"):
+        e, e2 = rrs.env_from_tag(w2.N_REF[k]), rrs.env_from_tag(w2.N_REF2[k])
+        assert e2.pop("PF_TOL") == "1e-7" and e2 == e
+    assert w2.n_dense_name(w2.N_REF2["amp864"]) == "loam_feat_w0.3_sb3_pad_ps0.1_sd0.08_tol1e-7_fm10_g48x24x16"
+    assert w2.N_TARGET_JSON == "W4b2_Nref2"
