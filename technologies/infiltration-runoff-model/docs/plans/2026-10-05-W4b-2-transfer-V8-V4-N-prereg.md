@@ -486,7 +486,19 @@ A run beyond 3× its prediction is a cost finding.
 
 ## 7. Deviations (logged as they happen, before the affected reading)
 
-(none yet)
+**Deviation 1 (2026-10-05, during B6, before any V4 run): the junction's area is capped, not switched.**
+
+- **What §2.4 registered:** "A_v = w × L = 0.05 m² is the upwind area whenever the upwind segment holds water".
+- **Why it is withdrawn:** that area jumps from 0 at d = 0 to 0.05 m² at d = 0+. On the implicit network step the
+  channel's row-19 segment then has no root while it is nearly empty: at d = 0+ the drywell takes ≈ 78 m³/d (K_f A_v
+  Δh / L_v with an empty drywell), and at d = 0 it takes nothing. The Newton solve would end at its iteration limit on a
+  non-zero residual, which is a mass error. B6 test (a) shows the non-convergence.
+- **The rule used instead:** the upwind segment's own wetted section **capped at the interface area**:
+  A = min(w·d, A_v). It is continuous, zero for an empty channel, and never more than the physical 0.05 m² interface,
+  which it reaches at d = 0.2 m.
+- **What is unchanged:** L_v = 1.5 m, the backing-up rule, every V4 criterion and prediction.
+
+This changes the junction's construction before any V4 run. It is not a reading.
 
 ## 8. The scoped baseline's limitations (its §4), restated, and what each rung does to them
 
