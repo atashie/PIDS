@@ -42,6 +42,12 @@ SUMP_COL = 6                                                      # the apex col
 SUMP_ROWS = tuple(range(19))                                      # the catchment rows (prereg §0.1-3)
 EXIT = (19, SUMP_COL)                                             # the exit cell beyond the line (diversion / toe)
 KERNEL_COLS, RING_COLS, RING_1M_COLS = (5, 6, 7), (4, 8), (2, 10)
+# W4b-2 §2.4: the RC box's fill -- the channel's 5 cells (0.3125 m), the drywell's 43 (2.6875 m) under row 19, its junction,
+# its slices' kernel / weights / ring and the soil-contact share of the equal-area cylinder's wall (the y = W face is closed)
+RC_D, RC_DW_D, RC_LV, RC_AV = 0.3125, 2.6875, 1.5, 0.25 * 0.2
+RC_DW_KERNEL, RC_DW_WEIGHTS = ((19, 5), (19, 7), (18, 6)), (0.2, 0.2, 0.25)
+RC_DW_RING = ((19, 4), (19, 8), (18, 5), (18, 7), (17, 5), (17, 6), (17, 7))
+RC_F_WALL = (0.2 + 0.2 + 0.25) / (2 * np.pi * np.sqrt(RC_AV / np.pi))
 # W4b-1f §2.3: the contour plane's sump line (column 5 = x 1.25-1.50), kernel, ring, the receiving column, the fill depth
 CONTOUR_SUMP_COL, CONTOUR_KERNEL_COLS, CONTOUR_RING_COLS, CONTOUR_EXIT_COL, CONTOUR_D = 5, (4, 5, 6), (3, 7), 6, 0.6225
 REF = dict(                                                       # banked targets (validation/sanity/reference_series; prereg §4)
@@ -113,6 +119,13 @@ def box(kind, soil, dx, sumps=False, liner=True, skin=False, velocities=False):
         cells = tuple((j, CONTOUR_SUMP_COL) for j in range(10)) if sumps else ()
         return ph.HostConfig(soil=soil, nx=nx, ny=10, nz=16, L=3.0, W=2.0, H=1.0, thick=thick, tfg=True, sump_cells=cells,
                              liner=liner, band_depth=(thick[0], CONTOUR_D), velocities=velocities, contour=0.02)
+    if kind in ("rc", "rc_fo"):                                     # W4b-2 §2.4: the RC box (3 m deep, NZ 48) and its free-outlet control
+        if sumps and abs(dx - 0.25) > 1e-12:
+            raise ValueError("the sump line is defined at DX 0.25")
+        cells = tuple((j, SUMP_COL) for j in SUMP_ROWS) if sumps else ()
+        kw = dict(tfg=False, y_upper="flux0") if kind == "rc" else dict(tfg=True, y_upper="seepage", toe_drop=0.35)
+        return ph.HostConfig(soil=soil, nx=nx, ny=20, nz=48, L=3.0, W=4.0, H=3.0, thick=[0.0625] * 48, sump_cells=cells, liner=liner,
+                             band_depth=(0.0625, RC_D), velocities=velocities, **kw)
     if kind in ("pad", "pad_open"):                                 # W4b-2 B2: the open trench is on the same host
         ny, W, kw = 24, 4.8, dict(pad=dict(PAD), y_upper="flux0")
     else:
@@ -824,7 +837,7 @@ def run_monolithic(cfg, kind, wd, nframes=40, script=__file__):
 
 
 # ---- the network chain (prereg §0.1-2) ------------------------------------------------------------------------
-def chain(cfg, kind, S_drain, r_out=R_OUT, far="ring", profile="continuous"):
+def chain(cfg, kind, S_drain, r_out=R_OUT, far="ring", profile="continuous", dw_nf=None):
     """The V1a chain on the sump line: one segment per sump row (the pad's last segment covers the diversion/berm
     fill rows 18-20); Σ V_max = S_drain; beds from the host's surface profile; the kernel/ring cells per segment.
     profile="discrete" (W4b-1c §2.2): the beds from the face-rule profile and the FO outfall's lip at the toe row's
@@ -833,6 +846,8 @@ def chain(cfg, kind, S_drain, r_out=R_OUT, far="ring", profile="continuous"):
         raise ValueError("profile must be continuous|discrete")
     if kind == "contour":
         return chain_contour(cfg, S_drain, r_out=r_out, far=far, profile=profile)
+    if kind == "rc":
+        return chain_rc(cfg, S_drain, dw_nf, r_out=r_out)
     z = cfg.surface_profile() if profile == "continuous" else cfg.discrete_surface_profile()
     if kind == "pad":
         rows_seg = [[j] for j in range(18)] + [[18, 19, 20]]
@@ -842,7 +857,7 @@ def chain(cfg, kind, S_drain, r_out=R_OUT, far="ring", profile="continuous"):
         D, L_tot = 0.65, 4.6
     else:
         rows_seg = [[j] for j in range(19)]
-        D, L_tot = 0.30, 3.8
+        D, L_tot = (RC_D if kind == "rc_fo" else 0.30), 3.8          # W4b-2 §2.4: the RC fill's 5 cells
     w = cfg.dx
     n_f = S_drain / (w * D * L_tot)
     segs, seg_sump, seg_kernel, seg_ring, z_rim = [], {}, {}, {}, {}
@@ -912,6 +927,47 @@ def chain_contour(cfg, S_drain, r_out=R_OUT, far="ring", profile="discrete"):
     return net, seg_sump, seg_kernel, z_rim, spill_to, far_field, info, return_to
 
 
+def chain_rc(cfg, S_drain, dw_nf, r_out=R_OUT):
+    """W4b-2 §2.4: the RC box's network -- 20 channel segments of DY over rows 0-19 (D 0.3125, a FLAT bed at H - D: the grid
+    is flat with the terrain-following grid off, as the reference's fill box is level), n_f from S_drain (the channel's,
+    less C_top), sumps on rows 0-18, the exit (19, 6); the drywell segment (plan 0.25 x 0.2, D 2.6875, bed 0, n_f = dw_nf)
+    under row 19, linked at L_v 1.5 m with the interface area 0.05 m^2 (§7 deviation 1: capped), backing up into segment 19;
+    no outlet (the closed box). info['drywells'] = the coupler's slice spec."""
+    if dw_nf is None or dw_nf <= 0:
+        raise ValueError("the RC chain needs the drywell's drainable porosity dw_nf")
+    w, D, n_ch = cfg.dx, RC_D, cfg.ny
+    n_f = S_drain / (w * D * cfg.W)
+    z_bed = cfg.H - D
+    segs, seg_sump, seg_kernel, seg_ring, z_rim = [], {}, {}, {}, {}
+    for j in range(n_ch):
+        segs.append(Segment(sid=j, kind="channel", L=cfg.dy, w=w, D=D, z_bed=z_bed, n_f=n_f, K_f=K_F))
+        seg_sump[j] = [(j, SUMP_COL)] if j in SUMP_ROWS else []
+        seg_kernel[j] = [(j, i) for i in KERNEL_COLS]
+        seg_ring[j] = [(j, i) for i in RING_COLS]
+        z_rim[j] = cfg.H
+    dw_sid = n_ch
+    segs.append(Segment(sid=dw_sid, kind="drywell", L=cfg.dy, w=w, D=RC_DW_D, z_bed=0.0, n_f=dw_nf, K_f=K_F))
+    seg_kernel[dw_sid] = [tuple(c) for c in RC_DW_KERNEL]
+    seg_ring[dw_sid] = [tuple(c) for c in RC_DW_RING]
+    net = Network(segs)
+    for a in range(n_ch - 1):
+        net.connect(a, a + 1)
+    net.connect(n_ch - 1, dw_sid, L=RC_LV, area=RC_AV)
+    net.overflow_to = {net.index[dw_sid]: net.index[n_ch - 1]}
+    spill_to = {c: EXIT for cs in seg_sump.values() for c in cs}
+    return_to = {k: EXIT for k in range(len(segs))}
+    far_field = dict(cells=seg_ring, weights="thickness")
+    d = cfg.centre_depth_k()
+    layers = np.flatnonzero((d >= D - 1e-12) & (d <= cfg.H + 1e-12))
+    drywells = {dw_sid: dict(layers=[int(k) for k in layers], kernel=[tuple(c) for c in RC_DW_KERNEL], weights=list(RC_DW_WEIGHTS),
+                             ring=[tuple(c) for c in RC_DW_RING], f_wall=RC_F_WALL, sink=n_ch - 1, r_out=r_out)}
+    info = dict(n_segments=len(segs), n_f_eff=n_f, D=D, L_total=cfg.W, V_max_total=float(net.V_max().sum()),
+                V_max_channel=float(net.V_max()[:n_ch].sum()), V_max_drywell=float(net.V_max()[n_ch]), outlet=dict(kind="none"),
+                far="ring", r_out=r_out, ring_cols=list(RING_COLS), kernel_cols=list(KERNEL_COLS), profile="flat",
+                z_surf=[float(cfg.H)] * n_ch, drywells=drywells, dw_nf=float(dw_nf), junction=dict(L=RC_LV, area=RC_AV, rule="cap"))
+    return net, seg_sump, seg_kernel, z_rim, spill_to, far_field, info, return_to
+
+
 T_DD = 1.05                                                       # W4b-1c T2': the drain-downs' length [d]
 
 
@@ -929,12 +985,13 @@ ITERATES_SCHEMA = dict(                                           # iterates.jso
 
 def coupler_for(cfg, kind, S_drain, host, far="ring", r_out=R_OUT, refine=1.0, entry_gate=True, mapping="band", submodel_dt_frac=1.0 / 64,
                 elevation=False, profile="continuous", picard=None, drain_down=None, feedback=None, archive_iterates=False, prescribed=None,
-                capacity_law="registered", min_chunk_frac=None, contact="lumped", rain_schedule=None, extra_switches=()):
+                capacity_law="registered", min_chunk_frac=None, contact="lumped", rain_schedule=None, extra_switches=(), chain_kw=None):
     """The coupled run's Coupler on `host` (run_coupled's construction; W4b-1e M21 builds its fixed-history coupler here with
     `prescribed`, so the two cannot drift apart). Returns (coupler, net, chain info, rain, drain_down?). W4b-2 B1:
     `rain_schedule` ((t0, t1, rate), ...) replaces the single storm (None: `rain_of`, switch [STORM], bit-identical);
     `extra_switches` are registered schedule boundaries without a rain change."""
-    net, seg_sump, seg_kernel, z_rim, spill_to, far_field, info, return_to = chain(cfg, kind, S_drain, r_out=r_out, far=far, profile=profile)
+    net, seg_sump, seg_kernel, z_rim, spill_to, far_field, info, return_to = chain(cfg, kind, S_drain, r_out=r_out, far=far, profile=profile,
+                                                                                  **(chain_kw or {}))
     sub = dict(soil=ph.vg_of(cfg), n=N_SUB, r_out=r_out)
     dd = drain_down is not None                                   # W4b-1c T2': no rain, the chain filled at t = 0
     if dd:
@@ -952,7 +1009,8 @@ def coupler_for(cfg, kind, S_drain, host, far="ring", r_out=R_OUT, refine=1.0, e
                 elevation=elevation, picard=picard, feedback=feedback, archive_iterates=archive_iterates, prescribed=prescribed,
                 capacity_law=capacity_law,                                # W4b-1f M24 ('registered' = the recorded runs)
                 min_chunk_frac=min_chunk_frac, footprint_sealed=bool(getattr(cfg, "seal_footprint", False)),   # W4b-1g M25, M23
-                contact=contact)                                          # W4b-1g K1 ('lumped' = the recorded runs)
+                contact=contact,                                          # W4b-1g K1 ('lumped' = the recorded runs)
+                drywells=info.get("drywells"))                            # W4b-2 M5 (None = no drywell)
     return c, net, info, rain, dd
 
 
@@ -960,7 +1018,7 @@ def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, ent
                 submodel_dt_frac=1.0 / 64, elevation=False, profile="continuous", picard=None, drain_down=None, feedback=None,
                 archive_iterates=False, checkpoints=False, start=None, src_dir=None, schedule=None, t_end=None, host_tol_factor=1.0,
                 ic=None, capacity_law="registered", min_chunk_frac=None, contact="lumped", rain_schedule=None, extra_switches=(),
-                top_cells=None):
+                top_cells=None, chain_kw=None):
     """One coupled run (prereg §2): the pond-only drain with the ladder, the adaptive chunk on the extrapolated
     inflow with the 5 % margin, snapped to the rain switch, one clock; the chain with the two-part wall and the
     exchange correction; the far-field option `far` (ring | kernel | ring_uniform | ring_1m). `refine` scales the
@@ -978,7 +1036,7 @@ def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, ent
                                          submodel_dt_frac=submodel_dt_frac, elevation=elevation, profile=profile, picard=picard,
                                          drain_down=drain_down, feedback=feedback, archive_iterates=archive_iterates, capacity_law=capacity_law,
                                          min_chunk_frac=min_chunk_frac, contact=contact, rain_schedule=rain_schedule,
-                                         extra_switches=extra_switches)
+                                         extra_switches=extra_switches, chain_kw=chain_kw)
     t_end = (T_DD if dd else T_END) if t_end is None else float(t_end)
     storm_end = STORM if rain_schedule is None else schedule_end(rain_schedule)
     on_start = None

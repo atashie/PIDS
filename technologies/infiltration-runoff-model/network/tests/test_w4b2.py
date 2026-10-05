@@ -380,3 +380,219 @@ def test_n_prime_references_differ_only_in_the_tolerance():
         assert e2.pop("PF_TOL") == "1e-7" and e2 == e
     assert w2.n_dense_name(w2.N_REF2["amp864"]) == "loam_feat_w0.3_sb3_pad_ps0.1_sd0.08_tol1e-7_fm10_g48x24x16"
     assert w2.N_TARGET_JSON == "W4b2_Nref2"
+
+
+# ---- B6 (c): the coupler's drywell slices ---------------------------------------------------------------------------
+DW_RING = [(19, 4), (19, 8), (18, 5), (18, 7), (17, 5), (17, 6), (17, 7)]
+DW_KERNEL, DW_W = [(19, 5), (19, 7), (18, 6)], [0.2, 0.2, 0.25]
+
+
+def _rc_cfg(soil="loam"):
+    from pids_network.sidecar import parflow_host as ph
+    return ph.HostConfig(soil=soil, nx=12, ny=20, nz=48, L=3.0, W=4.0, H=3.0, thick=[0.0625] * 48, tfg=False, sx=0.0, sy=0.0,
+                         sump_cells=tuple((j, 6) for j in range(19)), band_depth=(0.0625, 0.3125))
+
+
+def _dw_layers(cfg):
+    d = cfg.centre_depth_k()
+    return np.flatnonzero((d >= 0.3125 - 1e-12) & (d <= 3.0 + 1e-12))
+
+
+def _dw_coupler(wt_depth, soil="loam", n=48, host=None, **kw):
+    from pids_network.sidecar import parflow_host as ph
+    cfg = _rc_cfg(soil)
+    host = HydrostaticHost(cfg, wt_depth) if host is None else host
+    net = _dw_pair()
+    spec = {1: dict(layers=_dw_layers(cfg), kernel=DW_KERNEL, weights=DW_W, ring=DW_RING, f_wall=0.65 / (2 * np.pi * np.sqrt(0.05 / np.pi)),
+                    sink=0, r_out=0.5)}
+    c = Coupler(host, net, seg_sump_cells={}, seg_kernel_cells={0: [(19, 5), (19, 6), (19, 7)], 1: DW_KERNEL}, z_rim={0: 3.0},
+                submodel=dict(soil=ph.vg_of(cfg), n=n, r_out=0.5), far_field=dict(cells={0: [(19, 4), (19, 8)], 1: DW_RING}, weights="thickness"),
+                entry_gate=True, mapping="layers", return_to={0: (19, 9), 1: (19, 9)}, drywells=spec, **kw)
+    return c, net, cfg, host
+
+
+def test_drywell_slices_are_the_registered_stack():
+    c, net, cfg, host = _dw_coupler(1.5)
+    dw = c.drywells[1]
+    assert dw["k"].size == 43 and np.allclose(dw["t"], 0.0625)
+    assert dw["stack"].geometry == "cylindrical" and dw["stack"].r_w == pytest.approx(np.sqrt(0.05 / np.pi)) and dw["stack"].r_out == 0.5
+    assert dw["f_wall"] == pytest.approx(0.820018, abs=1e-6)
+    assert np.allclose(c._far_psi(1), (cfg.centre_depth_k()[dw["k"]] - 1.5))                 # the ring's own layers
+    assert np.allclose(dw["stack"].psi[:, 0], cfg.centre_depth_k()[dw["k"]] - 1.5)          # each slice starts at its far reading
+    with pytest.raises(ValueError):                                                          # a drywell needs its spec
+        Coupler(host, net, seg_sump_cells={}, seg_kernel_cells={0: [(19, 5)], 1: DW_KERNEL}, z_rim={0: 3.0},
+                submodel=dict(soil=c.subs[0].soil, n=16, r_out=0.5), mapping="layers", return_to={0: (19, 9), 1: (19, 9)})
+
+
+@pytest.mark.parametrize("level", [1.5, 0.6, 2.4])
+def test_drywell_hydrostatic_zero_exchange(level):
+    c, net, cfg, host = _dw_coupler(3.0 - level)                       # the table at the drywell's level
+    V = np.array([0.0, net.segments[1].V_of_h(level)])
+    for _ in range(5):
+        E, Ew, Ed, F, *_ = c._advance_submodels(0.003472, V, c.contacts(V))
+    assert abs(E[1]) <= 1e-12 and abs(F[1]) <= 1e-12, (E[1], F[1])
+
+
+def test_drywell_wall_conditions_follow_the_level():
+    from pids_network.exchange.planar_stack import HEAD, SEEPAGE
+    c, net, cfg, host = _dw_coupler(3.0)
+    z = cfg.centre_height_k()[c.drywells[1]["k"]]
+    for level in (0.3, 1.2, 2.5):
+        V = np.array([0.0, net.segments[1].V_of_h(level)])
+        info = c.contacts(V)[1][4]
+        wet = (level - z) >= c.h_ae_f
+        assert np.array_equal(info["wet"], wet) and np.all(info["kind"][wet] == HEAD) and np.all(info["kind"][~wet] == SEEPAGE)
+        assert np.allclose(info["val"][wet], (level - z)[wet]) and np.allclose(info["val"][~wet], c.h_ae_f)
+    info0 = c.contacts(np.zeros(2))[1][4]                              # empty: every slice a seepage face
+    assert not info0["wet"].any()
+
+
+def test_full_drywell_head_is_the_channel_level():
+    c, net, cfg, host = _dw_coupler(3.0)
+    ch, dw = net.segments
+    V = np.array([ch.V_of_h(ch.z_bed + 0.2), dw.V_max])
+    info = c.contacts(V)[1][4]
+    z = cfg.centre_height_k()[c.drywells[1]["k"]]
+    assert np.allclose(info["val"][info["wet"]], (ch.z_bed + 0.2 - z)[info["wet"]])            # §7 deviation 2
+    assert info["wet"].all()
+
+
+def test_drywell_exchange_closure_and_placement():
+    import test_w4b1g as tg
+    cfg = _rc_cfg()
+    host = tg._RecordingHost(cfg, 3.0)                                 # a dry host: the half-full drywell exfiltrates
+    c, net, cfg, host = _dw_coupler(3.0, host=host)
+    V = np.array([0.0, net.segments[1].V_max * 0.5])
+    cts = c.contacts(V)
+    E, Ew, Ed, F, *_ = c._advance_submodels(0.003472, V, cts)
+    assert E[1] > 0 and Ew[1] > 0 and Ed[1] <= 0
+    assert c.drywells[1]["stack"].ledger_closure().max() <= 1e-8
+    c._host_step(0.003472, 0.0, V, np.zeros(2), E, Ew, Ed, cts, {}, [])
+    src = host.src
+    ks = c.drywells[1]["k"]
+    dwsrc = sum(src[ks, j, i].sum() for (j, i) in DW_KERNEL)
+    assert dwsrc == pytest.approx(E[1], rel=1e-12)
+    for (j, i), wgt in zip(DW_KERNEL, DW_W):
+        assert src[ks, j, i].sum() == pytest.approx(E[1] * wgt / 0.65, rel=1e-12)
+    others = src.copy()
+    for (j, i) in DW_KERNEL:
+        others[ks, j, i] = 0.0
+    assert others[:, :, :].sum() == pytest.approx(E[0], abs=1e-15)    # the channel's (empty: zero) is the rest
+
+
+def test_drywell_availability_correction():
+    c, net, cfg, host = _dw_coupler(3.0, exchange_correction=True)
+    V = np.array([0.0, 1e-7])                                          # nearly empty, in a dry host
+    cts = c.contacts(V)
+    E, Ew, Ed, F, states, wets = c._advance_submodels(0.003472, V, cts)
+    res = c.solver.run(V, t_end=0.003472, dt=0.003472 / 20, inflow=lambda t: np.zeros(2), exchange=lambda t, h: E)
+    E2, Ew2, Ed2, F2, gap, gap_after, accepted, proposed = c._correct(0.003472, V, cts, E, Ew, Ed, F, states, res)
+    assert gap > 0 and gap_after <= 1e-9 * max(abs(E[1]), 1e-12)
+    assert E2[1] == pytest.approx(accepted[1], rel=1e-9, abs=1e-15)
+
+
+def test_drywell_coupled_run_books():
+    c, net, cfg, host = _dw_coupler(3.0)
+    V0 = np.array([0.0, net.segments[1].V_max * 0.5])
+    res = c.run(t_end=4 * 0.003472, rain=lambda t: 0.0, V0=V0)
+    led = res.ledger
+    assert led["exchange"] > 0 and -led["dS_network"] == pytest.approx(led["exchange"], rel=1e-9)
+    assert res.V_seg[-1, 1] < V0[1] and res.submodel_closure <= 1e-8
+
+
+# ---- B7: the RC host (the depth-limited seal), the RC chain, the R meter ---------------------------------------------
+def test_mask_seal_reproduces_the_recorded_fields_on_the_pad():
+    """The mask path with the seal to the bottom (seal_depth = H) gives M23 + M26's recorded fields on the pad exactly."""
+    w = _ladder()
+    from dataclasses import replace
+    import w4b1h as h
+    cfg = h.m26_cfg("pad")
+    cfg_mask = replace(cfg, seal_depth=cfg.H)
+    for f in ("fbx_field", "fby_field", "fbz_field"):
+        assert np.array_equal(getattr(cfg, f)(), getattr(cfg_mask, f)()), f
+    assert replace(cfg, seal_depth=None).fbx_field() is not None and cfg.seal_depth is None
+
+
+def test_rc_boxes():
+    w = _ladder()
+    rc, fo = w.box("rc", "clay", 0.25, sumps=True), w.box("rc_fo", "clay", 0.25, sumps=True)
+    for c in (rc, fo):
+        assert (c.nx, c.ny, c.nz, c.H, c.L, c.W) == (12, 20, 48, 3.0, 3.0, 4.0) and np.allclose(c.thick, 0.0625)
+        assert list(c.centre_depth_k()[c.band_layers()]) == pytest.approx([0.28125, 0.21875, 0.15625, 0.09375])
+        assert c.sump_cells == tuple((j, w.SUMP_COL) for j in range(19))
+    assert not rc.tfg and rc.y_upper == "flux0" and rc.toe_drop == 0.0
+    assert fo.tfg and fo.y_upper == "seepage" and fo.toe_drop == 0.35
+
+
+def test_rc_depth_limited_seal_fields():
+    w = _ladder()
+    from dataclasses import replace
+    cfg = replace(w.box("rc", "loam", 0.25, sumps=True), seal_footprint=True, seal_depth=w.RC_D, seal_extra=((19, w.SUMP_COL),))
+    m, nz, i = cfg.liner_mult, cfg.nz, w.SUMP_COL
+    mask = cfg.sealed_mask()
+    assert mask[nz - 5:nz - 1, 3, i].all() and not mask[:nz - 5, 3, i].any() and not mask[nz - 1, 3, i]   # the channel's 4 layers
+    assert mask[:nz - 1, 19, i].all() and not mask[nz - 1, 19, i]                                          # the drywell column
+    assert mask.sum() == 19 * 4 + 47
+    fx, fy, fz = cfg.fbx_field(), cfg.fby_field(), cfg.fbz_field()
+    assert fz[nz - 2, 3, i] == m and fz[nz - 6, 3, i] == m and fz[nz - 7, 3, i] == 1.0 and fz[nz - 3, 3, i] == 1.0   # top and bottom of the block
+    assert fx[nz - 3, 3, i - 1] == m and fx[nz - 3, 3, i] == m and fx[10, 3, i - 1] == 1.0                            # sides in the block only
+    assert fx[10, 19, i - 1] == m and fx[10, 19, i] == m                                                              # the drywell's x faces
+    assert fy[10, 18, i] == m and fy[nz - 3, 18, i] == 1.0                     # 18 | 19 open in the channel's layers, sealed below
+    assert fz[nz - 2, 19, i] == m and np.all(fz[:nz - 2, 19, i] == 1.0)       # the drywell column: only its top face to the top cell
+    with pytest.raises(ValueError):
+        replace(w.box("rc", "loam", 0.25, sumps=True), seal_depth=w.RC_D)                                 # needs the seal
+
+
+def test_rc_chain_and_drywell_spec():
+    w = _ladder()
+    cfg = w.box("rc", "loam", 0.25, sumps=True)
+    net, ss, sk, zr, sp, ff, info, rt = w.chain(cfg, "rc", 0.10, dw_nf=0.384999)
+    assert net.n == 21 and [s.kind for s in net.segments].count("drywell") == 1
+    ch, dw = net.segments[19], net.segments[20]
+    assert all(s.z_bed == pytest.approx(3.0 - 0.3125) and s.D == 0.3125 for s in net.segments[:20])
+    assert float(net.V_max()[:20].sum()) == pytest.approx(0.10, rel=1e-12)
+    assert dw.V_max == pytest.approx(0.384999 * 0.05 * 2.6875) and dw.z_bed == 0.0 and dw.D == 2.6875
+    ln = net.links[-1]
+    assert (ln.i, ln.j, ln.L, ln.area, ln.area_rule) == (19, 20, 1.5, pytest.approx(0.05), "cap")
+    assert net.overflow_to == {20: 19} and net.n_outlets == 0
+    assert ss[19] == [] and ss[0] == [(0, w.SUMP_COL)] and all(rt[k] == w.EXIT for k in range(21))
+    spec = info["drywells"][20]
+    assert len(spec["layers"]) == 43 and spec["sink"] == 19 and spec["f_wall"] == pytest.approx(0.820018, abs=1e-6)
+    assert cfg.centre_depth_k()[spec["layers"]].min() == pytest.approx(0.34375) and cfg.centre_depth_k()[spec["layers"]].max() == pytest.approx(2.96875)
+    fo = w.box("rc_fo", "loam", 0.25, sumps=True)
+    netf, ssf, *_r, infof, _rt = w.chain(fo, "rc_fo", 0.09, profile="discrete")
+    assert netf.n == 19 and all(s.D == 0.3125 for s in netf.segments) and isinstance(netf.outlets[0][1], FreeOutfall)
+
+
+def test_r_meter_excludes_the_fill_cells():
+    w2 = _w2()
+    w = _ladder()
+    from dataclasses import replace
+    from pids_network.sidecar import parflow_host as ph
+    cfg = w2.v4_cfg("loam", "rc")
+    p0 = ph.initial_pressure_field(cfg, ("const", -3.3))
+    s0 = ph.saturation_of_pressure(cfg, p0)
+    p1 = p0.copy(); p1[-3, 5, w.SUMP_COL] = -0.1; p1[-1, 5, w.SUMP_COL] = 0.0; p1[10, 5, 3] = -0.2   # fill cells and one soil cell
+    s1 = ph.saturation_of_pressure(cfg, p1)
+    mask = w2.v4_soil_mask(cfg, "rc")
+    assert not mask[-3, 5, w.SUMP_COL] and not mask[-1, 5, w.SUMP_COL] and not mask[-1, 19, w.SUMP_COL] and not mask[5, 19, w.SUMP_COL]
+    assert mask[10, 5, 3] and mask[-1, 5, 5] and mask[10, 5, w.SUMP_COL]                 # soil under the channel counts
+    R = w2.recharge(cfg, p0, s0, p1, s1, mask)
+    phi, vol = ph.vg_of(cfg).theta_s, cfg.dx * cfg.dy * 0.0625
+    term = lambda p, s: (s * phi + ph.SS * s * p) * vol
+    assert R == pytest.approx(term(p1[10, 5, 3], s1[10, 5, 3]) - term(p0[10, 5, 3], s0[10, 5, 3]), rel=1e-12)
+    mf = w2.v4_soil_mask(w2.v4_cfg("loam", "rc_fo"), "rc_fo")
+    assert not mf[-1, 18, w.SUMP_COL] and mf[-1, 19, w.SUMP_COL] and mf[5, 19, w.SUMP_COL]  # the FO toe row is soil
+
+
+def test_v4_constants():
+    w2 = _w2()
+    for psi, nf, sch, sfo, sdw in ((-150.0, 0.384999, 0.120312, 0.114297, 0.051734), (-3.3, 0.384420, 0.120131, 0.114125, 0.051656)):
+        c = w2.v4_capacities(psi)
+        assert c["n_f"] == pytest.approx(nf, abs=1e-6) and c["S_ch"] == pytest.approx(sch, abs=1e-6)
+        assert c["S_fo"] == pytest.approx(sfo, abs=1e-6) and c["S_dw"] == pytest.approx(sdw, abs=1e-6)
+    C = {(soil, psi): w2.v4_c_top(soil, psi, "rc") for soil in ("clay", "loam") for psi in (-150.0, -3.3)}
+    assert C[("clay", -150.0)] == pytest.approx(16.742e-3, abs=1e-6) and C[("clay", -3.3)] == pytest.approx(7.816e-3, abs=1e-6)
+    assert C[("loam", -150.0)] == pytest.approx(21.353e-3, abs=1e-6) and C[("loam", -3.3)] == pytest.approx(16.539e-3, abs=1e-6)
+    assert w2.v4_c_top("clay", -150.0, "rc_fo") == pytest.approx(15.905e-3, abs=1e-6)
+    assert w2.v4_c_top("loam", -3.3, "rc_fo") == pytest.approx(15.712e-3, abs=1e-6)

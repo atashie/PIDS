@@ -428,6 +428,145 @@ def stage_N(out, only=None, log=print):
             f"gap {gap:.2e}; G-run {res['G_run']['passes']}; {res['wall_s']:.0f} s")
 
 
+
+# ---- V4: the RC drywell (prereg §2.4) -------------------------------------------------------------------------------
+V4_PSI = dict(dry=-150.0, wet=-3.3)
+V4_REF_R = {("clay", "dry"): 2.7702, ("clay", "wet"): 2.2541, ("loam", "dry"): 3.4282, ("loam", "wet"): 3.3921}
+V4_REF_R_CTL = {("clay", "dry"): 1.8730, ("clay", "wet"): 1.4765, ("loam", "dry"): 2.6410, ("loam", "wet"): 2.4740}
+V4_REF_R_LONG = {("clay", "dry"): 4.6180, ("clay", "wet"): 3.7057, ("loam", "dry"): 6.5057, ("loam", "wet"): 6.2267}
+V4_LOAM_TOL = 0.05
+V4_PRED = dict(coupled_over_control=(0.20, 0.60), clay_dry_over_wet=(0.15, 0.35), loam_abs=0.08)
+V4_LONG = ((0.0, 1.2, w.RATE),)
+FILL_VG = dict(theta_r=0.045, theta_s=0.43, alpha=14.5, n=2.68, Ks=864.0)
+
+
+def v4_capacities(psi):
+    """The fill's drainable porosity from the IC (theta_s - theta(psi_i)) and the vessels' capacities [m^3] (prereg §0.3)."""
+    from pids_network.exchange.vg import VanGenuchten
+    f = VanGenuchten(**FILL_VG)
+    nf = FILL_VG["theta_s"] - float(f.theta(np.array([float(psi)]))[0])
+    return dict(n_f=nf, S_ch=nf * 0.25 * 4.0 * w.RC_D, S_fo=nf * 0.25 * 3.8 * w.RC_D, S_dw=nf * 0.25 * 0.2 * w.RC_DW_D)
+
+
+def v4_cfg(soil, kind):
+    """The RC host (kind 'rc': the channel's 4 layers sealed below the top cell (depth-limited M23), the drywell column
+    (19, 6) sealed below its top cell) or the free-outlet control ('rc_fo': the channel's layers only)."""
+    from dataclasses import replace
+    cfg = w.box(kind, soil, 0.25, sumps=True)
+    extra = ((19, w.SUMP_COL),) if kind == "rc" else ()
+    return replace(cfg, seal_footprint=True, seal_depth=w.RC_D, seal_extra=extra)
+
+
+def v4_top_cells(kind):
+    """The open top cells over the fill: column 6, rows 0-19 (RC) or 0-18 (the control's fill)."""
+    return tuple((j, w.SUMP_COL) for j in range(20 if kind == "rc" else 19))
+
+
+def v4_c_top(soil, psi, kind):
+    cfg = v4_cfg(soil, kind)
+    return h.m26_capacity(cfg, ("const", float(psi)), v4_top_cells(kind))
+
+
+def v4_soil_mask(cfg, kind):
+    """R's soil cells: every cell except the ones the reference's fill occupies (the sealed cells and the open top cells
+    over the fill)."""
+    m = ~cfg.sealed_mask()
+    for (j, i) in v4_top_cells(kind):
+        m[cfg.nz - 1, j, i] = False
+    return m
+
+
+def recharge(cfg, p0, s0, p1, s1, mask):
+    """R [m^3]: ParFlow's storage terms, final minus initial, over `mask`."""
+    import w4b1f_loam as fl
+    from pids_network.sidecar import parflow_host as ph
+    shape = np.asarray(p0).shape
+    vol = cfg.dx * cfg.dy * np.asarray(cfg.thick_k(), float)[:, None, None] * np.ones(shape)
+    por, ss = np.full(shape, ph.vg_of(cfg).theta_s), np.full(shape, ph.SS)
+    return fl.storage(p1, s1, por, ss, vol, mask) - fl.storage(p0, s0, por, ss, vol, mask)
+
+
+def v4_runs(long=False):
+    if long:
+        return [(f"rc_{soil}_{ic}_long_L1", soil, ic, "rc", "L1") for soil in ("clay", "loam") for ic in ("dry", "wet")]
+    return [(f"{kind}_{soil}_{ic}_{lv}", soil, ic, kind, lv) for lv in ("L1", "L2") for soil in ("clay", "loam") for ic in ("dry", "wet")
+            for kind in ("rc", "rc_fo")]
+
+
+def _v4_one(out, name, soil, ic, kind, lv, long=False, log=print):
+    import w4b1dd_diag as dd
+    import w4b1f_loam as fl
+    import w4b1g as g
+    from pids_network.sidecar import parflow_host as ph
+    psi = V4_PSI[ic]
+    cap = v4_capacities(psi)
+    cfg = v4_cfg(soil, kind)
+    C = v4_c_top(soil, psi, kind)
+    S = cap["S_ch"] if kind == "rc" else cap["S_fo"]
+    S_eff = S - C
+    tag = f"V4_{name}"
+    for t_ in (tag, tag + "_ctl"):
+        dd._fresh_dir(out, t_)
+    kw = dict(refine=LEVELS[lv], submodel_dt_frac=1.0 / 64, mapping="layers", elevation=(kind == "rc_fo"), profile="discrete",
+              feedback=dict(w.FEEDBACK_1D), capacity_law="axial", min_chunk_frac=0.5, contact="lumped")
+    if kind == "rc":
+        kw["chain_kw"] = dict(dw_nf=cap["n_f"])
+    if long:
+        kw.update(rain_schedule=V4_LONG, t_end=1.5)
+    t0 = time.perf_counter()
+    d = w.pair(out, tag, cfg, kind, S_eff, log, ic_of=lambda c: ("const", psi), **kw)
+    z = fl._npz(os.path.join(out, tag, "coupled.npz"))
+    zc = fl._npz(os.path.join(out, tag + "_ctl", "control.npz"))
+    led = fl._json(z, "coupler_ledger")
+    p0 = ph.initial_pressure_field(cfg, ("const", psi))
+    s0 = ph.saturation_of_pressure(cfg, p0)
+    R = recharge(cfg, p0, s0, np.asarray(z["press"]), np.asarray(z["satur"]), v4_soil_mask(cfg, kind))
+    cfg_c = w.box(kind, soil, 0.25, sumps=False)
+    p0c = ph.initial_pressure_field(cfg_c, ("const", psi))
+    s0c = ph.saturation_of_pressure(cfg_c, p0c)
+    R_feat_all = recharge(cfg_c, p0c, s0c, np.asarray(zc["press"]), np.asarray(zc["satur"]), np.ones(p0c.shape, bool))
+    R_feat_mask = recharge(cfg_c, p0c, s0c, np.asarray(zc["press"]), np.asarray(zc["satur"]), v4_soil_mask(cfg, kind))
+    cpl, ctl = d["coupled"], d["control"]
+    Vs = np.asarray(z["V_seg"], float)
+    n_ch = 20 if kind == "rc" else 19
+    gap = float(cpl["exchange_gap_after_over_exchange"])
+    res = dict(run=name, soil=soil, ic=ic, kind=kind, level=lv, long=long, prereg=PREREG, psi=psi, capacities=cap, C_top=C, S=S, S_eff=S_eff,
+               wall_s=time.perf_counter() - t0, R=R, R_featureless_all=R_feat_all, R_featureless_mask=R_feat_mask,
+               overflow_edge_m3=float(cpl["all_m3"]), runoff_m3=float(cpl["runoff_m3"]), Q_outlet_m3=float(cpl["Q_outlet_m3"]),
+               V_channel_peak=float(Vs[:, :n_ch].sum(axis=1).max()), V_channel_end=float(Vs[-1, :n_ch].sum()),
+               V_drywell_peak=(float(Vs[:, n_ch].max()) if kind == "rc" else None), V_drywell_end=(float(Vs[-1, n_ch]) if kind == "rc" else None),
+               V_max_channel=float(S_eff), V_max_drywell=(cap["S_dw"] if kind == "rc" else None),
+               exchange_m3=float(led["exchange"]), exchange_wet_m3=float(led["exchange_wet"]), exchange_dry_m3=float(led["exchange_dry"]),
+               exchange_gap_after_over_exchange=gap, G_gap=bool(gap <= 0.01), G_run=g_run(cpl, ctl, z, led),
+               G_M26=dict(C_top=C, sum_ok=bool(abs(float(Vs[0].sum()) + 0.0) <= 1e-12 and abs(cpl["V_max_total_m3"] - (S_eff + (cap["S_dw"] if kind == "rc" else 0.0))) <= 1e-9)),
+               pond_peak_m=float(cpl["pond_peak_m"]), flags=g.flag_table(z), ledger=led,
+               reference=dict(R=(V4_REF_R_LONG if long else (V4_REF_R if kind == "rc" else V4_REF_R_CTL)).get((soil, ic))),
+               coupled={k: v for k, v in cpl.items() if not isinstance(v, (list, dict))},
+               control={k: v for k, v in ctl.items() if not isinstance(v, (list, dict))})
+    return res
+
+
+def stage_V4(out, only=None, log=print, long=False):
+    """V4 (prereg §2.4): the RC coupled (channel + drywell, M5) and the free-outlet control, {clay, loam} x {dry, wet}, at L1 /
+    L2, each with its matched featureless control -> W4b2_V4_<run>.json (V4long: the long storm, coupled, L1)."""
+    import w4b1f_loam as fl
+    prefix = "W4b2_V4long_" if long else "W4b2_V4_"
+    for name, soil, ic, kind, lv in v4_runs(long):
+        if only and name not in only.split(","):
+            continue
+        if fl._load_json(out, prefix + name) is not None:
+            continue
+        res = _v4_one(out, name, soil, ic, kind, lv, long=long, log=log)
+        fl._save_json(out, prefix + name, res)
+        log(f"  V4{' long' if long else ''} {name}: R {res['R']:.4f} m^3 (ref {res['reference']['R']}); overflow {res['overflow_edge_m3']:.4f}; "
+            f"outlet {res['Q_outlet_m3']:.4f}; gap {res['exchange_gap_after_over_exchange']:.2e}; flags {res['flags']['count']}; "
+            f"G-run {res['G_run']['passes']}; {res['wall_s']:.0f} s")
+
+
+def stage_V4long(out, only=None, log=print):
+    return stage_V4(out, only=only, log=log, long=True)
+
+
 def stage_Nref2(out, log=print):
     """§7 deviation 3: N' -- N's references at ResidualTol 1e-7 -> W4b2_Nref2.json."""
     return stage_Nref(out, log=log, names=N_REF2, json_name="W4b2_Nref2", tag="N_ref2")
@@ -436,7 +575,7 @@ def stage_Nref2(out, log=print):
 N_TARGET_JSON = "W4b2_Nref2"
 
 
-STAGES = {"V8": stage_V8, "Nref": stage_Nref, "Nref2": stage_Nref2, "N": stage_N}
+STAGES = {"V8": stage_V8, "Nref": stage_Nref, "Nref2": stage_Nref2, "N": stage_N, "V4": stage_V4, "V4long": stage_V4long}
 
 
 def main():

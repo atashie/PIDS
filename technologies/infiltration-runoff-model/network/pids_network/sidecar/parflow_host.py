@@ -108,6 +108,8 @@ class HostConfig:
     contour: float = 0.0       # W4b-1f §2.3: a plane of this grade toward x = L (S_x = -contour, S_y = 0), the edge at x = L; 0 = off
     seal_footprint: bool = False   # W4b-1g M23: FBx / FBy / FBz = liner_mult on every face of the sump cells' columns below the top cell
     seal_extra: tuple = ()     # W4b-1h M26 (a): ((j, i), ...) more footprint columns sealed below the top cell as M23 seals the sump cells (not pits)
+    seal_depth: float = None   # W4b-2 B7: the sump columns sealed only in the layers whose centres lie within this depth (a 0.3125 m channel
+                               # in a 3 m box); `seal_extra` stays full-depth; None = the full column (M23 as recorded, the original code path)
     geo: dict = field(default=None, init=False, repr=False, compare=False)
 
     def __post_init__(self):
@@ -132,6 +134,8 @@ class HostConfig:
             raise ValueError("seal_extra needs seal_footprint")
         if set(map(tuple, self.seal_extra)) & set(map(tuple, self.sump_cells)):
             raise ValueError("seal_extra cells are not sump cells")
+        if self.seal_depth is not None and (not self.seal_footprint or self.seal_depth <= float(self.thick[0])):
+            raise ValueError("seal_depth needs seal_footprint and a depth below the top cell")
 
     @property
     def dx(self):
@@ -283,12 +287,39 @@ class HostConfig:
             m[0, j, i] = self.sump_manning
         return m
 
+    def sealed_mask(self):
+        """W4b-2 B7: the sealed cells (nz, ny, nx) -- below the top cell in every `seal_extra` column; in the sump columns
+        down to `seal_depth` (the layers whose centres lie within it), or to the bottom when None."""
+        m = np.zeros((self.nz, self.ny, self.nx), bool)
+        if not self.seal_footprint:
+            return m
+        d = self.centre_depth_k()
+        ks = np.flatnonzero((d > float(self.thick[0]) - 1e-12) & ((d <= self.seal_depth + 1e-12) if self.seal_depth is not None else True))
+        ks = ks[ks < self.nz - 1]
+        for (j, i) in self.sump_cells:
+            m[ks, j, i] = True
+        for (j, i) in self.seal_extra:
+            m[:self.nz - 1, j, i] = True
+        return m
+
+    def _mask_faces(self):
+        """FBx / FBy / FBz from the sealed mask: liner_mult on every face between a sealed and an unsealed cell (FB*[k, j, i]
+        scales the face between the cell and its +x / +y / +z neighbour); faces between two sealed cells stay open."""
+        m = self.sealed_mask()
+        fx, fy, fz = (np.ones((self.nz, self.ny, self.nx)) for _ in range(3))
+        fx[:, :, :-1][m[:, :, :-1] != m[:, :, 1:]] = self.liner_mult
+        fy[:, :-1, :][m[:, :-1, :] != m[:, 1:, :]] = self.liner_mult
+        fz[:-1, :, :][m[:-1, :, :] != m[1:, :, :]] = self.liner_mult
+        return fx, fy, fz
+
     def fbz_field(self):
         """FBz multiplier (nz, ny, nx): 1 everywhere, liner_mult in cell nz-2 of the sump columns (scales the
         face between the top cell and the one below it; W3 keys record). None without sumps or liner (M23's seal keeps
         the liner face sealed whatever `liner` says, and W4b-1h M26 adds `seal_extra`'s columns)."""
         if not self.sump_cells or not (self.liner or self.seal_footprint):
             return None
+        if self.seal_depth is not None:                         # W4b-2 B7: the depth-limited seal (the mask's faces)
+            return self._mask_faces()[2]
         f = np.ones((self.nz, self.ny, self.nx))
         for (j, i) in self._sealed_columns() if self.seal_footprint else self.sump_cells:
             f[self.nz - 2, j, i] = self.liner_mult
@@ -304,6 +335,8 @@ class HostConfig:
         `seal_extra`); None unless sealed."""
         if not self.seal_footprint:
             return None
+        if self.seal_depth is not None:
+            return self._mask_faces()[0]
         f = np.ones((self.nz, self.ny, self.nx))
         for (j, i) in self._sealed_columns():
             if i - 1 >= 0:
@@ -317,6 +350,8 @@ class HostConfig:
         from a sealed column to an unsealed row (the sealed line's ends) below the top cell; None unless sealed."""
         if not self.seal_footprint:
             return None
+        if self.seal_depth is not None:
+            return self._mask_faces()[1]
         f = np.ones((self.nz, self.ny, self.nx))
         cells = set(self._sealed_columns())
         for (j, i) in self._sealed_columns():

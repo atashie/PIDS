@@ -139,7 +139,7 @@ class Coupler:
                  chunk_rule_margin=0.0, d_s_full=None, return_to=None, far_field=None, entry_gate=False,
                  h_ae_f=H_AE_SAND, exchange_correction=False, mapping="band", submodel_dt_frac=1.0 / 64,
                  elevation=False, picard=None, feedback=None, archive_iterates=False, prescribed=None, capacity_law="registered",
-                 supply=None, min_chunk_frac=None, footprint_sealed=False, contact="lumped"):
+                 supply=None, min_chunk_frac=None, footprint_sealed=False, contact="lumped", drywells=None):
         """spill_to / d_s (plan §3.4 rev. 3.1): the SIDECAR spills -- at each chunk boundary the pond above the rim
         d_s in a sump cell (after the drain) is moved to spill_to[cell] as a positive top flux over the next chunk
         and removed from the sump by an equal negative flux (a kinematic pit never overtops by itself). dt_h_fn(t)
@@ -161,7 +161,11 @@ class Coupler:
         exchange_correction = re-advance the wet sub-model under the accepted flux when the cap binds.
         W4b-1b: mapping = "band" (W4b-1: head D/2 vs the fixed band mean; the recorded runs) | "layers" (the
         consistent reduction, module docstring; needs host.cfg, host.band, host.psi_layers); submodel_dt_frac = the
-        sub-models' step cap as a fraction of the chunk (1/64 registered; 1/128 the convergence check)."""
+        sub-models' step cap as a fraction of the chunk (1/64 registered; 1/128 the convergence check).
+        W4b-2 M5: drywells = {sid: dict(layers=[ParFlow k of the slices], kernel=[(j, i)], weights=[...], ring=[(j, i)],
+        f_wall, sink=sid of the segment it backs up into, r_out)} -- each `drywell` segment's wall is a cylindrical stack of
+        radial slices, one per host layer of its depth band (prereg 2026-10-05 §2.4; `_contacts_dw` / `_advance_dw` /
+        `_place_dw`)."""
         self.host, self.net = host, net
         self.spill_to = dict(spill_to) if spill_to else {}
         self.d_s = float(d_s) if d_s is not None else None
@@ -296,6 +300,8 @@ class Coupler:
                 zrow = np.asarray(host.cfg.discrete_surface_profile(), float)
                 self._dz = {}
                 for s in net.segments:
+                    if s.kind == "drywell":                              # W4b-2 M5: its slices read their own layers
+                        continue
                     i0 = (self.seg_sump.get(s.sid) or seg_kernel_cells[s.sid])[0][1]        # the segment's sump (kernel) column
                     rows_seg = sorted({j for (j, _i) in seg_kernel_cells[s.sid]})
                     z_seg = float(zrow[rows_seg].mean())
@@ -311,6 +317,8 @@ class Coupler:
             self._build_k1(submodel)
         elif submodel is not None:
             for s in net.segments:
+                if s.kind == "drywell":                                  # W4b-2 M5: built below
+                    continue
                 r_eq = (2 * s.D + s.w) / (2 * np.pi) if s.kind == "channel" else 0.5 * s.w
                 r_out = submodel["r_out"][s.sid] if isinstance(submodel["r_out"], dict) else submodel["r_out"]
                 if self.mapping == "layers":
@@ -327,6 +335,108 @@ class Coupler:
                     self.dry[s.sid] = md
         elif self.entry_gate or self.exchange_correction:
             raise ValueError("entry_gate / exchange_correction need a submodel")
+        self.drywells = {}
+        self._build_drywells(drywells or {}, submodel, sealed_cells)
+
+    # ---- W4b-2 M5: the drywell's stack of radial slices (prereg 2026-10-05 §2.4, §7 deviations 1-2) ---------------------
+    def _build_drywells(self, specs, submodel, sealed_cells):
+        """One cylindrical PlanarStack per drywell segment: a slice per host layer of its depth band, at r_eq = sqrt(A/pi) to
+        r_out, each starting at its own far reading (the ring cells' mean in its layer)."""
+        kinds = {s.sid for s in self.net.segments if s.kind == "drywell"}
+        if set(specs) != kinds:
+            raise ValueError(f"drywell segments {sorted(kinds)} need exactly one spec each (got {sorted(specs)})")
+        if not specs:
+            return
+        if submodel is None or self.contact != "lumped" or self.mapping != "layers":
+            raise ValueError("a drywell needs a submodel, contact='lumped' and mapping='layers'")
+        cfg = self.host.cfg
+        depth, height, thick = (np.asarray(f(), float) for f in (cfg.centre_depth_k, cfg.centre_height_k, cfg.thick_k))
+        for sid, sp in specs.items():
+            seg = self.net.segments[self._k_of_sid[sid]]
+            ks = np.asarray(sp["layers"], int)
+            kern = [tuple(c) for c in sp["kernel"]]
+            if set(kern) & sealed_cells:
+                raise ValueError(f"drywell {sid}: a kernel cell is sealed")
+            wts = np.asarray(sp["weights"], float)
+            if wts.size != len(kern) or np.any(wts < 0):
+                raise ValueError(f"drywell {sid}: one non-negative weight per kernel cell")
+            st = PlanarStack(submodel["soil"], r_w=float(np.sqrt(seg.plan_area / np.pi)), r_out=float(sp.get("r_out", submodel["r_out"])),
+                             m=ks.size, n=submodel["n"], geometry="cylindrical")
+            dw = dict(k=ks, z=height[ks], depth=depth[ks], t=thick[ks], kernel=kern, weights=wts / wts.sum(), ring=[tuple(c) for c in sp["ring"]],
+                      f_wall=float(sp["f_wall"]), sink=self._k_of_sid[sp["sink"]], stack=st, E=np.zeros(ks.size))
+            dw["scale"] = st.A_wall * dw["t"] * dw["f_wall"]               # the wall area per slice [m^2]
+            st.set_initial(self._dw_far(dw))
+            self.drywells[sid] = dw
+            self.subs[sid] = _K1View(st, np.arange(ks.size))
+
+    def _dw_far(self, dw):
+        """The slices' far pressures: the ring cells' mean at each slice's layer (the flat grid's own layers)."""
+        return np.asarray(self.host.psi_at(dw["ring"], dw["depth"]), float).mean(axis=0)
+
+    def _contacts_dw(self, k, seg, V, far=None):
+        """The slices' walls: the fill's hydrostatic pressure p = h - z at each slice centre (deviation 2: a FULL drywell's h
+        is its sink's level, never below its own top), a head wall where p >= h_ae,f, a seepage face above; an empty
+        drywell is all seepage."""
+        dw = self.drywells[seg.sid]
+        psi = self._dw_far(dw) if far is None else np.asarray(far[seg.sid], float)
+        if V[k] <= 0.0:
+            p = np.full(dw["k"].size, -np.inf)
+        else:
+            if V[k] >= seg.V_max * (1.0 - 1e-12):
+                sk = self.net.segments[dw["sink"]]
+                h = max(sk.h_of_V(V[dw["sink"]]), seg.z_bed + seg.D)
+            else:
+                h = seg.h_of_V(V[k])
+            p = h - dw["z"]
+        wet = p >= self.h_ae_f
+        kind = np.where(wet, K_HEAD, K_SEEP)
+        val = np.where(wet, p, self.h_ae_f)
+        t = dw["t"]
+        S, U = float(t[wet].sum()), float(t[~wet].sum())
+        far_wet = float((t[wet] * psi[wet]).sum() / S) if S > 0 else float("nan")
+        far_dry = float((t[~wet] * psi[~wet]).sum() / U) if U > 0 else float("nan")
+        bc = ("head", float((t[wet] * p[wet]).sum() / S)) if S > 0 else ("seepage", self.h_ae_f)
+        return (bc, S / (S + U), far_wet, far_dry, dict(dw=True, kind=kind, val=val, far=psi, wet=wet), None)
+
+    def _advance_dw(self, dt, contacts, wet_only_flux, E, Ew, Ed, F, states, wets):
+        """Advance each drywell's slices (K1's rule under the availability correction: the head slices carry the accepted net
+        less the seepage part in proportion to their proposals, the seepage slices their own proposal, all as FLUX walls)."""
+        for sid, dw in self.drywells.items():
+            k = self._k_of_sid[sid]
+            if k not in contacts or (wet_only_flux is not None and k not in wet_only_flux):
+                continue
+            bc, wf, fw, fd, info, _u = contacts[k]
+            st, idx, sc, hm = dw["stack"], np.arange(dw["k"].size), dw["scale"], info["wet"]
+            kd, vl = info["kind"].copy(), info["val"].astype(float).copy()
+            if wet_only_flux is not None:
+                if not hm.any():
+                    continue                                       # no head slice: nothing to correct
+                prop = dw["E"]
+                tot = float(prop[hm].sum())
+                share = prop[hm] / tot if tot != 0.0 else sc[hm] / sc[hm].sum()
+                vl[hm] = wet_only_flux[k] * share / sc[hm]
+                vl[~hm] = prop[~hm] / sc[~hm]
+                kd[:] = K_FLUX
+            states[k] = (st.state(idx), None)
+            I0, F0, S0 = st.I_wall.copy(), st.I_far.copy(), st.storage_cols()
+            st.advance(idx, dt, kd, vl, np.asarray(info["far"], float), dt_max_frac=self.submodel_dt_frac)
+            Ecol = (st.I_wall - I0) * sc / dt
+            dw["E"] = Ecol
+            Ew[k], Ed[k], E[k] = float(Ecol[hm].sum()), float(Ecol[~hm].sum()), float(Ecol.sum())
+            F[k] = float(((st.I_far - F0) * sc).sum() / dt)
+            wets[k] = wf
+            if bc[0] == "head":
+                self._diag["head"][k] = bc[1]
+            self._diag["far_wet"][k], self._diag["far_dry"][k] = fw, fd
+            self._diag["s_sum"][k], self._diag["u_sum"][k] = float(dw["t"][hm].sum()), float(dw["t"][~hm].sum())
+            self._diag["dS_sub"][k] = float(((st.storage_cols() - S0) * dw["t"] * dw["f_wall"]).sum())
+            self._diag["closure"][k] = float(st.ledger_closure(idx).max())
+
+    def _place_dw(self, src, sid):
+        """The slices' last accepted exchange into their layers of the kernel cells, by the faces' weights."""
+        dw = self.drywells[sid]
+        for (j, i), wgt in zip(dw["kernel"], dw["weights"]):
+            src[dw["k"], j, i] += dw["E"] * wgt
 
     # ---- W4b-1g K1: the depth-resolved, per-wall planar contacts ---------------------------------------------------
     def _build_k1(self, submodel):
@@ -499,6 +609,8 @@ class Coupler:
     def _far_psi(self, sid):
         """The far cells' pressure per band layer, averaged over the cells: at the layers' local depths (W4b-1b), or with
         `elevation` at the fill layers' ELEVATIONS -- each cell read at depth c_k + dz_cell (W4b-1c §2.1)."""
+        if sid in getattr(self, "drywells", {}):                       # W4b-2 M5: the slices' own layers
+            return self._dw_far(self.drywells[sid])
         if getattr(self, "contact", "lumped") != "lumped" and hasattr(self, "_k1seg"):     # K1: per side wall, per layer below the top
             seg = self._k1seg[self._k_of_sid[sid]]
             return np.concatenate([np.array([self.host.psi_at([c], self._cK + dz)[0] for c, dz in zip(sd["far"], sd["dz"])]).mean(axis=0)
@@ -536,6 +648,9 @@ class Coupler:
         out = {}
         for k, seg in enumerate(self.net.segments):
             if seg.sid not in self.subs:
+                continue
+            if seg.sid in self.drywells:                                  # W4b-2 M5
+                out[k] = self._contacts_dw(k, seg, V, far)
                 continue
             bc, wet = self._wall_bc(seg, V[k])
             if self.mapping == "band":
@@ -609,8 +724,8 @@ class Coupler:
                           far_wet=np.full(n, np.nan), far_dry=np.full(n, np.nan), s_sum=np.zeros(n), u_sum=np.zeros(n))
         frac = self.submodel_dt_frac
         for k, s in enumerate(net.segments):
-            if s.sid not in self.subs or (wet_only_flux is not None and k not in wet_only_flux):
-                continue                                   # a re-advance touches the flagged segments only
+            if s.sid not in self.subs or s.sid in self.drywells or (wet_only_flux is not None and k not in wet_only_flux):
+                continue                                   # a re-advance touches the flagged segments only (drywells below)
             m = self.subs[s.sid]
             bc, wet, far_wet, far_dry, sk, uk = contacts[k]
             wets[k] = wet
@@ -644,6 +759,8 @@ class Coupler:
                 self._diag["dS_sub"][k] += (md.storage - S0d) * s.L * (1.0 - wet)
                 self._diag["closure"][k] = max(self._diag["closure"][k], md.ledger_closure)
             E[k] = Ew[k] + Ed[k]
+        if self.drywells:
+            self._advance_dw(dt, contacts, wet_only_flux, E, Ew, Ed, F, states, wets)
         return E, Ew, Ed, F, states, wets
 
     # ---- W4b-1d (prereg 2026-09-29 §2.3-2.4): the chunk's pieces, so the interface loop can repeat them ----------------
@@ -734,7 +851,10 @@ class Coupler:
                     raise AssertionError(f"segment {s.sid} has no sump cells and no return_to target")
                 ret_total += overflow_rate[k]
             kc = self._place[s.sid]                          # = the kernel unless M23 seals the sump columns
-            if self.contact != "lumped":
+            if s.sid in self.drywells:                           # W4b-2 M5: the slices into their own layers
+                if k in cts:
+                    self._place_dw(src, s.sid)
+            elif self.contact != "lumped":
                 if k in cts and k in self._k1_E:
                     self._place_k1(src, k, s.sid)
             elif self.mapping == "band":
