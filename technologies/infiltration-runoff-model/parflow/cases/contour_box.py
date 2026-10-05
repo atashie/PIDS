@@ -128,13 +128,14 @@ def _grid(grid):
     return g
 
 
-def build_resolved_run(name, wd, *, feature, ic_pfb, stop, dump, rain, evap_pfb=None, substeps=5, grid=None):
+def build_resolved_run(name, wd, *, feature, ic_pfb, stop, dump, rain, evap_pfb=None, substeps=5, grid=None, linear=None):
     """The resolved twin as a pftools Run: loam (+ the fill box, full depth, when `feature`), TFG with constant S_x =
     -0.02 / S_y = 0, Manning 0.05, Ss 1e-6, the IC from `ic_pfb`, every subsurface face FluxConst 0, the top
     OverlandFlow at `rain` [m/d, + down]; `evap_pfb` = an EvapTrans source field (C1-off's fill supply). The solver block
     is the B' references' (KINSol, analytic Jacobian, ResidualTol 1e-6, EtaConstant 1e-3, LineSearch, PFMG, Growth 1.3,
     first step dump / 5, max step = dump). Velocities printed at every dump. `grid` (W4b-1j): dict(nx, dx, nz, dz); None =
-    the archived grid."""
+    the archived grid. `linear` (W4b-1j prereg §7 deviation 1): dict(krylov, restart[, pcmatrix]) -- the linear block only;
+    None = the archived block."""
     from parflow import Run
     with _clean_argv(__file__):
         r = Run(name, __file__)
@@ -210,6 +211,10 @@ def build_resolved_run(name, wd, *, feature, ic_pfb, stop, dump, rain, evap_pfb=
     r.Solver.Nonlinear.UseJacobian = True; r.Solver.Nonlinear.DerivativeEpsilon = 1e-12
     r.Solver.Nonlinear.StepTol = 1e-16; r.Solver.Nonlinear.Globalization = "LineSearch"
     r.Solver.Linear.KrylovDimension = 20; r.Solver.Linear.MaxRestart = 2; r.Solver.Linear.Preconditioner = "PFMG"
+    if linear is not None:
+        r.Solver.Linear.KrylovDimension = int(linear["krylov"]); r.Solver.Linear.MaxRestart = int(linear["restart"])
+        if linear.get("pcmatrix"):
+            r.Solver.Linear.Preconditioner.PCMatrixType = linear["pcmatrix"]
     r.Solver.PrintSubsurfData = True; r.Solver.PrintPressure = True; r.Solver.PrintSaturation = True
     r.Solver.PrintVelocities = True; r.Solver.PrintOverlandSum = True
     return r
@@ -229,10 +234,10 @@ def fill_supply_field(rate_m3_per_d, nx=RES["nx"], ny=RES["ny"], dx=RES["dx"], g
     return f
 
 
-def run_resolved(wd, tag, feature, phases, log=print, grid=None):
+def run_resolved(wd, tag, feature, phases, log=print, grid=None, linear=None):
     """Run the resolved twin through `phases` = [(label, duration, dump, rain, supply m^3/d)] from the flat-water-table IC,
     each phase restarted from the previous phase's last pressure (no splice). Returns the phase run names and timings.
-    `grid` (W4b-1j): dict(nx, dx, nz, dz); None = the archived grid."""
+    `grid` (W4b-1j): dict(nx, dx, nz, dz); None = the archived grid. `linear`: the linear block (build_resolved_run)."""
     import pf_logs
     from parflow.tools.io import write_pfb
     os.makedirs(wd, exist_ok=True)
@@ -247,7 +252,7 @@ def run_resolved(wd, tag, feature, phases, log=print, grid=None):
         if supply:
             ev = f"{name}_src.pfb"
             write_pfb(os.path.join(wd, ev), fill_supply_field(supply, grid=grid), dx=gd["dx"], dy=DY, dz=gd["dz"])
-        r = build_resolved_run(name, wd, feature=feature, ic_pfb=ic_name, stop=dur, dump=dump, rain=rain, evap_pfb=ev, grid=grid)
+        r = build_resolved_run(name, wd, feature=feature, ic_pfb=ic_name, stop=dur, dump=dump, rain=rain, evap_pfb=ev, grid=grid, linear=linear)
         t0 = time.perf_counter()
         with _clean_argv(__file__):
             r.run(working_directory=wd)

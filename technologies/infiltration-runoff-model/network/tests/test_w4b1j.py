@@ -133,3 +133,23 @@ def test_the_decision_table():
     assert j.decision(at, at, no) == "(iii)"
     assert j.decision(no, no, at) == "(iii)"                                # not covered -> (iii)
     assert j.decision(at, at, "not readable") == "(iii)"
+
+
+# ---- prereg §7 deviation 1: the linear block ---------------------------------------------------------------------------
+def test_the_linear_block_changes_only_the_linear_keys():
+    j, cb = _j(), _cb()
+    kw = dict(feature=True, ic_pfb="ic.pfb", stop=0.6, dump=0.015, rain=0.5, grid=j.GRIDS["G1"])
+    a = cb.build_resolved_run("x", "/tmp", **kw).to_dict()
+    assert a == cb.build_resolved_run("x", "/tmp", linear=None, **kw).to_dict()
+    b = cb.build_resolved_run("x", "/tmp", linear=j.LINEAR_LADDER[0], **kw).to_dict()
+    assert {k for k in set(a) | set(b) if a.get(k) != b.get(k)} == {"Solver.Linear.KrylovDimension", "Solver.Linear.MaxRestart"}
+    assert (b["Solver.Linear.KrylovDimension"], b["Solver.Linear.MaxRestart"]) == (60, 6)
+    c = cb.build_resolved_run("x", "/tmp", linear=j.LINEAR_LADDER[2], **kw).to_dict()
+    assert {k for k in set(a) | set(c) if a.get(k) != c.get(k)} == {"Solver.Linear.KrylovDimension", "Solver.Linear.MaxRestart",
+                                                                       "Solver.Linear.Preconditioner.PCMatrixType"}
+
+
+def test_g_lin_flags_a_quantity_beyond_a_tenth_of_tau():
+    j = _j()
+    assert j.g_lin(100.0, 100.9, 0.1)["passes"] and not j.g_lin(100.0, 101.1, 0.1)["passes"]
+    assert j.g_lin(-20.0, -20.09, 0.05)["passes"] and not j.g_lin(-20.0, -20.11, 0.05)["passes"]

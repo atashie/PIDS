@@ -41,6 +41,11 @@ PROFILE_TIMES = (0.06, 0.09, 0.12)
 CASES = {"on": (fl.C_STORM, True), "base": (fl.C_STORM, False), "off": (fl.C_SUPPLY, True)}
 ARCH = dict(on=("C1_on", fl.C_STORM), base=("C3_res_base", fl.C_STORM), off=("C1_off", fl.C_SUPPLY))
 AT, ABOVE, NO = "converged at the reference resolution", "converged above the reference resolution", "not converged"
+# prereg §7 deviation 1: the refined grids' linear block -- the first of the ladder whose G2 C1-on storm phase completes;
+# G0L = G0 with that block (G-lin bounds its effect)
+LINEAR_LADDER = (dict(krylov=60, restart=6), dict(krylov=100, restart=10), dict(krylov=100, restart=10, pcmatrix="FullJacobian"))
+REFINED = ("G1", "G2", "Gz")
+G_LIN_FRAC = 0.1
 
 
 def _save_json(out, name, entry):
@@ -148,6 +153,12 @@ def label(q, tau):
     return dict(values=dict(q), r2=r2, r0=r0, rz=rz, tau=tau, label=lab)
 
 
+def g_lin(q_g0, q_g0l, tau, frac=G_LIN_FRAC):
+    """G-lin (deviation 1): |Q_G0L - Q_G0| <= frac tau |Q_G0|."""
+    rel = abs(q_g0l - q_g0) / abs(q_g0) if q_g0 != 0 else float("inf")
+    return dict(G0=q_g0, G0L=q_g0l, rel=rel, limit=frac * tau, passes=bool(rel <= frac * tau))
+
+
 def decision(RT, RI, RO):
     """(i) R-T and R-O at the reference resolution; (ii) R-T not, R-I and R-O at it; (iii) otherwise."""
     if RT == AT and RO == AT:
@@ -160,11 +171,55 @@ def decision(RT, RI, RO):
 # ======================================================================================================================
 # Stage R -- the runs
 # ======================================================================================================================
-def stage_R(out, grids=tuple(GRIDS), log=print):
+def stage_R_probe(out, log=print):
+    """Deviation 1: the G2 C1-on storm phase under each linear block of the ladder, in order, until one completes ->
+    W4b1j_R_probe.json (written once). Reads no quantity."""
+    import w4b1dd_diag as dd
+    if _load_json(out, "W4b1j_R_probe") is not None:
+        raise SystemExit("W4b1j_R_probe.json exists (immutable)")
+    root = os.path.join(out, "R_probe")
+    os.makedirs(root, exist_ok=True)
+    attempts, chosen = [], None
+    for i, lin in enumerate(LINEAR_LADDER):
+        tag = f"G2_on_storm_lin{i}"
+        dd._fresh_dir(root, tag)
+        t0 = time.perf_counter()
+        try:
+            cb.run_resolved(os.path.join(root, tag), f"P_{tag}", True, fl.C_STORM[:1], log=log, grid=GRIDS["G2"], linear=lin)
+            ok, err = True, None
+        except RuntimeError as e:
+            ok, err = False, str(e)
+        attempts.append(dict(index=i, linear=lin, completes=ok, error=err, wall_s=time.perf_counter() - t0))
+        log(f"  R_probe linear {lin}: completes {ok} ({attempts[-1]['wall_s']:.0f} s)")
+        if ok:
+            chosen = i
+            break
+    _save_json(out, "W4b1j_R_probe", dict(prereg=PREREG, deviation=1, ladder=list(LINEAR_LADDER), attempts=attempts, chosen=chosen,
+                                          linear=(None if chosen is None else LINEAR_LADDER[chosen])))
+    if chosen is None:
+        raise SystemExit("R stops: no linear block of the ladder completes G2's C1-on storm (deviation 1)")
+
+
+def _linear(out, gname):
+    """The run's linear block: the archived one on G0, the probed one on the refined grids and G0L."""
+    if gname == "G0":
+        return None
+    p = _load_json(out, "W4b1j_R_probe")
+    if p is None or p["linear"] is None:
+        raise SystemExit("the refined grids need the probe's linear block (deviation 1): run --stage R_probe")
+    return p["linear"]
+
+
+def _grid_of(gname):
+    return GRIDS["G0"] if gname == "G0L" else GRIDS[gname]
+
+
+def stage_R(out, grids=tuple(GRIDS) + ("G0L",), log=print):
     import w4b1dd_diag as dd
     root = os.path.join(out, "R")
     os.makedirs(root, exist_ok=True)
     for gname in grids:
+        lin = _linear(out, gname)
         for case, (phases, feature) in CASES.items():
             tag = f"{gname}_{case}"
             if _load_json(out, f"W4b1j_R_run_{tag}") is not None:
@@ -172,9 +227,9 @@ def stage_R(out, grids=tuple(GRIDS), log=print):
             dd._fresh_dir(root, tag)
             wd = os.path.join(root, tag)
             t0 = time.perf_counter()
-            names, walls = cb.run_resolved(wd, f"R_{tag}", feature, phases, log=log, grid=GRIDS[gname])
+            names, walls = cb.run_resolved(wd, f"R_{tag}", feature, phases, log=log, grid=_grid_of(gname), linear=lin)
             _save_json(out, f"W4b1j_R_run_{tag}", dict(prereg=PREREG, grid=gname, case=case, wd=wd, run=names, wall_s=walls,
-                                                       total_s=time.perf_counter() - t0))
+                                                       linear=lin, total_s=time.perf_counter() - t0))
             log(f"  R {tag}: {sum(walls):.1f} s")
 
 
@@ -194,7 +249,7 @@ def _whole_storage(frames, geom):
 
 
 def _read_grid(out, gname, log=print):
-    gd = GRIDS[gname]
+    gd = _grid_of(gname)
     box = grid_box(gd)
     runs = {c: _load_json(out, f"W4b1j_R_run_{gname}_{c}") for c in CASES}
     fr = {c: fl.resolved_series(r["wd"], r["run"]) for c, r in runs.items()}
@@ -287,16 +342,18 @@ def stage_R_read(out, log=print):
         raise SystemExit("W4b1j_R.json exists (immutable)")
     t0 = time.perf_counter()
     res = dict(prereg=PREREG, grids=GRIDS, tau=TAU, windows=dict(on=WIN_ON, off=WIN_OFF), per_grid={}, gates={})
-    missing = [f"{gname}_{c}" for gname in GRIDS for c in CASES if _load_json(out, f"W4b1j_R_run_{gname}_{c}") is None]
+    all_grids = tuple(GRIDS) + ("G0L",)
+    missing = [f"{gname}_{c}" for gname in all_grids for c in CASES if _load_json(out, f"W4b1j_R_run_{gname}_{c}") is None]
     res["gates"]["G_runs"] = dict(missing=missing, passes=not missing)
     if missing:
         raise SystemExit(f"R stops: runs missing {missing} (G-runs)")
-    for gname in GRIDS:
+    res["linear"] = {gname: _linear(out, gname) for gname in all_grids}
+    for gname in all_grids:
         res["per_grid"][gname], fr = _read_grid(out, gname, log=log)
         if gname == "G0":
             res["gates"]["G_id"] = _g_id(fr, log=log)
         del fr
-    res["gates"]["G_grid"] = {gname: res["per_grid"][gname]["G_grid"]["passes"] for gname in GRIDS}
+    res["gates"]["G_grid"] = {gname: res["per_grid"][gname]["G_grid"]["passes"] for gname in all_grids}
     res["gates"]["G_A2"] = {gname: res["per_grid"][gname]["G_A2"]["passes"] for gname in GRIDS}
     stop = (not res["gates"]["G_id"]["passes"]) or (not all(res["gates"]["G_grid"].values()))
     res["gates"]["stop"] = bool(stop)
@@ -309,8 +366,11 @@ def stage_R_read(out, log=print):
     def reading(fn, tau):
         q = {gname: fn(pg[gname]) for gname in GRIDS}
         r = label(q, tau)
+        r["G_lin"] = g_lin(fn(pg["G0"]), fn(pg["G0L"]), tau)
         if not all(a2.values()):
             r["label"], r["note"] = NO, f"G-A2 fails on {[k for k, v in a2.items() if not v]}: not readable -> not converged"
+        elif not r["G_lin"]["passes"]:
+            r["label"], r["note"] = NO, "G-lin fails (deviation 1): not readable -> not converged"
         return r
     rd = dict(R_T=reading(lambda p: p["on"]["filling"]["T"], TAU["pathway"]),
               R_I=reading(lambda p: p["on"]["filling"]["I_T"], TAU["pathway"]),
@@ -320,6 +380,7 @@ def stage_R_read(out, log=print):
               R_B_on=reading(lambda p: p["on"]["filling"]["B"], TAU["pathway"]),
               R_B_off=reading(lambda p: p["off"]["filling"]["B"], TAU["pathway"]))
     res["readings"] = rd
+    res["gates"]["G_lin"] = {k: v["G_lin"]["passes"] for k, v in rd.items()}
     res["decision"] = decision(rd["R_T"]["label"], rd["R_I"]["label"], rd["R_O"]["label"])
     res["predictions"] = dict(P_T=bool(rd["R_T"]["label"] == NO), P_I=bool(rd["R_I"]["label"] == AT), P_O=bool(rd["R_O"]["label"] == AT))
     res["units"] = "m^3; lateral + = out of the fill box; I_T, top_in + = into the box; O = feature - base storage change (whole domain)"
@@ -330,7 +391,7 @@ def stage_R_read(out, log=print):
     return res
 
 
-STAGES = {"R": stage_R, "R_read": stage_R_read}
+STAGES = {"R_probe": stage_R_probe, "R": stage_R, "R_read": stage_R_read}
 
 
 def main():
@@ -350,7 +411,7 @@ def main():
             _f.flush()
         log(f"[W4b-1j {st}]")
         if st == "R":
-            STAGES[st](a.out, grids=tuple(a.grids.split(",")) if a.grids else tuple(GRIDS), log=log)
+            STAGES[st](a.out, grids=tuple(a.grids.split(",")) if a.grids else tuple(GRIDS) + ("G0L",), log=log)
         else:
             STAGES[st](a.out, log=log)
         log(f"  {st}: {time.perf_counter() - t0:.0f} s")
