@@ -226,3 +226,20 @@ PARFLOW_DIR=~/parflow/install .venv/bin/python parflow/cases/w4b1j.py --stage R_
   - the stages `R_probe`, `R`, `R_read` and `R_posthoc` (`face_law`).
 - **`network/tests/test_w4b1j.py`:** 13 tests. With `test_w4b1i.py` and `test_w4b1f_loam.py`, 46 passed. Cases: 207
   passed. No library code changed.
+
+## 9. Review status (2026-10-05)
+
+**Source.** Codex added a continuation note to the W4b-1i review (`validation/sanity/W4b-1i_critical_review__2026-10-05.md`,
+untracked) at `4ce2f33`, after this record landed. It is integrated in W4b-1i record §9.8.
+
+**What it says about this package.**
+- **It accepts the consequence for M27.** This result supersedes the W4b-1i review's recommendation to develop M27 on
+  the top-layer flux as a fixed physical target.
+- **It holds M27** "pending assessment of reference resolution and suitable aggregate targets".
+- **It is not an audit of this package.** The note says it read this record but did not independently check its
+  implementation or native results. **Every reading above is this package's own until W4b-1j itself is reviewed.**
+
+**What changes here.** Nothing registered: no gate, reading, prediction, decision or archive. §6's choices stand.
+- The note fits both (d), which holds M27, and (e), which assesses the reference's resolution.
+- "Suitable aggregate targets" are the kind (b′) proposes.
+- The note does not rank the choices. The recommendation of (d) is mine, not the reviewer's.

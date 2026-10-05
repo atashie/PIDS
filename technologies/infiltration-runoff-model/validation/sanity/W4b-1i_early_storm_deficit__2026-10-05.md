@@ -214,6 +214,14 @@ There is no domain-boundary subsurface flow (ΔB_OUT = 0.000).
   > nearly all through above-fringe cells (−20.824 L dry, +0.009 L wet). That is the matched development target.
   >
   > The 82 % and 12.4 L above carry §0.3's correction: they are 51.18 / 11.93 L on the paired basis.
+  >
+  > **Continuation 2026-10-05 (§9.8):** the "matched development target" is withdrawn. W4b-1j stage R re-ran C1 at
+  > Δx/2 and Δx/4, and this meter read −20.815 / −31.973 / −52.093 L (`W4b1j_R.json`). On the ponded side it is a
+  > grid-scale split of edge run-on between the corner and the fill's surface. The trench's total intake does not move.
+  > - **By analogy (labelled, W4b-1j §6),** the 51 L route above is the same kind of split.
+  > - **What survives refinement on C1** is the pooled trench intake. On V2b at t* it is about 21 L short
+  >   (255.49 resolved vs 234.58 L represented). The excess below-top export (12.4 L on the feature-only basis,
+  >   11.93 L paired) is a separate part.
 
 **Not established:**
 - **The form of a correction.** Any candidate must take water from the soaked topsoil into the trench's top layer
@@ -250,6 +258,10 @@ There is no domain-boundary subsurface flow (ΔB_OUT = 0.000).
 > - **Component histories are read beside the endpoint.**
 > - **H3 (the amp864 storm) is confirmation, not independent held-out evidence.** That history has informed the
 >   mechanism choice.
+>
+> **Continuation 2026-10-05 (§9.8):** M27 is held. W4b-1j took up the revised (b), and its registered first stage
+> read decision (iii) before any build. The reviewer's continuation note holds M27 "pending assessment of reference
+> resolution and suitable aggregate targets".
 
 ## 7. Cost and reproduction
 
@@ -305,6 +317,7 @@ top-layer part is level-invariant and the below-top part is not (§9.4).
 | 5 | a stable outcome is not converged components | yes, every value | accepted (§9.4) |
 | 6 | I includes the pond; G-close cancels L; two evaluator defects | yes: pond −0.656 L, printed +27.58 / −62.47 L | accepted. Both defects fixed, with no reading changed (§9.5) |
 | — | the practical next package | — | accepted as the revised (b). H3's status is noted (§9.6) |
+| cont. | continuation note at `4ce2f33`. W4b-1j supersedes the top-layer flux as a fixed development target, so M27 is held pending reference resolution and aggregate targets | the reviewer's 31 tests rerun here: 31 passed | accepted. M27 held; §6, §9.3 and §9.6 marked (§9.8) |
 
 ### 9.1 What the budget excludes, and the split (review §1)
 
@@ -391,6 +404,12 @@ z + ψ on the resolved grid's datum.
 | rain-off drain-down | +0.003 | +0.003 / 0.000 | +39.140 | −0.565 |
 
 - **§6 cited −7.087 L**, which is the above-fringe part **below** the top. The top-layer meter is the right target.
+  > **Continuation 2026-10-05 (§9.8):** not as a fixed target. W4b-1j stage R found this meter resolution-sensitive:
+  > −20.8 / −32.0 / −52.1 L at Δx, Δx/2 and Δx/4.
+  > - **The below-top groups stay as non-regression diagnostics, with one qualification.** C1-on's below-top lateral
+  >   during wetting is not z-converged either: it doubles at Δz/2 (W4b-1j §6). C1-off's below-top export is
+  >   converged (0.8 %).
+  > - **The requirements below are unchanged.** They apply to any candidate, whatever its target.
 - **Keep the below-top groups as non-regression diagnostics.** Otherwise a lower whole-contact error could hide
   cancellation between a new top inflow and the existing wrong band export, the W4b-1h failure mode.
 - **The rain-off reference has a small top flux of the opposite sign.** A one-way topsoil → network candidate must state
@@ -489,6 +508,12 @@ contact-pathway limitation.
 
 **Recommended order (the review's):** (b) as above, then (d) whatever (b)'s outcome. Arik's call.
 
+> **Continuation 2026-10-05 (§9.8):** (b) as revised here was taken up as W4b-1j. Its registered first stage, R, read
+> decision (iii) and stopped before any build.
+> - **Withdrawn:** item 1's frozen C1 top-layer meter, and item 2's measurement on it.
+> - **Held:** M27, pending assessment of reference resolution and suitable aggregate targets (the reviewer).
+> - **The next choices** are W4b-1j record §6's: (d), (e) and (b′).
+
 ### 9.7 Files
 
 - **Code.**
@@ -503,3 +528,38 @@ contact-pathway limitation.
 ```
 .venv/bin/python parflow/cases/w4b1i.py --stage review --out ~/parflow-runs/w4b1i
 ```
+
+### 9.8 The reviewer's continuation note (2026-10-05, at `4ce2f33`)
+
+**What it is.** The review file gained a dated note at its top (written 13:34), after W4b-1j landed (`4ce2f33`,
+12:55). The body below the note is byte-identical to the version integrated in §9.1–§9.7.
+
+**What the reviewer did.**
+- **Inspected this section's changes** (the ratio guards and the stop-gate enforcement) and reran `test_w4b1i.py` +
+  `test_w4b1h.py`: 31 passed. Rerun here: 31 passed.
+- **Read the W4b-1j record.** The note says plainly that this is **not an independent audit** of W4b-1j's
+  implementation or native results.
+
+**What it changes.**
+- **The top-layer meter is withdrawn as M27's fixed development target.**
+  - §6, §9.3 and §9.6 named it.
+  - W4b-1j stage R found it resolution-sensitive on C1: −20.815 / −31.973 / −52.093 L at Δx, Δx/2 and Δx/4
+    (`W4b1j_R.json`).
+  - The reviewer's position: **hold M27 pending assessment of reference resolution and suitable aggregate targets.**
+- **§9.6's revised (b) is closed in its registered form.** W4b-1j took it up, and its stage R stopped at (iii).
+- **Unchanged:**
+  - §9.1's narrowed exclusions and §9.2's correction;
+  - §9.3's requirements on any candidate: contact pressure, ownership, the open top cells, hydrostatic zero exchange
+    and the rain-off scope;
+  - §9.4 and §9.5.
+  - These apply to any future candidate, whatever its target.
+
+**Disposition.** Accepted. It matches W4b-1j's registered decision (iii). No gate, reading, prediction or archive
+changed. Markers are at §6 (twice), §9.3 and §9.6.
+
+**What it does not do.**
+- **It does not choose among W4b-1j §6's next choices.**
+  - "Hold M27" fits (d), which holds M27.
+  - "Pending assessment of reference resolution" is what (e) would do.
+  - "Suitable aggregate targets" are the kind (b′) proposes: the pooled trench intake and the paired outcome.
+- **It does not review W4b-1j.** Every W4b-1j reading remains that package's own until W4b-1j itself is reviewed.

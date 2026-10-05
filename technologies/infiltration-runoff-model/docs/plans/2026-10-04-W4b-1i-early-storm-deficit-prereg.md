@@ -230,3 +230,7 @@ record's §9.
 - **§3's stop rules ("the stage stops") were not enforced by the code.** The evaluator also computed ratios before
   its readability floors. Both are fixed: `stop_gates` and guarded rules. They reproduce every archived reading
   exactly. The gates passed, so no reading was affected.
+
+**Continuation (2026-10-05).** The review file gained a continuation note after W4b-1j landed (record §9.8). It
+withdraws the top-layer meter as M27's fixed development target, since W4b-1j found it resolution-sensitive. It holds
+M27 pending assessment of reference resolution and suitable aggregate targets. Nothing registered here changed.

@@ -243,3 +243,7 @@ Cost ceiling for R: 30 min awake compute. The runs are seconds to minutes each.
 
 **Not registered.** Stage R read decision (iii) on 2026-10-05 (`W4b1j_R.json`; record
 `validation/sanity/W4b-1j_top_layer_resolution__2026-10-05.md`). No M27 code was written. The package stops for Arik's call.
+
+**Review status (2026-10-05).** The reviewer's continuation note on the W4b-1i review read the stage R record. It
+holds M27 pending assessment of reference resolution and suitable aggregate targets, and is not an audit of this
+package (record §9). Nothing registered here changed.
