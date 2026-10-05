@@ -108,6 +108,8 @@ class HostConfig:
     contour: float = 0.0       # W4b-1f §2.3: a plane of this grade toward x = L (S_x = -contour, S_y = 0), the edge at x = L; 0 = off
     seal_footprint: bool = False   # W4b-1g M23: FBx / FBy / FBz = liner_mult on every face of the sump cells' columns below the top cell
     seal_extra: tuple = ()     # W4b-1h M26 (a): ((j, i), ...) more footprint columns sealed below the top cell as M23 seals the sump cells (not pits)
+    frac_soil: dict = None     # W5-i B1: dict(f, depth, cells) -- the sparse closure's fractional soil: porosity and Ks x (1 - f) in the
+                               # listed columns' layers whose centres lie within `depth` (the fill's area share); None = one soil
     seal_depth: float = None   # W4b-2 B7: the sump columns sealed only in the layers whose centres lie within this depth (a 0.3125 m channel
                                # in a 3 m box); `seal_extra` stays full-depth; None = the full column (M23 as recorded, the original code path)
     geo: dict = field(default=None, init=False, repr=False, compare=False)
@@ -136,6 +138,10 @@ class HostConfig:
             raise ValueError("seal_extra cells are not sump cells")
         if self.seal_depth is not None and (not self.seal_footprint or self.seal_depth <= float(self.thick[0])):
             raise ValueError("seal_depth needs seal_footprint and a depth below the top cell")
+        if self.frac_soil is not None:
+            f = float(self.frac_soil["f"])
+            if not (0.0 < f < 1.0) or float(self.frac_soil["depth"]) <= 0.0:
+                raise ValueError("frac_soil needs 0 < f < 1 and a positive depth")
 
     @property
     def dx(self):
@@ -287,6 +293,28 @@ class HostConfig:
             m[0, j, i] = self.sump_manning
         return m
 
+    def _frac_mask(self):
+        m = np.zeros((self.nz, self.ny, self.nx), bool)
+        d = self.centre_depth_k()
+        ks = np.flatnonzero(d <= float(self.frac_soil["depth"]) + 1e-12)
+        for (j, i) in self.frac_soil["cells"]:
+            m[ks, j, i] = True
+        return m
+
+    def porosity_field(self):
+        """W5-i B1: the porosity (nz, ny, nx), theta_s x (1 - f) in the fractional cells; None without `frac_soil`."""
+        if self.frac_soil is None:
+            return None
+        th = SOILS[self.soil]["theta_s"]
+        return np.where(self._frac_mask(), (1.0 - float(self.frac_soil["f"])) * th, th)
+
+    def perm_field(self):
+        """W5-i B1: the saturated conductivity (nz, ny, nx) [m/d], Ks x (1 - f) in the fractional cells; None without it."""
+        if self.frac_soil is None:
+            return None
+        ks = SOILS[self.soil]["Ks"]
+        return np.where(self._frac_mask(), (1.0 - float(self.frac_soil["f"])) * ks, ks)
+
     def sealed_mask(self):
         """W4b-2 B7: the sealed cells (nz, ny, nx) -- below the top cell in every `seal_extra` column; in the sump columns
         down to `seal_depth` (the layers whose centres lie within it), or to the bottom when None."""
@@ -429,16 +457,20 @@ def source_field(cfg, sub_source, layers=None):
 
 
 def storage_of(cfg, satur):
-    """Soil water [m^3] from a saturation field (nz, ny, nx)."""
-    por = SOILS[cfg.soil]["theta_s"]
+    """Soil water [m^3] from a saturation field (nz, ny, nx) (W5-i B1: with the porosity field when `frac_soil`)."""
+    pf = cfg.porosity_field() if getattr(cfg, "frac_soil", None) is not None else None
+    por = SOILS[cfg.soil]["theta_s"] if pf is None else pf
     return float((por * satur * cfg.thick_k()[:, None, None]).sum() * cfg.area)
 
 
 def column_storage(cfg, satur, cells):
     """Soil water [m^3] in the listed columns (j, i) of a saturation field."""
-    por = SOILS[cfg.soil]["theta_s"]
+    pf = cfg.porosity_field() if getattr(cfg, "frac_soil", None) is not None else None
     tk = cfg.thick_k()
-    return float(sum((por * np.asarray(satur)[:, j, i] * tk).sum() * cfg.area for (j, i) in cells))
+    if pf is None:
+        por = SOILS[cfg.soil]["theta_s"]
+        return float(sum((por * np.asarray(satur)[:, j, i] * tk).sum() * cfg.area for (j, i) in cells))
+    return float(sum((pf[:, j, i] * np.asarray(satur)[:, j, i] * tk).sum() * cfg.area for (j, i) in cells))
 
 
 def vg_of(cfg):
@@ -507,7 +539,8 @@ def ladder_settings(attempt, dt0, tol, maxfail, tol_factor=1.0):
 # ---- the ParFlow run -------------------------------------------------------------------------------
 
 def build_host_run(name, cfg, work_dir, *, ic, stop, dump, dt0, max_step, top=("const", 0.0), evap_pfb=None,
-                   tol=None, maxfail=None, slopes="const", manning="const", fbz_pfb=None, script=None, fbx_pfb=None, fby_pfb=None):
+                   tol=None, maxfail=None, slopes="const", manning="const", fbz_pfb=None, script=None, fbx_pfb=None, fby_pfb=None,
+                   perm_pfb=None, por_pfb=None):
     """The G0 deck's construction as a pftools Run: `ic` = ('const', psi) | ('pfb', filename in work_dir);
     `top` = ('const', rate [ParFlow sign]) | ('pfb', filename); `slopes`/`manning` = 'const' (geom constants,
     exactly the G0 deck) | 'pfb' (the cfg fields written to work_dir). Times are rounded to BASE."""
@@ -535,7 +568,11 @@ def build_host_run(name, cfg, work_dir, *, ic, stop, dump, dt0, max_step, top=("
         r.Geom[gname].Lower.Y, r.Geom[gname].Upper.Y = 0.0, cfg.W
         r.Geom[gname].Lower.Z, r.Geom[gname].Upper.Z = 0.0, cfg.H
     soil = SOILS[cfg.soil]
-    r.Geom.Perm.Names = "domain"; r.Geom.domain.Perm.Type = "Constant"; r.Geom.domain.Perm.Value = soil["Ks"]
+    r.Geom.Perm.Names = "domain"
+    if perm_pfb is None:
+        r.Geom.domain.Perm.Type = "Constant"; r.Geom.domain.Perm.Value = soil["Ks"]
+    else:                                                                    # W5-i B1: the fractional soil's field
+        r.Geom.domain.Perm.Type = "PFBFile"; r.Geom.domain.Perm.FileName = perm_pfb
     r.Perm.TensorType = "TensorByGeom"; r.Geom.Perm.TensorByGeom.Names = "domain"
     r.Geom.domain.Perm.TensorValX = r.Geom.domain.Perm.TensorValY = r.Geom.domain.Perm.TensorValZ = 1.0
     r.SpecificStorage.Type = "Constant"; r.SpecificStorage.GeomNames = "domain"; r.Geom.domain.SpecificStorage.Value = SS
@@ -543,7 +580,11 @@ def build_host_run(name, cfg, work_dir, *, ic, stop, dump, dt0, max_step, top=("
     r.Phase.water.Density.Type = "Constant"; r.Phase.water.Density.Value = 1.0
     r.Phase.water.Viscosity.Type = "Constant"; r.Phase.water.Viscosity.Value = 1.0
     r.Contaminants.Names = ""; r.Geom.Retardation.GeomNames = ""; r.Gravity = 1.0
-    r.Geom.Porosity.GeomNames = "domain"; r.Geom.domain.Porosity.Type = "Constant"; r.Geom.domain.Porosity.Value = soil["theta_s"]
+    r.Geom.Porosity.GeomNames = "domain"
+    if por_pfb is None:
+        r.Geom.domain.Porosity.Type = "Constant"; r.Geom.domain.Porosity.Value = soil["theta_s"]
+    else:
+        r.Geom.domain.Porosity.Type = "PFBFile"; r.Geom.domain.Porosity.FileName = por_pfb
     r.Domain.GeomName = "domain"
     r.Phase.RelPerm.Type = "VanGenuchten"; r.Phase.RelPerm.GeomNames = "domain"
     r.Geom.domain.RelPerm.Alpha, r.Geom.domain.RelPerm.N = soil["alpha"], soil["n"]
@@ -735,6 +776,13 @@ class ParFlowHost:
         self.rej, self.rej_chunk, self.rejected_rows = 0, -1, []   # rejections of chunk rej_chunk (drain policy); rows kept
         self.rejected_reasons, self.restores = [], {}               # W4b-1d: why each rejected row was discarded; restores per reason
         self.fbz = self.fbx = self.fby = None
+        self.perm_pfb = self.por_pfb = None                         # W5-i B1: the fractional soil's fields
+        for ax, f in (("perm_pfb", cfg.perm_field()), ("por_pfb", cfg.porosity_field())):
+            if f is not None:
+                from parflow.tools.io import write_pfb
+                fname = "perm.pfb" if ax == "perm_pfb" else "porosity.pfb"
+                write_pfb(os.path.join(work_dir, fname), f, dx=cfg.dx, dy=cfg.dy, dz=cfg.H / cfg.nz)
+                setattr(self, ax, fname)
         for ax, f in (("fbz", cfg.fbz_field()), ("fbx", cfg.fbx_field()), ("fby", cfg.fby_field())):
             if f is not None:
                 from parflow.tools.io import write_pfb
@@ -891,7 +939,7 @@ class ParFlowHost:
                 r = build_host_run(name, cfg, wd, ic=self.ic, stop=dt, dump=dt, dt0=max(rnd(d0 * 0.8 ** m), BASE), max_step=dt,
                                    top=("const", -base), evap_pfb=ev, tol=tol, maxfail=mf,
                                    slopes="pfb" if cfg.uses_pfb_fields else "const", manning="pfb" if self.sump else "const",
-                                   fbz_pfb=self.fbz, fbx_pfb=self.fbx, fby_pfb=self.fby)
+                                   fbz_pfb=self.fbz, fbx_pfb=self.fbx, fby_pfb=self.fby, perm_pfb=self.perm_pfb, por_pfb=self.por_pfb)
                 with _clean_argv(__file__):
                     r.run(working_directory=wd)
                 log = os.path.join(wd, f"{name}.out.log")

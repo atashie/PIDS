@@ -139,7 +139,8 @@ class Coupler:
                  chunk_rule_margin=0.0, d_s_full=None, return_to=None, far_field=None, entry_gate=False,
                  h_ae_f=H_AE_SAND, exchange_correction=False, mapping="band", submodel_dt_frac=1.0 / 64,
                  elevation=False, picard=None, feedback=None, archive_iterates=False, prescribed=None, capacity_law="registered",
-                 supply=None, min_chunk_frac=None, footprint_sealed=False, contact="lumped", drywells=None):
+                 supply=None, min_chunk_frac=None, footprint_sealed=False, contact="lumped", drywells=None, sump_rain_frac=None,
+                 spill_chain=False):
         """spill_to / d_s (plan §3.4 rev. 3.1): the SIDECAR spills -- at each chunk boundary the pond above the rim
         d_s in a sump cell (after the drain) is moved to spill_to[cell] as a positive top flux over the next chunk
         and removed from the sump by an equal negative flux (a kinematic pit never overtops by itself). dt_h_fn(t)
@@ -165,7 +166,11 @@ class Coupler:
         W4b-2 M5: drywells = {sid: dict(layers=[ParFlow k of the slices], kernel=[(j, i)], weights=[...], ring=[(j, i)],
         f_wall, sink=sid of the segment it backs up into, r_out)} -- each `drywell` segment's wall is a cylindrical stack of
         radial slices, one per host layer of its depth band (prereg 2026-10-05 §2.4; `_contacts_dw` / `_advance_dw` /
-        `_place_dw`)."""
+        `_place_dw`).
+        W5-i B2 (prereg 2026-10-05 §2.3): sump_rain_frac = the HOST's share of the rain on every sump cell (the sparse
+        closure's 1 - f_c; the rest enters the network through `supply`); the ledger's rain is what the host received.
+        spill_chain = a spill may enter a sump cell downslope (as a positive flux, like a return), which the W4a rule refuses
+        otherwise (every sparse cell is a pit)."""
         self.host, self.net = host, net
         self.spill_to = dict(spill_to) if spill_to else {}
         self.d_s = float(d_s) if d_s is not None else None
@@ -188,7 +193,11 @@ class Coupler:
         self.z_rim = z_rim
         self.return_to = dict(return_to) if return_to else {}
         sumps = {c for cs in self.seg_sump.values() for c in cs}
-        if self.spill_to:
+        self.spill_chain = bool(spill_chain)
+        self._rf = 1.0 if sump_rain_frac is None else float(sump_rain_frac)
+        if not (0.0 <= self._rf <= 1.0):
+            raise ValueError("sump_rain_frac must be in [0, 1]")
+        if self.spill_to and not self.spill_chain:
             assert not (set(self.spill_to.values()) & sumps), "spill target must not be a sump cell"
         assert not (set(self.return_to.values()) & sumps), "return target must not be a sump cell"
         for s in net.segments:
@@ -818,7 +827,7 @@ class Coupler:
         scales = tuple(policy["scales"]) if policy else (1.0,)
         src = np.zeros((host.ny, host.nx)) if self.mapping == "band" else np.zeros((host.cfg.nz, host.ny, host.nx))
         drain_req = {c: host.pond[c] / dt + self.beta * q_hat[c] for c in cells_all}      # m/d per cell
-        pos = {c: r for c in cells_all}                                              # rain + return, m/d
+        pos = {c: r * self._rf for c in cells_all}                                   # rain (the host's share) + return, m/d
         extra = {}                                                                   # return to non-sump cells, m/d
         ret_total = 0.0
         cap_bound = [False] * net.n                                                  # W4b-1d-diag M17: the capacity cap binds
@@ -884,6 +893,7 @@ class Coupler:
         for si, scale in enumerate(scales):
             drain = {c: drain_req[c] * scale for c in cells_all}
             spill = {c: 0.0 for c in cells_all}
+            pos_s = dict(pos) if self.spill_chain else pos
             top = np.full((host.ny, host.nx), r)
             for (tj, ti), v in extra.items():
                 top[tj, ti] += v
@@ -893,10 +903,14 @@ class Coupler:
                         excess = max(P_before[c] - drain[c] * dt - rim[c], 0.0)     # what the drain leaves above the rim
                         if excess > 0.0:
                             spill[c] = excess / dt                    # m/d out of the sump, into its neighbour
-                            tj, ti = self.spill_to[c]
-                            top[tj, ti] += spill[c]
+                            tgt = self.spill_to[c]
+                            if self.spill_chain and tgt in pos_s:     # W5-i B2: into the pit downslope, as its positive flux
+                                pos_s[tgt] += spill[c]
+                            else:
+                                tj, ti = tgt
+                                top[tj, ti] += spill[c]
             for c in cells_all:
-                top[c] = pos[c] - drain[c] - spill[c]   # the host sees ONE net top flux per cell
+                top[c] = pos_s[c] - drain[c] - spill[c]   # the host sees ONE net top flux per cell
             snap = host.snapshot() if policy else None
             tw = time.perf_counter()
             host.run_chunk(dt, top, src)
@@ -913,7 +927,7 @@ class Coupler:
             else:
                 trips_accepted += 1
                 over_pond += float(sum(max(drain[c] * dt * area - P_before[c] * area, 0.0) for c in tripped))
-        return dict(top=top, pos=pos, drain=drain, spill=spill, extra=extra, P_before=P_before, ret_total=ret_total,
+        return dict(top=top, pos=pos_s, drain=drain, spill=spill, extra=extra, P_before=P_before, ret_total=ret_total,
                     rejected=rejected, trips_accepted=trips_accepted, over_pond=over_pond, src=src,
                     cap_bound=cap_bound, scale_index=si, drain_req_m3_per_d=float(sum(drain_req.values()) * area))
 
@@ -1259,7 +1273,10 @@ class Coupler:
                 dP = (host.pond[c] - P_before[c]) * area
                 q_prev[c] = q_hat[c]
                 q_hat[c] = max((captured_tot[c] + dP) / (dt * area), 0.0) if host.pond[c] > 1e-12 else 0.0
-            rain_cum += r * dt * host.nx * host.ny * area
+            if self._rf == 1.0:
+                rain_cum += r * dt * host.nx * host.ny * area
+            else:                                                 # W5-i B2: what the host received (the rest is `supplied`)
+                rain_cum += r * dt * area * (host.nx * host.ny - (1.0 - self._rf) * len(cells_all))
             if self.supply is not None:
                 supplied_cum += float(np.sum(self.supply(t, t + dt)))
             return_cum += ret_total * dt
