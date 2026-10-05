@@ -670,6 +670,53 @@ def stage_summary(out, log=print):
     return res
 
 
+
+# ---- post hoc (labelled; NOT a registered reading): the RC record's own books standard ---------------------------------
+POSTHOC_BOOKS = 0.01                                               # the RC record's end-closure standard (<= 1 %, closed subsurface)
+
+
+def v4_posthoc(get, books=POSTHOC_BOOKS):
+    """V4's orderings read with the RC record's books standard (|host residual| <= 1 % of rain) in place of G-run's 1e-3, and
+    without its relative sub-model closure clause (degenerate for an empty drywell's inactive slices) -- a labelled post hoc
+    reading beside the registered one, never replacing it."""
+    def ok(r):
+        return bool(r is not None and abs(r["G_run"]["values"]["host_resid_over_rain"]) <= books and abs(r["G_run"]["values"]["network_closure_m3"]) <= 1e-8
+                    and r["G_run"]["values"]["schedule_identity"] is not False and r["G_gap"])
+    reg = v4_summary(get)
+    out = dict(label="POST HOC: the RC record's books standard (<= 1 %), no relative sub-model closure clause; not a registered reading",
+               books=books, levels=reg["levels"], criteria={})
+    allok = True
+    for key, e in reg["criteria"].items():
+        if e.get("status") == "missing":
+            out["criteria"][key] = e
+            allok = False
+            continue
+        soil, lv = key.split("_")
+        runs = [get(f"W4b2_V4_{k}_{soil}_{ic}_{lv}") for k in ("rc", "rc_fo") for ic in ("dry", "wet")]
+        readable = all(ok(r) for r in runs)
+        books_vals = {f"{k}_{ic}": r["G_run"]["values"]["host_resid_over_rain"] for (k, ic), r in zip([(k, ic) for k in ("rc", "rc_fo") for ic in ("dry", "wet")], runs)}
+        f = dict(readable=readable, books=books_vals, coupled_over_control=e["coupled_over_control"], coupled_gt_control=e["coupled_gt_control"],
+                 dry_over_wet=e["dry_over_wet"], order_ok=e["order_ok"], ref_coupled_over_control=e["ref_coupled_over_control"],
+                 ref_dry_over_wet=e["ref_dry_over_wet"], R=e["R"], R_control=e["R_control"])
+        f["passes"] = bool(readable and all(e["coupled_gt_control"].values()) and e["order_ok"])
+        out["criteria"][key] = f
+        allok = allok and f["passes"]
+    out["passes"] = bool(allok)
+    return out
+
+
+def stage_posthoc(out, log=print):
+    import w4b1f_loam as fl
+    if fl._load_json(out, "W4b2_posthoc") is not None:
+        raise SystemExit("W4b2_posthoc.json exists (immutable)")
+    get = lambda name: fl._load_json(out, name)
+    res = dict(prereg=PREREG, V4=v4_posthoc(get))
+    fl._save_json(out, "W4b2_posthoc", res)
+    for k, v in res["V4"]["criteria"].items():
+        log(f"  POST HOC V4 {k}: readable {v.get('readable')}; coupled/control {v.get('coupled_over_control')}; dry/wet {v.get('dry_over_wet')}; passes {v.get('passes')}")
+    return res
+
+
 def stage_Nref2(out, log=print):
     """§7 deviation 3: N' -- N's references at ResidualTol 1e-7 -> W4b2_Nref2.json."""
     return stage_Nref(out, log=log, names=N_REF2, json_name="W4b2_Nref2", tag="N_ref2")
@@ -678,7 +725,7 @@ def stage_Nref2(out, log=print):
 N_TARGET_JSON = "W4b2_Nref2"
 
 
-STAGES = {"V8": stage_V8, "Nref": stage_Nref, "Nref2": stage_Nref2, "N": stage_N, "V4": stage_V4, "V4long": stage_V4long, "summary": stage_summary}
+STAGES = {"V8": stage_V8, "Nref": stage_Nref, "Nref2": stage_Nref2, "N": stage_N, "V4": stage_V4, "V4long": stage_V4long, "summary": stage_summary, "posthoc": stage_posthoc}
 
 
 def main():

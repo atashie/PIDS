@@ -645,3 +645,19 @@ def test_summary_logic():
     assert v4["criteria"]["loam_L2"]["order_ok"] and v4["criteria"]["clay_L1"]["coupled_gt_control"] == dict(dry=True, wet=True)
     J["W4b2_V4_rc_loam_wet_L2"] = dict(R=3.0, **_gr())                                   # loam dry vs wet 13 %: fails
     assert not w2.v4_summary(J.get)["passes"]
+
+
+def test_v4_posthoc_books_standard():
+    w2 = _w2()
+    J = {}
+    R = {("clay", "dry"): (2.8, 1.7), ("clay", "wet"): (2.3, 1.3), ("loam", "dry"): (3.4, 2.6), ("loam", "wet"): (3.34, 2.27)}
+    for lv in ("L1", "L2"):
+        for (soil, ic), (rc, rf) in R.items():
+            vals = dict(host_resid_over_rain=-0.004, network_closure_m3=1e-12, schedule_identity=True, submodel_closure=3e17)
+            J[f"W4b2_V4_rc_{soil}_{ic}_{lv}"] = dict(R=rc, coupled=dict(wall_s=3657.0), G_run=dict(passes=False, values=vals), G_gap=True)
+            J[f"W4b2_V4_rc_fo_{soil}_{ic}_{lv}"] = dict(R=rf, G_run=dict(passes=False, values=vals), G_gap=True)
+    assert not w2.v4_summary(J.get)["passes"]                               # registered: not readable
+    ph_ = w2.v4_posthoc(J.get)
+    assert ph_["passes"] and ph_["criteria"]["clay_L1"]["readable"] and "POST HOC" in ph_["label"]
+    J["W4b2_V4_rc_loam_wet_L2"]["G_run"]["values"] = dict(J["W4b2_V4_rc_loam_wet_L2"]["G_run"]["values"], host_resid_over_rain=-0.012)
+    assert not w2.v4_posthoc(J.get)["criteria"]["loam_L2"]["readable"]
