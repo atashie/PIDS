@@ -241,4 +241,5 @@ Cost ceiling for R: 30 min awake compute. The runs are seconds to minutes each.
 
 ## 8. M27's construction (registered only under (i), before any M27 code)
 
-(empty)
+**Not registered.** Stage R read decision (iii) on 2026-10-05 (`W4b1j_R.json`; record
+`validation/sanity/W4b-1j_top_layer_resolution__2026-10-05.md`). No M27 code was written. The package stops for Arik's call.
