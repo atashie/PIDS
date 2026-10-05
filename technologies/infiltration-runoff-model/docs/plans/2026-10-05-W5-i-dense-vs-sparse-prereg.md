@@ -209,7 +209,24 @@ row → memory → commit → **stop** for Codex and Arik (with W4b-2).
 
 ## 7. Deviations (logged before the affected reading)
 
-(none yet)
+**Deviation 1 (2026-10-05 18:00, during the first sparse runs, before any W5-i reading): S1's sparse runs are stopped on
+cost.**
+
+- **What was measured** (sparse S1 L1 and S2 L1):
+  - every chunk ran the interface loop (`FEEDBACK_1D`, host=True) to its limit: 8 iterates at the nominal length, 8 at
+    half, 8 at a quarter, i.e. **24 host runs per chunk in all of chunks 0–7**;
+  - each chunk was then accepted flagged at a quarter of its nominal length;
+  - wall cost ≈ 4 min per accepted chunk, with 7 other ParFlow lanes running.
+- **What that means:** the registered sparse closure's far field is the cell's own band layers, the cell the exchange is
+  placed into (§2.3 (e), the named risk). It does not converge to tol_p in any chunk at this schedule.
+- **Projection at that rate:** S2 L1 ≈ 8 h, S1 L1 ≈ 50 h, and L2 about double. The registered prediction was ≤ 10 min.
+- **Decision:**
+  - S1's two sparse runs (L1, L2) are stopped (S1 L1 at chunk 8) and not rerun in this package;
+  - S1's comparisons are recorded as **not run (cost)**;
+  - S2 (the non-filling storm) runs as registered, dense and sparse at L1, then at L2 if its L1 pair finishes in a day;
+  - W5-i cannot PASS as registered, which needs all eight readings;
+  - the closure's non-convergence, with the flags and residuals from the S2 archives, is a reading in the record.
+- **Unchanged:** every criterion, the closure and the construction.
 
 ## 8. The scoped baseline's limitations (its §4), restated for this package
 
