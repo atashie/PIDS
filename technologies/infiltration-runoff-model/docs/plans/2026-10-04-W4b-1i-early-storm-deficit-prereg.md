@@ -201,3 +201,11 @@ the segments' own law, not from `seg_head`.**
 - **The change.** The depth is `Network.h_of_V(V_seg)` on D's chain (S_drain − C_top), L-weighted over the segments.
 - **Nothing read changes.** This is a report-only item, unread by any rule.
 
+- **Addendum (2026-10-05, after stage E ran and its archived values were seen; report-only, unread by any rule).**
+  `Network.h_of_V` returns the level's **elevation** (z_bed + depth), not a depth. The resolved box spans the domain's
+  full 1.0 m (bottom −0.041 m, top 0.959 m on its own datum).
+  - The record therefore reports both as the **water level below the footprint's mean land surface**:
+    - represented: minus the chain's L-weighted mean (z_bed + D) = 0.9586 m;
+    - resolved: minus the box's 1.0 m height.
+  - Both are converted from the archived values in `W4b1i_E.json` (`vessel_depth`, `fill_depth`), which stay as
+    written.
