@@ -193,3 +193,11 @@ have no face velocities.**
 - **Rejected:** taking the represented control's L_FP to be the resolved control's. That is an assumption on exactly
   the split being read.
 - **Nothing registered changes,** and no reading has been seen. §5's cost ceiling (1 h) stands.
+
+**Deviation 2 (2026-10-05, during the build, before any stage ran): the vessel's depth (report-only) is computed from
+the segments' own law, not from `seg_head`.**
+- **Why.** `seg_head` is the coupler's "submerged wall's head" (`coupler.py`), not the vessel's water depth. At L4 it
+  reads about 0.05 m at 0.087 d, while the inventory then implies a mean depth of about 0.3 m.
+- **The change.** The depth is `Network.h_of_V(V_seg)` on D's chain (S_drain − C_top), L-weighted over the segments.
+- **Nothing read changes.** This is a report-only item, unread by any rule.
+
