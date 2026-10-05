@@ -35,6 +35,7 @@ OUT_1H, OUT_1G = h.OUT, h.OUT_1G
 L = fl.L
 LEVELS = tuple(h.LEVELS)
 T_COMMON = (0.0495, 0.1005, 0.129, 0.1995, 0.6)                   # prereg §2: dense frames 33, 67, 86, 133, 400
+DENSE_FRAMES = (33, 67, 86, 133, 400)
 T_STAR = 0.129
 SHARE = 0.75                                                       # the readings' share threshold
 G_CLOSE_REL = 0.1                                                  # G-close: |dI_FP + dI_OUT - D_all| <= 0.1 |D_all|
@@ -145,25 +146,46 @@ def cum_books(z, ledger):
 # ======================================================================================================================
 # The readings' rules (prereg §1)
 # ======================================================================================================================
+def _ratio(a, b):
+    return None if b == 0 else a / b
+
+
 def where_reading(dI_fp, dI_out, share=SHARE):
     tot = dI_fp + dI_out
-    s_fp, s_out = dI_fp / tot, dI_out / tot
-    v = "outside" if s_out >= share else ("footprint" if s_fp >= share else "shared")
+    s_fp, s_out = _ratio(dI_fp, tot), _ratio(dI_out, tot)
+    v = "not readable" if s_out is None else ("outside" if s_out >= share else ("footprint" if s_fp >= share else "shared"))
     return dict(dI_FP=dI_fp, dI_OUT=dI_out, s_FP=s_fp, s_OUT=s_out, verdict=v)
 
 
 def out_reading(dI_out, dS_out, dSup, share=SHARE):
     """dI_OUT = dS_OUT - dSup (+ the boundary): 'displacement' iff -dSup / dI_OUT >= share, 'outside storage' iff
     dS_OUT / dI_OUT >= share, 'mixed' otherwise."""
-    lat, st = -dSup / dI_out, dS_out / dI_out
-    v = "displacement" if lat >= share else ("outside storage" if st >= share else "mixed")
+    lat, st = _ratio(-dSup, dI_out), _ratio(dS_out, dI_out)
+    v = "not readable" if lat is None else ("displacement" if lat >= share else ("outside storage" if st >= share else "mixed"))
     return dict(dI_OUT=dI_out, dS_OUT=dS_out, dSupply_OUT=dSup, lateral_share=lat, storage_share=st, verdict=v)
 
 
 def store_reading(dS_fp, dS_out, share=SHARE):
-    s = dS_fp / (dS_fp + dS_out)
-    v = "footprint storage" if s >= share else ("outside storage" if s <= 1.0 - share else "shared")
+    s = _ratio(dS_fp, dS_fp + dS_out)
+    v = "not readable" if s is None else ("footprint storage" if s >= share else ("outside storage" if s <= 1.0 - share else "shared"))
     return dict(dS_FP=dS_fp, dS_OUT=dS_out, s_store=s, verdict=v)
+
+
+STOP_GATES = ("G_ctl", "G_parts", "G_books", "G_src", "G_walls")      # prereg §3 'the stage stops'; §7 deviation 1 (G-ctl)
+
+
+def stop_gates(gates):
+    """The failed stop gates, named gate:key (review 2026-10-05 §6: enforced before any reading)."""
+    bad = []
+    for k in STOP_GATES:
+        v = gates.get(k)
+        if v is None:
+            continue
+        if k == "G_walls":
+            bad += [] if v["passes"] else [k]
+            continue
+        bad += [f"{k}:{sub}" for sub, x in v.items() if not (x["passes"] if isinstance(x, dict) else x)]
+    return bad
 
 
 # ======================================================================================================================
@@ -335,9 +357,10 @@ def _readings(rep, res, lanes):
     D = lanes["all"]["discrepancy"]
     close = dict(sum=dI_fp + dI_out, D_all=D, diff=dI_fp + dI_out - D, passes=bool(abs(dI_fp + dI_out - D) <= G_CLOSE_REL * abs(D)))
     r = dict(G_close=close, dB_OUT=dB_out)
-    r["where"] = dict(where_reading(dI_fp, dI_out), readable=bool(close["passes"] and abs(D) >= MIN_D))
-    r["out"] = dict(out_reading(dI_out, dS_out, dSup), readable=bool(abs(dI_out) >= MIN_OUT))
-    r["store"] = dict(store_reading(dS_fp, dS_out), readable=bool(abs(dS_fp + dS_out) >= MIN_STORE))
+    readable = dict(where=bool(close["passes"] and abs(D) >= MIN_D), out=bool(abs(dI_out) >= MIN_OUT), store=bool(abs(dS_fp + dS_out) >= MIN_STORE))
+    r["where"] = dict(where_reading(dI_fp, dI_out), readable=readable["where"])            # the rules guard their own ratios;
+    r["out"] = dict(out_reading(dI_out, dS_out, dSup), readable=readable["out"])          # below a floor a ratio is report-only
+    r["store"] = dict(store_reading(dS_fp, dS_out), readable=readable["store"])
     for k in ("where", "out", "store"):
         if not r[k]["readable"]:
             r[k]["verdict"] = "not readable"
@@ -428,6 +451,9 @@ def stage_E(out, levels=LEVELS, log=print):
     G_walls = dict(L_FP=float(ser_f["L_cum"][i6]), I2=walls_I2,
                    passes=bool(abs(float(ser_f["L_cum"][i6]) - walls_I2) <= 1e-9))
     res["gates"]["G_walls"] = G_walls
+    bad = stop_gates(dict(G_parts=gp, G_walls=G_walls))
+    if bad:
+        raise SystemExit(f"stage E stops before any reading: {bad} (prereg §3)")
     # ---- the dense lanes
     Td = _load_json(OUT_1G, "W4b1g_Tdense")
     b, f = Td["runs"]["base"], Td["runs"]["amp864"]
@@ -476,6 +502,9 @@ def stage_E(out, levels=LEVELS, log=print):
             if lab == "f":
                 okp &= abs(v["V"] + v["pending"] - ref["network"]) <= 1e-9
         gp[f"rep_{lv}"] = bool(okp)
+        bad = stop_gates(dict(G_parts={f"rep_{lv}": gp[f"rep_{lv}"]}, G_books={lv: gb[lv]}, G_src={lv: gs[lv]}))
+        if bad:
+            raise SystemExit(f"stage E stops before {lv}'s readings: {bad} (prereg §3)")
         # lanes and the readings at every common time
         z, zc = rr.z, rk.z
         rep_lanes = {k: ((np.asarray(zc[f"lane_{k}"])[0], np.asarray(zc[f"lane_{k}"])[1]), (np.asarray(z[f"lane_{k}"])[0], np.asarray(z[f"lane_{k}"])[1]))
@@ -512,6 +541,12 @@ def evaluate(out, log=print):
     if _load_json(out, "W4b1i_gates") is not None:
         raise SystemExit("W4b1i_gates.json exists (immutable)")
     E = _load_json(out, "W4b1i_E")
+    bad = stop_gates(E["gates"]) or ([] if E["gates"].get("passes") else ["passes"])
+    if bad:
+        res = dict(prereg=PREREG, gates=E["gates"], invalid=bad, predictions=None, note="a stop gate failed (prereg §3): no reading is evaluated")
+        _save_json(out, "W4b1i_gates", res)
+        log(f"  invalid: {bad}")
+        return res
     key = f"{T_STAR:g}"
     rd = {lv: E["represented"][lv]["per_time"][key]["readings"] for lv in E["represented"]}
     v = lambda lv, k: rd[lv][k]["verdict"]
@@ -524,7 +559,138 @@ def evaluate(out, log=print):
     return res
 
 
-STAGES = {"ctl": stage_ctl, "E": stage_E, "W4b1i_summary": evaluate}
+# ======================================================================================================================
+# Review 2026-10-05 (validation/sanity/W4b-1i_critical_review__2026-10-05.md): the reviewed numbers from the archives
+# ======================================================================================================================
+REVIEW = "validation/sanity/W4b-1i_critical_review__2026-10-05.md"
+
+
+def paired_supply_split(rep_f, rep_c, res_f, res_c):
+    """Review §1: the paired supply difference into OUT split at FP's top layer and below it (the represented
+    exchange counted below the top) [m^3]; top + below_top = supply."""
+    top = lambda q: q["L_FP_side"]["top"] + q["L_FP_end"]["top"]
+    below = lambda q: sum(q["L_FP_side"][b] + q["L_FP_end"][b] for b in BANDS) + q.get("src_OUT_cum", 0.0)
+    p = lambda f: (f(rep_f) - f(rep_c)) - (f(res_f) - f(res_c))
+    return dict(top=p(top), below_top=p(below), supply=p(lambda q: q["supply_OUT"]))
+
+
+def neighbour_top_mask(shape, box):
+    """The top-layer cells outside the box that share a lateral face with its top cells, inside the domain."""
+    nz, ny, nx = shape
+    r0, r1, c0, c1 = box
+    m = np.zeros(shape, bool)
+    if c0 > 0:
+        m[nz - 1, r0:r1 + 1, c0 - 1] = True
+    if c1 + 1 < nx:
+        m[nz - 1, r0:r1 + 1, c1 + 1] = True
+    if r0 > 0:
+        m[nz - 1, r0 - 1, c0:c1 + 1] = True
+    if r1 + 1 < ny:
+        m[nz - 1, r1 + 1, c0:c1 + 1] = True
+    return m
+
+
+def top_layer_heads(press, satur, zc, box):
+    """Review §3: the box's top-layer mean hydraulic head (z + psi over every top cell) against its saturated cells'
+    (fl.fill_head), on one elevation datum [m]; the top cells' saturation range and median pressure; the neighbouring
+    topsoil's median pressure."""
+    nz = press.shape[0]
+    r0, r1, c0, c1 = box
+    top = (slice(nz - 1, nz), slice(r0, r1 + 1), slice(c0, c1 + 1))
+    th = float((zc + press)[top].mean())
+    sh = fl.fill_head(press, zc, box)
+    nb = neighbour_top_mask(press.shape, box)
+    return dict(top_head=th, sat_head=sh, top_minus_sat_mm=None if sh is None else (th - sh) * 1e3,
+                top_S_min=float(satur[top].min()), top_S_max=float(satur[top].max()), top_p_median=float(np.median(press[top])),
+                top_saturated_cells=int((press[top] >= 0.0).sum()), neighbour_p_median=float(np.median(press[nb])), neighbour_n=int(nb.sum()))
+
+
+def vessel_head_shift(cfg, S_a, S_b, V_seg, kind="pad"):
+    """Review §1: the chain's L-weighted mean level built on S_a minus that built on S_b, at the same segment
+    inventories [m] -- an algebraic comparison of the two storage-head laws, not a counterfactual run."""
+    w = h._w()
+
+    def level(S):
+        ch = w.chain(cfg, kind, S, profile="discrete")[0]
+        Ls = np.array([q.L for q in ch.segments])
+        return float((np.array([q.h_of_V(v) for q, v in zip(ch.segments, V_seg)]) * Ls).sum() / Ls.sum())
+    return level(S_a) - level(S_b)
+
+
+def stage_review(out, log=print):
+    """The review's numbers from the archives -> W4b1i_review.json (written once). No simulation."""
+    if _load_json(out, "W4b1i_review") is not None:
+        raise SystemExit("W4b1i_review.json exists (immutable)")
+    t0 = time.perf_counter()
+    E = _load_json(out, "W4b1i_E")
+    keys = [f"{tq:g}" for tq in T_COMMON]
+    lvs = list(E["represented"])
+    res = dict(prereg=PREREG, review=REVIEW, sources=["W4b1i_E.json", "w4b1h/W4b1h_D_m26_<lv>.json", "w4b1h/D_m26_<lv>/coupled.npz",
+                                                       "w4b1g/T_dense (amp864)", "w4b1g/W4b1g_review.json"])
+    # review §2: G-close and R-where at every common time and level
+    res["G_close"] = {lv: {k: dict(diff=E["represented"][lv]["per_time"][k]["readings"]["G_close"]["diff"],
+                                   allowed=G_CLOSE_REL * abs(E["represented"][lv]["per_time"][k]["readings"]["G_close"]["D_all"]),
+                                   passes=E["represented"][lv]["per_time"][k]["readings"]["G_close"]["passes"],
+                                   where=E["represented"][lv]["per_time"][k]["readings"]["where"]["verdict"]) for k in keys} for lv in lvs}
+    # review §6: the guarded rules reproduce every archived reading
+    ident = {}
+    for lv in lvs:
+        for k in keys:
+            rep = dict(f=E["represented"][lv]["sides"]["f"][k], c=E["represented"][lv]["sides"]["c"][k])
+            rd = _readings(rep, dict(f=E["resolved"]["f"][k], c=E["resolved"]["c"][k]), E["represented"][lv]["per_time"][k]["lanes"])
+            ident[f"{lv}@{k}"] = bool(json.loads(json.dumps(rd, default=float)) == E["represented"][lv]["per_time"][k]["readings"])
+    res["readings_identity"] = dict(cases=ident, passes=bool(all(ident.values())))
+    # review §1, §5, §6: the paired split, the printed surface check, the outside pond, the components
+    out_surf = lambda q: q["surf_dom_cum"] - q["surf_FP_cum"]
+    res["paired"] = {}
+    for lv in lvs:
+        res["paired"][lv] = {}
+        for k in keys:
+            rf, rc = E["represented"][lv]["sides"]["f"][k], E["represented"][lv]["sides"]["c"][k]
+            sf, sc = E["resolved"]["f"][k], E["resolved"]["c"][k]
+            pr = lambda f: (f(rf) - f(rc)) - (f(sf) - f(sc))
+            res["paired"][lv][k] = dict(supply_split=paired_supply_split(rf, rc, sf, sc), printed_surface_FP=pr(lambda q: q["surf_FP_cum"]),
+                                        printed_surface_OUT=pr(out_surf), pond_OUT=pr(lambda q: q["pond_OUT"]), pond_FP=pr(lambda q: q["pond_FP"]),
+                                        components={q: rf[q] for q in ("captured", "delivered", "exchange", "V", "pending", "pond_FP", "return_", "spill")})
+    # review §1: M26's storage-head law against the porosity law at the archived segment inventories
+    res["M26_head_shift"] = {}
+    cfg = h.m26_cfg("pad")
+    for lv in lvs:
+        M = _load_json(OUT_1H, f"W4b1h_D_m26_{lv}")["M26"]
+        rr = fl.RepresentedRun(os.path.join(OUT_1H, f"D_m26_{lv}"), "coupled.npz")
+        net = cum_books(rr.z, fl._json(rr.z, "coupler_ledger"))
+        res["M26_head_shift"][lv] = {}
+        for tq in T_COMMON[:-1]:
+            Vs = np.array([interp_at(net["t"], net["V_seg"][:, j], tq) for j in range(net["V_seg"].shape[1])])
+            res["M26_head_shift"][lv][f"{tq:g}"] = dict(V=float(Vs.sum()), S_eff=M["S_eff"], S_drain=M["S_drain"],
+                                                        shift_m=vessel_head_shift(cfg, M["S_eff"], M["S_drain"], Vs))
+    # review §3: the resolved fill's top layer against its saturated cells (dense amp864)
+    run = fl.ResolvedRun("amp864", os.path.join(OUT_1G, "T_dense", "runs"), name=g._dense_name("amp864"))
+    geo = run.geom(run.frame("storm", 0, False)["press"])
+    res["top_layer"] = {}
+    for tq, i in list(zip(T_COMMON, DENSE_FRAMES))[:-1]:
+        f = run.frame("storm", i, False)
+        if abs(f["t"] - tq) > 1e-9:
+            raise SystemExit(f"dense frame {i} is at {f['t']} d, not {tq} d")
+        res["top_layer"][f"{tq:g}"] = dict(frame=i, **top_layer_heads(f["press"], f["satur"], geo["zc"], RES_FP_BOX))
+    # review §4: C1's disjoint top-layer meter (W4b-1g review), quoted with its source
+    c = _load_json(OUT_1G, "W4b1g_review")["contact"]
+    res["C1_contact"] = {f"{side}/{ph}": {q: c[side][ph][q] for q in ("top", "below_top", "above_fringe_below_top", "wet_top", "dry_top")}
+                         for side in ("on", "off") for ph in c[side]}
+    res["units"] = "m^3 (volumes), m (heads, shift_m), mm (top_minus_sat_mm); paired = (rep f - c) - (res f - c)"
+    res["wall_s"] = time.perf_counter() - t0
+    _save_json(out, "W4b1i_review", res)
+    L4 = res["paired"].get("L4", {}).get(f"{T_STAR:g}")
+    if L4:
+        sp = L4["supply_split"]
+        log(f"  review L4 @ {T_STAR}: supply split top {sp['top'] / L:+.3f}, below {sp['below_top'] / L:+.3f} (= {sp['supply'] / L:+.3f}) L; "
+            f"printed FP / OUT {L4['printed_surface_FP'] / L:+.2f} / {L4['printed_surface_OUT'] / L:+.2f} L")
+    log(f"  review: readings identity {res['readings_identity']['passes']}; G-close at 0.1005 d "
+        f"{ {lv: res['G_close'][lv]['0.1005']['passes'] for lv in lvs} }; {res['wall_s']:.0f} s")
+    return res
+
+
+STAGES = {"ctl": stage_ctl, "E": stage_E, "W4b1i_summary": evaluate, "review": stage_review}
 
 
 def main():

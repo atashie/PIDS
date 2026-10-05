@@ -209,3 +209,24 @@ the segments' own law, not from `seg_head`.**
     - resolved: minus the box's 1.0 m height.
   - Both are converted from the archived values in `W4b1i_E.json` (`vessel_depth`, `fill_depth`), which stay as
     written.
+
+## 8. Post-landing review note (2026-10-05)
+
+**Source.** The Codex review `validation/sanity/W4b-1i_critical_review__2026-10-05.md` (untracked), integrated in the
+record's §9.
+
+**Nothing registered changed:**
+- no gate, reading, prediction or target;
+- no cited archive.
+
+**Qualified here:**
+- **§1's "what each reading decides" is narrower than the record first stated.** A disjoint budget on one coupled
+  trajectory locates the deficit and its pathway.
+  - It does not exclude capture history or delivery lag, or M26's storage–head law. Both act through the vessel head
+    and the exchange.
+  - It excludes only spill and return as direct losses before t*, and a net shortage of FP surface intake at t*.
+- **G-close is registered at t* only.** The record's claim that the readings agree "at 0.1005 d at every level" was
+  wrong: L1 and L2 fail G-close there. Corrected in the record.
+- **§3's stop rules ("the stage stops") were not enforced by the code.** The evaluator also computed ratios before
+  its readability floors. Both are fixed: `stop_gates` and guarded rules. They reproduce every archived reading
+  exactly. The gates passed, so no reading was affected.

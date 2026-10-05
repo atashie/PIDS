@@ -153,3 +153,99 @@ def test_out_and_store_readings():
     assert i.store_reading(-30.0, -2.0)["verdict"] == "footprint storage"
     assert i.store_reading(-2.0, -30.0)["verdict"] == "outside storage"
     assert i.store_reading(-16.0, -16.0)["verdict"] == "shared"
+
+
+# ---- review 2026-10-05 (validation/sanity/W4b-1i_critical_review__2026-10-05.md §6, §1, §3) -------------------------
+def _side0(**kw):
+    s = dict(I_FP=0.0, I_OUT=0.0, dS_FP=0.0, dS_OUT=0.0, supply_OUT=0.0, B_OUT_cum=0.0)
+    s.update(kw)
+    return s
+
+
+def test_readings_all_zero_state_is_not_readable():
+    i = _i()
+    z = dict(f=_side0(), c=_side0())
+    r = i._readings(z, dict(f=_side0(), c=_side0()), dict(all=dict(discrepancy=0.0)))      # no ZeroDivisionError
+    assert {k: r[k]["verdict"] for k in ("where", "out", "store")} == dict.fromkeys(("where", "out", "store"), "not readable")
+    assert r["G_close"]["passes"]                                          # 0 <= 0.1 * 0
+    assert r["where"]["s_OUT"] is None and r["out"]["lateral_share"] is None and r["store"]["s_store"] is None
+    assert i.where_reading(0.0, 0.0)["verdict"] == "not readable"
+    assert i.out_reading(0.0, 1.0, 1.0)["verdict"] == "not readable"
+    assert i.store_reading(1.0, -1.0)["verdict"] == "not readable"
+
+
+def test_readings_floors_apply_before_the_rule():
+    i = _i()
+    L = i.L
+    rep = dict(f=_side0(I_FP=+3 * L, I_OUT=-6 * L, dS_FP=-4 * L, dS_OUT=+1 * L, supply_OUT=+7 * L), c=_side0())
+    r = i._readings(rep, dict(f=_side0(), c=_side0()), dict(all=dict(discrepancy=-3 * L)))
+    assert r["where"]["verdict"] == "not readable" and r["where"]["s_OUT"] == pytest.approx(2.0)   # |D| < 10 L; ratio report-only
+    assert r["out"]["verdict"] == "displacement"                            # |dI_OUT| = 6 L >= 5 L
+    assert r["store"]["verdict"] == "not readable"                          # |dS| = 3 L < 10 L
+
+
+def test_stop_gates_name_every_failure():
+    i = _i()
+    G = dict(G_parts=dict(res_amp864=True, rep_L1=False), G_books=dict(L1=True), G_src=dict(L1=dict(passes=False)),
+             G_walls=dict(passes=True), G_ctl=dict(L1=True))
+    assert i.stop_gates(G) == ["G_parts:rep_L1", "G_src:L1"]
+    assert i.stop_gates(dict(G_walls=dict(passes=True), G_parts={}, G_books={}, G_src={}, G_ctl={})) == []
+
+
+def test_evaluate_refuses_predictions_when_a_stop_gate_failed(tmp_path):
+    i = _i()
+    import json
+    rd = dict(G_close=dict(passes=True), where=dict(verdict="outside"), out=dict(verdict="displacement"),
+              store=dict(verdict="footprint storage"))
+    E = dict(gates=dict(passes=False, G_parts=dict(rep_L4=False), G_books={}, G_src={}, G_walls=dict(passes=True), G_ctl={}),
+             represented=dict(L4=dict(per_time={f"{i.T_STAR:g}": dict(readings=rd)})))
+    (tmp_path / "W4b1i_E.json").write_text(json.dumps(E))
+    r = i.evaluate(str(tmp_path), log=lambda m: None)
+    assert r["predictions"] is None and r["invalid"] == ["G_parts:rep_L4"]
+
+
+def test_paired_supply_split_sums_to_the_paired_supply():
+    i = _i()
+    bands = lambda t, a, b: dict(top=t, **{"6-14": a, "0-5": b})
+    side = lambda top, a, b, src=None: dict(L_FP_side=bands(top, a, b), L_FP_end=bands(0.1 * top, 0.1 * a, 0.1 * b),
+                                            supply_OUT=1.1 * (top + a + b) + (src or 0.0), **({} if src is None else dict(src_OUT_cum=src)))
+    rf, rc = side(+0.3, 0.0, 0.0, src=63.0), side(-0.3, -0.7, -0.5)
+    sf, sc = side(-51.0, 23.0, 27.0), side(-0.6, -0.9, -0.7)
+    s = i.paired_supply_split(rf, rc, sf, sc)
+    assert s["top"] + s["below_top"] == pytest.approx(s["supply"], abs=1e-12)
+    assert s["supply"] == pytest.approx((rf["supply_OUT"] - rc["supply_OUT"]) - (sf["supply_OUT"] - sc["supply_OUT"]), abs=1e-12)
+    assert s["top"] == pytest.approx(1.1 * ((0.3 + 0.3) - (-51.0 + 0.6)), abs=1e-12)
+
+
+def test_neighbour_top_mask_rings_the_box_inside_the_domain():
+    i = _i()
+    m = i.neighbour_top_mask((3, 8, 9), (0, 4, 3, 5))                     # rows 0-4 (row 0 on the boundary), columns 3-5
+    assert m[:2].sum() == 0
+    assert m[2].sum() == 5 + 5 + 3                                         # columns 2 and 6 over rows 0-4, row 5 over columns 3-5
+    assert m[2, 0:5, 2].all() and m[2, 0:5, 6].all() and m[2, 5, 3:6].all() and not m[2, 0:5, 3:6].any()
+
+
+def test_top_layer_heads():
+    i = _i()
+    nz, ny, nx = 3, 4, 4
+    zc = np.broadcast_to(np.array([0.1, 0.3, 0.5])[:, None, None], (nz, ny, nx)).copy()
+    press = np.full((nz, ny, nx), -0.2)
+    press[0, 0:2, 1:3] = 0.25                                              # the box's bottom layer saturated: head 0.35
+    satur = np.full((nz, ny, nx), 0.4)
+    press[2, 2, 1:3] = 0.001                                               # the ring's row-2 neighbours ponded slightly
+    r = i.top_layer_heads(press, satur, zc, (0, 1, 1, 2))
+    assert r["top_head"] == pytest.approx(0.5 - 0.2) and r["sat_head"] == pytest.approx(0.35)
+    assert r["top_minus_sat_mm"] == pytest.approx((0.3 - 0.35) * 1e3)
+    assert r["top_S_min"] == r["top_S_max"] == pytest.approx(0.4) and r["top_p_median"] == pytest.approx(-0.2)
+    assert r["neighbour_n"] == 2 + 2 + 2 and r["neighbour_p_median"] == pytest.approx(-0.2)
+
+
+def test_vessel_head_shift_vanishes_on_the_same_capacity():
+    i = _i()
+    import w4b1h as h
+    w = h._w()
+    cfg = h.m26_cfg("pad")
+    n = len(w.chain(cfg, "pad", 0.21, profile="discrete")[0].segments)
+    Vs = np.full(n, 0.1 / n)
+    assert i.vessel_head_shift(cfg, 0.21, 0.21, Vs) == pytest.approx(0.0, abs=1e-15)
+    assert i.vessel_head_shift(cfg, 0.2, 0.21, Vs) > 0.0                    # less capacity -> a higher level at the same V

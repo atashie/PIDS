@@ -32,6 +32,10 @@ read only.
      and the lateral share is 0.98.
    - **R-store = "footprint storage":** ΔS_FP = −32.70 L; the share is 0.965.
    - L1 and L2 read the same, and so does 0.1005 d at every level.
+   > **Review 2026-10-05 (§9.2):** corrected. Every reading holds at every level **at 0.129 d**. At 0.1005 d, R-out
+   > and R-store read the same at every level, but R-where is readable only at L4. L1 and L2 fail G-close there
+   > (−2.279 against 1.981 L allowed; −1.933 against 1.926 L), so their R-where is "not readable". The registered
+   > result at t* is unaffected.
 2. **What happens.**
    - **The represented network takes more from the surface than the resolved fill**, by 30 L, with no spill and no
      return before 0.140 d. But by 0.129 d it has sent 63.1 L through the exchange into the soil beside it.
@@ -46,10 +50,25 @@ read only.
    difference at 0.129 d:
    - +51.5 L is the resolved top-layer lateral inflow, which the represented side lacks (+0.25 L);
    - +12.4 L is the represented below-top export exceeding the resolved one (63.1 vs 50.8 L).
+   > **Review 2026-10-05 (§9.1):** recomputed on a consistently paired basis. The split is **+51.178 L at the top and
+   > +11.932 L below it** (including the exchange). The 51.5 + 12.4 above used feature-only components against a paired
+   > total. This is an accounting decomposition, not a predicted effect. Restoring the top-layer route would change the
+   > other fluxes too, so neither number says a correction would recover 51 L, or 82 % of the outcome error.
 4. **These causes are ruled out for this deficit:**
    - **Capture timing:** capture starts at 0.020 d, and the represented footprint out-takes the fill at the surface.
    - **Spill or return:** none before 0.140 d.
    - **M26's transient:** the footprint's shortfall is 26.3 L below the top and 7.0 L in the top layer.
+   > **Review 2026-10-05 (§9.1):** narrowed. A budget on one coupled trajectory is not an intervention. It excludes
+   > less than this list claimed:
+   > - **Spill and return** are excluded as direct losses before t*.
+   > - **A net shortage of surface intake into FP at t*** is excluded. A wrong capture history or delivery lag is not.
+   >   Either can change the vessel head, the exchange and the outside intake. Pending at t* (8.884 / 5.554 / 2.832 L)
+   >   is already inside FP's storage, so delivering it sooner cannot simply add to that budget. Any effect would come
+   >   through the dynamics.
+   > - **M26 is not excluded.** The deficit's location below the top does not rule out M26's storage–head law, and head
+   >   drives the wall exchange. At the archived L4 segment inventories, M26 raises the vessel's mean level above the
+   >   porosity law's by 14.5 mm at 0.1005 d (97.687 L) and 23.2 mm at t* (156.139 L). These are algebraic comparisons,
+   >   not counterfactual runs.
 5. **Gates:** G-ctl, G-parts, G-books, G-src, G-walls and G-close (at t* on every level) all pass. The control reruns
    reproduce the archived controls bit for bit.
 
@@ -97,6 +116,17 @@ read only.
 The footprint's pond depends on the level (11.0 / 5.7 / 2.9 L). It sits inside FP's storage, and the readings agree
 across levels regardless.
 
+> **Review 2026-10-05 (§9.4):** a stable outcome and stable readings do not make the components converged. At 0.129 d
+> (L1 / L2 / L4), in L:
+> - captured: 211.33 / 218.84 / 222.07;
+> - vessel: 146.15 / 152.71 / 156.14;
+> - pending: 8.88 / 5.55 / 2.83;
+> - exchange: 56.29 / 60.58 / 63.10;
+> - the paired supply difference: 56.58 / 60.70 / 63.11. Its below-top part moves (5.13 / 9.42 / 11.93); its top part
+>   does not (51.45 / 51.28 / 51.18).
+>
+> Compensating internal changes exist at the time used to diagnose the error.
+
 ## 3. The footprint's disjoint budget (feature runs; resolved = dense amp864, represented = D m26 L4)
 
 | L | t | surface → FP | top storage (+ pond) | top-layer lateral (+ out) | cut (top → below) | below-top storage | below-top out (resolved walls; represented E) |
@@ -141,6 +171,15 @@ across levels regardless.
 
 There is no domain-boundary subsurface flow (ΔB_OUT = 0.000).
 
+> **Review 2026-10-05 (§9.5):** G-close cancels the interior lateral flow by construction. It cannot on its own
+> establish the regional split. Two independent checks support the split:
+> - G-walls integrates the native wall velocities.
+> - The printed top-face fluxes, a different storage boundary, give the same direction: paired ΔFP / ΔOUT of
+>   +27.58 / −62.47 L at L4, t*.
+>
+> I includes the pond change, so it is a net intake into the subsurface-and-pond region, not infiltration alone. At L4,
+> t*, the paired outside pond differs by only −0.656 L.
+
 ## 5. Deviations (prereg §7)
 
 1. **The represented controls had no face velocities.** They were re-run once with velocity output into fresh
@@ -154,6 +193,10 @@ There is no domain-boundary subsurface flow (ΔB_OUT = 0.000).
 
 **Established (registered readings, every level):**
 - V2b's early deficit is a **contact-pathway error**. It is not capture timing, not spill or return, and not M26.
+  > **Review 2026-10-05 (§9.1):** narrowed. Established: spill and return are not direct losses before t*, and FP is
+  > not short of net surface intake at t*. Capture history or delivery lag, and M26's storage–head law, are **not**
+  > excluded: they act through the vessel head and the exchange. "Contact-pathway error" is the leading target, not a
+  > unique cause.
 - It is generated **outside** the footprint, in the land-surface intake of the soil beside the trench. It is held
   **inside** the footprint, as a slower-filling vessel.
 - **The mechanism is displacement.** The network's exchange into the near-trench soil replaces infiltration there. The
@@ -166,11 +209,23 @@ There is no domain-boundary subsurface flow (ΔB_OUT = 0.000).
 - **This is the same top-layer pathway** that I-2 found over the whole storm (−75.7 L resolved, −0.5 L represented).
 - **It runs the same direction as C1-on's filling,** where the resolved soil above the fringe fed the fill (−7.09 L,
   W4b-1h record §10.1).
+  > **Review 2026-10-05 (§9.3):** wrong target cited. The −7.087 L is C1-on's above-fringe contribution **below** the
+  > top layer. C1-on's **top-layer** lateral flow is in `W4b1g_review.json` → `contact`. Rain-on filling gives −20.815 L,
+  > nearly all through above-fringe cells (−20.824 L dry, +0.009 L wet). That is the matched development target.
+  >
+  > The 82 % and 12.4 L above carry §0.3's correction: they are 51.18 / 11.93 L on the paired basis.
 
 **Not established:**
 - **The form of a correction.** Any candidate must take water from the soaked topsoil into the trench's top layer
   before the vessel fills. The network must own that water: it is capture by another route. It also needs a predictive
   rule, not the resolved history.
+  > **Review 2026-10-05 (§9.3):** sharpened.
+  > - **The resolved top layer is unsaturated while the inflow arrives.** Its mean hydraulic head sits 431 / 137 /
+  >   0.5 mm above the saturated fill's at 0.0495 / 0.1005 / 0.129 d. At 0.1005 d its saturation is 0.287–0.474 and
+  >   its median pressure −0.148 m, against +0.00019 m in the neighbouring topsoil.
+  > - **So feeding the vessel's hydrostatic head directly could overstate the early gradient.** A candidate needs a
+  >   predictive contact-pressure rule, vertical delivery and storage accounting, and single ownership against the
+  >   host's open top cells.
 - **Whether a corrected top-layer pathway also fixes the mid-storm overshoot** (+2.3 L at L4, chunk-sensitive) or the
   later band reversal.
 - **Transfer** to the contour box or to other storms.
@@ -188,6 +243,13 @@ There is no domain-boundary subsurface flow (ΔB_OUT = 0.000).
 - **(d)** V4 / V8 and the sparse closure on the scoped baseline, with this deficit named as a contact-pathway
   limitation.
 - **Or both,** in sequence.
+
+> **Review 2026-10-05 (§9.6):** (b) is revised in §9.6. Its development target is C1's top-layer meter, not the
+> above-fringe below-top group: W4b-1h's review withdrew "L located". The candidate must meet §9.3's requirements.
+> - **"Most of the deficit" needs a number**, fixed at registration.
+> - **Component histories are read beside the endpoint.**
+> - **H3 (the amp864 storm) is confirmation, not independent held-out evidence.** That history has informed the
+>   mechanism choice.
 
 ## 7. Cost and reproduction
 
@@ -210,3 +272,234 @@ PARFLOW_DIR=~/parflow/install .venv/bin/python parflow/cases/w4b1i.py --stage ct
   - stage E and the evaluator.
 - **`network/tests/test_w4b1i.py`:** 8 tests.
 - **Suites:** `test_w4b1i.py` + `test_w4b1h.py` 23 passed; cases 207 passed. No library code changed.
+
+> **Review 2026-10-05 (§9.5):** two latent evaluator defects were fixed, without changing a reading:
+> - The reading rules now guard their own ratios. An all-zero state reads "not readable" instead of raising.
+> - The stop gates (G-ctl, G-parts, G-books, G-src, G-walls) are now enforced before any reading. `evaluate` returns
+>   `predictions: null` with `invalid` set when one of them failed.
+>
+> The guarded rules reproduce all 15 archived readings exactly (3 levels × 5 times). +8 tests (16 in
+> `test_w4b1i.py`).
+
+## 9. Codex review integration (2026-10-05)
+
+**The review.** `validation/sanity/W4b-1i_critical_review__2026-10-05.md` (untracked, like every review file).
+
+**How it was integrated.**
+- One new read-only stage, `w4b1i.py --stage review`, recomputed every number in the review from the archives. It
+  wrote `W4b1i_review.json` beside the cited archives in 1 s. No native solver ran.
+- **Readings identity:** the guarded reading rules (§9.5) reproduce every archived reading in `W4b1i_E.json` exactly,
+  at 3 levels × 5 common times.
+- No gate, registered reading, prediction, target or cited archive changed. Corrections to the text above are marked in
+  place ("Review 2026-10-05"), with the original wording kept.
+
+**Disposition.** No pushback on the facts: every value reproduces. One addition from the same archive: the paired
+top-layer part is level-invariant and the below-top part is not (§9.4).
+
+| # | review finding | reproduced | disposition |
+|---|---|---|---|
+| 1 | the causal exclusions are stronger than a budget on one trajectory allows; the 51.5 / 12.4 split mixes bases | yes: pending, M26's 14.5 / 23.2 mm, 51.178 / 11.932 L | accepted. §0.3, §0.4 and §6 narrowed (§9.1) |
+| 2 | "0.1005 d at every level" contradicts the archived G-close | yes | accepted. Corrected to "every level at 0.129 d; L4 also at 0.1005 d" (§9.2) |
+| 3 | M27 needs the unsaturated top layer's pressure, not just a destination | yes: 431 / 137 / 0.5 mm, S 0.287–0.474, −0.148 vs +0.00019 m | accepted. The requirements are in §9.3 |
+| 4 | the matched C1 target is the top-layer meter, not the −7.087 L | yes: −20.815 / −1.124 / +0.296 / +0.003 L | accepted. §6's citation corrected (§9.3) |
+| 5 | a stable outcome is not converged components | yes, every value | accepted (§9.4) |
+| 6 | I includes the pond; G-close cancels L; two evaluator defects | yes: pond −0.656 L, printed +27.58 / −62.47 L | accepted. Both defects fixed, with no reading changed (§9.5) |
+| — | the practical next package | — | accepted as the revised (b). H3's status is noted (§9.6) |
+
+### 9.1 What the budget excludes, and the split (review §1)
+
+**The paired supply split** (`W4b1i_review.json` → `paired`; L, + = more into OUT on the represented side):
+
+| | L1 | L2 | L4 |
+|---|---|---|---|
+| top layer, 0.1005 d | +37.305 | +37.196 | +37.134 |
+| below the top (incl. the exchange), 0.1005 d | +5.919 | +9.797 | +11.560 |
+| top layer, 0.129 d | **+51.449** | **+51.276** | **+51.178** |
+| below the top (incl. the exchange), 0.129 d | +5.127 | +9.419 | +11.932 |
+| supply difference, 0.129 d | +56.576 | +60.696 | +63.110 |
+
+- This is an accounting decomposition. It is not the effect of restoring the top-layer route, which would change the
+  other fluxes too.
+- §0's 51.5 + 12.4 L used feature-only components against the paired total. The paired values replace them; the
+  conclusion does not change.
+
+**What the budget excludes at t*:**
+- **Spill and return as direct losses.** Their cumulative volumes are zero before t*.
+- **A net shortage of surface intake into FP.** ΔI_FP is +28.1 to +30.4 L at every level.
+
+**What it does not exclude:**
+- **Capture history or delivery lag.** Either can change the vessel head, the exchange and the outside intake.
+  - Pending at t* is 8.884 / 5.554 / 2.832 L at L1 / L2 / L4.
+  - It is already inside FP's storage, so delivering it sooner cannot simply add to FP's budget. Any effect would come
+    through the dynamics.
+- **M26's storage–head law.** The table compares the vessel's L-weighted mean level under M26 (the chain on S_eff)
+  with the porosity law's (the chain on S_drain = 0.21 m³), at the archived segment inventories.
+  - Source: `W4b1i_review.json` → `M26_head_shift`.
+  - These are algebraic comparisons, not counterfactual runs.
+
+  | t, d | L1: V, L → shift, mm | L2 | L4 |
+  |---|---|---|---|
+  | 0.0495 | 3.390 → +0.50 | 6.107 → +0.91 | 7.969 → +1.18 |
+  | 0.1005 | 89.142 → +13.25 | 95.206 → +14.15 | 97.687 → **+14.52** |
+  | 0.129 | 146.151 → +21.73 | 152.709 → +22.70 | 156.139 → **+23.21** |
+  | 0.1995 | 198.744 → +29.55 | 198.781 → +29.55 | 198.781 → +29.55 |
+
+  - A higher level at the same inventory steepens the wall gradient, which drives the exchange.
+  - At t* the represented level is still 64 mm below the resolved fill's (§3: −0.143 vs −0.079 m).
+  - Neither fact sets M26's share of the deficit. It is untested.
+
+**The interpretation:** the budget identifies two leading correction targets: the missing top-layer route and the
+excess net export. Capture-history and storage–head interactions remain unresolved. This does not call for another
+broad diagnostic before a candidate is tested.
+
+### 9.2 The 0.1005 d claim (review §2)
+
+| level at 0.1005 d | G-close difference, L | allowed, L | R-where | R-out | R-store |
+|---|---|---|---|---|---|
+| L1 | −2.279 | 1.981 | not readable | displacement (1.05) | footprint storage (1.09) |
+| L2 | −1.933 | 1.926 | not readable | displacement (1.15) | footprint storage (1.29) |
+| L4 | −1.738 | 1.974 | outside (1.90) | displacement (1.19) | footprint storage (1.37) |
+
+L2's miss is small, but the registered rule applies. §0.1 is corrected. The plan §12 row's "same at L1 / L2 and at
+0.1005 d" is corrected the same way in the review's row. The registered result at t* is unaffected.
+
+### 9.3 What a top-layer candidate needs (review §3, §4)
+
+**The resolved top layer** (dense amp864, the fill box's 84 top cells; `W4b1i_review.json` → `top_layer`). The heads are
+z + ψ on the resolved grid's datum.
+
+| t, d | top-layer mean head, m | saturated fill head, m | difference, mm | top S range | top median ψ, m | neighbouring topsoil median ψ, m (46 cells) | top cells with ψ ≥ 0 |
+|---|---|---|---|---|---|---|---|
+| 0.0495 | 0.7650 | 0.3335 | 431.5 | 0.270–0.406 | −0.168 | +0.00009 | 0 |
+| 0.1005 | 0.7836 | 0.6464 | 137.2 | 0.287–0.474 | −0.148 | +0.00019 | 0 |
+| 0.129 | 0.8810 | 0.8805 | 0.5 | 0.531–0.9995 | −0.047 | +0.00024 | 0 |
+| 0.1995 | 0.9206 | 0.9203 | 0.3 | 0.925–1.000 | −0.002 | +0.00035 | 28 |
+
+- **The lateral inflow enters an unsaturated, vertically transmitting top layer.** Its head is not the saturated
+  fill's head. The two converge only by 0.129 d.
+- **Connecting the soaked topsoil directly to the vessel's hydrostatic head could overstate the early gradient.** This
+  is a risk to test, not a finding about a candidate that does not exist.
+
+**C1's matched development target** (`W4b1g_review.json` → `contact`; L, + = out of the fill):
+
+| C1 phase | top layer | of which above the fringe (dry) / wet | below the top (non-regression) | of which above the fringe |
+|---|---|---|---|---|
+| rain-on filling | **−20.815** | −20.824 / +0.009 | +10.763 | −7.087 |
+| rain-on full | −1.124 | −1.703 / +0.580 | −0.835 | 0.000 |
+| rain-on drain-down | −0.020 | −0.020 / 0.000 | +0.311 | 0.000 |
+| rain-off filling | +0.296 | +0.296 / 0.000 | +74.769 | +2.320 |
+| rain-off drain-down | +0.003 | +0.003 / 0.000 | +39.140 | −0.565 |
+
+- **§6 cited −7.087 L**, which is the above-fringe part **below** the top. The top-layer meter is the right target.
+- **Keep the below-top groups as non-regression diagnostics.** Otherwise a lower whole-contact error could hide
+  cancellation between a new top inflow and the existing wrong band export, the W4b-1h failure mode.
+- **The rain-off reference has a small top flux of the opposite sign.** A one-way topsoil → network candidate must state
+  that scope. It is not a validated general top-layer contact.
+
+**What any candidate must specify** (review §3):
+- **A predictive constitutive rule** with an explicit contact pressure (a seepage face, a reduced top-layer state, or
+  another rule), vertical delivery, and storage accounting. The resolved pressure history may diagnose but not drive.
+- **Ownership:**
+  - every accepted transfer is subtracted from the host donor once and credited to one network store once;
+  - any top-layer inventory sits inside the existing total capacity;
+  - the transfer couples to the existing host feedback and donor-availability check.
+- **Its relation to the host's open top cells.** In the represented runs those 21 cells are loam (W4b-1h: their
+  9.625 L capacity is deducted from V_max). They already exchange laterally and hold water. The candidate must not add a
+  parallel lateral path or an uncounted store beside them.
+  - Two forms meet this differently, and the registration chooses one:
+    - a transfer across the trench's top-layer faces;
+    - a drain from those top cells into the vessel, leaving the lateral flow to the host.
+  - The second makes the top cells' storage transient, so M26's full-capacity deduction would have to be restated
+    under it.
+- **The hydrostatic zero-exchange check and the rain-off case** come before any V2b run.
+
+### 9.4 A stable outcome is not converged components (review §5)
+
+At 0.129 d (`W4b1i_review.json` → `paired.<lv>.0.129`; the represented feature run; L):
+
+| | L1 | L2 | L4 |
+|---|---|---|---|
+| D_all | −32.11 | −31.78 | −32.39 |
+| captured | 211.33 | 218.84 | 222.07 |
+| exchange | 56.29 | 60.58 | 63.10 |
+| vessel | 146.15 | 152.71 | 156.14 |
+| pending | 8.88 | 5.55 | 2.83 |
+| pond on FP | 11.02 | 5.66 | 2.89 |
+| paired supply split, top / below | 51.45 / 5.13 | 51.28 / 9.42 | 51.18 / 11.93 |
+
+- **The outcome and the readings are stable across levels, but the components are not.** Compensating internal changes
+  exist at the diagnosis time.
+- **The top-layer part is level-invariant** because the represented side has almost no top-layer flow at any level.
+  The below-top part tracks the level's exchange.
+- **A candidate is assessed on component histories as well as the cumulative outcome:** separate top intake,
+  below-top exchange, capture, pending, vessel head and storage, and pond.
+- **The endpoint target (T′) stays.** Staying inside it does not show component convergence.
+
+### 9.5 The meter and the evaluator (review §6)
+
+- **I is a residual.** It is the net intake into the combined subsurface-and-pond region, not infiltration alone.
+  - At L4, t*, the paired outside pond is −0.656 L (−0.68 / −0.665 at L1 / L2). It does not explain the −64.28 L.
+- **G-close cancels the interior lateral flow by construction.** It cannot on its own establish the regional split.
+- **Two checks give independent support:**
+  - G-walls integrates the native wall velocities.
+  - The printed top-face fluxes give paired ΔFP / ΔOUT of +27.58 / −62.47 L at L4, t*: same direction, on a different
+    storage boundary. They are checks, not replacements for the registered meter.
+  - The review's independent integration of the dense velocities reproduces −51.239468 / +23.214724 / +27.539586 L.
+- **Code** (`parflow/cases/w4b1i.py`). Neither fix changes a present reading.
+  - **The readings' ratios are guarded.** The rules return a null share and "not readable" on a zero denominator.
+    `_readings` fixes the floors before setting any verdict. Below a floor the ratio is report-only, as archived.
+  - **The stop gates are enforced.**
+    - `stop_gates` names any failed G-ctl, G-parts, G-books, G-src or G-walls.
+    - `stage_E` stops before the resolved readings on G-parts / G-walls, and before each level's readings on its
+      G-parts / G-books / G-src.
+    - `evaluate` writes `predictions: null` and `invalid` when a stop gate failed.
+
+### 9.6 The next package and the choices (the review's practical next package)
+
+**(b), revised: one bounded M27 development-and-confirmation package on the scoped baseline.**
+1. **Done here:** the 0.1005 d claim is corrected and the exclusions are narrowed.
+   - Frozen for the package:
+     - the baseline (`docs/plans/2026-10-04-scoped-baseline-M23-M26.md`, `0bd82ab`) and T′ [142.8, 155.1] L;
+     - V2b's early budget (`W4b1i_E.json`, `W4b1i_review.json`);
+     - C1's top-layer meter (`W4b1g_review.json` → `contact`).
+2. **On C1:** register one predictive top-layer rule meeting §9.3.
+   - Measure it on the top-layer meter with matched control-volume closure and fixed absolute and relative tolerances.
+   - Read the below-top groups as non-regression.
+   - Check hydrostatic zero exchange and the rain-off case before going further.
+3. **Freeze the candidate before V2b.** Test L1 / L2 / L4 once.
+   - Fix at registration a numerical "most of the deficit". The review proposes at least a 50 % reduction of |D_all|
+     at t*, a new criterion, not an existing gate.
+   - Alongside it:
+     - the unchanged end band T′;
+     - the full early cumulative curve;
+     - component convergence across levels;
+     - conservation;
+     - no new solver flags.
+   - Archive the separate histories (§9.4).
+   - Do not tune a conductance to recover 32 L.
+4. **Transfer evidence comes from new forcing histories,** including one that leaves the vessel partly filled.
+   - H1 and H2 (new resolved contour runs, still unrun) can be prospective tests.
+   - H3 (the amp864 storm) has informed the mechanism choice repeatedly. It remains a confirmation check, not
+     independent held-out evidence.
+5. **If the candidate passes its declared checks,** retain it and move to (d). **If it fails,** record the specific
+   failure and continue (d) on the scoped baseline. Another contact variant would need a new decision.
+
+**(d)** is unchanged: V4 / V8 and the sparse closure on the scoped baseline, with this deficit named as a
+contact-pathway limitation.
+
+**Recommended order (the review's):** (b) as above, then (d) whatever (b)'s outcome. Arik's call.
+
+### 9.7 Files
+
+- **Code.**
+  - `w4b1i.py`:
+    - the guards: `_ratio`, `STOP_GATES`, `stop_gates`, the enforcement in `stage_E` and `evaluate`;
+    - the review: `paired_supply_split`, `neighbour_top_mask`, `top_layer_heads`, `vessel_head_shift`, the stage
+      `review`, and `DENSE_FRAMES`.
+  - `test_w4b1i.py`: +8 tests (16). With `test_w4b1h.py`, 31 passed.
+  - No library code changed.
+- **Archives** (new, beside the cited ones): `W4b1i_review.json`, `review.log`.
+
+```
+.venv/bin/python parflow/cases/w4b1i.py --stage review --out ~/parflow-runs/w4b1i
+```
