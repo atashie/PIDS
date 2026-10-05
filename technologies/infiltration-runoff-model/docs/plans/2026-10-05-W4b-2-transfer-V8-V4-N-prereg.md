@@ -500,6 +500,20 @@ A run beyond 3× its prediction is a cost finding.
 
 This changes the junction's construction before any V4 run. It is not a reading.
 
+**Deviation 2 (2026-10-05, during B6, before any V4 run): a full drywell's wall head is the channel's level.**
+
+- **What §2.4 wrote:** p_k = h_dw − z_k.
+- **The problem:** the network pins a full segment's level at its top, so a full drywell's h_dw is 2.6875 m whatever the
+  channel above it holds.
+- **What the registered principle says** (W4b prereg §2.3: "wall head hydrostatic in the fill"): once the drywell is
+  full, the fill under the channel's water is one connected column.
+- **The rule used:** with the drywell full, p_k = h_ch − z_k, with h_ch the level of the channel segment it backs up
+  into. Otherwise p_k = h_dw − z_k, as registered. This raises every slice's head by at most the channel's depth
+  (0.3125 m).
+- **Seen in B6 (a), the network:** with both segments full, the link passes K_f · A · Δh / L_v ≈ 9 m³/d into the pinned
+  drywell and the back-up rule returns it to the channel. That is an internal circulation with zero net flow; the books
+  close to 1e-15. It is booked in `routed_cum` and has no other effect.
+
 ## 8. The scoped baseline's limitations (its §4), restated, and what each rung does to them
 
 1. **Transient timing.**

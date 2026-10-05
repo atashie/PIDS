@@ -2,7 +2,8 @@
 
 A channel reach is a prism of coarse fill: length L along its axis, width w, fill depth D, bed
 elevation z_bed at its centre, drainable fill porosity n_f. A tunnel is a vertical cylinder of
-diameter w and height D (= L). State per segment = stored volume V in [0, V_max];
+diameter w and height D (= L). A drywell (W4b-2 M5) is a vertical prism of plan w (x) x L (y) and depth D, z_bed its
+bottom; its cross-section to a link is its plan area when wet. State per segment = stored volume V in [0, V_max];
 h = z_bed + V / (n_f * A_plan) is the free-surface level.
 """
 from dataclasses import dataclass
@@ -13,7 +14,7 @@ import numpy as np
 @dataclass
 class Segment:
     sid: int
-    kind: str          # "channel" | "tunnel"
+    kind: str          # "channel" | "tunnel" | "drywell"
     L: float           # channel: axial length [m]; tunnel: height [m]
     w: float           # channel: width [m]; tunnel: diameter [m]
     D: float           # fill depth [m] (tunnel: == L)
@@ -22,14 +23,14 @@ class Segment:
     K_f: float         # fill saturated conductivity [m/d]
 
     def __post_init__(self):
-        if self.kind not in ("channel", "tunnel"):
-            raise ValueError(f"kind must be channel|tunnel, got {self.kind!r}")
+        if self.kind not in ("channel", "tunnel", "drywell"):
+            raise ValueError(f"kind must be channel|tunnel|drywell, got {self.kind!r}")
         if min(self.L, self.w, self.D, self.n_f, self.K_f) <= 0:
             raise ValueError("L, w, D, n_f, K_f must be positive")
 
     @property
     def plan_area(self):
-        return self.w * self.L if self.kind == "channel" else np.pi * (0.5 * self.w) ** 2
+        return self.w * self.L if self.kind in ("channel", "drywell") else np.pi * (0.5 * self.w) ** 2
 
     @property
     def V_max(self):
@@ -51,17 +52,17 @@ class Segment:
 
     def wetted_area(self, h):
         """Saturated cross-section across the axis for a level h (upwind use): channel w*min(d, D);
-        tunnel = plan area when wet."""
+        tunnel / drywell = plan area when wet."""
         d = h - self.z_bed
         if d <= 0.0:
             return 0.0
-        if self.kind == "tunnel":
+        if self.kind in ("tunnel", "drywell"):
             return self.plan_area
         return self.w * min(d, self.D)
 
     def d_wetted_area(self, h):
         d = h - self.z_bed
-        if self.kind == "tunnel" or d <= 0.0 or d >= self.D:
+        if self.kind in ("tunnel", "drywell") or d <= 0.0 or d >= self.D:
             return 0.0
         return self.w
 

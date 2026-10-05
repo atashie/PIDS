@@ -9,6 +9,8 @@ class Link:
     i: int
     j: int
     L: float
+    area: float | None = None         # W4b-2 M5: the junction's interface area; None = the upwind wetted section (the chains)
+    area_rule: str = "cap"            # "cap": min(upwind wetted section, area) (§7 deviation 1); "switch": area whenever wet
 
 
 class Network:
@@ -18,13 +20,16 @@ class Network:
         self.index = {s.sid: k for k, s in enumerate(self.segments)}
         self.links: list[Link] = []
         self.outlets: list[tuple[int, object]] = []      # (segment index, outlet)
+        self.overflow_to: dict[int, int] = {}            # W4b-2 M5: a full segment's excess goes INTO this segment (index), not out
 
     # ---- construction ----
-    def connect(self, sid_i, sid_j, L=None):
+    def connect(self, sid_i, sid_j, L=None, area=None, area_rule="cap"):
         i, j = self.index[sid_i], self.index[sid_j]
         if L is None:
             L = 0.5 * (self.segments[i].L + self.segments[j].L)
-        self.links.append(Link(i, j, float(L)))
+        if area_rule not in ("cap", "switch"):
+            raise ValueError("area_rule must be cap|switch")
+        self.links.append(Link(i, j, float(L), None if area is None else float(area), area_rule))
 
     def add_outlet(self, sid, outlet):
         self.outlets.append((self.index[sid], outlet))
@@ -62,6 +67,9 @@ class Network:
             if A == 0.0:
                 continue
             dA = up.d_wetted_area(hup)
+            if ln.area is not None:                       # W4b-2 M5: the junction's interface
+                if ln.area_rule == "switch" or A >= ln.area:
+                    A, dA = ln.area, 0.0
             dh = hi - hj
             Q[k] = K * A * dh / ln.L
             if hi >= hj:

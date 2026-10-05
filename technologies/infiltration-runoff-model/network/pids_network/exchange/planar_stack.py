@@ -13,7 +13,12 @@ one common adaptive step (the standalone controller on the worst column's Newton
 subset starting from the smallest), so a subset can be re-advanced (the coupler's availability correction).
 
 Wall kinds per column: NOFLOW, HEAD (psi_w), SEEPAGE (h_ae; soil -> wall only: a column whose solve would push water
-into the soil is re-solved closed), FLUX (a prescribed face rate [m/d] in +r per unit wall area). Far: Dirichlet psi_far,
+into the soil is re-solved closed), FLUX (a prescribed face rate [m/d] in +r per unit wall area).
+
+W4b-2 M5: `geometry="cylindrical"` makes every column `RadialRichards(geometry="cylindrical")` -- volumes per unit axial
+length pi (r_{i+1}^2 - r_i^2), face areas 2 pi r -- for the drywell's stack of radial slices; I_wall / I_far / I_src stay
+per unit WALL area (RadialRichards' convention) and FLUX stays per unit wall area. "planar" (the default) is K1's stack,
+bit-identical (its areas are exactly 1). Far: Dirichlet psi_far,
 NaN = closed. An optional volumetric source S [1/d] per column (K2) enters the residual as -dt S V and the ledger as
 I_src. Ledger per column per step: dS = dt (Q_wall - Q_far) + dt S sum(V) to Newton tolerance; I_wall / I_far / I_src are
 cumulative volumes per unit wall area (+ = into the soil / out at the far face / added)."""
@@ -24,13 +29,22 @@ NOFLOW, HEAD, SEEPAGE, FLUX = 0, 1, 2, 3
 
 
 class PlanarStack:
-    def __init__(self, soil, r_w, r_out, m, n=96, dt0=1e-8, rtol=1e-10, max_newton=30):
+    def __init__(self, soil, r_w, r_out, m, n=96, dt0=1e-8, rtol=1e-10, max_newton=30, geometry="planar"):
+        if geometry not in ("planar", "cylindrical"):
+            raise ValueError("geometry must be planar|cylindrical")
         self.soil, self.r_w, self.r_out, self.m, self.n = soil, float(r_w), float(r_out), int(m), int(n)
         self.rtol, self.max_newton, self.dt0 = rtol, max_newton, dt0
+        self.geometry = geometry
         rf = r_w * (r_out / r_w) ** np.linspace(0.0, 1.0, n + 1)        # RadialRichards' faces
         self.r_f = rf
         self.r_c = 0.5 * (rf[:-1] + rf[1:])
-        self.V = np.diff(rf)                                              # planar: per unit wall area
+        if geometry == "cylindrical":
+            self.V = np.pi * (rf[1:] ** 2 - rf[:-1] ** 2)                 # per unit axial length
+            self.A_f = 2.0 * np.pi * rf
+        else:
+            self.V = np.diff(rf)                                          # planar: per unit wall area
+            self.A_f = np.ones(n + 1)
+        self.A_wall = float(self.A_f[0])
         self.d_c = np.diff(self.r_c)
         self.d_w = self.r_c[0] - r_w
         self.d_far = r_out - self.r_c[-1]
@@ -69,7 +83,7 @@ class PlanarStack:
     def ledger_closure(self, idx=None):
         """Per column |dS - (I_wall - I_far + I_src)| / max(|dS|, |I_wall|) (RadialRichards.ledger_closure + the source)."""
         idx = np.arange(self.m) if idx is None else np.asarray(idx, int)
-        dS = self.storage_cols(idx) - self.S0[idx]
+        dS = (self.storage_cols(idx) - self.S0[idx]) / self.A_wall            # per unit wall area (RadialRichards.dS_per_wall)
         return np.abs(dS - (self.I_wall[idx] - self.I_far[idx] + self.I_src[idx])) / np.maximum(np.maximum(np.abs(dS), np.abs(self.I_wall[idx])), 1e-30)
 
     # ---- the discrete operator over k columns ----
@@ -94,16 +108,17 @@ class PlanarStack:
         phi = s.phi(psi)
         k = psi.shape[0]
         Q = np.zeros((k, self.n + 1))
-        Q[:, 1:-1] = -(phi[:, 1:] - phi[:, :-1]) / self.d_c
+        A = self.A_f
+        Q[:, 1:-1] = -A[1:-1] * (phi[:, 1:] - phi[:, :-1]) / self.d_c
         hs = (kind == HEAD) | (kind == SEEPAGE)
         if hs.any():
-            Q[hs, 0] = -(phi[hs, 0] - s.phi(val[hs])) / self.d_w
+            Q[hs, 0] = -A[0] * (phi[hs, 0] - s.phi(val[hs])) / self.d_w
         fx = kind == FLUX
         if fx.any():
-            Q[fx, 0] = val[fx]
+            Q[fx, 0] = A[0] * val[fx]
         fd = np.isfinite(far)
         if fd.any():
-            Q[fd, -1] = -(s.phi(far[fd]) - phi[fd, -1]) / self.d_far
+            Q[fd, -1] = -A[-1] * (s.phi(far[fd]) - phi[fd, -1]) / self.d_far
         return Q
 
     def _residual_jac(self, psi, theta_n, dt, kind, val, far, src):
@@ -116,15 +131,15 @@ class PlanarStack:
         diag = C * self.V
         upper = np.zeros_like(psi)
         lower = np.zeros_like(psi)
-        a_over_d = 1.0 / self.d_c
+        a_over_d = self.A_f[1:-1] / self.d_c
         diag[:, :-1] += dt * K[:, :-1] * a_over_d
         diag[:, 1:] += dt * K[:, 1:] * a_over_d
         upper[:, 1:] = -dt * K[:, 1:] * a_over_d
         lower[:, :-1] = -dt * K[:, :-1] * a_over_d
         hs = (kind == HEAD) | (kind == SEEPAGE)
-        diag[hs, 0] += dt * K[hs, 0] * 1.0 / self.d_w
+        diag[hs, 0] += dt * K[hs, 0] * self.A_f[0] / self.d_w
         fd = np.isfinite(far)
-        diag[fd, -1] += dt * K[fd, -1] * 1.0 / self.d_far
+        diag[fd, -1] += dt * K[fd, -1] * self.A_f[-1] / self.d_far
         return F, (upper, diag, lower), Q, theta
 
     def _tol(self, theta, theta_n, dt, Q):
@@ -207,10 +222,10 @@ class PlanarStack:
         mass_floor = 1e-12 * float(np.max(self.V) * self.soil.theta_s) * self.n
         err = np.abs(dS - flux) / np.maximum(np.maximum(np.abs(dS), np.abs(h * Q[:, 0])), mass_floor)
         self.max_ledger_error[idx] = np.maximum(self.max_ledger_error[idx], err)
-        self.I_wall[idx] += h * Q[:, 0] / 1.0
-        self.I_far[idx] += h * Q[:, -1] / 1.0
+        self.I_wall[idx] += h * Q[:, 0] / self.A_wall
+        self.I_far[idx] += h * Q[:, -1] / self.A_wall
         if src is not None:
-            self.I_src[idx] += add
+            self.I_src[idx] += add / self.A_wall
         self.n_steps += 1
         return True, int(its.max())
 

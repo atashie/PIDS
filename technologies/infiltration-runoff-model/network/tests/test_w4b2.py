@@ -248,3 +248,125 @@ def test_n_readings_on_synthetic_runs():
     assert r["reduction_rain_off"] == pytest.approx(0.026) and r["reduction_rain_off_ref"] == pytest.approx(0.027)
     assert r["V_tot_peak"] == pytest.approx(0.06 + 0.002) and r["V_tot_end"] == pytest.approx(0.055 + 0.0015)
     assert r["vessel_ref_peak"] == pytest.approx(0.06)
+
+
+# ---- B6 (a): the drywell segment, the capped junction, the backing-up rule ------------------------------------------
+N_F = 0.384999
+
+
+def _dw_pair(V0=(0.0, 0.0), rule="cap"):
+    ch = Segment(sid=0, kind="channel", L=0.2, w=0.25, D=0.3125, z_bed=2.6875, n_f=N_F, K_f=864.0)
+    dw = Segment(sid=1, kind="drywell", L=0.2, w=0.25, D=2.6875, z_bed=0.0, n_f=N_F, K_f=864.0)
+    net = Network([ch, dw])
+    net.connect(0, 1, L=1.5, area=0.05, area_rule=rule)
+    net.overflow_to = {1: 0}
+    return net
+
+
+def test_drywell_segment_geometry():
+    dw = Segment(sid=1, kind="drywell", L=0.2, w=0.25, D=2.6875, z_bed=0.0, n_f=N_F, K_f=864.0)
+    assert dw.plan_area == pytest.approx(0.05) and dw.V_max == pytest.approx(N_F * 0.05 * 2.6875)
+    assert dw.wetted_area(1.0) == pytest.approx(0.05) and dw.wetted_area(0.0) == 0.0 and dw.d_wetted_area(1.0) == 0.0
+    assert dw.h_of_V(dw.V_max / 2) == pytest.approx(2.6875 / 2)
+    with pytest.raises(ValueError):
+        Segment(sid=2, kind="well", L=0.2, w=0.25, D=1.0, z_bed=0.0, n_f=0.4, K_f=1.0)
+
+
+def test_junction_area_is_the_capped_wetted_section():
+    net = _dw_pair()
+    ch = net.segments[0]
+    for d, A in ((0.0, 0.0), (0.01, 0.0025), (0.2, 0.05), (0.3, 0.05)):
+        h = np.array([ch.z_bed + d, 1.0])
+        Q, dQi, dQj = net.link_flows(h)
+        assert Q[0] == pytest.approx(864.0 * A * (h[0] - h[1]) / 1.5, rel=1e-12, abs=1e-15), d
+    # a horizontal link without an area keeps the upwind wetted section (the registered chains, bit-identical)
+    net2 = _chain3()
+    assert net2.links[0].area is None
+
+
+def test_switched_junction_has_no_root_near_empty():
+    """§7 deviation 1: the registered switch (A_v whenever the channel holds water) leaves the implicit step without a root
+    while the channel is nearly empty -- the solve ends on a residual; the capped rule closes."""
+    out = {}
+    for rule in ("switch", "cap"):
+        net = _dw_pair(rule=rule)
+        res = NetworkSolver(net).run(np.zeros(2), t_end=0.002, dt=0.0002, inflow=lambda t: np.array([2.0, 0.0]))
+        out[rule] = abs(res.ledger.residual()) / (2.0 * 0.002)
+    assert out["cap"] <= 1e-10 and out["switch"] > 1e-3, out
+
+
+def test_drywell_fills_before_the_channel():
+    net = _dw_pair()
+    res = NetworkSolver(net).run(np.zeros(2), t_end=0.06, dt=0.0002, inflow=lambda t: np.array([2.0, 0.0]))
+    Vch, Vdw = res.V[:, 0] / net.V_max()[0], res.V[:, 1] / net.V_max()[1]
+    early = Vdw < 0.75
+    assert early.sum() > 10 and np.all(Vch[early] <= 0.1)                      # the channel stays nearly empty while the well fills
+    assert Vch[np.flatnonzero(Vdw >= 0.9)[0]] < 0.5                            # the well is 90 % full before the channel is half full
+    assert abs(res.ledger.residual()) <= 1e-10 * 2.0 * 0.06
+
+
+def test_full_drywell_backs_up_into_the_channel():
+    net = _dw_pair()
+    Vmax = net.V_max()
+    res = NetworkSolver(net).run(np.array([0.0, Vmax[1]]), t_end=0.01, dt=0.0005, inflow=lambda t: np.array([0.5, 0.0]))
+    assert 0.5 * 0.01 < Vmax[0]                                                  # the channel can hold it
+    assert np.all(res.overflow_cum[-1] == 0.0)                                   # nothing booked as overflow
+    assert res.V[-1, 1] == pytest.approx(Vmax[1], rel=1e-12)
+    assert res.V[-1, 0] == pytest.approx(0.5 * 0.01, rel=1e-9)                  # all of it held in the channel
+    assert res.routed_cum[-1, 1] > 0 and abs(res.ledger.residual()) <= 1e-12
+
+
+def test_full_drywell_releases_under_its_own_loss():
+    net = _dw_pair()
+    Vmax = net.V_max()
+    res = NetworkSolver(net).run(np.array([0.0, Vmax[1]]), t_end=0.01, dt=0.0005, inflow=lambda t: np.zeros(2),
+                                 exchange=lambda t, h: np.array([0.0, 1.0]))
+    assert res.V[-1, 1] == pytest.approx(Vmax[1] - 0.01, rel=1e-9) and res.V[-1, 0] == 0.0
+    assert np.all(res.overflow_cum[-1] == 0.0) and abs(res.ledger.residual()) <= 1e-12
+
+
+def test_both_full_overflow_from_the_channel_only():
+    net = _dw_pair()
+    Vmax = net.V_max()
+    res = NetworkSolver(net).run(Vmax.copy(), t_end=0.01, dt=0.0005, inflow=lambda t: np.array([2.0, 0.0]))
+    assert res.overflow_cum[-1, 0] == pytest.approx(2.0 * 0.01, rel=1e-9) and res.overflow_cum[-1, 1] == 0.0
+    assert abs(res.ledger.residual()) <= 1e-12
+
+
+# ---- B6 (b): the cylindrical stack ----------------------------------------------------------------------------------
+def test_cylindrical_stack_single_column_reproduces_radial():
+    from pids_network.exchange.planar_stack import PlanarStack, HEAD, SEEPAGE, NOFLOW, FLUX
+    from pids_network.exchange.radial import RadialRichards
+    w = _ladder()
+    from pids_network.sidecar import parflow_host as ph
+    soil = ph.vg_of(w.box("pad", "loam", 0.25))
+    r_eq = np.sqrt(0.05 / np.pi)
+    ref = RadialRichards(soil, r_eq, 0.5, n=96, geometry="cylindrical")
+    ref.set_initial(-0.4)
+    st = PlanarStack(soil, r_eq, 0.5, m=1, n=96, geometry="cylindrical")
+    st.set_initial(-0.4)
+    A = ref.A_wall
+    for k, (wall, far) in enumerate([(("head", 0.05), ("dirichlet", -0.4)), (("head", 0.3), ("dirichlet", -0.35)),
+                                      (("seepage", -1 / 14.5), ("dirichlet", -0.02)), (("noflow", None), ("noflow", None)),
+                                      (("flux", 0.004 * A), ("dirichlet", -0.3))]):
+        ref.advance_to(ref.t + 0.0035, wall=wall, far=far)
+        kd = {"head": HEAD, "seepage": SEEPAGE, "noflow": NOFLOW, "flux": FLUX}[wall[0]]
+        v = np.nan if wall[1] is None else (wall[1] / A if wall[0] == "flux" else wall[1])   # the stack's flux is per unit wall area
+        st.advance([0], 0.0035, [kd], [v], [far[1] if far[0] == "dirichlet" else np.nan])
+        rel = float(np.abs(st.psi[0] - ref.psi).max() / np.abs(ref.psi).max())
+        assert rel <= 1e-12, (k, rel)
+        assert st.I_wall[0] == pytest.approx(ref.I_wall, rel=1e-12, abs=1e-18) and st.I_far[0] == pytest.approx(ref.I_far, rel=1e-12, abs=1e-18)
+    assert st.ledger_closure([0])[0] == pytest.approx(ref.ledger_closure, rel=1e-6, abs=1e-14)
+    assert st.storage_cols([0])[0] == pytest.approx(ref.storage, rel=1e-12)
+
+
+def test_planar_stack_default_is_unchanged():
+    from pids_network.exchange.planar_stack import PlanarStack
+    st = PlanarStack(_loam_soil(), 0.125, 0.5, m=2, n=16)
+    assert st.geometry == "planar" and np.all(st.A_f == 1.0) and st.A_wall == 1.0 and np.allclose(st.V, np.diff(st.r_f))
+
+
+def _loam_soil():
+    w = _ladder()
+    from pids_network.sidecar import parflow_host as ph
+    return ph.vg_of(w.box("pad", "loam", 0.25))
