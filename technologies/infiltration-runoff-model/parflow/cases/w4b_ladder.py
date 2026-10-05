@@ -55,6 +55,48 @@ def rain_of(t):
     return RATE if t < STORM - 1e-9 else 0.0
 
 
+# ---- W4b-2 B1 (prereg 2026-10-05 §4): a rain schedule of disjoint pulses ((t0, t1, rate), ...) ------------------------
+SINGLE = ((0.0, STORM, RATE),)                                    # the references' storm as a schedule
+
+
+def rain_fn(schedule):
+    """t -> the rain rate [m/d]: pulse (t0, t1, r) is on for t0 - 1e-9 <= t < t1 - 1e-9 (SINGLE equals `rain_of` for t >= 0)."""
+    sched = tuple((float(a), float(b), float(r)) for a, b, r in schedule)
+    for (a0, b0, _r0), (a1, _b1, _r1) in zip(sched, sched[1:]):
+        if a1 < b0 - 1e-12:
+            raise ValueError("rain pulses must be sorted and disjoint")
+
+    def f(t):
+        for a, b, r in sched:
+            if a - 1e-9 <= t < b - 1e-9:
+                return r
+        return 0.0
+    return f
+
+
+def schedule_switches(schedule, extra=()):
+    """Every pulse edge after t = 0 and the `extra` registered boundaries, sorted and unique (the coupler's switch_times)."""
+    return sorted({float(x) for a, b, _r in schedule for x in (a, b) if x > 1e-12} | {float(x) for x in extra})
+
+
+def schedule_depth(schedule):
+    """The rain depth [m] of a schedule."""
+    return float(sum((float(b) - float(a)) * float(r) for a, b, r in schedule))
+
+
+def schedule_end(schedule):
+    """The last raining instant (the storm/recession split of the diagnostics)."""
+    return float(max(float(b) for _a, b, r in schedule if float(r) > 0))
+
+
+def top_storage(cfg, press, satur, cells):
+    """W4b-2 B4: ParFlow's storage terms (phi S + Ss S p) V summed over the TOP-layer cells `cells` (j, i) [m^3]; satur None
+    = van Genuchten of `press` (the initial state)."""
+    satur = ph.saturation_of_pressure(cfg, press) if satur is None else satur
+    phi, k, vol = ph.vg_of(cfg).theta_s, cfg.nz - 1, cfg.dx * cfg.dy * float(cfg.thick[0])
+    return float(sum((satur[k, j, i] * phi + ph.SS * satur[k, j, i] * press[k, j, i]) * vol for (j, i) in cells))
+
+
 def a3_profile():
     """The A3-like skin at H = 1 m (D2 sensitivity): 2 mm top, growth 1.5, capped, NZ 16."""
     return g0_profiles.dz_profile(t_top=0.002, g=1.5, dz_max=0.3, H=1.0, NZ=16)
@@ -71,14 +113,14 @@ def box(kind, soil, dx, sumps=False, liner=True, skin=False, velocities=False):
         cells = tuple((j, CONTOUR_SUMP_COL) for j in range(10)) if sumps else ()
         return ph.HostConfig(soil=soil, nx=nx, ny=10, nz=16, L=3.0, W=2.0, H=1.0, thick=thick, tfg=True, sump_cells=cells,
                              liner=liner, band_depth=(thick[0], CONTOUR_D), velocities=velocities, contour=0.02)
-    if kind == "pad":
+    if kind in ("pad", "pad_open"):                                 # W4b-2 B2: the open trench is on the same host
         ny, W, kw = 24, 4.8, dict(pad=dict(PAD), y_upper="flux0")
     else:
         ny, W, kw = 20, 4.0, dict(y_upper="seepage", toe_drop=0.35)
     if sumps and abs(dx - 0.25) > 1e-12:
         raise ValueError("the sump line is defined at DX 0.25")
     cells = tuple((j, SUMP_COL) for j in SUMP_ROWS) if sumps else ()
-    depth = 0.65 if kind == "pad" else 0.30
+    depth = 0.65 if kind in ("pad", "pad_open") else 0.30
     return ph.HostConfig(soil=soil, nx=nx, ny=ny, nz=16, L=3.0, W=W, H=1.0, thick=thick, tfg=True, sump_cells=cells,
                          liner=liner, band_depth=(thick[0], depth), velocities=velocities, **kw)
 
@@ -88,7 +130,7 @@ def lanes(cfg, kind):
     plane's x = L edge by row (one lane)."""
     if kind == "contour":
         return dict(all=list(range(cfg.ny)))
-    if kind == "pad":
+    if kind in ("pad", "pad_open"):
         gap = [int(i) for i in cfg.geo["gap_cols"]]
         trench = [int(i) for i in pad_geometry.cols_in(1.35, 1.65, cfg.nx, cfg.dx)] if cfg.nx == 48 else [SUMP_COL]
         rest = [i for i in range(cfg.nx) if i not in gap and i not in trench]
@@ -795,6 +837,9 @@ def chain(cfg, kind, S_drain, r_out=R_OUT, far="ring", profile="continuous"):
     if kind == "pad":
         rows_seg = [[j] for j in range(18)] + [[18, 19, 20]]
         D, L_tot = 0.65, 4.2
+    elif kind == "pad_open":                                      # W4b-2 §2.2: sb1, the fill on through pad rows 21-22
+        rows_seg = [[j] for j in range(18)] + [[18, 19, 20], [21], [22]]
+        D, L_tot = 0.65, 4.6
     else:
         rows_seg = [[j] for j in range(19)]
         D, L_tot = 0.30, 3.8
@@ -816,12 +861,20 @@ def chain(cfg, kind, S_drain, r_out=R_OUT, far="ring", profile="continuous"):
     if kind == "pad":
         net.add_outlet(len(segs) - 1, Blocked())
         outlet = dict(kind="Blocked")
+    elif kind == "pad_open":                                      # the daylight: the lip at the pad surface at the trench's END
+        z_out = float(z[rows_seg[-1][0]]) - float(cfg.pad["pad_sy"]) * cfg.dy / 2
+        net.add_outlet(len(segs) - 1, FreeOutfall(z_out=z_out, L_end=cfg.dy, K=K_F))
+        outlet = dict(kind="FreeOutfall", z_out=z_out, L_end=cfg.dy, K=K_F, lip_below_row22=float(z[rows_seg[-1][0]]) - z_out)
     else:
         z_out = float(z[cfg.ny - 1]) - (D if profile == "continuous" else 0.5 * float(cfg.thick[0]))
         net.add_outlet(len(segs) - 1, FreeOutfall(z_out=z_out, L_end=cfg.dy))
         outlet = dict(kind="FreeOutfall", z_out=z_out, L_end=cfg.dy, K=K_F, lip_below_row18=float(z[cfg.ny - 2]) - z_out)
     spill_to = {c: EXIT for cs in seg_sump.values() for c in cs}
     return_to = {k: EXIT for k in range(len(segs))}                  # prereg §7-4: a full segment's overflow runs to the exit
+    if kind == "pad_open":                                           # W4b-2 §2.2: a pad segment's overflow daylights on its own top cell
+        for k, rows in enumerate(rows_seg):
+            if rows[0] > EXIT[0] + 1:
+                return_to[k] = (rows[0], SUMP_COL)
     far_field = None if far == "kernel" else dict(cells=seg_ring, weights="uniform" if far == "ring_uniform" else "thickness")
     info = dict(n_segments=len(segs), n_f_eff=n_f, D=D, L_total=L_tot, V_max_total=float(net.V_max().sum()), outlet=outlet,
                 far=far, r_out=r_out, ring_cols=list(ring_cols), kernel_cols=list(KERNEL_COLS), profile=profile,
@@ -876,16 +929,24 @@ ITERATES_SCHEMA = dict(                                           # iterates.jso
 
 def coupler_for(cfg, kind, S_drain, host, far="ring", r_out=R_OUT, refine=1.0, entry_gate=True, mapping="band", submodel_dt_frac=1.0 / 64,
                 elevation=False, profile="continuous", picard=None, drain_down=None, feedback=None, archive_iterates=False, prescribed=None,
-                capacity_law="registered", min_chunk_frac=None, contact="lumped"):
+                capacity_law="registered", min_chunk_frac=None, contact="lumped", rain_schedule=None, extra_switches=()):
     """The coupled run's Coupler on `host` (run_coupled's construction; W4b-1e M21 builds its fixed-history coupler here with
-    `prescribed`, so the two cannot drift apart). Returns (coupler, net, chain info, rain, drain_down?)."""
+    `prescribed`, so the two cannot drift apart). Returns (coupler, net, chain info, rain, drain_down?). W4b-2 B1:
+    `rain_schedule` ((t0, t1, rate), ...) replaces the single storm (None: `rain_of`, switch [STORM], bit-identical);
+    `extra_switches` are registered schedule boundaries without a rain change."""
     net, seg_sump, seg_kernel, z_rim, spill_to, far_field, info, return_to = chain(cfg, kind, S_drain, r_out=r_out, far=far, profile=profile)
     sub = dict(soil=ph.vg_of(cfg), n=N_SUB, r_out=r_out)
     dd = drain_down is not None                                   # W4b-1c T2': no rain, the chain filled at t = 0
-    rain = (lambda t: 0.0) if dd else rain_of
+    if dd:
+        rain, switches = (lambda t: 0.0), []
+    elif rain_schedule is None and not extra_switches:
+        rain, switches = rain_of, [STORM]
+    else:
+        sched = SINGLE if rain_schedule is None else rain_schedule
+        rain, switches = rain_fn(sched), schedule_switches(sched, extra_switches)
     c = Coupler(host, net, seg_sump, seg_kernel, z_rim, submodel=sub, dt_h=ph.rnd((DT_REC if dd else DT_STORM) * refine), spill_to=spill_to, return_to=return_to,
                 d_s=D_S, dt_h_fn=lambda t: ph.rnd((DT_STORM if rain(t) > 0 else DT_REC) * refine),
-                adaptive_ratio=0.3 * refine, switch_times=([] if dd else [STORM]), drain_q_hat_weight=0.0, drain_policy=POLICY,
+                adaptive_ratio=0.3 * refine, switch_times=switches, drain_q_hat_weight=0.0, drain_policy=POLICY,
                 chunk_rule_extrapolate=True, chunk_rule_margin=0.05, d_s_full=0.0, far_field=far_field,
                 entry_gate=entry_gate, exchange_correction=True, mapping=mapping, submodel_dt_frac=submodel_dt_frac,
                 elevation=elevation, picard=picard, feedback=feedback, archive_iterates=archive_iterates, prescribed=prescribed,
@@ -898,7 +959,8 @@ def coupler_for(cfg, kind, S_drain, host, far="ring", r_out=R_OUT, refine=1.0, e
 def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, entry_gate=True, log=None, mapping="band",
                 submodel_dt_frac=1.0 / 64, elevation=False, profile="continuous", picard=None, drain_down=None, feedback=None,
                 archive_iterates=False, checkpoints=False, start=None, src_dir=None, schedule=None, t_end=None, host_tol_factor=1.0,
-                ic=None, capacity_law="registered", min_chunk_frac=None, contact="lumped"):
+                ic=None, capacity_law="registered", min_chunk_frac=None, contact="lumped", rain_schedule=None, extra_switches=(),
+                top_cells=None):
     """One coupled run (prereg §2): the pond-only drain with the ladder, the adaptive chunk on the extrapolated
     inflow with the 5 % margin, snapped to the rain switch, one clock; the chain with the two-part wall and the
     exchange correction; the far-field option `far` (ring | kernel | ring_uniform | ring_1m). `refine` scales the
@@ -906,19 +968,33 @@ def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, ent
     `archive_iterates` writes iterates.json (M17), `checkpoints` writes checkpoints/c<row>.npz per chunk start (M18;
     row = the chunk's index in the archived series, 1-based), `start` / `src_dir` / `schedule` / `t_end` replay from a
     checkpoint (the host restored through restore_from before any chunk). W4b-1d-tol M19: `host_tol_factor` scales the
-    host's residual tolerance on every ladder rung (a labelled diagnostic; 1.0 = the registered deck)."""
+    host's residual tolerance on every ladder rung (a labelled diagnostic; 1.0 = the registered deck). W4b-2 B1 / B4:
+    `rain_schedule` / `extra_switches` (coupler_for; a schedule needs `t_end`); `top_cells` records `top_storage` over those
+    top-layer cells at every chunk boundary (the chunk-start snapshot; the end state)."""
+    if rain_schedule is not None and t_end is None:
+        raise ValueError("a rain schedule needs t_end")
     host = ph.ParFlowHost(cfg, wd, ic=(("hydrostatic", Z_WT) if ic is None else ic), tol_factor=host_tol_factor)   # W4b-1f: `ic` for the contour twin
     c, net, info, rain, dd = coupler_for(cfg, kind, S_drain, host, far=far, r_out=r_out, refine=refine, entry_gate=entry_gate, mapping=mapping,
                                          submodel_dt_frac=submodel_dt_frac, elevation=elevation, profile=profile, picard=picard,
                                          drain_down=drain_down, feedback=feedback, archive_iterates=archive_iterates, capacity_law=capacity_law,
-                                         min_chunk_frac=min_chunk_frac, contact=contact)
+                                         min_chunk_frac=min_chunk_frac, contact=contact, rain_schedule=rain_schedule,
+                                         extra_switches=extra_switches)
     t_end = (T_DD if dd else T_END) if t_end is None else float(t_end)
+    storm_end = STORM if rain_schedule is None else schedule_end(rain_schedule)
     on_start = None
+    hooks, top_series = [], []
     if checkpoints:
         ckdir = os.path.join(wd, "checkpoints")
         os.makedirs(ckdir, exist_ok=True)
-        def on_start(k, ck):                                      # c<row>: the state at the START of series row k + 1
+        def _ck(k, ck):                                           # c<row>: the state at the START of series row k + 1
             np.savez(os.path.join(ckdir, f"c{k + 1:04d}.npz"), ck=np.array(ck, dtype=object))
+        hooks.append(_ck)
+    if top_cells is not None:
+        hooks.append(lambda k, ck: top_series.append((float(ck["t"]), top_storage(cfg, ck["host"]["press"], ck["host"]["satur"], top_cells))))
+    if hooks:
+        def on_start(k, ck):
+            for f in hooks:
+                f(k, ck)
     t0 = time.perf_counter()
     res = c.run(t_end=t_end, rain=rain, V0=(net.V_max() * float(drain_down) if (dd and start is None) else None),
                 start=start, src_dir=src_dir, schedule=schedule, on_chunk_start=on_start)
@@ -927,8 +1003,10 @@ def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, ent
     ln = lanes(cfg, kind)
     rows = host.rows
     scale = L["rain"] if L["rain"] > 0 else max(float(L.get("V0", 0.0)), 1e-30)   # a drain-down has no rain: the books against V0
-    i6 = int(np.argmin(np.abs(res.times - STORM)))
-    m_s = res.times[1:] <= STORM + 1e-9
+    if top_cells is not None:
+        top_series.append((float(host.t), top_storage(cfg, host.press, host.satur, top_cells)))
+    i6 = int(np.argmin(np.abs(res.times - storm_end)))
+    m_s = (res.times[1:] <= STORM + 1e-9) if rain_schedule is None else np.array([rain(t) > 0 for t in res.times[:-1]], bool)
     dts = np.diff(res.times)
     out = dict(construction=info, mapping=mapping, submodel_dt_frac=submodel_dt_frac, refine=refine, elevation=bool(elevation), host_tol_factor=float(host_tol_factor),
                capacity_law=capacity_law, min_chunk_frac=min_chunk_frac, contact=contact, seal_footprint=bool(getattr(cfg, "seal_footprint", False)),
@@ -937,7 +1015,7 @@ def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, ent
                feedback_iters_mean=float(res.fb_iters[1:].mean()) if feedback else 0.0, feedback_iters_max=int(res.fb_iters[1:].max()) if feedback else 0,
                feedback_flagged=int(L.get("feedback_flagged", 0)), feedback_halvings=int(L.get("feedback_halvings", 0)),
                feedback_host_restores=int(L.get("feedback_host_restores", 0)), feedback_resid_max=float(res.fb_resid[1:].max()) if feedback else 0.0,
-               feedback_flagged_rec=int(res.fb_flag[1:][res.times[1:] > STORM + 1e-9].sum()) if feedback else 0,
+               feedback_flagged_rec=int(res.fb_flag[1:][res.times[1:] > storm_end + 1e-9].sum()) if feedback else 0,
                picard_iters_mean=float(res.picard_iters[1:].mean()) if res.picard_iters.size > 1 else 0.0,
                picard_change_max=float(res.picard_change[1:].max()) if res.picard_change.size > 1 else 0.0,
                picard_shift_max=float(res.picard_shift[1:].max()) if res.picard_shift.size > 1 else 0.0,
@@ -947,7 +1025,7 @@ def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, ent
                exchange_wet_storm_m3=float((res.exchange_wet[1:] * dts)[m_s].sum()), exchange_dry_storm_m3=float((res.exchange_dry[1:] * dts)[m_s].sum()),
                exchange_wet_rec_m3=float((res.exchange_wet[1:] * dts)[~m_s].sum()), exchange_dry_rec_m3=float((res.exchange_dry[1:] * dts)[~m_s].sum()),
                timing={k: float(v) for k, v in c.timing.items()},
-               rain_m3=L["rain"], rain_err_m3=L["rain"] - (0.0 if dd else RATE * STORM * cfg.L * cfg.W), wall_s=wall,
+               rain_m3=L["rain"], rain_err_m3=L["rain"] - (0.0 if dd else (RATE * STORM if rain_schedule is None else schedule_depth(rain_schedule)) * cfg.L * cfg.W), wall_s=wall,
                chunks=len(rows), chunk_min_d=float(min(r["dt"] for r in rows)), chunk_max_d=float(max(r["dt"] for r in rows)),
                retried=H["retried"], retried_frac=H["retried"] / len(rows), rejected=L["rejected"], trips_accepted=L["trips_accepted"],
                over_pond_on_trip_m3=L["over_pond_on_trip"], p_top_min_sump=H["p_top_min_sump"], dry_out=host.dry_out,
@@ -989,8 +1067,8 @@ def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, ent
     if kind == "fo":
         idx = int(np.argmin(np.abs(res.times - t_end)))
         out["vessel_fill_end"] = float(res.V_seg[idx].sum() / info["V_max_total"])
-        out["vessel_fill_storm_end"] = float(res.V_seg[int(np.argmin(np.abs(res.times - STORM)))].sum() / info["V_max_total"])
-        rec = res.V_seg[res.times >= STORM - 1e-9]
+        out["vessel_fill_storm_end"] = float(res.V_seg[int(np.argmin(np.abs(res.times - storm_end)))].sum() / info["V_max_total"])
+        rec = res.V_seg[res.times >= storm_end - 1e-9]
         out["vessel_fill_min_recession"] = float(rec.sum(axis=1).min() / info["V_max_total"]) if rec.size else float("nan")
         out.update(fo_quantities(res.times, res.V_seg, res.outlet_vol, S_drain))
     if dd:
@@ -1007,7 +1085,10 @@ def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, ent
               fb_iters=res.fb_iters, fb_resid=res.fb_resid, fb_flag=res.fb_flag, fb_halvings=res.fb_halvings, fb_omega=res.fb_omega,
               fb_shift=res.fb_shift, fb_host_restores=res.fb_host_restores, feedback_log=json.dumps(c.fb_log),
               network_inflow=res.network_inflow, network_full=res.network_full, coupler_ledger=json.dumps(L),
+              link_vol=res.link_vol, top_storage=np.array(top_series, float).reshape(-1, 2),
               lane_gap=np.array(ph.lane_series(rows, ln.get("gap", ln["all"]))), lane_all=np.array(ph.lane_series(rows, ln["all"])))
+    if top_cells is not None:
+        out["top_storage"] = [[float(a), float(b)] for a, b in top_series]
     if archive_iterates:
         with open(os.path.join(wd, "iterates.json"), "w") as f:
             json.dump(dict(names=c.fb_iterates_names, band=[int(b) for b in host.band], sids=[s.sid for s in net.segments],
@@ -1019,15 +1100,16 @@ def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, ent
     return out, res, host
 
 
-def run_control(cfg_featureless, kind, wd, times, log=None, ic=None):
-    """The matched featureless control: the same host without the sump line, replaying the coupled run's chunks."""
+def run_control(cfg_featureless, kind, wd, times, log=None, ic=None, rain_schedule=None):
+    """The matched featureless control: the same host without the sump line, replaying the coupled run's chunks (W4b-2 B1:
+    under `rain_schedule` when given)."""
     host = ph.ParFlowHost(cfg_featureless, wd, ic=(("hydrostatic", Z_WT) if ic is None else ic))
     t0 = time.perf_counter()
-    rows = ph.drive_schedule(host, times, rain_of)
+    rows = ph.drive_schedule(host, times, rain_of if rain_schedule is None else rain_fn(rain_schedule))
     wall = time.perf_counter() - t0
     H = host.ledger()
     ln = lanes(cfg_featureless, kind)
-    rain = RATE * STORM * cfg_featureless.L * cfg_featureless.W
+    rain = (RATE * STORM if rain_schedule is None else schedule_depth(rain_schedule)) * cfg_featureless.L * cfg_featureless.W
     out = dict(wall_s=wall, chunks=len(rows), retried=H["retried"], resid_over_rain=H["resid"] / rain, rain_m3=rain,
                schedule_identity=bool(np.allclose([r["t0"] + r["dt"] for r in rows], np.asarray(times)[1:], atol=1e-9)),
                pond_peak_m=float(max(max(r["pond_sump"]) if r["pond_sump"] else 0.0 for r in rows)), ic_check=host.ic_check,
@@ -1047,9 +1129,10 @@ def pair(out, tag, cfg, kind, S_drain, log, control=True, ic_of=None, **kw):
     if not control:
         return dict(coupled=cpl)
     cfg_ctl = box(kind, cfg.soil, cfg.dx, sumps=False, liner=True, skin=(cfg.thick[0] < 0.01))
-    ctl = run_control(cfg_ctl, kind, fresh(os.path.join(out, tag + "_ctl")), res.times, log=log, ic=(ic_of(cfg_ctl) if ic_of else None))
+    ctl = run_control(cfg_ctl, kind, fresh(os.path.join(out, tag + "_ctl")), res.times, log=log, ic=(ic_of(cfg_ctl) if ic_of else None),
+                      rain_schedule=kw.get("rain_schedule"))
     d = dict(coupled=cpl, control=ctl)
-    if kind == "pad":
+    if kind in ("pad", "pad_open"):
         d["dQ_gap_m3"] = ctl["gap_m3"] - cpl["gap_m3"]
         d["dQ_all_m3"] = ctl["all_m3"] - cpl["all_m3"]
         d["dQ_gap_over_S_drain"] = d["dQ_gap_m3"] / S_drain

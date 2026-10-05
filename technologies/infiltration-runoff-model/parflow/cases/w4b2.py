@@ -1,0 +1,236 @@
+#!/usr/bin/env python3
+"""W4b-2 (docs/plans/2026-10-05-W4b-2-transfer-V8-V4-N-prereg.md): the transfer rungs on the scoped baseline.
+
+    V8      the clay two-storm pad, open (sb1) and amputated (sb3), at L1 / L2 -> W4b2_V8_<run>.json
+    Nref    the non-filling event's resolved references (loam sb3 amp864 + base, 0.08 d storm, 10x frames) -> W4b2_Nref.json
+    N       the represented non-filling event (the scoped baseline exactly) at L1 / L2 / L4 -> W4b2_N_<lv>.json
+    V4      the RC drywell (M5) and its free-outlet control, {clay, loam} x {dry, wet}, L1 / L2 -> W4b2_V4_<run>.json
+    V4long  the long storm, coupled, L1 (informative) -> W4b2_V4long_<run>.json
+    summary the gates and readings -> W4b2_gates.json
+
+Every run directory is fresh (an existing one is moved aside, never overwritten); a JSON once written is not rewritten.
+Earlier packages' archives are read only.
+
+    PARFLOW_DIR=~/parflow/install .venv/bin/python parflow/cases/w4b2.py --stage V8 --only open_L1 --out ~/parflow-runs/w4b2
+"""
+import argparse
+import json
+import os
+import sys
+import time
+
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.normpath(os.path.join(HERE, "..", "..", "network")))
+
+import w4b_ladder as w                                             # noqa: E402
+import w4b1h as h                                                  # noqa: E402  (M26, the scoped baseline's pieces)
+
+PREREG = "docs/plans/2026-10-05-W4b-2-transfer-V8-V4-N-prereg.md"
+OUT = os.path.expanduser("~/parflow-runs/w4b2")
+SERIES = os.path.normpath(os.path.join(HERE, "..", "..", "validation", "sanity", "reference_series"))
+L = 1e-3
+LEVELS = {"L1": 1.0, "L2": 0.5, "L4": 0.25}
+
+# ---- V8 (prereg §2.2) -----------------------------------------------------------------------------------------------
+V8_SCHEDULE = ((0.0, 0.3, w.RATE), (0.5, 0.8, w.RATE))
+V8_EXTRA = (1.0,)                                                  # the CQ windows' end: a schedule boundary
+V8_T_END = 1.1
+V8_REF = dict(open="bp1_2s_open", amp="bp1_2s_amp")
+V8_ROWS = dict(open=23, amp=21)                                    # the fill's rows: 0-22 (sb1), 0-20 (sb3)
+PHI_F = 0.43
+P_BOX = dict(open=PHI_F * 0.25 * 4.6 * 1.0, amp=PHI_F * 0.25 * 4.2 * 1.0)   # the reference fill boxes' pore volume [m^3]
+V8_CRIT = dict(ratio=(1.07, 1.37), s_eq_min=0.98, gain_max=0.05, gap_max=0.01)
+V8_PRED = dict(ratio=(1.15, 1.35), s_eq=(0.97, 1.0), gain=(0.01, 0.03))
+
+
+def _npz(name):
+    return np.load(os.path.join(SERIES, f"{name}.npz"), allow_pickle=True)
+
+
+def _exact_index(times, t, tol=1e-9):
+    idx = np.flatnonzero(np.abs(np.asarray(times, float) - t) <= tol)
+    if idx.size != 1:
+        raise ValueError(f"t = {t} is not a boundary of the series")
+    return int(idx[0])
+
+
+def cq_windows(times, cq_cum):
+    """The B' windows: storm 1 owns (0, 0.50), storm 2 owns (0.50, 1.00); both ends must be series boundaries."""
+    i5, i10 = _exact_index(times, 0.5), _exact_index(times, 1.0)
+    cq = np.asarray(cq_cum, float)
+    s1, s2 = float(cq[i5] - cq[0]), float(cq[i10] - cq[i5])
+    return dict(storm1=s1, storm2=s2, ratio=(s2 / s1 if s1 > 0 else float("nan")))
+
+
+def s_eq(Vt, S_drain, P_box):
+    """The reference's mean-saturation observable rebuilt from the vessel's deficit (prereg §2.2)."""
+    return 1.0 - (S_drain - Vt) / P_box
+
+
+def storm2_gain(times, Vt, S_drain):
+    """The blocked trench's storm-2 gain: the reference's formula (S_drain - V(0.50)) / max V[0, 0.50] and the literal
+    (max V[0.50, end] - V(0.50)) / max V[0, 0.50]."""
+    i5 = _exact_index(times, 0.5)
+    Vt = np.asarray(Vt, float)
+    m1 = float(Vt[:i5 + 1].max())
+    return dict(formula=(S_drain - Vt[i5]) / m1, literal=(float(Vt[i5:].max()) - Vt[i5]) / m1, V_0p5=float(Vt[i5]), max_s1=m1)
+
+
+def ref_v8():
+    """The V8 references' readings recomputed from the archived series (prereg §0.2)."""
+    out = {}
+    for which, name in V8_REF.items():
+        z = _npz(name)
+        t, V, S = np.asarray(z["times"], float), np.asarray(z["vessel_V"], float), np.asarray(z["vessel_S"], float)
+        sd = float(z["s_drain"])
+        i5 = _exact_index(t, 0.5)
+        r = dict(s_drain=sd, vessel_S_0p5=float(S[i5]), V_over_S_0p5=float(V[i5] / sd), P_box_check=sd / (1.0 - float(S[0])))
+        r.update(cq_windows(t, z["cq_cum"]))
+        g = storm2_gain(t, V, sd)
+        r.update(gain_formula=g["formula"], gain_literal=g["literal"])
+        out[which] = r
+    return out
+
+
+def top_storage(cfg, press, satur, cells):
+    return w.top_storage(cfg, press, satur, cells)
+
+
+def v8_cfg(which):
+    """The clay pad under M23 + M26 (a): the tail seal through the fill's last row (sb1: pad rows 21-22 too)."""
+    from dataclasses import replace
+    cfg = w.box("pad", "clay", 0.25, sumps=True, velocities=True)
+    tail = tuple((j, w.SUMP_COL) for j in range(len(w.SUMP_ROWS), V8_ROWS[which]))
+    return replace(cfg, seal_footprint=True, seal_extra=tail)
+
+
+def v8_top_cells(which):
+    return tuple((j, w.SUMP_COL) for j in range(V8_ROWS[which]))
+
+
+def v8_drain(which):
+    """(S_eff, C_top): the reference's own S_drain less the open top cells' clay capacity from the hydrostatic IC."""
+    cfg = v8_cfg(which)
+    S = float(_npz(V8_REF[which])["s_drain"])
+    C = h.m26_capacity(cfg, ("hydrostatic", w.Z_WT), v8_top_cells(which))
+    return S - C, C
+
+
+V8_LINK = 18                                                       # the link [18, 19, 20] -> [21]: the y = 4.2 meter plane (sb1)
+
+
+def v8_readings(which, times, V_net, top, link_vol, S_drain):
+    """The V8 readings of one represented run from its archived series: the vessel V_tot = V_net + dS_top at every chunk
+    boundary (the M26 contract), S_eq(0.50), and the open run's CQ windows through the meter plane's link or the blocked
+    run's storm-2 gain (prereg §2.2)."""
+    t = np.asarray(times, float)
+    top = np.asarray(top, float).reshape(-1, 2)
+    if top.shape[0] != t.size or np.abs(top[:, 0] - t).max() > 1e-9:
+        raise ValueError("the top-storage probe is not on the chunk boundaries")
+    dS_top = top[:, 1] - top[0, 1]
+    Vt = np.asarray(V_net, float) + dS_top
+    i5 = _exact_index(t, 0.5)
+    r = dict(V_tot_0p5=float(Vt[i5]), V_tot_over_S_0p5=float(Vt[i5] / S_drain), dS_top_0p5=float(dS_top[i5]),
+             V_net_0p5=float(np.asarray(V_net, float)[i5]), s_eq_0p5=float(s_eq(Vt[i5], S_drain, P_BOX[which])),
+             V_tot_max=float(Vt.max()), V_tot_end=float(Vt[-1]))
+    if which == "open":
+        cq = np.concatenate([[0.0], np.cumsum(np.asarray(link_vol, float)[1:, V8_LINK])])
+        r.update(cq_windows(t, cq))
+        r["cq_tail"] = float(cq[-1] - cq[_exact_index(t, 1.0)])
+        r["cq_total"] = float(cq[-1])
+    else:
+        g = storm2_gain(t, Vt, S_drain)
+        r.update(gain_formula=float(g["formula"]), gain_literal=float(g["literal"]), max_s1=g["max_s1"])
+    return r
+
+
+def v8_runs():
+    return [(f"{which}_{lv}", which, lv) for which in ("open", "amp") for lv in ("L1", "L2")]
+
+
+def _scoped_kw(lv):
+    """The scoped baseline's coupler settings (w4b1h.stage_D) at one level."""
+    return dict(refine=LEVELS[lv], submodel_dt_frac=1.0 / 64, mapping="layers", elevation=True, profile="discrete",
+                feedback=dict(w.FEEDBACK_1D), capacity_law="axial", min_chunk_frac=0.5, contact="lumped")
+
+
+def g_run(cpl, ctl, z, led):
+    """G-run (prereg §3.1): the host's books, the network's closure, the control's schedule identity, the sub-models' closure."""
+    import w4b1e_timing as tm
+    vals = dict(host_resid_over_rain=float(cpl["resid_over_rain"]), network_closure_m3=float(tm.network_closure(z, led)),
+                schedule_identity=bool(ctl["schedule_identity"]) if ctl is not None else None,
+                submodel_closure=float(cpl["submodel_closure_max_over_chunks"]))
+    ok = (abs(vals["host_resid_over_rain"]) <= 1e-3 and abs(vals["network_closure_m3"]) <= 1e-8
+          and (vals["schedule_identity"] is not False) and vals["submodel_closure"] <= 1e-8)
+    return dict(values=vals, passes=bool(ok))
+
+
+def stage_V8(out, only=None, log=print):
+    """V8 (prereg §2.2): open (sb1) and amputated (sb3), clay, the two storms, at L1 / L2, each with its matched control."""
+    import w4b1dd_diag as dd
+    import w4b1f_loam as fl
+    import w4b1g as g
+    ref = ref_v8()
+    for name, which, lv in v8_runs():
+        if only and name not in only.split(","):
+            continue
+        if fl._load_json(out, f"W4b2_V8_{name}") is not None:
+            continue
+        cfg = v8_cfg(which)
+        S_eff, C = v8_drain(which)
+        S_drain = S_eff + C
+        kind = "pad_open" if which == "open" else "pad"
+        tag = f"V8_{name}"
+        for t_ in (tag, tag + "_ctl"):
+            dd._fresh_dir(out, t_)
+        t0 = time.perf_counter()
+        d = w.pair(out, tag, cfg, kind, S_eff, log, rain_schedule=V8_SCHEDULE, extra_switches=V8_EXTRA, t_end=V8_T_END,
+                   top_cells=v8_top_cells(which), **_scoped_kw(lv))
+        z = fl._npz(os.path.join(out, tag, "coupled.npz"))
+        led = fl._json(z, "coupler_ledger")
+        cpl, ctl = d["coupled"], d["control"]
+        rd = v8_readings(which, z["times"], np.asarray(z["V_seg"], float).sum(axis=1), z["top_storage"], z["link_vol"], S_drain)
+        gap = float(cpl["exchange_gap_after_over_exchange"])
+        res = dict(run=name, which=which, level=lv, prereg=PREREG, S_drain=S_drain, S_eff=S_eff, C_top=C, wall_s=time.perf_counter() - t0,
+                   readings=rd, reference=ref[which], exchange_gap_after_over_exchange=gap, G_gap=bool(gap <= V8_CRIT["gap_max"]),
+                   G_run=g_run(cpl, ctl, z, led),
+                   G_M26=dict(C_top=C, V_max_total=float(cpl["V_max_total_m3"]), sum_ok=bool(abs(cpl["V_max_total_m3"] - S_eff) <= 1e-9)),
+                   flags=g.flag_table(z), ledger=led, dQ_gap_m3=d.get("dQ_gap_m3"), dQ_all_m3=d.get("dQ_all_m3"),
+                   coupled={k: v for k, v in cpl.items() if not isinstance(v, (list, dict))},
+                   control={k: v for k, v in ctl.items() if not isinstance(v, (list, dict))})
+        if which == "open":
+            res["criteria"] = dict(ratio=bool(V8_CRIT["ratio"][0] <= rd["ratio"] <= V8_CRIT["ratio"][1]), s_eq=bool(rd["s_eq_0p5"] >= V8_CRIT["s_eq_min"]))
+            res["predictions"] = dict(ratio=bool(V8_PRED["ratio"][0] <= rd["ratio"] <= V8_PRED["ratio"][1]),
+                                      s_eq=bool(V8_PRED["s_eq"][0] <= rd["s_eq_0p5"] <= V8_PRED["s_eq"][1]))
+        else:
+            res["criteria"] = dict(gain=bool(rd["gain_formula"] <= V8_CRIT["gain_max"]))
+            res["predictions"] = dict(gain=bool(V8_PRED["gain"][0] <= rd["gain_formula"] <= V8_PRED["gain"][1]))
+        fl._save_json(out, f"W4b2_V8_{name}", res)
+        msg = (f"ratio {rd['ratio']:.4f} (ref {ref['open']['ratio']:.4f}) S_eq {rd['s_eq_0p5']:.4f}" if which == "open"
+               else f"gain {rd['gain_formula']:.4f} (ref {ref['amp']['gain_formula']:.4f})")
+        log(f"  V8 {name}: {msg}; gap {gap:.2e}; flags {res['flags']['count']}; G-run {res['G_run']['passes']}; {res['wall_s']:.0f} s")
+
+
+STAGES = {"V8": stage_V8}
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--stage", required=True)
+    ap.add_argument("--only", default=None)
+    ap.add_argument("--out", default=OUT)
+    a = ap.parse_args()
+    os.makedirs(a.out, exist_ok=True)
+    for st in a.stage.split(","):
+        fn = STAGES[st]
+        t0 = time.perf_counter()
+        print(f"[{time.strftime('%H:%M:%S')}] stage {st}", flush=True)
+        fn(a.out, only=a.only) if "only" in fn.__code__.co_varnames else fn(a.out)
+        print(f"[{time.strftime('%H:%M:%S')}] stage {st} done in {time.perf_counter() - t0:.0f} s", flush=True)
+
+
+if __name__ == "__main__":
+    main()

@@ -27,6 +27,7 @@ class Result:
     exchange_cum: np.ndarray
     ledger: Ledger
     newton_iters: np.ndarray = field(default_factory=lambda: np.zeros(0, int))
+    link_cum: np.ndarray = field(default_factory=lambda: np.zeros((0, 0)))   # W4b-2 B3: (steps + 1, links) cumulative Q dt, i -> j
 
 
 class NetworkSolver:
@@ -37,6 +38,7 @@ class NetworkSolver:
         self.max_active_passes = max_active_passes
         self._Vmax = net.V_max()
         self._dhdV = net.dh_dV()
+        self.last_link_Q = np.zeros(len(net.links))                # W4b-2 B3: the accepted step's link flows [m^3/d]
 
     # ---- one implicit step ----
     def _newton(self, V_n, dt, S, full):
@@ -100,6 +102,7 @@ class NetworkSolver:
             full = (full | newly_full) & ~release
         V_new = np.where(full, self._Vmax, np.clip(V, 0.0, self._Vmax))
         overflow = np.maximum(overflow, 0.0)
+        self.last_link_Q = net.link_flows(h)[0] if net.links else np.zeros(0)   # at the state the balance was closed on
         return V_new, q_out, overflow, E, iters
 
     # ---- time integration ----
@@ -113,6 +116,7 @@ class NetworkSolver:
         times = [t0]
         Vs, hs, qo, qo_c, ov, ov_c, ex_c, its = [V.copy()], [net.h_of_V(V)], [np.zeros(net.n_outlets)], \
             [np.zeros(net.n_outlets)], [np.zeros(net.n)], [np.zeros(net.n)], [np.zeros(net.n)], [0]
+        lk = np.zeros(len(net.links)); lks = [lk.copy()]
         t = t0
         while t < t_end - 1e-15:
             h_n = net.h_of_V(V)
@@ -128,7 +132,8 @@ class NetworkSolver:
             qo.append(q_out); qo_c.append(led.outlet_cum.copy())
             ov.append(overflow); ov_c.append(led.overflow_cum.copy())
             ex_c.append(led.exchange_cum.copy()); its.append(it)
+            lk = lk + self.last_link_Q * step_dt; lks.append(lk.copy())
         return Result(times=np.array(times), V=np.array(Vs), h=np.array(hs),
                       outlet_rate=np.array(qo), outlet_cum=np.array(qo_c),
                       overflow_rate=np.array(ov), overflow_cum=np.array(ov_c),
-                      exchange_cum=np.array(ex_c), ledger=led, newton_iters=np.array(its))
+                      exchange_cum=np.array(ex_c), ledger=led, newton_iters=np.array(its), link_cum=np.array(lks).reshape(len(lks), len(net.links)))

@@ -122,6 +122,7 @@ class CouplerResult:
     capture: np.ndarray = field(default_factory=lambda: np.zeros(0))          # W4b-1e M21: (chunks + 1,) m^3 captured during each chunk (prescribed)
     seg_capture: np.ndarray = field(default_factory=lambda: np.zeros(0))      # W4b-1e M21: (chunks + 1, n) the same per segment [m^3]
     seg_inflow: np.ndarray = field(default_factory=lambda: np.zeros(0))       # W4b-1e M21: (chunks + 1, n) m^3 delivered to each segment per chunk
+    link_vol: np.ndarray = field(default_factory=lambda: np.zeros((0, 0)))    # W4b-2 B3: (chunks + 1, links) m^3 through each link per chunk (i -> j)
 
     def first_time(self, mask):
         idx = np.flatnonzero(np.asarray(mask))
@@ -965,6 +966,8 @@ class Coupler:
         qvol, s_wet, s_dry, s_far, s_psi, s_wf, s_head, s_dS, s_cl = ([0.0], [np.zeros(n)], [np.zeros(n)], [np.zeros(n)], [np.zeros(n)],
                                                                       [np.zeros(n)], [np.full(n, np.nan)], [np.zeros(n)], [np.zeros(n)])
         s_psi_dry, s_ss, s_us = [np.full(n, np.nan)], [np.zeros(n)], [np.zeros(n)]
+        n_links = len(net.links)
+        lvol = [np.zeros(n_links)]
         pics, picc, picf = [0], [0.0], [0.0]
         fbi, fbr, fbf, fbh, fbo, fbs, fbn = [0], [0.0], [False], [0], [0.0], [0.0], [0]
         runoff_prev = host.runoff_out
@@ -1151,6 +1154,7 @@ class Coupler:
             qvol.append(outlet_chunk); s_wet.append(Ew.copy()); s_dry.append(Ed.copy()); s_far.append(F.copy()); s_psi.append(psi_far.copy())
             s_psi_dry.append(self._diag["far_dry"].copy()); s_ss.append(self._diag["s_sum"].copy()); s_us.append(self._diag["u_sum"].copy())
             s_wf.append(wets.copy()); s_head.append(self._diag["head"].copy()); s_dS.append(self._diag["dS_sub"].copy()); s_cl.append(self._diag["closure"].copy())
+            lvol.append(np.array(res.link_cum[-1], float).copy() if res.link_cum.size else np.zeros(n_links))
             pics.append(n_pic); picc.append(pic_change); picf.append(pic_shift)
             fbi.append(n_fb); fbr.append(fb_resid); fbf.append(fb_flag); fbh.append(halvings); fbo.append(om); fbs.append(fb_shift); fbn.append(n_rest)
             runoff_prev = host.runoff_out
@@ -1181,7 +1185,8 @@ class Coupler:
                              seg_s_sum=np.array(s_ss), seg_u_sum=np.array(s_us),
                              picard_iters=np.array(pics), picard_change=np.array(picc), picard_shift=np.array(picf),
                              fb_iters=np.array(fbi), fb_resid=np.array(fbr), fb_flag=np.array(fbf), fb_halvings=np.array(fbh),
-                             fb_omega=np.array(fbo), fb_shift=np.array(fbs), fb_host_restores=np.array(fbn))
+                             fb_omega=np.array(fbo), fb_shift=np.array(fbs), fb_host_restores=np.array(fbn),
+                             link_vol=np.array(lvol).reshape(len(lvol), n_links))
 
     # ---- W4b-1e M21 (prereg 2026-10-02 §2.1, §8-3, §8-4): the fixed-history mode -------------------------------------
     def _run_prescribed(self, t_end, schedule, V0=None):
