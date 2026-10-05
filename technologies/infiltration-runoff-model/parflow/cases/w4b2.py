@@ -214,7 +214,137 @@ def stage_V8(out, only=None, log=print):
         log(f"  V8 {name}: {msg}; gap {gap:.2e}; flags {res['flags']['count']}; G-run {res['G_run']['passes']}; {res['wall_s']:.0f} s")
 
 
-STAGES = {"V8": stage_V8}
+
+# ---- N: the non-filling event's references (prereg §2.3) -----------------------------------------------------------
+N_STORM, N_T_END = 0.08, 0.38
+N_REF = dict(amp864="loam_feat_w0.3_sb3_pad_ps0.1_sd0.08_g48x24x16", base="loam_base_pad_ps0.1_sd0.08_g48x24x16")
+N_DENSE = 10
+N_FILL = (slice(0, 21), slice(22, 26))                            # the sb3 fill's rows 0-20 x trench columns 22-25 (centre-in-box)
+N_VALID = dict(vessel_frac_max=0.90, top_sat_max=0.99)
+N_PRED = (-20e-3, -3e-3)                                           # represented - reference arrest [m^3]: below by 3-20 L
+
+
+def n_dense_name(name, mult=N_DENSE):
+    return f"{name[:name.rfind('_g')]}_fm{mult}{name[name.rfind('_g'):]}"
+
+
+def _n_run(tag, root, name, storm):
+    """A resolved pad run whose storm lasts `storm` days: `ResolvedRun` with the recession's frame clock moved (its own is
+    the 0.6 d storm's)."""
+    import w4b1f_loam as fl
+
+    class _Run(fl.ResolvedRun):
+        def frame(self, ph, i, velocities=True):
+            d = super().frame(ph, i, velocities)
+            d["t"] = (0.0 if ph == "storm" else storm) + i * self.dump[ph]
+            return d
+    return _Run(tag, root, name=name)
+
+
+def vessel_series(theta, mask, vol):
+    """The reference vessel's storage rise from t = 0 over the fill mask (feature_analysis.vessel_drainable_storage)."""
+    import feature_analysis as fa
+    vol = np.asarray(vol, float)
+    layer_vol = vol[:, 0, 0] if vol.ndim == 3 else vol
+    return fa.vessel_drainable_storage(theta, mask, layer_vol)[0]
+
+
+def top_saturation(satur, mask_top):
+    """Per frame, the mean saturation of the fill's TOP-layer cells (mask_top over (ny, nx) of the top layer)."""
+    satur = np.asarray(satur, float)
+    return np.array([float(satur[t, -1][np.asarray(mask_top, bool)].mean()) for t in range(satur.shape[0])])
+
+
+def n_ref_meter(tag, root, name, storm=N_STORM, history=True):
+    """W4b-1g T's pad meter for a storm of `storm` days: the overlandsum lanes, the storage at t0 / rain-off / end, the
+    closure; for the trench run also the fill's vessel series and its top layer's saturation per frame."""
+    import w4b1f_loam as fl
+    import w4b1g as g
+    run = _n_run(tag, root, name, storm)
+    edges, O = g.overland_intervals(run.dir, [(f"{run.name}_storm", 0.0, run.dump["storm"]), (f"{run.name}_rec", storm, run.dump["rec"])])
+    meta = fl._npz(os.path.join(SERIES, "bp0_loam_amp864.npz"))
+    gap, trench = np.asarray(meta["meta_gap_cols"], int), np.asarray(meta["meta_trench_cols"], int)
+    allc = np.arange(run.nx)
+    monitor = np.array([c for c in allc if c not in set(gap) | set(trench)], int)
+    row = run.ny - 1
+    lanes = dict(gap=g.lane_cumulative(O, gap, row), trench=g.lane_cumulative(O, trench, row), monitor=g.lane_cumulative(O, monitor, row),
+                 all=g.lane_cumulative(O, None, row))
+    total = np.concatenate([[0.0], np.cumsum(O.sum(axis=(1, 2)))])
+    fr = [run.frame("storm", i, False) for i in range(run.nframes["storm"])] + [run.frame("rec", i, False) for i in range(1, run.nframes["rec"])]
+    t = np.array([f["t"] for f in fr])
+    if t.size != edges.size or np.abs(t - edges).max() > 1e-9:
+        raise ValueError(f"{tag}: frame times disagree with the overlandsum intervals")
+    S = np.array([fl.storage(f["press"], f["satur"], run.por, run.ss, run.vol) for f in fr])
+    Pd = np.array([fl.pond_volume(f["press"], run.dx, run.dy) for f in fr])
+    area = run.nx * run.dx * run.ny * run.dy
+    rain = w.RATE * np.minimum(t, storm) * area
+    c = rain - (S - S[0]) - (Pd - Pd[0]) - total
+    i6 = _exact_index(t, storm)
+    out = dict(tag=tag, name=run.name, area=area, n_intervals=int(O.shape[0]), edges=edges.tolist(), rain=float(rain[-1]),
+               lanes_end={k: float(v[-1]) for k, v in lanes.items()}, lanes_rain_off={k: float(v[i6]) for k, v in lanes.items()},
+               total_end=float(total[-1]), off_row=float(total[-1] - lanes["all"][-1]),
+               closure_end=float(c[-1]), closure_rain_off=float(c[i6]), closure_max_abs=float(np.abs(c).max()),
+               lanes_cum={k: v.tolist() for k, v in lanes.items()})
+    if tag != "base":
+        mask = np.zeros(fr[0]["satur"].shape, bool)
+        mask[:, N_FILL[0], N_FILL[1]] = True
+        theta = np.array([f["satur"] * run.por for f in fr])
+        V = vessel_series(theta, mask, run.vol)
+        top = top_saturation(np.array([f["satur"] for f in fr]), mask[-1])
+        out.update(vessel_V=V.tolist(), vessel_peak=float(V.max()), vessel_end=float(V[-1]), t_vessel_peak=float(t[int(np.argmax(V))]),
+                   top_sat=top.tolist(), top_sat_max=float(top.max()), fill_cells=int(mask.sum()))
+    return out
+
+
+def n_validity(meter_f, S_ref):
+    """The §5 case's validity on the reference: the vessel's peak <= 0.90 S_drain and the fill's top layer never saturates."""
+    v = dict(vessel_frac_peak=meter_f["vessel_peak"] / S_ref, top_sat_max=meter_f["top_sat_max"])
+    v["vessel_ok"] = bool(v["vessel_frac_peak"] <= N_VALID["vessel_frac_max"])
+    v["top_ok"] = bool(v["top_sat_max"] <= N_VALID["top_sat_max"])
+    v["valid"] = bool(v["vessel_ok"] and v["top_ok"])
+    return v
+
+
+def stage_Nref(out, log=print):
+    """N's resolved references (prereg §2.3): the loam sb3 amp864 trench and the base at the 0.08 d storm, 10x frames, in a
+    fresh N_ref/; T's meter and G-T; arrest_N, the band, the validity -> W4b2_Nref.json."""
+    import concurrent.futures as cf
+    import w4b1dd_diag as dd
+    import w4b1f_loam as fl
+    import w4b1g as g
+    if fl._load_json(out, "W4b2_Nref") is not None:
+        raise SystemExit("W4b2_Nref.json exists (immutable)")
+    tag = "N_ref"
+    dd._fresh_dir(out, tag)
+    wd = os.path.join(out, tag)
+    os.makedirs(os.path.join(wd, "runs")); os.makedirs(os.path.join(wd, "summaries"))
+    dense = {k: n_dense_name(v) for k, v in N_REF.items()}
+    t0 = time.perf_counter()
+    with cf.ThreadPoolExecutor(max_workers=2) as ex:
+        futs = {k: ex.submit(g._run_reference_deck, N_REF[k], wd, N_DENSE) for k in N_REF}
+        rcs = {k: f.result() for k, f in futs.items()}
+    for k, (rc, wl) in rcs.items():
+        log(f"  N_ref {k}: deck rc {rc}, {wl:.0f} s -> runs/{dense[k]}")
+        if rc != 0 or not os.path.isdir(os.path.join(wd, "runs", dense[k])):
+            raise RuntimeError(f"N_ref {k}: the deck failed (rc {rc}); see {wd}/{N_REF[k]}.deck.log")
+    runs = {k: n_ref_meter(k, os.path.join(wd, "runs"), dense[k]) for k in N_REF}
+    gate = g.gate_T({"amp864": runs["amp864"]["closure_end"], "base": runs["base"]["closure_end"]},
+                    {"amp864": runs["amp864"]["rain"], "base": runs["base"]["rain"]})
+    S_ref = float(fl._npz(os.path.join(SERIES, "bp0_loam_amp864.npz"))["s_drain"])
+    arrest = runs["base"]["lanes_end"]["gap"] - runs["amp864"]["lanes_end"]["gap"]
+    res = dict(prereg=PREREG, storm=N_STORM, t_end=N_T_END, mult=N_DENSE, runs=runs, gate=gate, wall_s=time.perf_counter() - t0,
+               deck_wall_s={k: wl for k, (rc, wl) in rcs.items()}, arrest=arrest, c=arrest / g.S_DRAIN, band=list(g.band_of(arrest)),
+               all_lanes_reduction=runs["base"]["lanes_end"]["all"] - runs["amp864"]["lanes_end"]["all"],
+               S_ref=S_ref, validity=n_validity(runs["amp864"], S_ref))
+    res["reading"] = ("no target" if not gate["passes"] else ("filled" if not res["validity"]["valid"] else "target"))
+    fl._save_json(out, "W4b2_Nref", res)
+    log(f"  N_ref: {res['reading']}; arrest {arrest / L:.3f} L, band [{res['band'][0] / L:.1f}, {res['band'][1] / L:.1f}] L; "
+        f"vessel peak {res['validity']['vessel_frac_peak']:.3f} S; top sat max {res['validity']['top_sat_max']:.3f}; "
+        f"G-T {gate['passes']} (paired {gate['paired'] / L:.3f} L)")
+    return res
+
+
+STAGES = {"V8": stage_V8, "Nref": stage_Nref}
 
 
 def main():

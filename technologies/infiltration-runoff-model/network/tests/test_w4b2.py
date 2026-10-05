@@ -196,3 +196,37 @@ def test_v8_readings_on_synthetic_series():
     assert ra["gain_formula"] == pytest.approx((0.2098 - 0.1929) / 0.203)
     with pytest.raises(ValueError):
         w2.v8_readings("amp", t, V, top[:-1], lv, 0.2098)
+
+
+# ---- B5: N's references -------------------------------------------------------------------------------------------
+def test_n_reference_tags_invert_to_the_registered_environment():
+    w2 = _w2()
+    import run_reference_set as rrs
+    e = rrs.env_from_tag(w2.N_REF["amp864"])
+    assert e["PF_SCENARIOS"] == "loam" and e["PF_FEATURE"] == "1" and e["PF_TRENCH_SETBACK"] == "3" and e["PF_STORM_DUR"] == "0.08"
+    assert e["PF_OUTLET_PAD"] == "1" and e["PF_PAD_SY"] == "0.1" and (e["PF_NX"], e["PF_NY"], e["PF_NZ"]) == ("48", "24", "16")
+    b = rrs.env_from_tag(w2.N_REF["base"])
+    assert b["PF_FEATURE"] == "0" and b["PF_STORM_DUR"] == "0.08"
+    assert w2.n_dense_name(w2.N_REF["base"]) == "loam_base_pad_ps0.1_sd0.08_fm10_g48x24x16"
+    # the archived reference differs from N only in the storm
+    import w4b1f_loam as fl
+    assert fl.RES_RUNS["amp864"].replace("_sd0.6", "_sd0.08") == w2.N_REF["amp864"]
+    assert fl.RES_RUNS["base"].replace("_sd0.6", "_sd0.08") == w2.N_REF["base"]
+
+
+def test_n_vessel_and_top_layer_readers():
+    w2 = _w2()
+    nz, ny, nx = 4, 24, 48
+    vol = np.full((nz, ny, nx), 0.5)
+    th0 = np.full((nz, ny, nx), 0.1)
+    th1 = th0.copy(); th1[:, 0:21, 22:26] += 0.2; th1[:, 22, 22] += 1.0           # outside the fill: not counted
+    mask = np.zeros((nz, ny, nx), bool); mask[:, w2.N_FILL[0], w2.N_FILL[1]] = True
+    V = w2.vessel_series(np.array([th0, th1]), mask, vol)
+    assert V[0] == 0.0 and V[1] == pytest.approx(0.2 * 0.5 * nz * 21 * 4)
+    sat = np.zeros((2, nz, ny, nx)); sat[1, -1, 0:21, 22:26] = 0.5; sat[1, -1, 0, 22] = 1.0
+    top = w2.top_saturation(sat, mask[-1])
+    assert top[0] == 0.0 and top[1] == pytest.approx((0.5 * 83 + 1.0) / 84)
+    v = w2.n_validity(dict(vessel_peak=0.15, top_sat_max=0.7), 0.2098)
+    assert v["valid"] and v["vessel_frac_peak"] == pytest.approx(0.15 / 0.2098)
+    assert not w2.n_validity(dict(vessel_peak=0.2, top_sat_max=0.7), 0.2098)["valid"]
+    assert not w2.n_validity(dict(vessel_peak=0.1, top_sat_max=0.995), 0.2098)["valid"]
