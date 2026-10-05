@@ -230,3 +230,21 @@ def test_n_vessel_and_top_layer_readers():
     assert v["valid"] and v["vessel_frac_peak"] == pytest.approx(0.15 / 0.2098)
     assert not w2.n_validity(dict(vessel_peak=0.2, top_sat_max=0.7), 0.2098)["valid"]
     assert not w2.n_validity(dict(vessel_peak=0.1, top_sat_max=0.995), 0.2098)["valid"]
+
+
+def test_n_readings_on_synthetic_runs():
+    w2 = _w2()
+    t = np.array([0.0, 0.04, 0.08, 0.2, 0.38])
+    z = dict(times=t, lane_gap=np.array([t, [0.0, 0.0, 0.004, 0.01, 0.012]]), lane_all=np.array([t, [0.0, 0.001, 0.006, 0.014, 0.016]]),
+             top_storage=np.c_[t, [1.0, 1.001, 1.002, 1.002, 1.0015]], V_seg=np.array([[0.0, 0.0], [0.01, 0.0], [0.03, 0.01], [0.04, 0.02], [0.035, 0.02]]))
+    zc = dict(lane_gap=np.array([t, [0.0, 0.002, 0.03, 0.06, 0.07]]), lane_all=np.array([t, [0.0, 0.003, 0.034, 0.07, 0.08]]))
+    re = np.array([0.0, 0.08, 0.38])
+    ref = dict(arrest=0.06, all_lanes_reduction=0.065, band=[0.05, 0.07],
+               runs=dict(base=dict(edges=re.tolist(), lanes_cum=dict(gap=[0.0, 0.03, 0.08])),
+                         amp864=dict(lanes_cum=dict(gap=[0.0, 0.003, 0.02]), vessel_V=[0.0, 0.05, 0.06])))
+    r = w2.n_readings(z, zc, ref)
+    assert r["arrest"] == pytest.approx(0.058) and r["d_arrest"] == pytest.approx(-0.002) and r["inside_band"]
+    assert r["all_lanes_reduction"] == pytest.approx(0.064)
+    assert r["reduction_rain_off"] == pytest.approx(0.026) and r["reduction_rain_off_ref"] == pytest.approx(0.027)
+    assert r["V_tot_peak"] == pytest.approx(0.06 + 0.002) and r["V_tot_end"] == pytest.approx(0.055 + 0.0015)
+    assert r["vessel_ref_peak"] == pytest.approx(0.06)

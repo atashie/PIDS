@@ -344,7 +344,89 @@ def stage_Nref(out, log=print):
     return res
 
 
-STAGES = {"V8": stage_V8, "Nref": stage_Nref}
+
+N_SCHEDULE = ((0.0, N_STORM, w.RATE),)
+N_BINS = np.round(np.linspace(0.0, N_T_END, 39), 10)               # 0.01 d bins over the event (the binned hydrograph)
+
+
+def n_readings(z, zc, ref):
+    """N's readings of one represented level against W4b2_Nref.json: the end arrest and the band, the all-lane reduction,
+    the reduction curve on the reference's frames, the vessel V_tot = V_net + dS_top against the reference vessel."""
+    import w4b1g as g
+    t = np.asarray(z["times"], float)
+    gf, gc = np.asarray(z["lane_gap"], float), np.asarray(zc["lane_gap"], float)
+    af, ac = np.asarray(z["lane_all"], float), np.asarray(zc["lane_all"], float)
+    arrest = float(gc[1][-1] - gf[1][-1])
+    red_all = float(ac[1][-1] - af[1][-1])
+    re = np.asarray(ref["runs"]["base"]["edges"], float)
+    red_ref = np.asarray(ref["runs"]["base"]["lanes_cum"]["gap"], float) - np.asarray(ref["runs"]["amp864"]["lanes_cum"]["gap"], float)
+    red_rep = np.interp(re, gc[0], gc[1]) - np.interp(re, gf[0], gf[1])
+    top = np.asarray(z["top_storage"], float).reshape(-1, 2)
+    if top.shape[0] != t.size or np.abs(top[:, 0] - t).max() > 1e-9:
+        raise ValueError("the top-storage probe is not on the chunk boundaries")
+    Vt = np.asarray(z["V_seg"], float).sum(axis=1) + (top[:, 1] - top[0, 1])
+    rV = np.asarray(ref["runs"]["amp864"]["vessel_V"], float)
+    band = ref["band"]
+    i_off = _exact_index(t, N_STORM)
+    return dict(arrest=arrest, arrest_ref=float(ref["arrest"]), d_arrest=arrest - float(ref["arrest"]), band=list(band),
+                inside_band=bool(band[0] <= arrest <= band[1]), all_lanes_reduction=red_all,
+                d_all_lanes=red_all - float(ref["all_lanes_reduction"]),
+                reduction_rain_off=float(np.interp(N_STORM, re, red_rep)), reduction_rain_off_ref=float(np.interp(N_STORM, re, red_ref)),
+                reduction_curve_max_abs_gap=float(np.abs(red_rep - red_ref).max()),
+                reduction_curve_t_max_gap=float(re[int(np.argmax(np.abs(red_rep - red_ref)))]),
+                V_tot_peak=float(Vt.max()), V_tot_end=float(Vt[-1]), V_tot_rain_off=float(Vt[i_off]),
+                vessel_ref_peak=float(rV.max()), vessel_ref_end=float(rV[-1]), vessel_ref_rain_off=float(np.interp(N_STORM, re, rV)),
+                hydro_gap=g.hydro_metrics(gf[0], gf[1], gc[0], gc[1], bins=N_BINS),
+                hydro_all=g.hydro_metrics(af[0], af[1], ac[0], ac[1], bins=N_BINS))
+
+
+def stage_N(out, only=None, log=print):
+    """N (prereg §2.3): the scoped baseline exactly (m26_cfg('pad'), loam, S_drain - C_top) on the 0.08 d storm at L1 / L2 /
+    L4, each with its matched control -> W4b2_N_<lv>.json."""
+    import w4b1dd_diag as dd
+    import w4b1f_loam as fl
+    import w4b1g as g
+    ref = fl._load_json(out, "W4b2_Nref")
+    if ref is None:
+        raise SystemExit("N needs W4b2_Nref.json (stage Nref first)")
+    if not ref["gate"]["passes"]:
+        raise SystemExit("N: no target -- G-T failed on the references (prereg §3.2)")
+    for lv in LEVELS:
+        if only and lv not in only.split(","):
+            continue
+        if fl._load_json(out, f"W4b2_N_{lv}") is not None:
+            continue
+        cfg = h.m26_cfg("pad")
+        S_drain = float(w.REF["v2b_s_drain"])
+        S_eff, C = h.m26_drain("pad", cfg, S_drain)
+        tag = f"N_{lv}"
+        for t_ in (tag, tag + "_ctl"):
+            dd._fresh_dir(out, t_)
+        t0 = time.perf_counter()
+        d = w.pair(out, tag, cfg, "pad", S_eff, log, rain_schedule=N_SCHEDULE, t_end=N_T_END, top_cells=h.top_cells("pad"), **_scoped_kw(lv))
+        z = fl._npz(os.path.join(out, tag, "coupled.npz"))
+        zc = fl._npz(os.path.join(out, tag + "_ctl", "control.npz"))
+        led = fl._json(z, "coupler_ledger")
+        cpl, ctl = d["coupled"], d["control"]
+        rd = n_readings(z, zc, ref)
+        gap = float(cpl["exchange_gap_after_over_exchange"])
+        res = dict(run=lv, prereg=PREREG, S_drain=S_drain, S_eff=S_eff, C_top=C, wall_s=time.perf_counter() - t0, readings=rd,
+                   reference_reading=ref["reading"], validity=ref["validity"], exchange_gap_after_over_exchange=gap,
+                   G_gap=bool(gap <= 0.01), G_run=g_run(cpl, ctl, z, led),
+                   G_M26=dict(C_top=C, C_registered=h.F4["pad"], C_ok=bool(abs(C - h.F4["pad"]) <= 1e-6),
+                              sum_ok=bool(abs(cpl["V_max_total_m3"] - S_eff) <= 1e-9)),
+                   prediction=dict(range=list(N_PRED), held=bool(N_PRED[0] <= rd["d_arrest"] <= N_PRED[1]),
+                                   vessel_below=bool(rd["V_tot_peak"] < rd["vessel_ref_peak"])),
+                   flags=g.flag_table(z), ledger=led,
+                   coupled={k: v for k, v in cpl.items() if not isinstance(v, (list, dict))},
+                   control={k: v for k, v in ctl.items() if not isinstance(v, (list, dict))})
+        fl._save_json(out, f"W4b2_N_{lv}", res)
+        log(f"  N {lv}: arrest {rd['arrest'] / L:.3f} L (ref {rd['arrest_ref'] / L:.3f}, d {rd['d_arrest'] / L:+.3f}; band {[round(b / L, 1) for b in rd['band']]}: "
+            f"{rd['inside_band']}); all lanes {rd['all_lanes_reduction'] / L:.3f} L; V_tot peak {rd['V_tot_peak'] / L:.2f} L (ref {rd['vessel_ref_peak'] / L:.2f}); "
+            f"gap {gap:.2e}; G-run {res['G_run']['passes']}; {res['wall_s']:.0f} s")
+
+
+STAGES = {"V8": stage_V8, "Nref": stage_Nref, "N": stage_N}
 
 
 def main():
