@@ -355,8 +355,9 @@ class Coupler:
             seg = self.net.segments[self._k_of_sid[sid]]
             ks = np.asarray(sp["layers"], int)
             kern = [tuple(c) for c in sp["kernel"]]
-            if set(kern) & sealed_cells:
-                raise ValueError(f"drywell {sid}: a kernel cell is sealed")
+            mask = cfg.sealed_mask() if hasattr(cfg, "sealed_mask") else None    # the 3-D seal: a sump column is sealed in its
+            if mask is not None and any(mask[ks, j, i].any() for (j, i) in kern):  # channel's layers only (W4b-2 B7)
+                raise ValueError(f"drywell {sid}: a kernel cell is sealed at a slice layer")
             wts = np.asarray(sp["weights"], float)
             if wts.size != len(kern) or np.any(wts < 0):
                 raise ValueError(f"drywell {sid}: one non-negative weight per kernel cell")

@@ -596,3 +596,23 @@ def test_v4_constants():
     assert C[("loam", -150.0)] == pytest.approx(21.353e-3, abs=1e-6) and C[("loam", -3.3)] == pytest.approx(16.539e-3, abs=1e-6)
     assert w2.v4_c_top("clay", -150.0, "rc_fo") == pytest.approx(15.905e-3, abs=1e-6)
     assert w2.v4_c_top("loam", -3.3, "rc_fo") == pytest.approx(15.712e-3, abs=1e-6)
+
+
+def test_drywell_kernel_is_checked_against_the_3d_seal():
+    """(18, 6) is a sump column, sealed in the channel's 4 layers only: open soil at the drywell's depths, a valid kernel
+    cell; a kernel cell sealed AT a slice layer is refused (the first V4 launch stopped on the column-level check)."""
+    w = _ladder()
+    from dataclasses import replace
+    from pids_network.sidecar import parflow_host as ph
+    w2 = _w2()
+    cfg = w2.v4_cfg("loam", "rc")
+    host = HydrostaticHost(cfg, 3.0)
+    S_eff = w2.v4_capacities(-3.3)["S_ch"] - w2.v4_c_top("loam", -3.3, "rc")
+    c, net, info, rain, dd = w.coupler_for(cfg, "rc", S_eff, host, mapping="layers", chain_kw=dict(dw_nf=0.38442))
+    assert 20 in c.drywells and (18, w.SUMP_COL) in c.drywells[20]["kernel"]
+    spec = dict(info["drywells"][20]); spec["kernel"] = [(19, w.SUMP_COL)] + list(spec["kernel"][1:])
+    bad = {20: spec}
+    net2, ss, sk, zr, sp, ff, info2, rt = w.chain(cfg, "rc", S_eff, dw_nf=0.38442)
+    with pytest.raises(ValueError):
+        Coupler(host, net2, ss, sk, zr, submodel=dict(soil=ph.vg_of(cfg), n=16, r_out=0.5), far_field=ff, mapping="layers",
+                return_to=rt, footprint_sealed=True, drywells=bad)
