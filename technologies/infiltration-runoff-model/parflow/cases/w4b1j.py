@@ -391,7 +391,62 @@ def stage_R_read(out, log=print):
     return res
 
 
-STAGES = {"R_probe": stage_R_probe, "R": stage_R, "R_read": stage_R_read}
+# ======================================================================================================================
+# Post hoc (record §2-§3, labelled): the face law on every grid, the near-wall surface intake, the early runoff split
+# ======================================================================================================================
+def face_law(press, zc, box, gd, K_soil, K_fill, top):
+    """ParFlow's face law at the upslope wall face over the `top` layers [m^3/d, + = +x into the fill]: the harmonic mean of
+    the two cells' K (k_r = 1 upwind of a saturated soil cell) x (H_soil - H_fill) / dx x the face area, rows summed."""
+    r0, r1, c0, _c1 = box
+    K = 2.0 * K_soil * K_fill / (K_soil + K_fill)
+    H = zc + press
+    dH = H[top, r0:r1 + 1, c0 - 1] - H[top, r0:r1 + 1, c0]
+    return float((K * dH / gd["dx"] * cb.DY * gd["dz"]).sum())
+
+
+def stage_R_posthoc(out, log=print):
+    """-> W4b1j_R_posthoc.json (written once): per grid at 0.06 / 0.09 / 0.12 d the upslope wall face's archived flux against
+    the face law, the near-wall soil column's land-surface intake against the column at x = 0.875-0.9375 m; per grid the
+    trench run's and the control's runoff (rain - dS - dpond) at 0.03-0.15 d and the control's ponded fraction of top cells."""
+    if _load_json(out, "W4b1j_R_posthoc") is not None:
+        raise SystemExit("W4b1j_R_posthoc.json exists (immutable)")
+    area = cb.L * cb.W
+    res = dict(prereg=PREREG, label="post hoc", grids={})
+    for gname in GRIDS:
+        gd = GRIDS[gname]
+        box = grid_box(gd)
+        tl = top_layers(gd["nz"], gd["dz"])
+        i_far = int(round(0.875 / gd["dx"]))                       # the column whose west face is x = 0.875 m
+        r = dict(face={}, runoff={}, pond_frac={})
+        fr, geo = {}, {}
+        for c in ("on", "base"):
+            run = _load_json(out, f"W4b1j_R_run_{gname}_{c}")
+            fr[c], geo[c] = fl.resolved_series(run["wd"], run["run"]), grid_geom(run["wd"], run["run"], gd)
+        t = np.array([f["t"] for f in fr["on"]])
+        for tq in PROFILE_TIMES:
+            f = fr["on"][phase_windows(t, {"x": (tq, tq)})["x"][0]]
+            a = float(f["velx"][tl, box[0]:box[1] + 1, box[2]].sum() * cb.DY * gd["dz"])
+            law = face_law(f["press"], geo["on"]["zc"], box, gd, cb.LOAM["Ks"], cb.FILL["Ks"], tl)
+            col = lambda i: float(-f["velz"][gd["nz"], box[0]:box[1] + 1, i].sum() * gd["dx"] * cb.DY)
+            r["face"][f"{tq:g}"] = dict(archived=a, law=law, near_wall_intake=col(box[2] - 1), far_intake=col(i_far),
+                                        near_wall_cell_S_min=float(f["satur"][tl][:, box[0]:box[1] + 1, box[2] - 1].min()))
+        for c in ("on", "base"):
+            S, P = _whole_storage(fr[c], geo[c])
+            rain = fl.C_STORM[0][3]                                     # m/d, on the whole plane, to 0.6 d
+            r["runoff"][c] = {f"{tq:g}": float(rain * tq * area - (S[i] - S[0]) - (P[i] - P[0]))
+                              for tq in (0.03, 0.06, 0.09, 0.12, 0.15) for i in [phase_windows(t, {"x": (tq, tq)})["x"][0]]}
+        tb = np.array([f["t"] for f in fr["base"]])
+        r["pond_frac"] = {f"{tq:g}": float((fr["base"][phase_windows(tb, {"x": (tq, tq)})["x"][0]]["press"][-1] > 0.0).mean()) for tq in (0.03, 0.06)}
+        res["grids"][gname] = r
+        log(f"  R_posthoc {gname}: face 0.09 archived {r['face']['0.09']['archived'] / L:.2f} vs law {r['face']['0.09']['law'] / L:.2f} L/d; "
+            f"runoff 0.15 on {r['runoff']['on']['0.15'] / L:.2f} base {r['runoff']['base']['0.15'] / L:.2f} L; ponded 0.03 {r['pond_frac']['0.03']:.3f}")
+        del fr
+    res["units"] = "m^3/d (face), m^3 (runoff); rain 0.5 m/d on 6 m^2 until 0.6 d"
+    _save_json(out, "W4b1j_R_posthoc", res)
+    return res
+
+
+STAGES = {"R_probe": stage_R_probe, "R": stage_R, "R_read": stage_R_read, "R_posthoc": stage_R_posthoc}
 
 
 def main():

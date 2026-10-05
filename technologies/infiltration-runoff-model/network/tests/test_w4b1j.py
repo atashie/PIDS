@@ -153,3 +153,14 @@ def test_g_lin_flags_a_quantity_beyond_a_tenth_of_tau():
     j = _j()
     assert j.g_lin(100.0, 100.9, 0.1)["passes"] and not j.g_lin(100.0, 101.1, 0.1)["passes"]
     assert j.g_lin(-20.0, -20.09, 0.05)["passes"] and not j.g_lin(-20.0, -20.11, 0.05)["passes"]
+
+
+def test_face_law_on_a_synthetic_face():
+    j = _j()
+    nz, ny, nx = 2, 3, 6
+    zc = np.zeros((nz, ny, nx))
+    press = np.zeros((nz, ny, nx))
+    press[-1, :, 3] = -0.15                                                # the fill's first column at -0.15 m
+    q = j.face_law(press, zc, (0, ny - 1, 3, 4), dict(dx=0.0625, dz=0.0625), 0.25, 864.0, top=[nz - 1])
+    K = 2 * 0.25 * 864.0 / (0.25 + 864.0)
+    assert q == pytest.approx(K * 0.15 / 0.0625 * ny * 0.2 * 0.0625, rel=1e-12)
