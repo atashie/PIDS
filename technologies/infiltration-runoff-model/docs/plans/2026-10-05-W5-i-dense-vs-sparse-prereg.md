@@ -228,6 +228,16 @@ cost.**
   - the closure's non-convergence, with the flags and residuals from the S2 archives, is a reading in the record.
 - **Unchanged:** every criterion, the closure and the construction.
 
+**Deviation 2 (2026-10-05 18:30, before the summary): sparse S2 stopped; no L2 runs.**
+
+- **The dense half:** dense S2 L1 failed G-run on its host books (−11.6 L on 1.0 m³ of rain, −1.16 %; its featureless
+  control −1.59 %). So S2 L1's comparison is not readable whatever the sparse run gives.
+- **The sparse run:** sparse S2 L1 was at chunk 15 after 65 min, with every chunk at the interface loop's limit (24 host
+  runs), projected ≈ 8 h. It is stopped, and its partial directory is kept as the closure's non-convergence evidence.
+- **L2:** the S2 L2 pair is not run. Its sparse half has the same non-convergence; its dense half the same 3 m host.
+- **The reading:** W5-i is **not readable as registered** (S1 not run, S2 L1 unreadable, L2 not run). The record reports
+  the dense S2 L1 numbers, the sparse closure's non-convergence and the host books as findings.
+
 ## 8. The scoped baseline's limitations (its §4), restated for this package
 
 The dense mode is the scoped construction at a new geometry: a transfer, like W4b-2's. The comparison is mode against mode.

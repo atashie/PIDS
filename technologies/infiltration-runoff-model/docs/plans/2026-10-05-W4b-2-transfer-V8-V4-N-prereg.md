@@ -532,6 +532,24 @@ N′, the references at a tighter solver tolerance.**
   - If N′ fails G-T, N remains "no target" and no further reference variant is run in this package.
 - **Unchanged:** N's prediction (§3.2) and criterion.
 
+**Deviation 4 (2026-10-05 18:30, during V4, before any V4 reading or the summary): the dry-loam V4 runs are stopped on
+cost.**
+
+- **What was measured:** `rc_loam_dry_L1` / `rc_fo_loam_dry_L1` (and their L2 twins):
+  - from chunk 19 (L1), every chunk ran `FEEDBACK_1D`'s interface loop to its limit: 8 iterates at the nominal length,
+    half and a quarter, i.e. 24 host runs per chunk;
+  - each chunk was then accepted flagged at a quarter of its length.
+- **Projection:** ≈ 19 h per L1 run and ≈ 38 h per L2 run, against the ≤ 15 / 30 min predicted (§5). The scoped baseline
+  never ran loam from a dry (−150 m) state.
+- **Decision:**
+  - the four dry-loam runs (coupled and control, L1 and L2) are stopped, and the long-storm dry-loam run is not started;
+  - the loam criteria that need them (loam coupled > control dry, loam |dry − wet|) are recorded as **not run (cost)**;
+  - the runs already finished, and the clay and wet-loam long storms in progress, are kept;
+  - the partial run directories are kept as the evidence, with their host runs per chunk.
+- **Disclosed:** every completed V4 run had already failed G-run (the host books on the 3 m boxes, and the relative
+  closure on the empty drywell's slices), so V4 was not readable as registered before this stop.
+- **Unchanged:** every criterion and construction.
+
 ## 8. The scoped baseline's limitations (its §4), restated, and what each rung does to them
 
 1. **Transient timing.**
