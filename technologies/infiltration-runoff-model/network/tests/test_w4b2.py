@@ -661,3 +661,46 @@ def test_v4_posthoc_books_standard():
     assert ph_["passes"] and ph_["criteria"]["clay_L1"]["readable"] and "POST HOC" in ph_["label"]
     J["W4b2_V4_rc_loam_wet_L2"]["G_run"]["values"] = dict(J["W4b2_V4_rc_loam_wet_L2"]["G_run"]["values"], host_resid_over_rain=-0.012)
     assert not w2.v4_posthoc(J.get)["criteria"]["loam_L2"]["readable"]
+
+
+# ---- the Codex review (2026-10-06): its numbers from the archives --------------------------------------------------
+def test_review_gap_budget():
+    w2 = _w2()
+    t = np.array([0.0, 0.2, 0.3, 0.4, 0.5, 0.6])
+    V = np.array([[0.0, 0.0], [0.05, 0.05], [0.08, 0.06], [0.07, 0.05], [0.06, 0.045], [0.06, 0.04]])
+    inflow = np.array([0.0, 0.1, 0.05, 0.004, 0.003, 0.0])                        # per chunk (index = the chunk's end)
+    ex = np.array([0.0, 0.1, 0.1, 0.02, -0.01, 0.0])                              # rates [m^3/d]
+    ret = np.array([[0.0, 0.0], [0.0, 0.0], [0.0, 0.0], [0.1, 0.05], [0.0, 0.05], [0.0, 0.0]])
+    out_v = np.array([0.0, 0.0, 0.0, 0.002, 0.001, 0.0])                         # outlet volumes per chunk
+    dV = V[4].sum() - V[2].sum()
+    b = w2.gap_budget(t, V, inflow, ex, out_v, ret, 0.3, 0.5)
+    assert b["dV"] == pytest.approx(dV) and b["inflow"] == pytest.approx(0.007)
+    assert b["exchange"] == pytest.approx(0.02 * 0.1 - 0.01 * 0.1) and b["return"] == pytest.approx(0.015 + 0.005)
+    assert b["outlet"] == pytest.approx(out_v[3] + out_v[4])
+    assert b["closure"] == pytest.approx(b["inflow"] - b["dV"] - b["exchange"] - b["outlet"] - b["return"])
+    with pytest.raises(ValueError):
+        w2.gap_budget(t, V, inflow, ex, out_v, ret, 0.31, 0.5)
+
+
+def test_review_v4_increments():
+    w2 = _w2()
+    J = {"W4b2_V4_rc_clay_dry_L1": dict(R=2.8369, ledger=dict(resid=-0.00687), G_run=dict(values=dict(submodel_closure=2e17))),
+         "W4b2_V4_rc_fo_clay_dry_L1": dict(R=1.7223, ledger=dict(resid=-0.01273), G_run=dict(values=dict(submodel_closure=4.3e-5)))}
+    r = w2.v4_increments(J.get)
+    e = r["clay_dry_L1"]
+    assert e["represented"] == pytest.approx(2.8369 - 1.7223) and e["reference"] == pytest.approx(2.7702 - 1.8730)
+    assert e["overestimate"] == pytest.approx((2.8369 - 1.7223) / (2.7702 - 1.8730) - 1.0)
+    assert e["fo_deficit"] == pytest.approx(1.8730 - 1.7223) and e["fo_resid_abs"] == pytest.approx(0.01273)
+    assert e["fo_closure_clause_fails"] and "clay_wet_L1" not in r                # a pair is reported only when both exist
+
+
+def test_review_m26_head_per_litre():
+    w2 = _w2()
+    import w4b1h as h
+    S_drain = 0.21
+    S_eff, _C = h.m26_drain("pad", h.m26_cfg("pad"), S_drain)
+    w = _ladder()
+    n = w.chain(h.m26_cfg("pad"), "pad", S_eff, profile="discrete")[0].n
+    a = w2.m26_head_per_litre(np.full(n, 1e-3), S_eff, S_drain)
+    b = w2.m26_head_per_litre(np.full(n, 2e-3), S_eff, S_drain)
+    assert a > 0 and a == pytest.approx(b, rel=1e-9)                              # linear below the rims: mm per litre

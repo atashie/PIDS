@@ -7,6 +7,8 @@
     V4      the RC drywell (M5) and its free-outlet control, {clay, loam} x {dry, wet}, L1 / L2 -> W4b2_V4_<run>.json
     V4long  the long storm, coupled, L1 (informative) -> W4b2_V4long_<run>.json
     summary the gates and readings -> W4b2_gates.json
+    posthoc V4 under the RC record's own books standard (labelled post hoc) -> W4b2_posthoc.json
+    review  the Codex review's numbers (2026-10-06) from the archives, no simulation -> W4b2_review.json
 
 Every run directory is fresh (an existing one is moved aside, never overwritten); a JSON once written is not rewritten.
 Earlier packages' archives are read only.
@@ -725,7 +727,109 @@ def stage_Nref2(out, log=print):
 N_TARGET_JSON = "W4b2_Nref2"
 
 
-STAGES = {"V8": stage_V8, "Nref": stage_Nref, "Nref2": stage_Nref2, "N": stage_N, "V4": stage_V4, "V4long": stage_V4long, "summary": stage_summary, "posthoc": stage_posthoc}
+# ---- the Codex review (2026-10-06): its numbers from the archives (no simulation) --------------------------------------
+REVIEW = "validation/sanity/W4b-2_W5-i_critical_review__2026-10-06.md"
+
+
+def gap_budget(times, V_seg, inflow, exchange_rate, outlet_vol, return_rate, t0, t1):
+    """Review §5: the network's budget over [t0, t1] (both chunk boundaries) from a run's archived series [m^3] -- storage
+    change, delivered inflow, wall exchange (+ into soil), outlet export, overflow returned, and the closure. Per-chunk
+    entries sit at the chunk's end index; exchange and return are rates."""
+    t = np.asarray(times, float)
+    dt = np.diff(t)
+    i0, i1 = _exact_index(t, t0), _exact_index(t, t1)
+    sl, sd = slice(i0 + 1, i1 + 1), slice(i0, i1)
+    V, ret = np.asarray(V_seg, float), np.asarray(return_rate, float)
+    V = V.sum(axis=1) if V.ndim == 2 else V
+    ret = ret.sum(axis=1) if ret.ndim == 2 else ret
+    b = {"dV": float(V[i1] - V[i0]), "inflow": float(np.asarray(inflow, float)[sl].sum()),
+         "exchange": float((np.asarray(exchange_rate, float)[sl] * dt[sd]).sum()), "outlet": float(np.asarray(outlet_vol, float)[sl].sum()),
+         "return": float((ret[sl] * dt[sd]).sum())}
+    b["closure"] = b["inflow"] - b["dV"] - b["exchange"] - b["outlet"] - b["return"]
+    return b
+
+
+def v4_increments(get):
+    """Review §4: per case and level, the RC - free-outlet recharge increment (represented and reference) and the
+    represented's relative overestimate; the free-outlet control's deficit against its reference and its |host residual|;
+    both runs' relative sub-model closure. Post hoc diagnostics of unreadable runs."""
+    out = {}
+    for lv in ("L1", "L2"):
+        for soil in ("clay", "loam"):
+            for ic in ("dry", "wet"):
+                c, f = get(f"W4b2_V4_rc_{soil}_{ic}_{lv}"), get(f"W4b2_V4_rc_fo_{soil}_{ic}_{lv}")
+                if c is None or f is None:
+                    continue
+                rep, ref = c["R"] - f["R"], V4_REF_R[(soil, ic)] - V4_REF_R_CTL[(soil, ic)]
+                fc, cc = f["G_run"]["values"]["submodel_closure"], c["G_run"]["values"]["submodel_closure"]
+                out[f"{soil}_{ic}_{lv}"] = dict(represented=rep, reference=ref, overestimate=rep / ref - 1.0, fo_R=f["R"], fo_R_ref=V4_REF_R_CTL[(soil, ic)],
+                                                fo_deficit=V4_REF_R_CTL[(soil, ic)] - f["R"], fo_resid_abs=abs(f["ledger"]["resid"]),
+                                                rc_resid_abs=abs(c["ledger"]["resid"]), fo_closure=fc, rc_closure=cc,
+                                                fo_closure_clause_fails=bool(fc > 1e-8), rc_closure_clause_fails=bool(cc > 1e-8))
+    return out
+
+
+def m26_head_per_litre(V_seg, S_eff, S_drain):
+    """Review §5: M26's mean level over the porosity law's at the same segment inventories, per litre of inventory [mm / L]
+    (w4b1i.vessel_head_shift on the pad chain) -- algebraic, not a counterfactual."""
+    import w4b1i as i_
+    V = np.asarray(V_seg, float)
+    return float(i_.vessel_head_shift(h.m26_cfg("pad"), S_eff, S_drain, V) / V.sum())          # m per m^3 = mm per L
+
+
+def stage_review(out, log=print):
+    """The review's numbers -> W4b2_review.json (written once). Archives read only; no simulation."""
+    import w4b1f_loam as fl
+    import w4b1i as i_
+    if fl._load_json(out, "W4b2_review") is not None:
+        raise SystemExit("W4b2_review.json exists (immutable)")
+    t0 = time.perf_counter()
+    get = lambda name: fl._load_json(out, name)
+    res = dict(prereg=PREREG, review=REVIEW, units="m^3 unless named",
+               sources=["W4b2_V4_*.json", "V8_<run>_<lv>/coupled.npz", "W4b2_V8_*.json", "W4b2_N_<lv>.json", "N_<lv>/coupled.npz"])
+    res["V4_increments"] = v4_increments(get)
+    res["V8"] = {}
+    for which in ("open", "amp"):
+        for lv in ("L1", "L2"):
+            z = fl._npz(os.path.join(out, f"V8_{which}_{lv}", "coupled.npz"))
+            led = fl._json(z, "coupler_ledger")
+            args = (z["times"], z["V_seg"], z["network_inflow"], z["exchange_rate"], z["outlet_vol"], z["return_seg"])
+            whole = gap_budget(*args, 0.0, float(np.asarray(z["times"])[-1]))
+            r = get(f"W4b2_V8_{which}_{lv}")
+            e = dict(gap=gap_budget(*args, 0.3, 0.5),
+                     conventions_check=dict(dV=whole["dV"] - led["dS_network"], exchange=whole["exchange"] - led["exchange"],
+                                            outlet=whole["outlet"] - led["Q_outlet"], ret=whole["return"] - led["return"]))
+            if which == "open":
+                ref = r["reference"]
+                e["cq_over_ref"] = dict(storm1=r["readings"]["storm1"] / ref["storm1"] - 1.0, storm2=r["readings"]["storm2"] / ref["storm2"] - 1.0)
+            res["V8"][f"{which}_{lv}"] = e
+    res["N"] = {}
+    for lv in LEVELS:
+        r = get(f"W4b2_N_{lv}")
+        z = fl._npz(os.path.join(out, f"N_{lv}", "coupled.npz"))
+        Vs = np.asarray(z["V_seg"], float)
+        k = int(np.argmax(Vs.sum(axis=1)))
+        res["N"][lv] = dict(arrest=r["readings"]["arrest"], arrest_ref=r["readings"]["arrest_ref"], d_arrest=r["readings"]["d_arrest"],
+                            d_arrest_rel=r["readings"]["d_arrest"] / r["readings"]["arrest_ref"], readable=_readable(r),
+                            V_net_peak=float(Vs[k].sum()), t_V_net_peak=float(np.asarray(z["times"])[k]),
+                            m26_mm_per_L=m26_head_per_litre(Vs[k], r["S_eff"], r["S_drain"]),
+                            m26_shift_at_peak_mm=i_.vessel_head_shift(h.m26_cfg("pad"), r["S_eff"], r["S_drain"], Vs[k]) * 1e3)
+    res["wall_s"] = time.perf_counter() - t0
+    fl._save_json(out, "W4b2_review", res)
+    for k, e in res["V4_increments"].items():
+        log(f"  W4b2 review V4 {k}: increment {e['represented']:.5f} vs {e['reference']:.5f} ({e['overestimate'] * 100:+.2f} %); FO deficit "
+            f"{e['fo_deficit'] / L:.1f} L, |resid| {e['fo_resid_abs'] / L:.2f} L; FO closure {e['fo_closure']:.1e}")
+    for k, e in res["V8"].items():
+        g = e["gap"]
+        log(f"  W4b2 review V8 {k} gap: dV {g['dV'] / L:+.3f} in {g['inflow'] / L:.3f} ex {g['exchange'] / L:+.3f} out {g['outlet'] / L:.3f} "
+            f"ret {g['return'] / L:.3f} closure {g['closure']:.1e}; conventions {max(abs(v) for v in e['conventions_check'].values()):.1e}")
+    for lv, e in res["N"].items():
+        log(f"  W4b2 review N {lv}: {e['d_arrest_rel'] * 100:+.2f} %; M26 {e['m26_mm_per_L']:.5f} mm/L, {e['m26_shift_at_peak_mm']:.2f} mm at the peak")
+    return res
+
+
+STAGES = {"V8": stage_V8, "Nref": stage_Nref, "Nref2": stage_Nref2, "N": stage_N, "V4": stage_V4, "V4long": stage_V4long, "summary": stage_summary, "posthoc": stage_posthoc,
+          "review": stage_review}
 
 
 def main():

@@ -578,3 +578,12 @@ cost.**
    - The clay flags (§0.4) are expected in V8 and V4 clay and are reported, not suppressed.
 6. **The soil.** V8 is clay and V4 half clay: outside the loam-only baseline, with the W4b-1d clay limitations
    unaddressed. A clay result is transfer evidence carrying that limitation. A clay failure is not separable from it.
+
+**Review status (2026-10-06).** Codex's review (`validation/sanity/W4b-2_W5-i_critical_review__2026-10-06.md`, untracked)
+is integrated in the record's §9 (`W4b2_review.json`, no simulation). Nothing registered here changed, and the verdict
+stands: W4b-2 does not pass. The record's causal exclusions were narrowed:
+- V8's failure is consistent with the storage law, but the contact is not excluded.
+- "N's deficit is not M26's" is withdrawn. §8.3 above had already said M26's raised level acts in the non-filling events.
+- V4's close totals carry a 15.6–24.7 % overestimate of the RC − free-outlet contrast.
+
+The free-outlet controls also fail §3.1's relative closure clause; the clause's meter is to be replaced, not dropped.

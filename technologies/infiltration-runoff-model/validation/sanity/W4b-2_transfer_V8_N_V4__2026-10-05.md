@@ -13,6 +13,7 @@ Four §7 deviations were each logged before the reading they affect:
 **Archive:** `~/parflow-runs/w4b2/`. Every number below is read from there unless another source is named.
 - `W4b2_gates.json`, the registered summary;
 - `W4b2_posthoc.json`, labelled post hoc (§3.3);
+- `W4b2_review.json`, the Codex review's numbers, read only from this archive (§9);
 - per run: `W4b2_V8_<run>.json`, `W4b2_Nref.json`, `W4b2_Nref2.json`, `W4b2_N_<lv>.json`, `W4b2_V4_<run>.json`,
   `W4b2_V4long_<run>.json`;
 - the run directories and logs.
@@ -31,6 +32,10 @@ The references (`validation/sanity/reference_series/`) and earlier archives were
    - The blocked trench's storm-2 gain **fails**: 0.0562 / 0.0560 against ≤ 0.05 (reference 0.0166).
    - Post hoc (§1.3, labelled): the blocked vessel's shortfall is the network's sharp storage law on a sloping chain. The
      volume above the lowest rim is 5.0 % of V_max. The reference's sand holds that water in its capillary fringe.
+   > **Review 2026-10-06 (§9.2):** narrowed. The gap budget supports a storage / outlet **hypothesis**; it does not exclude the
+   > wall law's effect on the storm inventory and heads before the gap, and no fringe remedy is demonstrated. The L1 / L2
+   > agreement is two-level insensitivity of these readings, not temporal convergence: the gap components differ by level
+   > (blocked return 23.744 vs 15.756 L).
 3. **N (the non-filling loam event) reads "construction failure at L2, L4"** as registered.
    - N's own references gave "no target": G-T's per-run clause failed at 2.1e-3 of rain.
    - N′ (deviation 3, tol 1e-7) gives a valid non-filling target: arrest 72.841 L, band [59.1, 86.6] L, the reference
@@ -39,6 +44,8 @@ The references (`validation/sanity/reference_series/`) and earlier archives were
      The prediction (below by 3–20 L) held.
    - But G-run fails at L2 (host books −2.6e-3 of rain, i.e. −1.49 L) and at L4 (sub-model closure 4.5e-8), so those two
      levels are not interpreted.
+   > **Review 2026-10-06 (§9.3):** the readable L1 arrest is **16.78 % below** N′ (−12.220 L), inside the band only because the
+   > band is wide. The deficit is established by rain-off; its cause is not identified, and M26 is not excluded (§8.3).
 4. **V4 (the RC drywell, M5) is not readable as registered.**
    - **Every completed V4 run fails G-run.** Two reasons:
      - the host books on the 3 m boxes: −0.06 % to −0.59 % of rain, with the matched **featureless** controls at
@@ -51,6 +58,10 @@ The references (`validation/sanity/reference_series/`) and earlier archives were
      - the free-outlet controls are 8–10 % low;
      - **clay's orderings hold**: coupled > control by +64.7 / +73.2 % (reference +47.9 / +52.7 %); dry > wet by
        +23.7 % (reference +22.9 %).
+   > **Review 2026-10-06 (§9.1):** the close totals hide a biased contrast. The RC − free-outlet increment is **overestimated by
+   > 24.2 % (clay dry), 24.7 % (clay wet), 15.6 % / 16.5 % (loam wet L1 / L2)**, because the free-outlet controls are
+   > 150.7–202.2 L low. Their |books| (3.7–21.1 L) do not explain most of that. And RC vs free outlet changes the subsurface
+   > boundary as well as the drywell, so the increment is not an isolated drywell benefit.
 5. **My registration errors**, which made two rungs unreadable:
    - G-run's books clause, ≤ 1e-3 of rain, was copied from the scoped baseline's pad gate without checking the RC decks'
      own books. The RC references close only to ≤ 0.68 %, and the RC record's standard is ≤ 1 %.
@@ -61,6 +72,8 @@ The references (`validation/sanity/reference_series/`) and earlier archives were
    - the open trench's over-delivery (+29–34 % CQ);
    - the 3 m hosts' mass-balance error at tol 1e-6;
    - the interface loop's non-convergence at the dry-loam first wetting (shared with W5-i's sparse closure);
+     > **Review 2026-10-06 (§9.5):** the symptom is shared; a common cause is not established. The sparse runs differ in
+     > supply, soil, geometry, far field and routing.
    - the degenerate closure meter.
 
 ## 1. V8 — the clay two-storm pad
@@ -99,6 +112,7 @@ flag at L1: held on the open run, not on the blocked one (whose L1 flag is at 0.
   - Post hoc: the over-delivery is consistent with the W4b-1e review's "gross capture is throughput". A sump line of pits
     takes every drop that reaches column 6, and an open outlet lets it through instead of returning it.
 - **Both vessel readings fail by the same mechanism, which is not the contact** (§1.3).
+  > **Review 2026-10-06 (§9.2):** too strong; see §1.3's marker.
 
 ### 1.3 Post hoc (labelled; not registered): where the gap-time vessel loss goes
 
@@ -119,6 +133,19 @@ Read from the L2 archives (`V8_<run>_L2/coupled.npz`) over the dry gap [0.3, 0.5
 - **Open:** the outfall drains the chain toward its lip in the gap. The wall is a small net soil → fill flow.
 - **What this means:** V8 fails on the storage law's geometry, not on the contact's pathways (limitation §4.2) or on clay
   (§4.6). A fringe-aware storage law (a new M-number) is the candidate. That is Arik's call.
+  > **Review 2026-10-06 (§9.2):** narrowed. The table is a net budget over the gap: the **direct** net wall exchange is small
+  > there, and blocked overflow and open outlet drainage dominate. That makes the level pool and the missing fringe
+  > credible contributors. It does not isolate the wall law's effect on the preceding storm inventory, the spatial heads or
+  > the gross opposing fluxes, and the open case also depends on its outlet construction. "Not on the contact's pathways
+  > or on clay" is withdrawn.
+  > - **The table reproduces** (`W4b2_review.json` → `V8`, L): open −19.491 / 9.523 / −1.572 / 30.587 / 0; blocked
+  >   −10.508 / 7.401 / +2.153 / 0 / 15.756; closure ≤ 3e-13 m³. **At L1** the same gap reads open −19.977 / 12.336 /
+  >   −1.587 / 33.900 / 0 and blocked −10.070 / 15.877 / +2.203 / 0 / 23.744.
+  > - **A fringe law is not the next step.** First a controlled drain-down: a prescribed initial inventory, no capture,
+  >   against a resolved reference whose free-water and fringe inventories are partitioned on the same geometry, with
+  >   blocked overflow and open outlet drainage separated. Any derived retention or head law is then tested for
+  >   conservation, geometry consistency and rewetting before V8 is rerun. Fringe capacity must not be added on top of a
+  >   total that already includes it without redefining the storage contract.
 
 ## 2. N — a non-filling event on the baseline's own construction (loam pad, sb3, 0.08 d storm)
 
@@ -153,6 +180,10 @@ books by 16×. N's own reading stays **"no target"**.
   - the represented vessel holds about 30 L less than the reference's at its peak;
   - the miss on N is the early-storm deficit (limitation §4.1) on a non-filling event. It lands just inside V2b's band
     because the band is ±10 % of a large deficit.
+  > **Review 2026-10-06 (§9.3):** narrowed. That the deficit is set by rain-off is established; that it **is** the early-storm
+  > deficit, or not M26's, is not. M26 changes the volume–head relation below capacity too: at the same inventory it raises
+  > the mean level by **0.14868 mm per litre** over the 0.210 m³ porosity law (8.9–9.2 mm at the represented peaks;
+  > algebraic, not a counterfactual).
 - **Lesson** (§0.5): the relative books clause meets a 1–1.5 L solver error on 576 L of rain. W5-i's prereg added an
   absolute floor before its runs.
 
@@ -195,6 +226,10 @@ pass**. Clay was to be read at L1 alone, because the probe's 61 min exceeded 45.
    - It exceeds 1e-8 only while the drywell is empty and exchanging nothing (V 0, exchange 0, from 0.0035 d), where it
      divides round-off by the floor.
    - The lumped channels' closure is ≤ 1.05e-9 (clay wet) and 1.37e-6 (loam wet).
+   > **Review 2026-10-06 (§9.4):** incomplete. The **free-outlet controls**, which have no drywell, also fail the 1e-8 clause:
+   > 4.3e-5 (clay dry), 1.3e-6 (loam wet L1), 1.9e-6 (loam wet L2); only clay wet passes (9.4e-10). Whether those are the
+   > same normalization problem or real closure error is not shown. Dropping the clause post hoc (§3.3) does not verify
+   > closure during active exchange.
 
 ### 3.3 Post hoc (labelled; not registered): V4 under the RC record's own books standard
 
@@ -212,6 +247,16 @@ pass**. Clay was to be read at L1 alone, because the probe's 61 min exceeded 45.
   above the registered prediction (+20–60 %) on clay.
 - **What this does not establish:** a registered V4 reading. Loam's dry-wet ordering, the one tight criterion, was never
   computed.
+  > **Review 2026-10-06 (§9.1):** nor an accurate intervention contrast. Per case (`W4b2_review.json` → `V4_increments`, m³):
+  >
+  > | case | represented RC − FO | reference | overestimate | FO deficit | FO \|books\| |
+  > |---|---|---|---|---|---|
+  > | clay dry L1 | 1.11458 | 0.89720 | **+24.23 %** | 150.7 L | 12.73 L |
+  > | clay wet L1 | 0.96975 | 0.77760 | **+24.71 %** | 152.2 L | 3.67 L |
+  > | loam wet L1 | 1.06125 | 0.91810 | **+15.59 %** | 198.7 L | 21.13 L |
+  > | loam wet L2 | 1.06994 | 0.91810 | **+16.54 %** | 202.2 L | 19.14 L |
+  >
+  > A balance residual is not a bound on a pathway error, so this neither shows nor excludes tolerance sensitivity.
 
 ### 3.4 The long storm (informative; RC coupled, L1; `W4b2_V4long_<run>.json`)
 
@@ -225,6 +270,7 @@ pass**. Clay was to be read at L1 alone, because the probe's 61 min exceeded 45.
 - Every one fails G-run on the drywell's degenerate closure; clay dry and loam wet also fail on books.
 - Informative only: clay dry over wet is +27.9 % (reference +24.6 %).
 - **Across six RC coupled runs on two storms, R lies within −1.6 % to +2.4 % of the resolved references.**
+  > **Review 2026-10-06 (§9.1):** endpoint evidence for total RC recharge, not for the contrast or the wall pathways.
 
 ## 4. Deviations, gates, costs
 
@@ -255,15 +301,28 @@ No run had begun.
 2. **The 3 m hosts' books:** ParFlow's mass-balance error at tol 1e-6 on dry 3 m boxes is 0.1–1.6 % of rain, and the
    featureless controls show it. A re-registration of V4 (and W5-i) on hosts at tol 1e-7 is the measured remedy. The books
    standard should be the references' own (≤ 1 %, or an absolute floor).
+   > **Review 2026-10-06 (§9.4):** narrowed. Tol 1e-7 is a **candidate** remedy for the books gate, not a measured one on these
+   > decks; one short featureless / coupled pair at both tolerances must measure it, sub-model gate included. It cannot
+   > account for most of the free-outlet recharge deficit (§3.3's marker). The books standard must be chosen against the
+   > smallest decision-relevant metric with an explicit area, not copied from a reference.
 3. **The interface loop at a dry first wetting:**
    - in dry loam (−150 m), V4's coupled and control runs both hit `FEEDBACK_1D`'s limit every chunk from about chunk 18;
    - W5-i's sparse closure hits it from chunk 0;
    - R-E saw clay's version at L1 with four flags;
    - this is the one obstacle to dry-antecedent runs and must be addressed before V4 loam or any season.
+   > **Review 2026-10-06 (§9.5):** "the one obstacle" is withdrawn: the books (item 2) and the meter (item 4) block too, and a
+   > tighter solver tolerance cannot be presumed to cure the flags (W4b-1d-tol: clay's row-21 flag was not resolved by tightening alone). The next probe must
+   > archive per-iterate components and checkpoints, and stop early on repeated unresolved failure.
 4. **The closure meter:** RadialRichards' and PlanarStack's relative closure needs |I_far| and a floor in its denominator,
    or an absolute form. It is a diagnostic fix.
+   > **Review 2026-10-06 (§9.4):** specified. A documented absolute-plus-relative criterion including the far / source terms,
+   > converted to physical volume; the numerator and scale archived per slice as well as their physically weighted
+   > aggregate; both the radial and the stacked models (the free-outlet channels fail too).
 5. **The open trench's over-delivery** (+29–34 % CQ through the meter plane): the capture's throughput with an open
    outlet. It deserves a delivery-side check on V3-type open rungs.
+   > **Review 2026-10-06 (§9.1, §9.2):** +29.1 % / +34.4 % at L1 and +29.9 % / +34.8 % at L2. Diagnose it together with the
+   > free-outlet recharge deficit, from the existing archives: an event budget of outlet and surface export, soil
+   > recharge, top-cell and network storage, and their timing.
 
 ## 6. What is not established
 
@@ -271,6 +330,9 @@ No run had begun.
 - A loam dry-wet ordering.
 - N as a pass.
 - Clay on the feedback loop beyond V8's chunk convergence.
+  > **Review 2026-10-06 (§9.2):** "chunk convergence" reads as two-level insensitivity of V8's readings; the components are not
+  > converged, and flagged chunks exist.
+- An accurate RC − free-outlet contrast (§3.3's marker).
 - Any spatial-convergence result.
 - Any validation of M5's slices beyond R's magnitude (post hoc).
 
@@ -288,11 +350,120 @@ sleeps. That a run spanning the night reports 67 min is itself evidence the mach
 1. **Transient timing:** N's −12 L is set by rain-off and not recovered. V8's windows pass on the ratio only.
 2. **The contact pathways:** not what V8 failed on (§1.3). V4's coupled R is within 2.4 %. This is not a pathway
    validation.
+   > **Review 2026-10-06 (§9.2):** withdrawn as stated. V8's gap budget does not exclude the contact.
 3. **Storage beyond full capacity:** V8 drying and re-wetting fails on the storage law. N is non-filling, and the deficit
    is not M26's.
+   > **Review 2026-10-06 (§9.3):** withdrawn. Non-filling does not switch M26 off: it raises the head 0.14868 mm per litre at
+   > every inventory. This repeats the exclusion the W4b-1i review corrected. V8's failure is consistent with the storage
+   > law, but not shown to be it (§1.3's marker).
 4. **The reference:** N needed tol 1e-7 to pass G-T. The RC references close to ≤ 0.68 %.
 5. **The numerics:** the 3 m hosts' books; the interface loop's dry-soil non-convergence; the degenerate closure meter.
 6. **The soil:**
    - V8's clay results are chunk-converged.
+   > **Review 2026-10-06 (§9.2):** narrowed to two-level insensitivity of the reported readings (§1.3's marker).
    - Clay's V4 ordering holds post hoc.
    - The W4b-1d clay flags appear at first wetting: one flag on V8 open L1, four on V4 clay dry.
+
+## 9. Codex review integration (2026-10-06)
+
+**The review.** `validation/sanity/W4b-2_W5-i_critical_review__2026-10-06.md` (untracked, like every review file). It
+covers this record and W5-i's; its W5-i findings (1–3) are integrated in the W5-i record §4.
+
+**How it was integrated.**
+- One new read-only stage, `w4b2.py --stage review`, recomputed every W4b-2 number in the review from the archives. It
+  wrote `W4b2_review.json` in under 1 s; no native solver ran.
+  - Its gap budget reproduces each V8 run's whole-run ledger (storage change, exchange, outlet and return to ≤ 3e-14 m³),
+    which fixes the archived series' conventions.
+- +3 tests in `test_w4b2.py`.
+- No gate, criterion, reading, prediction or cited archive changed: the registered verdicts stand (**W4b-2 does not
+  pass**). Corrections above are marked in place ("Review 2026-10-06"), with the original wording kept.
+
+**Disposition.** No pushback on the facts: every value reproduces. Three additions from the same archives:
+- the loam wet L2 increment (+16.54 %);
+- the free-outlet controls fail the relative closure clause too;
+- V8's L1 gap components differ from L2's.
+
+| # | review finding | reproduced | disposition |
+|---|---|---|---|
+| 4 | V4's close totals hide a 15.6–24.7 % biased RC − FO contrast; FO deficits 150.7–202.2 L against residuals 3.7–21.1 L | yes, every value; + loam wet L2 +16.54 % | accepted (§9.1) |
+| 5a | V8's gap budget supports a storage / outlet hypothesis, not exclusion of the contact; a fringe remedy not demonstrated | yes: −19.491 / 9.523 / −1.572 / 30.587 / 0 and −10.508 / 7.401 / +2.153 / 0 / 15.756 L | accepted; + L1's components (§9.2) |
+| 5b | N is 16.78 % below; N does not exonerate M26 (0.1487 mm / L) | yes: −12.220 L; 0.14868 mm / L | accepted. §2.2 and §8.3 narrowed (§9.3) |
+| 6 | dimensional closure meters; tol 1e-7 a candidate; tolerances against the metric | yes: FO closure 4.3e-5 / 1.3e-6 / 1.9e-6 | accepted (§9.4) |
+| — | the practical order | — | accepted as the next work (§9.6) |
+
+### 9.1 V4's contrast (review §4)
+
+`W4b2_review.json` → `V4_increments` (table at §3.3's marker):
+- **The RC − free-outlet increment is overestimated by 15.6–24.7 %** at L1 (16.5 % at loam wet L2), while total RC
+  recharge is within 2.4 %. The represented free-outlet controls are 150.7–202.2 L low.
+- **Their |books| are 3.7–21.1 L.** A balance residual is not a bound on a pathway error, so the books neither explain the
+  deficit nor prove tolerance insensitivity.
+- **The contrast is RC against a free-outlet construction:** it changes the subsurface boundary as well as adding a
+  drywell, as the prereg said. It is not an isolated drywell benefit.
+- **Before M5 is extended:** compare the free-outlet reference and representation through an event budget (outlet and
+  surface export, soil recharge, top-cell and network storage, their timing), from the existing archives, alongside V8's
+  open-trench over-delivery (+29.1–34.8 % CQ across L1 / L2).
+
+### 9.2 V8 (review §5)
+
+`W4b2_review.json` → `V8`, the gap [0.3, 0.5] d, L:
+
+| run | ΔV_net | delivered | exchange (+ into soil) | outlet | returned |
+|---|---|---|---|---|---|
+| open L1 | −19.977 | 12.336 | −1.587 | 33.900 | 0 |
+| open L2 | −19.491 | 9.523 | −1.572 | 30.587 | 0 |
+| blocked L1 | −10.070 | 15.877 | +2.203 | 0 | 23.744 |
+| blocked L2 | −10.508 | 7.401 | +2.153 | 0 | 15.756 |
+
+- **The direct net wall exchange is small in the gap**, so the level pool and the missing fringe are credible
+  contributors. A net budget does not isolate the wall law's effect on the storm inventory, the heads, or gross opposing
+  fluxes. The open case also depends on its outlet construction.
+- **Level dependence:** S_eq and the gain agree to ≤ 0.004 across L1 / L2, but the gap's components do not. L1 over L2:
+  delivered inflow +30 % (open) and +115 % (blocked), blocked return +51 %, open outlet +11 %. That is two-level
+  insensitivity of the readings, not temporal convergence, and flagged chunks exist.
+- **Next, before any fringe law:** the controlled drain-down in §1.3's marker. Then a derived retention or head law
+  tested for conservation, geometry and rewetting, and only then V8 again.
+
+### 9.3 N (review §5)
+
+`W4b2_review.json` → `N`:
+
+| level | arrest − N′ | relative | readable | M26, mm / L | M26 shift at the represented peak |
+|---|---|---|---|---|---|
+| L1 | −12.220 L | **−16.78 %** | yes | 0.14868 | 8.88 mm (59.74 L) |
+| L2 | −11.687 L | −16.04 % | no (books) | 0.14868 | 9.17 mm (61.69 L) |
+| L4 | −11.770 L | −16.16 % | no (closure) | 0.14868 | 9.25 mm (62.19 L) |
+
+- The shift is `w4b1i.vessel_head_shift` (M26's chain on S_eff = 0.200375 against the porosity law's on 0.210 m³), at the
+  archived inventories. It is algebraic, not a counterfactual.
+- A non-filling event does not switch M26 off. "The deficit is not M26's" repeats the exclusion the W4b-1i review
+  corrected; it is withdrawn (§2.2, §8.3).
+
+### 9.4 The numerical meters (review §6)
+
+- **The closure meter** needs a documented absolute-plus-relative criterion with the far and source terms, converted to
+  physical volume, and archived per slice (numerator and scale) as well as aggregated. It applies to both the radial and
+  the stacked models: the free-outlet controls, with no drywell, fail the 1e-8 clause at 4.3e-5 / 1.3e-6 / 1.9e-6, and
+  this record had not said so.
+- **Tol 1e-7** is a candidate remedy on these decks. One short featureless / coupled pair at both tolerances on the
+  failing geometry must measure the actual observables and the sub-model gate.
+- **Tolerances** are chosen against the smallest decision-relevant metric, with an explicit area for any absolute floor
+  (W5-i record §4.4: 2.420 L against a 2 L floor and a 10 L 1 %).
+
+### 9.5 The interface loop
+
+The dry-loam V4 runs and the sparse W5-i runs share a symptom (the loop at its limit every chunk), not an established
+cause. Neither archive has per-iterate components. The next probe archives them, with checkpoints, incrementally, and
+stops early on repeated unresolved failure.
+
+### 9.6 Next (the review's practical order; Arik's call)
+
+1. Keep the scoped baseline and both verdicts. Corrections done here.
+2. **Make short numerical probes interpretable:** dimensional closure meters; incremental interface diagnostics and
+   checkpoints; one measured tolerance sensitivity on the failing host geometry. Stop early on repeated unresolved
+   failure.
+3. W5's common accounting boundary and surface routing on a small strip or unit cell; any no-flow contact as a separate
+   closure with a defined domain. No seasons or sweeps in either mode.
+4. From the existing V4 / V8 open-case archives: the export and recharge contrasts. A bounded storage-law experiment
+   before any fringe modification.
+5. Only then a discriminating dense / sparse pair, with each mode's communication accuracy shown first.

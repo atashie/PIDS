@@ -250,3 +250,15 @@ Neither mode is validated against a resolved reference here.
 4. **The reference:** none. Dense mode is the comparison standard, not the truth.
 5. **The numerics:** M25 bounds the chunk peaks. Flags are reported.
 6. **The soil:** loam only.
+
+**Review status (2026-10-06).** Codex's review (`validation/sanity/W4b-2_W5-i_critical_review__2026-10-06.md`, untracked)
+is integrated in the record's §4 (`W5i_review.json`, no simulation). Nothing registered here changed, and the verdict
+stands: not readable. Three things in this registration are corrected there:
+- **§2.4's N_d** measures different control volumes in the two modes. For S2, sparse would have needed ≥ 217.133 L of
+  return (89 % of its fixed 243.75 L supply) to come within §3.2's 10 % of dense.
+- **§2.1's 29.4 mm** is 29.33 mm.
+- **Deviations 1 and 2's chunk counts**, read again from the native decks: completed chunks S1 0–8 and S2 0–15, each at 24
+  evaluations and accepted at the quarter length; S1 chunk 9 and S2 chunk 16 started only. "Accepted flagged" is not
+  archived. The own-cell far field (§2.3 (e)) is a plausible cause, not an isolated one.
+
+§2.3's sparse surface routes 97.5 % of the field as pits, against a 24.375 % channel footprint.

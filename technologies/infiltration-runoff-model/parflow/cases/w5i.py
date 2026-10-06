@@ -6,6 +6,7 @@ x-invariant: it is computed as its 1 m wide strip (totals = 26 x the strip's).
     run      one coupled run + its matched featureless control: --only <mode>_<storm>_<lv> (dense|sparse, S1|S2, L1|L2)
              -> W5i_<run>.json
     summary  the eight comparisons, the gates -> W5i_gates.json
+    review   the Codex review's numbers (2026-10-06) from the construction and the archives, no simulation -> W5i_review.json
 
 Every run directory is fresh (an existing one is moved aside); a JSON once written is not rewritten.
 
@@ -13,6 +14,7 @@ Every run directory is fresh (an existing one is moved aside); a JSON once writt
 """
 import argparse
 import os
+import re
 import sys
 import time
 
@@ -236,7 +238,136 @@ def stage_summary(out, log=print):
     log(f"  W5i: PASS {res['passes']} (missing {missing})")
 
 
-STAGES = {"run": stage_run, "summary": stage_summary}
+# ---- the Codex review (2026-10-06): its numbers from the construction and the archives (no simulation) ----------------
+REVIEW = "validation/sanity/W4b-2_W5-i_critical_review__2026-10-06.md"
+FB_LIMIT = w.FEEDBACK_1D["max_iter"] * (w.FEEDBACK_1D["max_halvings"] + 1)   # 24 host evaluations: the loop's limit per chunk
+_DECK = re.compile(r"^c(\d{4})(?:r(\d+))?a(\d+)(?:d(\d+))?\.out\.pftcl$")
+
+
+def direct_supply(storm):
+    """Review §1: the sparse closure's direct supply per strip [m^3] -- f_c of the rain on the 39 channel cells (supply_fn)."""
+    return N_CH * f_c("sparse") * strip_cfg("sparse").area * w.schedule_depth(STORMS[storm])
+
+
+def return_needed(supply, N_d_dense, rel=CRIT["dN"]):
+    """Review §1: the return the sparse meter (capture + supply - return) needs, with zero capture, to come within the dense
+    value's upper limit (1 + rel) N_d -- an accounting constraint, not a prediction."""
+    return max(0.0, float(supply) - (1.0 + rel) * float(N_d_dense))
+
+
+def _pits(cfg):
+    sx, sy = (f[0] for f in cfg.slope_fields())
+    m = np.zeros((cfg.ny, cfg.nx), bool)
+    for (j, i) in cfg.sump_cells:
+        m[j, i] = True
+    if m.any() and (np.abs(sx[m]).max() > 0 or np.abs(sy[m]).max() > 0):
+        raise ValueError("a sump cell has a slope")
+    return m, sy
+
+
+def pit_fraction(cfg):
+    """Review §2: the share of the field's surface the host routes as pits (the zero-slope sump cells)."""
+    m, _ = _pits(cfg)
+    return float(m.sum() * cfg.dx * cfg.dy / (cfg.L * cfg.W))
+
+
+def mean_slope_y(cfg):
+    """Review §2: the prescribed y slope averaged over the surface (equal cells) -- a construction diagnostic."""
+    return float(_pits(cfg)[1].mean())
+
+
+def channel_capacity_mm():
+    """The channels' storage per m^2 of field [mm] (prereg §2.1 printed 29.4)."""
+    return N_CH * fill_nf() * W_CH * D_CH * STRIP["L"] / (STRIP["L"] * STRIP["W"]) * 1e3
+
+
+def top_storage_gain(cfg, press, satur, cells, ic=("const", PSI0)):
+    """Review §1: the storage gain [m^3] of the top-layer cells `cells` from the IC to (press, satur) -- ParFlow's storage terms
+    with the host's porosity (the fractional field where set)."""
+    import w4b1f_loam as fl
+    p0 = ph.initial_pressure_field(cfg, ic)
+    s0 = ph.saturation_of_pressure(cfg, p0)
+    shape = p0.shape
+    vol = cfg.dx * cfg.dy * np.asarray(cfg.thick_k(), float)[:, None, None] * np.ones(shape)
+    por = cfg.porosity_field()
+    por = np.full(shape, ph.vg_of(cfg).theta_s) if por is None else np.asarray(por, float)
+    ss = np.full(shape, ph.SS)
+    m = np.zeros(shape, bool)
+    for (j, i) in cells:
+        m[cfg.nz - 1, j, i] = True
+    return fl.storage(press, satur, por, ss, vol, m) - fl.storage(p0, s0, por, ss, vol, m)
+
+
+def chunk_ladder(run_dir, limit=FB_LIMIT, finished=False):
+    """Review §3: the native evaluations per chunk from a run directory's decks (c<k>[r<n>]a<a>[d<m>].out.pftcl) -- their
+    count, their lengths (StopTime), and the evaluation the next chunk started from (its ICPressure file). A chunk is
+    'completed' when a later chunk started from one of its evaluations, or it is the last chunk of a run that `finished`
+    (its own JSON written); otherwise only 'started'. Its acceptance status (converged or flagged) is not in the decks."""
+    ev = {}
+    for f in sorted(os.listdir(run_dir)):
+        m = _DECK.match(f)
+        if not m:
+            continue
+        txt = open(os.path.join(run_dir, f)).read()
+        stop = re.search(r'TimingInfo\.StopTime "([^"]+)"', txt)
+        ic = re.search(r'ICPressure\.FileName "([^"]+?)\.out\.press', txt)
+        ev.setdefault(int(m.group(1)), []).append(dict(name=f[:-len(".out.pftcl")], iterate=int(m.group(2) or 0),
+                                                       stop=stop.group(1) if stop else None, ic=ic.group(1) if ic else None))
+    chunks, completed, started = {}, [], []
+    for k in sorted(ev):
+        lengths = {}
+        for e in ev[k]:
+            lengths[e["stop"]] = lengths.get(e["stop"], 0) + 1
+        acc = sorted({e["ic"] for e in ev.get(k + 1, []) if e["ic"]})
+        by_name = {e["name"]: e for e in ev[k]}
+        on = acc[0] if len(acc) == 1 else (acc or None)
+        chunks[str(k)] = dict(evaluations=len(ev[k]), iterates=len({e["iterate"] for e in ev[k]}), lengths=lengths, accepted_on=on,
+                              accepted_length=(by_name[on]["stop"] if isinstance(on, str) and on in by_name else None))
+        (completed if (on is not None or (finished and k == max(ev))) else started).append(k)
+    return dict(chunks=chunks, completed=completed, started=started, limit=limit, finished=bool(finished),
+                completed_at_limit=[k for k in completed if chunks[str(k)]["iterates"] >= limit])
+
+
+def stage_review(out, log=print):
+    """The review's numbers -> W5i_review.json (written once). Archives read only; no simulation."""
+    import w4b1f_loam as fl
+    if fl._load_json(out, "W5i_review") is not None:
+        raise SystemExit("W5i_review.json exists (immutable)")
+    t0 = time.perf_counter()
+    d = fl._load_json(out, "W5i_dense_S2_L1")
+    Nd, rain = float(d["readings"]["N_d"]), float(d["readings"]["rain_total"])
+    sup = direct_supply("S2")
+    cfg_d = strip_cfg("dense")
+    z = fl._npz(os.path.join(out, "dense_S2_L1", "coupled.npz"))
+    res = dict(prereg=PREREG, review=REVIEW, sources=["W5i_dense_S2_L1.json", "dense_S2_L1/coupled.npz (final press / satur)",
+                                                       "sparse_S1_L1/, sparse_S2_L1/, dense_S2_L1/ (the native decks)", "w5i.strip_cfg"],
+               units="m^3 per 1 m strip unless named")
+    res["accounting"] = dict(direct_supply_S2=sup, dense_N_d=Nd, dense_N_d_upper=(1.0 + CRIT["dN"]) * Nd, return_needed=return_needed(sup, Nd),
+                             return_needed_over_supply=return_needed(sup, Nd) / sup,
+                             dense_top_cells_gain=top_storage_gain(cfg_d, np.asarray(z["press"]), np.asarray(z["satur"]), cfg_d.sump_cells),
+                             dense_top_cells_capacity_M26=N_CH * float(d["construction"]["C_top_per_segment"]),
+                             dense_rain_on_footprint=N_CH * W_CH * STRIP["L"] * w.schedule_depth(STORMS["S2"]))
+    res["routing"] = {m: dict(pit_fraction=pit_fraction(strip_cfg(m)), mean_slope_y=mean_slope_y(strip_cfg(m))) for m in ("dense", "sparse")}
+    res["routing"]["footprint_fraction"] = N_CH * W_CH * STRIP["L"] / (STRIP["L"] * STRIP["W"])
+    res["storms"] = dict(channel_capacity_mm=channel_capacity_mm(), S2_mm=w.schedule_depth(STORMS["S2"]) * 1e3, candidate_1p0x0p05_mm=1.0 * 0.05 * 1e3)
+    res["ladders"] = {name: chunk_ladder(os.path.join(out, name), finished=fl._load_json(out, f"W5i_{name}") is not None)
+                      for name in ("sparse_S1_L1", "sparse_S2_L1", "dense_S2_L1")}
+    res["dense_fb_flag_chunks"] = [int(i) for i in np.flatnonzero(np.asarray(z["fb_flag"], bool)[1:])]
+    res["tolerances"] = dict(dN_scale=CRIT["dN"] * Nd, abs_floor=G_RUN["abs"], one_percent_of_rain=0.01 * rain, rain=rain,
+                             dense_resid=float(d["G_run"]["values"]["host_resid"]))
+    res["wall_s"] = time.perf_counter() - t0
+    fl._save_json(out, "W5i_review", res)
+    a = res["accounting"]
+    log(f"  W5i review: supply {sup / L:.2f} L, dense N_d {Nd / L:.3f} L, return needed {a['return_needed'] / L:.3f} L; "
+        f"footprint top cells +{a['dense_top_cells_gain'] / L:.3f} L of {a['dense_top_cells_capacity_M26'] / L:.3f} L; "
+        f"pits {res['routing']['dense']['pit_fraction']:.5f} / {res['routing']['sparse']['pit_fraction']:.5f}")
+    for name, lad in res["ladders"].items():
+        log(f"  W5i review {name}: completed {lad['completed'][:1]}..{lad['completed'][-1:]} ({len(lad['completed'])}), at the limit "
+            f"{len(lad['completed_at_limit'])}, started {lad['started']} ({[lad['chunks'][str(k)]['evaluations'] for k in lad['started']]} evaluations)")
+    return res
+
+
+STAGES = {"run": stage_run, "summary": stage_summary, "review": stage_review}
 
 
 def main():

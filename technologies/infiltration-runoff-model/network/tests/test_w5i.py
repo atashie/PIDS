@@ -154,3 +154,62 @@ def test_compare():
     assert c["dP"] == pytest.approx(0.015) and c["P_ok"] and c["dN_rel"] == pytest.approx(0.08) and c["N_ok"] and c["readable"]
     c2 = w5.compare(mk(0.30, 10.0, 0.40), mk(0.33, 11.5, 0.40))
     assert not c2["P_ok"] and not c2["N_ok"]
+
+
+# ---- the Codex review (2026-10-06): its numbers from the construction and the archives ------------------------------
+def test_review_accounting_constraint():
+    w5 = _w5()
+    assert w5.direct_supply("S2") == pytest.approx(39 * 0.25 * 0.5 * 0.05, rel=1e-12)            # 0.24375 m^3 per strip
+    assert w5.direct_supply("S1") == pytest.approx(39 * 0.25 * 0.5 * 0.6, rel=1e-12)
+    need = w5.return_needed(0.24375, 0.02419754760267746)
+    assert need == pytest.approx(0.24375 - 1.1 * 0.02419754760267746, rel=1e-12)                 # 217.1327 L, zero capture
+    assert w5.return_needed(0.01, 0.02) == 0.0
+
+
+def test_review_surface_routing_fields():
+    w5 = _w5()
+    d, s = w5.strip_cfg("dense"), w5.strip_cfg("sparse")
+    assert w5.pit_fraction(d) == pytest.approx(0.24375) and w5.pit_fraction(s) == pytest.approx(0.975)
+    assert w5.mean_slope_y(d) == pytest.approx(-0.02 * (1 - 0.24375)) and w5.mean_slope_y(s) == pytest.approx(-0.02 * 0.025)
+    assert w5.pit_fraction(w5.strip_cfg("sparse", channels=False)) == 0.0
+    assert w5.channel_capacity_mm() == pytest.approx(39 * w5.fill_nf() * 0.25 * 0.3125 / 40.0 * 1e3, rel=1e-12)   # 29.33, not 29.4
+
+
+def test_review_top_storage_gain():
+    w5 = _w5()
+    from pids_network.sidecar import parflow_host as ph
+    cfg = w5.strip_cfg("dense")
+    p0 = ph.initial_pressure_field(cfg, ("const", w5.PSI0))
+    s0 = ph.saturation_of_pressure(cfg, p0)
+    assert w5.top_storage_gain(cfg, p0, s0, cfg.sump_cells) == pytest.approx(0.0, abs=1e-15)
+    s1 = s0.copy()
+    cells = cfg.sump_cells[:2]
+    for (j, i) in cells:
+        s1[cfg.nz - 1, j, i] = 1.0
+    phi = ph.vg_of(cfg).theta_s
+    vol = cfg.dx * cfg.dy * 0.0625
+    expect = sum(phi * (1.0 - s0[cfg.nz - 1, j, i]) * vol + ph.SS * (1.0 - s0[cfg.nz - 1, j, i]) * p0[cfg.nz - 1, j, i] * vol for (j, i) in cells)
+    assert w5.top_storage_gain(cfg, p0, s1, cfg.sump_cells) == pytest.approx(expect, rel=1e-12)
+
+
+def _deck(d, name, stop, ic=None):
+    lines = [f'pfset TimingInfo.StopTime "{stop}"']
+    lines.append(f'pfset Geom.domain.ICPressure.FileName "{ic}"' if ic else 'pfset ICPressure.Type "Constant"')
+    (d / f"{name}.out.pftcl").write_text("\n".join(lines) + "\n")
+
+
+def test_review_chunk_ladder(tmp_path):
+    w5 = _w5()
+    stops = [0.003472] * 8 + [0.001736] * 8 + [0.000868] * 8
+    for r, st in enumerate(stops):
+        _deck(tmp_path, "c0000a0" if r == 0 else f"c0000r{r}a0", st)
+    for r in range(2):
+        _deck(tmp_path, "c0001a0" if r == 0 else f"c0001r{r}a0", 0.003472, ic="c0000r23a0.out.press.00001.pfb")
+    (tmp_path / "c0000a0.out.press.00001.pfb").write_text("")                                 # not a deck
+    lad = w5.chunk_ladder(str(tmp_path))
+    assert lad["chunks"]["0"]["evaluations"] == 24 and lad["chunks"]["1"]["evaluations"] == 2
+    assert lad["chunks"]["0"]["lengths"] == {"0.003472": 8, "0.001736": 8, "0.000868": 8}
+    assert lad["chunks"]["0"]["accepted_on"] == "c0000r23a0" and lad["chunks"]["1"]["accepted_on"] is None
+    assert lad["completed"] == [0] and lad["started"] == [1] and lad["completed_at_limit"] == [0]
+    fin = w5.chunk_ladder(str(tmp_path), finished=True)                                     # a finished run's last chunk
+    assert fin["completed"] == [0, 1] and fin["started"] == [] and fin["chunks"]["1"]["accepted_on"] is None
