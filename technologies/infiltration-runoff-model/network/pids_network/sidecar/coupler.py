@@ -123,6 +123,13 @@ class CouplerResult:
     seg_capture: np.ndarray = field(default_factory=lambda: np.zeros(0))      # W4b-1e M21: (chunks + 1, n) the same per segment [m^3]
     seg_inflow: np.ndarray = field(default_factory=lambda: np.zeros(0))       # W4b-1e M21: (chunks + 1, n) m^3 delivered to each segment per chunk
     link_vol: np.ndarray = field(default_factory=lambda: np.zeros((0, 0)))    # W4b-2 B3: (chunks + 1, links) m^3 through each link per chunk (i -> j)
+    # W4b-2n M29 (d): per sub-model part (Coupler.part_names; a lumped segment's wet / dry model, a drywell slice, a K1 column),
+    # (chunks + 1, parts) volumes per chunk [m^3] at the booked physical weight -- storage change, wall exchange into the soil,
+    # far-face outflow, source; per segment they sum to seg_dS_sub, (seg_wet + seg_dry) dt, seg_far dt (M28's input)
+    part_dS: np.ndarray = field(default_factory=lambda: np.zeros((0, 0)))
+    part_Q: np.ndarray = field(default_factory=lambda: np.zeros((0, 0)))
+    part_F: np.ndarray = field(default_factory=lambda: np.zeros((0, 0)))
+    part_src: np.ndarray = field(default_factory=lambda: np.zeros((0, 0)))
 
     def first_time(self, mask):
         idx = np.flatnonzero(np.asarray(mask))
@@ -130,6 +137,24 @@ class CouplerResult:
 
 
 DEFAULT_DRAIN_POLICY = dict(p_trip=-10.0, scales=(1.0, 0.5, 0.0))
+
+
+def stop_rule(consecutive=3, wall_cap_s=None, t_stop=None):
+    """W4b-2n M29 (b) (prereg 2026-10-09 §2.2): a `run(stop_when=)` rule -- 'flagged' after `consecutive` chunks in a row
+    ended flagged, 'wall_cap' once the run's wall time exceeds `wall_cap_s`, 'window' at the first chunk end at or after
+    `t_stop` (a replay's window, §7 deviation 1); None to go on."""
+    state = dict(run=0)
+
+    def rule(k, info):
+        state["run"] = state["run"] + 1 if info.get("flagged") else 0
+        if consecutive is not None and state["run"] >= int(consecutive):
+            return "flagged"
+        if t_stop is not None and float(info.get("t", 0.0)) >= float(t_stop) - 1e-12:
+            return "window"
+        if wall_cap_s is not None and float(info.get("wall_s", 0.0)) > float(wall_cap_s):
+            return "wall_cap"
+        return None
+    return rule
 
 
 class Coupler:
@@ -346,6 +371,29 @@ class Coupler:
             raise ValueError("entry_gate / exchange_correction need a submodel")
         self.drywells = {}
         self._build_drywells(drywells or {}, submodel, sealed_cells)
+        self._build_parts()
+        self.stopped = None                                       # W4b-2n M29 (b): the stop rule's record of the last run
+
+    def _build_parts(self):
+        """W4b-2n M29 (d): the sub-model parts in segment order -- K1 columns, drywell slices, or a lumped segment's wet and
+        dry models -- with each segment's slice of the part vector."""
+        names, self.part_slices = [], {}
+        for k, s in enumerate(self.net.segments):
+            o = len(names)
+            if self.contact != "lumped" and k in getattr(self, "_k1seg", {}):
+                names += [f"k1:{s.sid}:{c}" for c in range(self._k1seg[k]["idx"].size)]
+            elif s.sid in self.drywells:
+                names += [f"dw:{s.sid}:{j}" for j in range(self.drywells[s.sid]["k"].size)]
+            elif s.sid in self.subs:
+                names.append(f"wet:{s.sid}")
+                if s.sid in self.dry:
+                    names.append(f"dry:{s.sid}")
+            self.part_slices[k] = slice(o, len(names))
+        self.part_names = names
+
+    def _part_zeros(self):
+        P = len(getattr(self, "part_names", []))
+        return dict(part_dS=np.zeros(P), part_Q=np.zeros(P), part_F=np.zeros(P), part_src=np.zeros(P))
 
     # ---- W4b-2 M5: the drywell's stack of radial slices (prereg 2026-10-05 §2.4, §7 deviations 1-2) ---------------------
     def _build_drywells(self, specs, submodel, sealed_cells):
@@ -441,6 +489,10 @@ class Coupler:
             self._diag["s_sum"][k], self._diag["u_sum"][k] = float(dw["t"][hm].sum()), float(dw["t"][~hm].sum())
             self._diag["dS_sub"][k] = float(((st.storage_cols() - S0) * dw["t"] * dw["f_wall"]).sum())
             self._diag["closure"][k] = float(st.ledger_closure(idx).max())
+            sl = self.part_slices[k]                                    # W4b-2n M29 (d): per slice
+            self._diag["part_dS"][sl] = (st.storage_cols() - S0) * dw["t"] * dw["f_wall"]
+            self._diag["part_Q"][sl] = (st.I_wall - I0) * sc
+            self._diag["part_F"][sl] = (st.I_far - F0) * sc
 
     def _place_dw(self, src, sid):
         """The slices' last accepted exchange into their layers of the kernel cells, by the faces' weights."""
@@ -516,7 +568,7 @@ class Coupler:
         E, Ew, Ed, F = np.zeros(n), np.zeros(n), np.zeros(n), np.zeros(n)
         states, wets = {}, np.zeros(n)
         self._diag = dict(head=np.full(n, np.nan), dS_sub=np.zeros(n), closure=np.zeros(n),
-                          far_wet=np.full(n, np.nan), far_dry=np.full(n, np.nan), s_sum=np.zeros(n), u_sum=np.zeros(n))
+                          far_wet=np.full(n, np.nan), far_dry=np.full(n, np.nan), s_sum=np.zeros(n), u_sum=np.zeros(n), **self._part_zeros())
         ks = [k for k in sorted(contacts) if wet_only_flux is None or k in wet_only_flux]
         if not ks:
             return E, Ew, Ed, F, states, wets
@@ -536,9 +588,11 @@ class Coupler:
             src.append(info.get("src", np.zeros(seg["idx"].size)))
         idx = np.concatenate(idx)
         I0, F0, S0 = self.k1.I_wall[idx].copy(), self.k1.I_far[idx].copy(), self.k1.storage_cols(idx)
+        Is0 = self.k1.I_src[idx].copy()
         self.k1.advance(idx, dt, np.concatenate(kind), np.concatenate(val), np.concatenate(far),
                         src=(np.concatenate(src) if self.contact == "K2" else None), dt_max_frac=self.submodel_dt_frac)
         dI, dF, dS = self.k1.I_wall[idx] - I0, self.k1.I_far[idx] - F0, self.k1.storage_cols(idx) - S0
+        dIs = self.k1.I_src[idx] - Is0
         o = 0
         for k in ks:
             seg, (bc, wf, fw, fd, info, _u) = self._k1seg[k], contacts[k]
@@ -557,6 +611,11 @@ class Coupler:
             self._diag["s_sum"][k], self._diag["u_sum"][k] = float(A[hm].sum() / L2), float(A[~hm].sum() / L2)
             self._diag["dS_sub"][k] = float((dS[o:o + m] * A).sum())
             self._diag["closure"][k] = float(self.k1.ledger_closure(seg["idx"]).max())
+            sl = self.part_slices[k]                                    # W4b-2n M29 (d): per column
+            self._diag["part_dS"][sl] = dS[o:o + m] * A
+            self._diag["part_Q"][sl] = dI[o:o + m] * A
+            self._diag["part_F"][sl] = dF[o:o + m] * A
+            self._diag["part_src"][sl] = dIs[o:o + m] * A
             o += m
         return E, Ew, Ed, F, states, wets
 
@@ -731,7 +790,7 @@ class Coupler:
         E, Ew, Ed, F = np.zeros(n), np.zeros(n), np.zeros(n), np.zeros(n)
         states, wets = {}, np.zeros(n)
         self._diag = dict(head=np.full(n, np.nan), dS_sub=np.zeros(n), closure=np.zeros(n),
-                          far_wet=np.full(n, np.nan), far_dry=np.full(n, np.nan), s_sum=np.zeros(n), u_sum=np.zeros(n))
+                          far_wet=np.full(n, np.nan), far_dry=np.full(n, np.nan), s_sum=np.zeros(n), u_sum=np.zeros(n), **self._part_zeros())
         frac = self.submodel_dt_frac
         for k, s in enumerate(net.segments):
             if s.sid not in self.subs or s.sid in self.drywells or (wet_only_flux is not None and k not in wet_only_flux):
@@ -757,6 +816,10 @@ class Coupler:
             F[k] = (m.I_far - F0) * m.A_wall * s.L * wet / dt
             self._diag["dS_sub"][k] = (m.storage - S0w) * s.L * wet          # per unit axial length x length x the part's share
             self._diag["closure"][k] = m.ledger_closure
+            o_p = self.part_slices[k].start                                   # W4b-2n M29 (d): the wet model
+            self._diag["part_dS"][o_p] = (m.storage - S0w) * s.L * wet
+            self._diag["part_Q"][o_p] = (m.I_wall - I0) * m.A_wall * s.L * wet
+            self._diag["part_F"][o_p] = (m.I_far - F0) * m.A_wall * s.L * wet
             if s.sid in self.dry:
                 md = self.dry[s.sid]
                 I0d, F0d = md.I_wall, md.I_far
@@ -768,6 +831,9 @@ class Coupler:
                 F[k] += (md.I_far - F0d) * md.A_wall * s.L * (1.0 - wet) / dt
                 self._diag["dS_sub"][k] += (md.storage - S0d) * s.L * (1.0 - wet)
                 self._diag["closure"][k] = max(self._diag["closure"][k], md.ledger_closure)
+                self._diag["part_dS"][o_p + 1] = (md.storage - S0d) * s.L * (1.0 - wet)        # the dry model
+                self._diag["part_Q"][o_p + 1] = (md.I_wall - I0d) * md.A_wall * s.L * (1.0 - wet)
+                self._diag["part_F"][o_p + 1] = (md.I_far - F0d) * md.A_wall * s.L * (1.0 - wet)
             E[k] = Ew[k] + Ed[k]
         if self.drywells:
             self._advance_dw(dt, contacts, wet_only_flux, E, Ew, Ed, F, states, wets)
@@ -806,9 +872,12 @@ class Coupler:
             if fix:
                 diag_keep = {k: v.copy() for k, v in self._diag.items()}
                 E2, Ew2, Ed2, F2, _st, _w = self._advance_submodels(dt, V, cts, wet_only_flux=fix)
+                pmask = np.zeros(len(self.part_names), bool)    # W4b-2n M29 (d): the flagged segments' parts
+                for kf in fix:
+                    pmask[self.part_slices[kf]] = True
                 for kk, v in self._diag.items():           # the re-advance reports the flagged segments; keep the rest
                     mask = np.zeros(n, bool); mask[list(fix)] = True
-                    diag_keep[kk] = np.where(mask, v, diag_keep[kk])
+                    diag_keep[kk] = np.where(pmask if kk.startswith("part_") else mask, v, diag_keep[kk])
                 self._diag = diag_keep
                 for k in fix:
                     Ew[k], Ed[k], F[k], E[k] = Ew2[k], Ed2[k], F2[k], E2[k]
@@ -977,7 +1046,8 @@ class Coupler:
                     q_hat={k: float(v) for k, v in q_hat.items()}, q_prev={k: float(v) for k, v in q_prev.items()},
                     overflow_rate=np.array(overflow_rate, float).copy(), exch_rate=np.array(exch_rate, float).copy(),
                     subs={sid: m.state() for sid, m in self.subs.items()}, dry={sid: m.state() for sid, m in self.dry.items()},
-                    host=self.host.snapshot(), host_k=getattr(self.host, "k", None))
+                    host=self.host.snapshot(), host_k=getattr(self.host, "k", None),
+                    dw_E={sid: np.asarray(dw["E"], float).copy() for sid, dw in self.drywells.items()})   # W4b-2n M29 (c)
 
     def _archive_iterate(self, k, attempt, it, t, dt, inflow, V_mid, Psi, V_mid_out, Psi_out, rvec, tol_p, omega_in,
                          E, Ew, Ed, F, accepted, gap_chunk, wets, cts, res, hs, cells_all, proposal=None):
@@ -1030,11 +1100,15 @@ class Coupler:
                    capture_diag_m3=(None if hs is None else self._capture_diag(dt, hs, cells_all)))
         self.fb_iterates.append(rec)
 
-    def run(self, t_end, rain, V0=None, start=None, src_dir=None, schedule=None, on_chunk_start=None):
+    def run(self, t_end, rain, V0=None, start=None, src_dir=None, schedule=None, on_chunk_start=None, stop_when=None):
         """V0: the segments' stored volumes at t = 0 (W4b-1c T2': a drain-down from a filled chain); default empty.
         W4b-1d-diag M18: `start` = a checkpoint() to resume from (the host restored through restore_from(snap, src_dir)
         when it has one, else restore(snap)); `schedule` = the chunk lengths forced (must tile [t_start, t_end] on the
-        host clock; needs on_limit != 'halve'); `on_chunk_start(k, ck)` receives every chunk's checkpoint."""
+        host clock; needs on_limit != 'halve'); `on_chunk_start(k, ck)` receives every chunk's checkpoint.
+        W4b-2n M29 (b): `stop_when(k, info)` is asked after every chunk (info: t, flagged, wall_s); a truthy reason ends the
+        run there, booked and returned as usual, with `self.stopped` = {reason, t, chunk, flagged} (None: the loop as before)."""
+        self.stopped = None
+        t_run0 = time.perf_counter()
         if self.prescribed is not None:                           # W4b-1e M21: the fixed-history mode (no host step)
             if start is not None or on_chunk_start is not None:
                 raise ValueError("prescribed= runs from t = 0 without checkpoints")
@@ -1064,6 +1138,8 @@ class Coupler:
                 self.subs[sid].restore(st)
             for sid, st in start["dry"].items():
                 self.dry[sid].restore(st)
+            for sid, e in (start.get("dw_E") or {}).items():             # W4b-2n M29 (c): the drywells' last accepted slice exchange
+                self.drywells[sid]["E"] = np.array(e, float).copy()
             if hasattr(host, "restore_from"):
                 host.restore_from(start["host"], src_dir)
             else:
@@ -1101,6 +1177,8 @@ class Coupler:
         qvol, s_wet, s_dry, s_far, s_psi, s_wf, s_head, s_dS, s_cl = ([0.0], [np.zeros(n)], [np.zeros(n)], [np.zeros(n)], [np.zeros(n)],
                                                                       [np.zeros(n)], [np.full(n, np.nan)], [np.zeros(n)], [np.zeros(n)])
         s_psi_dry, s_ss, s_us = [np.full(n, np.nan)], [np.zeros(n)], [np.zeros(n)]
+        P = len(self.part_names)
+        p_dS, p_Q, p_F, p_src = [np.zeros(P)], [np.zeros(P)], [np.zeros(P)], [np.zeros(P)]     # W4b-2n M29 (d)
         n_links = len(net.links)
         lvol = [np.zeros(n_links)]
         pics, picc, picf = [0], [0.0], [0.0]
@@ -1292,10 +1370,17 @@ class Coupler:
             qvol.append(outlet_chunk); s_wet.append(Ew.copy()); s_dry.append(Ed.copy()); s_far.append(F.copy()); s_psi.append(psi_far.copy())
             s_psi_dry.append(self._diag["far_dry"].copy()); s_ss.append(self._diag["s_sum"].copy()); s_us.append(self._diag["u_sum"].copy())
             s_wf.append(wets.copy()); s_head.append(self._diag["head"].copy()); s_dS.append(self._diag["dS_sub"].copy()); s_cl.append(self._diag["closure"].copy())
+            for lst, key in ((p_dS, "part_dS"), (p_Q, "part_Q"), (p_F, "part_F"), (p_src, "part_src")):
+                lst.append(np.array(self._diag.get(key, np.zeros(P)), float).copy())
             lvol.append(np.array(res.link_cum[-1], float).copy() if res.link_cum.size else np.zeros(n_links))
             pics.append(n_pic); picc.append(pic_change); picf.append(pic_shift)
             fbi.append(n_fb); fbr.append(fb_resid); fbf.append(fb_flag); fbh.append(halvings); fbo.append(om); fbs.append(fb_shift); fbn.append(n_rest)
             runoff_prev = host.runoff_out
+            if stop_when is not None:                             # W4b-2n M29 (b)
+                why = stop_when(k_chunk, dict(t=float(t), flagged=bool(fb_flag), wall_s=time.perf_counter() - t_run0))
+                if why:
+                    self.stopped = dict(reason=str(why), t=float(t), chunk=int(k_chunk), flagged=int(fb_flagged))
+                    break
         pending = float(sum(removed_prev.values()))
         led = dict(rain=rain_cum, dS_host=host.storage() - S_host0, dS_pond=host.pond_volume() - P0,
                    dS_network=float(V.sum()) - V0_sum, V_end=float(V.sum()), V0=V0_sum, runoff_out=host.runoff_out - runoff0, subsurf_out=host.subsurf_out - subsurf0,
@@ -1324,7 +1409,9 @@ class Coupler:
                              picard_iters=np.array(pics), picard_change=np.array(picc), picard_shift=np.array(picf),
                              fb_iters=np.array(fbi), fb_resid=np.array(fbr), fb_flag=np.array(fbf), fb_halvings=np.array(fbh),
                              fb_omega=np.array(fbo), fb_shift=np.array(fbs), fb_host_restores=np.array(fbn),
-                             link_vol=np.array(lvol).reshape(len(lvol), n_links))
+                             link_vol=np.array(lvol).reshape(len(lvol), n_links),
+                             part_dS=np.array(p_dS).reshape(len(p_dS), P), part_Q=np.array(p_Q).reshape(len(p_Q), P),
+                             part_F=np.array(p_F).reshape(len(p_F), P), part_src=np.array(p_src).reshape(len(p_src), P))
 
     # ---- W4b-1e M21 (prereg 2026-10-02 §2.1, §8-3, §8-4): the fixed-history mode -------------------------------------
     def _run_prescribed(self, t_end, schedule, V0=None):

@@ -24,7 +24,7 @@ import feature_analysis as fa                                     # noqa: E402  
 import g0_profiles                                                # noqa: E402
 import pad_geometry                                               # noqa: E402
 from pids_network.sidecar import parflow_host as ph               # noqa: E402
-from pids_network.sidecar.coupler import Coupler                  # noqa: E402
+from pids_network.sidecar.coupler import Coupler, stop_rule as Coupler_stop_rule   # noqa: E402
 from pids_network.sidecar.interface_stability import oscillation_metrics   # noqa: E402  (W4b-1d D1)
 from pids_network import Segment, Network, Blocked, FreeOutfall  # noqa: E402
 
@@ -983,6 +983,26 @@ ITERATES_SCHEMA = dict(                                           # iterates.jso
     network_full="chain-wide: any segment at V_max at the chunk's end", full_seg="per segment: at V_max at the chunk's end")
 
 
+class IterateLog:
+    """W4b-2n M29 (a) (prereg 2026-10-09 §2.2): the M17 records appended to a JSON-lines file as they become final -- one
+    record per line, flushed and fsynced -- so a run that is stopped or killed leaves its interface history on disk."""
+
+    def __init__(self, path):
+        self.path, self.n = path, 0
+        open(path, "a").close()
+
+    def flush(self, records):
+        new = records[self.n:]
+        if not new:
+            return
+        with open(self.path, "a") as f:
+            for r in new:
+                f.write(json.dumps(r, default=float) + "\n")
+            f.flush()
+            os.fsync(f.fileno())
+        self.n = len(records)
+
+
 def coupler_for(cfg, kind, S_drain, host, far="ring", r_out=R_OUT, refine=1.0, entry_gate=True, mapping="band", submodel_dt_frac=1.0 / 64,
                 elevation=False, profile="continuous", picard=None, drain_down=None, feedback=None, archive_iterates=False, prescribed=None,
                 capacity_law="registered", min_chunk_frac=None, contact="lumped", rain_schedule=None, extra_switches=(), chain_kw=None):
@@ -1018,7 +1038,7 @@ def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, ent
                 submodel_dt_frac=1.0 / 64, elevation=False, profile="continuous", picard=None, drain_down=None, feedback=None,
                 archive_iterates=False, checkpoints=False, start=None, src_dir=None, schedule=None, t_end=None, host_tol_factor=1.0,
                 ic=None, capacity_law="registered", min_chunk_frac=None, contact="lumped", rain_schedule=None, extra_switches=(),
-                top_cells=None, chain_kw=None):
+                top_cells=None, chain_kw=None, incremental=False, stop_flagged=None, wall_cap_s=None, stop_t=None):
     """One coupled run (prereg §2): the pond-only drain with the ladder, the adaptive chunk on the extrapolated
     inflow with the 5 % margin, snapped to the rain switch, one clock; the chain with the two-part wall and the
     exchange correction; the far-field option `far` (ring | kernel | ring_uniform | ring_1m). `refine` scales the
@@ -1028,7 +1048,11 @@ def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, ent
     checkpoint (the host restored through restore_from before any chunk). W4b-1d-tol M19: `host_tol_factor` scales the
     host's residual tolerance on every ladder rung (a labelled diagnostic; 1.0 = the registered deck). W4b-2 B1 / B4:
     `rain_schedule` / `extra_switches` (coupler_for; a schedule needs `t_end`); `top_cells` records `top_storage` over those
-    top-layer cells at every chunk boundary (the chunk-start snapshot; the end state)."""
+    top-layer cells at every chunk boundary (the chunk-start snapshot; the end state). W4b-2n M29: `incremental` appends the
+    iterate records to iterates.jsonl at every chunk start (needs `archive_iterates`); `stop_flagged` / `wall_cap_s` end the
+    run after that many consecutive flagged chunks / that wall time, `stop_t` at the first chunk end >= stop_t (`out['stopped']`)."""
+    if incremental and not archive_iterates:
+        raise ValueError("incremental needs archive_iterates")
     if rain_schedule is not None and t_end is None:
         raise ValueError("a rain schedule needs t_end")
     host = ph.ParFlowHost(cfg, wd, ic=(("hydrostatic", Z_WT) if ic is None else ic), tol_factor=host_tol_factor)   # W4b-1f: `ic` for the contour twin
@@ -1049,14 +1073,21 @@ def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, ent
         hooks.append(_ck)
     if top_cells is not None:
         hooks.append(lambda k, ck: top_series.append((float(ck["t"]), top_storage(cfg, ck["host"]["press"], ck["host"]["satur"], top_cells))))
+    ilog = IterateLog(os.path.join(wd, "iterates.jsonl")) if incremental else None
+    if ilog is not None:
+        hooks.append(lambda k, ck: ilog.flush(c.fb_iterates))
     if hooks:
         def on_start(k, ck):
             for f in hooks:
                 f(k, ck)
     t0 = time.perf_counter()
+    stop_when = (None if (stop_flagged is None and wall_cap_s is None and stop_t is None)
+                 else Coupler_stop_rule(consecutive=stop_flagged, wall_cap_s=wall_cap_s, t_stop=stop_t))
     res = c.run(t_end=t_end, rain=rain, V0=(net.V_max() * float(drain_down) if (dd and start is None) else None),
-                start=start, src_dir=src_dir, schedule=schedule, on_chunk_start=on_start)
+                start=start, src_dir=src_dir, schedule=schedule, on_chunk_start=on_start, stop_when=stop_when)
     wall = time.perf_counter() - t0
+    if ilog is not None:
+        ilog.flush(c.fb_iterates)
     L, H = res.ledger, host.ledger()
     ln = lanes(cfg, kind)
     rows = host.rows
@@ -1144,7 +1175,9 @@ def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, ent
               fb_shift=res.fb_shift, fb_host_restores=res.fb_host_restores, feedback_log=json.dumps(c.fb_log),
               network_inflow=res.network_inflow, network_full=res.network_full, coupler_ledger=json.dumps(L),
               link_vol=res.link_vol, top_storage=np.array(top_series, float).reshape(-1, 2),
-              lane_gap=np.array(ph.lane_series(rows, ln.get("gap", ln["all"]))), lane_all=np.array(ph.lane_series(rows, ln["all"])))
+              lane_gap=np.array(ph.lane_series(rows, ln.get("gap", ln["all"]))), lane_all=np.array(ph.lane_series(rows, ln["all"])),
+              part_dS=res.part_dS, part_Q=res.part_Q, part_F=res.part_F, part_src=res.part_src, part_names=np.array(c.part_names, dtype=object))
+    out["stopped"] = c.stopped
     if top_cells is not None:
         out["top_storage"] = [[float(a), float(b)] for a, b in top_series]
     if archive_iterates:
@@ -1158,10 +1191,15 @@ def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, ent
     return out, res, host
 
 
-def run_control(cfg_featureless, kind, wd, times, log=None, ic=None, rain_schedule=None):
+def control_host(cfg_featureless, wd, ic=None, host_tol_factor=1.0):
+    """The featureless control's host (W4b-2n M29 (e): at the coupled run's host tolerance factor; 1.0 = the registered deck)."""
+    return ph.ParFlowHost(cfg_featureless, wd, ic=(("hydrostatic", Z_WT) if ic is None else ic), tol_factor=host_tol_factor)
+
+
+def run_control(cfg_featureless, kind, wd, times, log=None, ic=None, rain_schedule=None, host_tol_factor=1.0):
     """The matched featureless control: the same host without the sump line, replaying the coupled run's chunks (W4b-2 B1:
     under `rain_schedule` when given)."""
-    host = ph.ParFlowHost(cfg_featureless, wd, ic=(("hydrostatic", Z_WT) if ic is None else ic))
+    host = control_host(cfg_featureless, wd, ic=ic, host_tol_factor=host_tol_factor)
     t0 = time.perf_counter()
     rows = ph.drive_schedule(host, times, rain_of if rain_schedule is None else rain_fn(rain_schedule))
     wall = time.perf_counter() - t0
@@ -1188,7 +1226,7 @@ def pair(out, tag, cfg, kind, S_drain, log, control=True, ic_of=None, **kw):
         return dict(coupled=cpl)
     cfg_ctl = box(kind, cfg.soil, cfg.dx, sumps=False, liner=True, skin=(cfg.thick[0] < 0.01))
     ctl = run_control(cfg_ctl, kind, fresh(os.path.join(out, tag + "_ctl")), res.times, log=log, ic=(ic_of(cfg_ctl) if ic_of else None),
-                      rain_schedule=kw.get("rain_schedule"))
+                      rain_schedule=kw.get("rain_schedule"), host_tol_factor=kw.get("host_tol_factor", 1.0))
     d = dict(coupled=cpl, control=ctl)
     if kind in ("pad", "pad_open"):
         d["dQ_gap_m3"] = ctl["gap_m3"] - cpl["gap_m3"]

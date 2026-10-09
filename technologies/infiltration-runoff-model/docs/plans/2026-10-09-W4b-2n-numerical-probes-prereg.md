@@ -439,4 +439,11 @@ The same instruments (M29) serve the next sparse replay (step 3).
 
 ## 7. Deviations
 
-(none yet)
+1. **(2026-10-09, during build, before any run; R) The replay's end time.**
+   - §3.4 replays the window from t(k\*) to D_fo's stop with the registered loop and the adaptive chunk rule. That rule
+     caps a chunk at t_end.
+   - A replay that ends at D's stop would therefore shorten k\*'s first attempt (0.002604 d at most, against D's
+     0.003472 d), and R0 could not reproduce D.
+   - **The replay runs with D's own t_end (0.9 d) and ends at the first chunk end at or after D's stop.** This is
+     `stop_rule(t_stop=)`, reason "window", at both factors. No flagged-chunk stop applies in R.
+   - The window, the loop, the gates and the readings are unchanged.

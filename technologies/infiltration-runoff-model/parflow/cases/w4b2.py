@@ -495,26 +495,37 @@ def v4_runs(long=False):
             for kind in ("rc", "rc_fo")]
 
 
-def _v4_one(out, name, soil, ic, kind, lv, long=False, log=print):
-    import w4b1dd_diag as dd
-    import w4b1f_loam as fl
-    import w4b1g as g
-    from pids_network.sidecar import parflow_host as ph
+def v4_kw(soil, ic, kind, lv, long=False):
+    """V4's run construction (prereg §2.4): (psi_i, the host cfg, S_eff, run_coupled's keywords). W4b-2n reuses it."""
     psi = V4_PSI[ic]
     cap = v4_capacities(psi)
     cfg = v4_cfg(soil, kind)
     C = v4_c_top(soil, psi, kind)
     S = cap["S_ch"] if kind == "rc" else cap["S_fo"]
-    S_eff = S - C
-    tag = f"V4_{name}"
-    for t_ in (tag, tag + "_ctl"):
-        dd._fresh_dir(out, t_)
     kw = dict(refine=LEVELS[lv], submodel_dt_frac=1.0 / 64, mapping="layers", elevation=(kind == "rc_fo"), profile="discrete",
               feedback=dict(w.FEEDBACK_1D), capacity_law="axial", min_chunk_frac=0.5, contact="lumped")
     if kind == "rc":
         kw["chain_kw"] = dict(dw_nf=cap["n_f"])
     if long:
         kw.update(rain_schedule=V4_LONG, t_end=1.5)
+    return psi, cfg, S - C, kw
+
+
+def _v4_one(out, name, soil, ic, kind, lv, long=False, log=print, tag=None, extra=None):
+    """One V4 run and its matched featureless control. W4b-2n: `tag` names the run directory (default V4_<name>), `extra`
+    adds diagnostics to run_coupled's keywords (none changes the march)."""
+    import w4b1dd_diag as dd
+    import w4b1f_loam as fl
+    import w4b1g as g
+    from pids_network.sidecar import parflow_host as ph
+    psi, cfg, S_eff, kw = v4_kw(soil, ic, kind, lv, long=long)
+    cap = v4_capacities(psi)
+    C = v4_c_top(soil, psi, kind)
+    S = cap["S_ch"] if kind == "rc" else cap["S_fo"]
+    tag = f"V4_{name}" if tag is None else tag
+    for t_ in (tag, tag + "_ctl"):
+        dd._fresh_dir(out, t_)
+    kw.update(extra or {})
     t0 = time.perf_counter()
     d = w.pair(out, tag, cfg, kind, S_eff, log, ic_of=lambda c: ("const", psi), **kw)
     z = fl._npz(os.path.join(out, tag, "coupled.npz"))
@@ -541,7 +552,7 @@ def _v4_one(out, name, soil, ic, kind, lv, long=False, log=print):
                exchange_m3=float(led["exchange"]), exchange_wet_m3=float(led["exchange_wet"]), exchange_dry_m3=float(led["exchange_dry"]),
                exchange_gap_after_over_exchange=gap, G_gap=bool(gap <= 0.01), G_run=g_run(cpl, ctl, z, led),
                G_M26=dict(C_top=C, sum_ok=bool(abs(float(Vs[0].sum()) + 0.0) <= 1e-12 and abs(cpl["V_max_total_m3"] - (S_eff + (cap["S_dw"] if kind == "rc" else 0.0))) <= 1e-9)),
-               pond_peak_m=float(cpl["pond_peak_m"]), flags=g.flag_table(z), ledger=led,
+               pond_peak_m=float(cpl["pond_peak_m"]), flags=g.flag_table(z), ledger=led, stopped=cpl.get("stopped"),
                reference=dict(R=(V4_REF_R_LONG if long else (V4_REF_R if kind == "rc" else V4_REF_R_CTL)).get((soil, ic))),
                coupled={k: v for k, v in cpl.items() if not isinstance(v, (list, dict))},
                control={k: v for k, v in ctl.items() if not isinstance(v, (list, dict))})
