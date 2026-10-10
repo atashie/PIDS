@@ -501,7 +501,13 @@ def stage_summary(out, log=print):
         g["T2_cost"] = dict(fo_wall=Tfo["coupled"]["wall_s"] / T1["coupled"]["wall_s"],
                             fo_steps=Tfo["native"]["coupled"]["steps"] / max(T1["native"]["coupled"]["steps"], 1),
                             fo_nni=Tfo["native"]["coupled"]["nni_total"] / max(T1["native"]["coupled"]["nni_total"], 1),
-                            rc_wall=Trc["coupled"]["wall_s"] / fl._load_json(SRC, "W4b2_V4_rc_loam_wet_L1")["coupled"]["wall_s"])
+                            rc_wall=Trc["coupled"]["wall_s"] / fl._load_json(SRC, "W4b2_V4_rc_loam_wet_L1")["coupled"]["wall_s"],
+                            rc_native_f1=native_totals(os.path.join(SRC, "V4_rc_loam_wet_L1")), rc_native_f01=Trc["native"]["coupled"],
+                            fo_native_f1=T1["native"]["coupled"], fo_native_f01=Tfo["native"]["coupled"],
+                            note="W4b-2's factor-1 walls ran beside other runs (T1's identical run: 600 s total vs W4b-2's 1020 s coupled); "
+                                 "the RC wall ratio is confounded, its native counts are not")
+        g["T2_cost"]["rc_steps"] = g["T2_cost"]["rc_native_f01"]["steps"] / max(g["T2_cost"]["rc_native_f1"]["steps"], 1)
+        g["T2_cost"]["rc_nni"] = g["T2_cost"]["rc_native_f01"]["nni_total"] / max(g["T2_cost"]["rc_native_f1"]["nni_total"], 1)
     fl._save_json(out, "W4b2n_gates", g)
     log(json.dumps(g, indent=1, default=float)[:4000])
 

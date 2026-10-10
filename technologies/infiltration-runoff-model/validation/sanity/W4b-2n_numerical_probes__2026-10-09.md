@@ -1,0 +1,486 @@
+# W4b-2n — the numerical probes: a dimensional closure meter, the interface loop at the dry-loam first wetting, and the host tolerance on the 3 m box (2026-10-09)
+
+**Prereg:** `docs/plans/2026-10-09-W4b-2n-numerical-probes-prereg.md` (`2babb97`, committed before any build or run).
+One §7 deviation, logged in `99871e0` before any run: R replays with D's own t_end and ends at the window.
+
+**Authority:** Arik, 2026-10-09: "proceed" (the package), "proceed" (the build and runs), "proceed" (on AC power).
+
+**Archive:** `~/parflow-runs/w4b2n/`. Every number below is read from there unless another source is named.
+- `W4b2n_gates.json`, the registered summary;
+- per stage: `W4b2n_A.json`, `W4b2n_T_fo_f1.json`, `W4b2n_D_rc_fo.json`, `W4b2n_D_rc.json`, `W4b2n_R_f1.json`,
+  `W4b2n_R_f0.1.json`, `W4b2n_T_fo_f01.json`, `W4b2n_T_rc_f01.json`;
+- the run directories, with `iterates.json` / `iterates.jsonl`, `coupled.npz` and (D) the chunk-start checkpoints;
+- `logs/` (one log per stage, `chain.log`, `run_chain.sh`).
+
+The factor-1 RC run is W4b-2's (`~/parflow-runs/w4b2/W4b2_V4_rc_loam_wet_L1.json`), read only. W4b-2's other archives
+were read only, by stage A.
+
+**Units:** m³ unless stated; L = 1e-3 m³; 1 mL = 1e-6 m³. Residuals are scaled by `tol_p` = 2e-4 m unless given in mm.
+R is soil-only recharge.
+
+**Labels.** Registered readings are reported as computed. Everything in §6 is **post hoc** and labelled so: it was
+read from the archives after the readings, and it re-reads no gate.
+
+## 0. Verdict
+
+Nothing here re-reads a W4b-2 or W5-i criterion. **W4b-2 does not pass and W5-i is not readable; both stand.**
+
+1. **A: "normalization" on all 11 runs where the old relative clause fails.** C_sub passes on all 18 W4b-2 coupled runs.
+   The largest run total is E = 5.02e-12 m³ (V8 open L2), against a bound of ≥ 1e-6 m³. The relative clause's failures
+   were a meter defect, not closure error.
+2. **T1 PASS, bit-identical** to W4b-2's FO loam-wet L1 run and its featureless control (24 coupled arrays, the
+   ledger, R = 2.275297777591346, the control's 5 arrays and books).
+3. **D:**
+   - D1 PASS: 136 (FO) and 164 (RC) native evaluations were byte-identical to W4b-2's.
+   - The first limit chunk is k\* = 18 (FO) and 19 (RC), as predicted. Every 24-evaluation chunk ended **flagged**
+     (FO 18–20, RC 19–21); each run then stopped by the stop rule after 3 flagged chunks.
+   - **The registered cell is far band × slow contraction, not oscillating** (D_fo). D_rc's is drywell slice × slow
+     contraction. The prediction, far band × stagnation, was not held.
+   - **Post hoc (§6), that reading is wrong in substance.** At these chunks the interface map has no fixed point. The
+     iterates cycle with period 3 between a no-flow contact and the fringe-wetted head contact. The registered metric
+     read the cycle's phase as contraction. Those are my registration errors, named in §7.
+4. **R:**
+   - R0 PASS: 72 iterate records bit-equal to D_fo's, times equal.
+   - **R1 reads "partly".** All 3 chunks are still flagged at host factor 0.1. k\*'s retained final residual falls from
+     8.39 to 2.40, which is ≤ 0.5 × R0's. The period-3 cycle persists at 0.1.
+   - Cost against R0: wall 1.00×, native steps 1.00×, Newton iterations 1.61×.
+   - Not held: the predictions "does not convert" and cost ≥ 2×.
+5. **T2-books reads "not resolved".** Three of the four runs are inside the 3.61 L threshold. The RC featureless control
+   is not: −4.08 L.
+   - The coupled runs come to −1.94 L (FO) and −0.73 L (RC).
+   - Against factor 1, the books shrink 10.9× (FO coupled), 7.9× (FO featureless), 18.8× (RC coupled) and 6.8× (RC
+     featureless).
+6. **T2-sub passes** on all three runs.
+7. **T2-R reads "the free-outlet deficit is not the host tolerance".**
+   - ΔR_fo = −16.51 L; f = −0.083 against the 198.70 L factor-1 deficit. Tightening moves R away from the reference.
+   - ΔR_rc = −12.53 L.
+   - The RC − FO increment's bias is +16.02 % at 0.1, against +15.59 % at factor 1.
+   - Post hoc (§5.3): ΔR is 86 % (FO) and 96 % (RC) of the books change. So at factor 1, R carried 12.5–16.5 L of
+     host-tolerance volume. That is 35–46 % of the 36.1 L loam difference V4 reads.
+8. **T2-cost:**
+   - FO coupled: wall 1.03×, native steps 0.875×, Newton iterations 1.55×.
+   - RC: steps 0.886×, Newton 1.57×. The RC wall ratio (0.61) is confounded, because W4b-2's factor-1 run shared the
+     machine with other runs.
+   - Not held: the predicted 1.2–2.0× wall.
+9. **Registration errors (mine, §7):**
+   - D2c's contraction metric and the oscillation flag both misread a period-3 cycle.
+   - The §4 class table assumed a continuous interface map with a fixed point.
+
+## 1. A — the archived closure at segment resolution (`W4b2n_A.json`)
+
+Here e = `seg_dS_sub` − (`seg_wet` + `seg_dry` − `seg_far`)·dt per segment per chunk, and g = |Q| + |F|. The meter is
+`network/pids_network/exchange/closure.py`. The C_sub bound is 1e-6 m³ + 1e-8·G, so it is ≥ 1e-6 m³ on every run.
+
+| run | E [m³] | E_net [m³] | G [m³] | max \|e\| [m³] | C_sub | old max | old fails: rows (t [d]) | segments | reading |
+|---|---|---|---|---|---|---|---|---|---|
+| V8 open L1 | 4.90e-13 | −4.30e-13 | 0.099 | 2.01e-14 | pass | 4.26e-11 | — | — | both pass |
+| V8 open L2 | 5.02e-12 | −4.87e-12 | 0.098 | 2.02e-14 | pass | 1.99e-10 | — | — | both pass |
+| V8 amp L1 | 2.48e-13 | +1.63e-13 | 0.084 | 6.66e-15 | pass | 4.48e-11 | — | — | both pass |
+| V8 amp L2 | 1.46e-13 | −6.14e-16 | 0.084 | 8.30e-15 | pass | 8.14e-11 | — | — | both pass |
+| N L1 | 1.26e-13 | −8.40e-14 | 0.129 | 3.96e-14 | pass | 6.60e-10 | — | — | both pass |
+| N L2 | 1.61e-13 | −1.10e-13 | 0.132 | 2.68e-14 | pass | 6.73e-11 | — | — | both pass |
+| N L4 | 5.72e-13 | −4.76e-13 | 0.133 | 2.66e-14 | pass | 4.51e-08 | 35 (0.0304) | 0–1 | normalization |
+| V4 RC clay dry L1 | 1.33e-12 | +6.31e-13 | 2.785 | 1.91e-14 | pass | 2.04e17 | 1–70 (≤ 0.2105) | 0–20 | normalization |
+| V4 RC clay wet L1 | 8.08e-13 | +4.35e-13 | 2.508 | 2.37e-14 | pass | 2.25e17 | 1–35 (≤ 0.1154) | 20 | normalization |
+| V4 FO clay dry L1 | 6.95e-13 | +6.56e-13 | 0.821 | 1.39e-14 | pass | 4.31e-05 | 1–11 (≤ 0.0382) | 0–18 | normalization |
+| V4 FO clay wet L1 | 4.18e-13 | +9.67e-14 | 0.573 | 1.69e-14 | pass | 9.41e-10 | — | — | both pass |
+| V4 FO loam wet L1 | 4.59e-13 | −2.12e-13 | 0.958 | 1.49e-14 | pass | 1.33e-06 | 1–11 (≤ 0.0382) | 0–18 | normalization |
+| V4 FO loam wet L2 | 4.30e-13 | +1.30e-13 | 0.958 | 1.15e-14 | pass | 1.90e-06 | 1–21 (≤ 0.0365) | 0–18 | normalization |
+| V4 RC loam wet L1 | 6.13e-13 | +6.66e-14 | 2.764 | 1.46e-14 | pass | 3.39e17 | 1–100 (≤ 0.3377) | 0–20 | normalization |
+| V4 RC loam wet L2 | 8.54e-13 | +1.46e-13 | 2.763 | 1.45e-14 | pass | 7.89e17 | 1–201 (≤ 0.3416) | 0–20 | normalization |
+| V4long RC clay dry L1 | 1.78e-12 | +6.69e-13 | 4.993 | 2.20e-14 | pass | 2.04e17 | 1–70 (≤ 0.2105) | 0–20 | normalization |
+| V4long RC clay wet L1 | 1.15e-12 | +4.05e-13 | 3.934 | 2.00e-14 | pass | 2.25e17 | 1–35 (≤ 0.1154) | 20 | normalization |
+| V4long RC loam wet L1 | 8.79e-13 | −6.27e-15 | 5.845 | 2.16e-14 | pass | 3.39e17 | 1–100 (≤ 0.3377) | 0–20 | normalization |
+
+- **No run reads "real closure error".**
+  - "normalization": the 11 runs where the old clause fails.
+  - "both pass": the other 7.
+- **The prediction held:** "normalization" wherever the old clause fails, and C_sub on all 18 with E ≤ 1e-11 m³.
+- **Segment 20 is the drywell; channels are 0–18 (FO) or 0–19 (RC).**
+  - The drywell's old-meter values (~1e17) are the degenerate denominator on its inactive slices (F1).
+  - The channels fail only in the first chunks, where the cumulative storage change and wall exchange are both small.
+- **G nets each segment's wet and dry exchange.** It is therefore slightly below F3's chunk-level gross on the RC runs
+  (loam wet L1: 2.764 against 2.774; clay wet L1: 2.508 against 2.511). The E values agree with F3's to within the
+  last digit F3 gives.
+- **A is segment-level.** It supplies no per-slice value for W4b-2's archives (F3). The per-part closures below (T1,
+  D3, T2-sub) come from M29's part series.
+- W5-i's dense S2 L1 is not metered: its archive lacks the series (the prereg's F3; `W4b2n_A.json` `note`).
+
+## 2. T1 — identity at the registered tolerance (`W4b2n_T_fo_f1.json`)
+
+- **Gate T1 PASS** (`T1.passes`):
+  - the 24 coupled arrays of `coupled.npz` are bit-equal to W4b-2's, none missing;
+  - the ledger is bit-equal;
+  - R is bit-equal: 2.275297777591346;
+  - the featureless control's 5 `control.npz` arrays are bit-equal, and so are its books.
+- **With M28 / M29 on:**
+  - M28 E = 4.65e-13 m³ on G = 1.030 m³; C_sub passes;
+  - per part / segment consistency 2.7e-18 m³;
+  - the old meter's maximum is 1.33e-6, at rows 1–11 (t ≤ 0.0382 d) on segments 0–18.
+- **Books:** −21.13 L coupled, −23.87 L featureless (F5's values).
+- **Wall:** 600 s in total (coupled 568.6 s, featureless 30.7 s). W4b-2's 1020 s and 48 s for the same arithmetic
+  ran beside other runs. That is why §5.4 compares against T1 and not against W4b-2's walls.
+
+## 3. D — the dry-loam first wetting (`W4b2n_D_rc_fo.json`, `W4b2n_D_rc.json`)
+
+### 3.1 Identity and the stop
+
+| | D_fo (FO loam dry L1) | D_rc (RC loam dry L1) |
+|---|---|---|
+| D1 (evaluations compared; byte-identical) | 136; PASS | 164; PASS |
+| host evaluations per chunk | 0–14: 3 each; 15: 4; 16: 4; 17: 11; 18–20: 24 | 0–14: 3 each; 15: 4; 16: 20; 17: 12; 18: 11; 19–21: 24 |
+| k\* (predicted) | 18 (18) | 19 (19) |
+| D2a, status of each 24-evaluation chunk | 18, 19, 20 flagged | 19, 20, 21 flagged |
+| stopped | "flagged", chunk 20, t 0.063364 d | "flagged", chunk 21, t 0.062496 d |
+| wall | 322 s | 506 s |
+| halvings / host restores | 7 / 115 | 10 / 142 |
+| M28 E / G [m³] | 3.56e-13 / 6.905e-3; passes | 5.98e-13 / 6.584e-3; passes |
+| per part / segment consistency | 1.4e-19 m³ | 6.8e-20 m³ |
+| old meter max (rows) | 0.0198 (1–21) | 4.09e15 (1–22) |
+| host books | −3.42 L | −3.54 L |
+
+D2a answers the review's question: every chunk accepted at the 24th evaluation was accepted **flagged**. The prediction
+held.
+
+### 3.2 D2b–D2d at k\* and later
+
+D_fo, k\* = 18. The scaled residual by iterate, per attempt (dt 0.003472, 0.001736, 0.000868 d):
+
+| attempt | residual r₁ … r₈ | limiting (last 4) | ρ | class | floor (scaled / mm) |
+|---|---|---|---|---|---|
+| 0 | 17822, 8911, 149.8, 147.1, 75.2, 153.6, 50.3, 37.8 | far:1:0, far:0:0, far:0:0, far:15:0 | 0.712 | far band | 37.83 / 7.57 |
+| 1 | 9643, 4425, 336.3, 397.4, 19.87, 18.88, 397.4, 19.84 | far:0:2 ×4 | 0.473 | far band | 18.88 / 3.78 |
+| 2 (retained) | 5005, 2334, 147.0, 168.3, 8.42, 8.00, 168.3, 8.39 | far:0:2 ×4 | 0.473 | far band | 8.00 / 1.60 |
+
+- **Aitken ω_in by iterate:**
+  - attempt 1: —, 0.5, 0.924, 1.000, 0.05, 0.05, 1.002, 0.05;
+  - attempt 2: —, 0.5, 0.937, 1.000, 0.05, 0.05, 1.003, 0.05.
+- **The later flagged chunks are the same class:**
+  - chunk 19: ρ 0.710, final residual 11.64 (2.33 mm), far band;
+  - chunk 20: ρ 0.708, final residual 8.49 (1.70 mm), far band.
+- **D_rc at k\* = 19:**
+  - limiting `far:20:42` (the drywell's top slice) on every attempt's last four iterates;
+  - ρ 0.471 / 0.470 / 0.473, so "slow contraction";
+  - floors 8.66 / 5.37 / 14.93 scaled (1.73 / 1.07 / 2.99 mm);
+  - chunks 20 and 21: drywell slice, ρ 0.471 and 0.709.
+- **Oscillation flag:** none raised. The limiting component's raw residual changes sign on 3 of 7 pairs in D_fo's
+  retained attempt (+ + + + − − + −).
+
+**The registered reading D:**
+- D_fo's cell is **far band × slow contraction, not oscillating**;
+- D_rc's is **drywell slice × slow contraction, not oscillating**.
+
+The prediction (far band × stagnation) was not held. §6 and §7 show why this reading should not be acted on.
+
+### 3.3 D2e and D2f at k\*
+
+**D2e, the host's native record.** The host is not what is struggling.
+- D_fo at k\*: every one of the 24 evaluations ran on rung 0, with 2–4 native steps and 2–5 Newton iterations (≤ 2 per
+  step). There were no step-tolerance stops and no failures.
+- D_fo's three converged chunks before k\*:
+  - chunks 15 and 16: 4–5 steps, 5–7 Newton;
+  - chunk 17: 6–9 steps, 6–9 Newton.
+- D_rc at k\*: 2–4 steps, 2–6 Newton, again with no stops and no failures.
+
+**D2f, D_fo's retained attempt:**
+- The availability correction applied on 5 of 8 iterates: F T T F T T F T.
+- On the last iterate, all 19 segments are on the `head` contact, at a wet fraction of 0.4436; `network_full` is false.
+- Σ E_proposal = 1.952 m³/d against the accepted 1.593 m³/d.
+  - On attempts 0 and 1, it was 1.377 against 0.398 and 1.641 against 0.796.
+  - The accepted exchange equals the chunk's inflow each time.
+
+### 3.4 D3 — the drywell's slices (D_rc, M29 part series)
+
+- **Of the 43 slices, 39 were inactive through the run:** e = g = 0, so C_sub passes on them.
+- **4 were active,** with a total G of 1.81e-12 m³ and E ≤ 1.7e-16 m³ (`dw:20:42` carries almost all of it).
+- **On the same run the old meter peaks at 4.09e15.** That is the degenerate denominator itself: the drywell held
+  essentially no exchange in this window.
+
+## 4. R — the tolerance at the first limit chunk (`W4b2n_R_f1.json`, `W4b2n_R_f0.1.json`)
+
+- **The window:** from D_fo's checkpoint at the start of k\* = 18, t 0.060760 d, to 0.063364 d (3 chunks, deviation 1).
+  Both factors stopped by "window".
+- **Gate R0 PASS:** 72 iterate records, every numeric field bit-equal to D_fo's; chunk times equal.
+
+**R1 at host factor 0.1, k\*:**
+
+| attempt | residual r₁ … r₈ | ρ | floor (scaled / mm) |
+|---|---|---|---|
+| 0 | 16948, 8474, 148.7, 146.2, 74.7, 152.4, 49.96, 37.56 | 0.712 | 37.56 / 7.51 |
+| 1 | 9246, 4597, 25.98, 84.12, 4.05, 3.85, 84.13, 4.03 | 0.468 | 3.85 / 0.77 |
+| 2 (retained) | 4837, 2397, 21.56, 49.86, 2.39, 2.28, 49.85, 2.40 | 0.468 | 2.28 / 0.46 |
+
+- **The reading is "partly".**
+  - Flagged chunks: 3 at factor 0.1, 3 at factor 1. The first clause fails.
+  - k\*'s retained final residual: 2.396 against R0's 8.392, which is ≤ 0.5×. The second clause holds.
+  - The window's maximum flagged residual: 8.12 against 11.64.
+- **Cost** (`R1.cost`):
+  - wall 184.7 s against 184.0 s (1.00×);
+  - native steps 296 against 296 (1.00×);
+  - Newton iterations 500 against 311 (1.61×).
+  - Neither run had a stop or a failure; both had 72 native runs.
+- **The cycle is unchanged in form at 0.1:** high, low, low; high, low (84.12, 4.05, 3.85, 84.13, 4.03 on attempt 1).
+  Only its amplitude fell.
+- **R1 is not "infeasible".**
+
+## 5. T2 — the tolerance on the 3 m box (`W4b2n_T_fo_f01.json`, `W4b2n_T_rc_f01.json`; factor 1: T1 and W4b-2's RC run)
+
+None of the T2 runs stopped. All three had 0 flags.
+
+### 5.1 Gate T2-books (threshold 3.61 L = 0.30 mm over 12 m²)
+
+| run | factor 1 [L] | factor 0.1 [L] | reduction | \|books\| ≤ 3.61 L |
+|---|---|---|---|---|
+| FO coupled | −21.13 | −1.94 | 10.9× | pass |
+| FO featureless | −23.87 | −3.03 | 7.9× | pass |
+| RC coupled | −13.74 | −0.73 | 18.8× | pass |
+| RC featureless | −27.64 | −4.08 | 6.8× | **fail** |
+
+**The reading is "not resolved".** The predicted "resolved on all four" was not held.
+
+The featureless controls' reductions (6.8–7.9×) are below F4's 16–21×, and below the coupled runs' own 10.9–18.8×.
+
+### 5.2 Gate T2-sub
+
+C_sub passes on all three runs:
+- T_fo1: E 4.65e-13 m³ on G 1.030 m³;
+- T_fo01: E 4.52e-13 on 1.027;
+- T_rc01: E 9.21e-13 on 2.949.
+
+The part series match the segment series to ≤ 8.2e-17 m³. The old meter fails on all three:
+- 1.33e-6 at rows 1–11 (both FO runs);
+- 3.39e17 at rows 1–102 (RC; the drywell's inactive slices).
+
+### 5.3 Reading T2-R
+
+| quantity | factor 1 | factor 0.1 | change |
+|---|---|---|---|
+| R_fo [m³] (reference 2.4740) | 2.275298 | 2.258793 | −16.51 L |
+| R_rc [m³] (reference 3.3921) | 3.336546 | 3.324012 | −12.53 L |
+| increment R_rc − R_fo [m³] (reference 0.91810) | 1.061248 (+15.59 %) | 1.065219 (+16.02 %) | +3.97 L |
+| FO overflow / outlet / exchange [m³] | 0.254959 / 1.067754 / 0.397855 | 0.254405 / 1.065597 / 0.397790 | −0.55 / −2.16 / −0.06 L |
+| RC overflow / exchange [m³] | 0.254211 / 1.432580 | 0.253749 / 1.430141 | −0.46 / −2.44 L |
+| flags / halvings (FO; RC) | 0 / 4; 0 / 19 | 0 / 5; 0 / 19 | |
+| chunks (FO; RC) | 191; 197 | 192; 198 | |
+
+- **f = −16.51 / 198.70 = −0.083 < 0.1.** The reading is "the free-outlet deficit is not the host tolerance".
+- **The prediction held:** f < 0.1, |ΔR_fo| ≤ 20 L, and an increment bias within 13–18 %.
+- **f is negative.** Tightening moves R_fo further from the reference: the deficit grows from 198.70 to 215.21 L.
+
+**Post hoc (labelled): where the tolerance volume went.** The arithmetic is on the files above.
+- **FO:** the coupled books change by +19.19 L (−21.13 → −1.94), and R_fo by −16.51 L (86 % of it).
+- **RC:** the books change by +13.01 L, and R_rc by −12.53 L (96 %).
+- **So the factor-1 host's books error appears mostly as recharge.** 16.5 L (FO) and 12.5 L (RC) are 46 % and 35 % of
+  the 36.1 L loam dry − wet difference that V4 reads.
+- This supports the books gate's threshold, set against that difference: **at factor 1, the 3 m host cannot resolve
+  V4's loam comparison.**
+- It does not show that the volume lands in R by mechanism. The two runs also differ in path.
+
+### 5.4 T2-cost
+
+| | FO factor 1 (T1) | FO factor 0.1 | ratio | RC factor 1 (W4b-2) | RC factor 0.1 | ratio |
+|---|---|---|---|---|---|---|
+| coupled wall [s] | 568.6 | 586.8 | 1.03 | 2579.4 (shared machine) | 1577.7 | 0.61 (confounded) |
+| native runs | 541 | 554 | | 1113 | 1119 | |
+| native steps | 2633 | 2305 | 0.875 | 4871 | 4318 | 0.886 |
+| Newton iterations | 3214 | 4996 | 1.55 | 10095 | 15864 | 1.57 |
+| step-tolerance stops / failures | 0 / 0 | 0 / 0 | | 0 / 0 | 0 / 0 | |
+| featureless wall [s] / steps / Newton | 30.7 / 942 / 1025 | 35.6 / 768 / 1313 | 1.16 / 0.82 / 1.28 | 46.0 / — / — | 31.5 / 745 / 1161 | |
+
+- **On the wet-loam 3 m box, factor 0.1 costs about 1.6× the Newton iterations.** It takes fewer native steps, and wall
+  time is about flat.
+- The prediction (1.2–2.0× wall) was not held: the wall came in below it.
+- F4's clay-pad first wetting (3.6× steps, 5× Newton) does not transfer to this box.
+
+## 6. Post hoc (labelled; not registered): why the loop cannot converge at the dry-loam first wetting
+
+These readings are from `D_rc_fo/iterates.json` (chunks 12–18), `D_rc/iterates.json` (chunk 19) and
+`R_f0.1/iterates.json`. The contact rules are in `network/pids_network/sidecar/coupler.py`:
+- `_wall_bc` (`coupler.py:668`): V ≤ 0 gives `noflow` with wet fraction 0.
+- `contacts` (`coupler.py:730`): at V > 0 the wet contact's area includes the fill's fringe, h_ae_f = −1/14.5 m.
+  - For a channel, wet = (2·min(d − h_ae_f, D) + w) / (2D + w).
+  - This is 0.444 in the limit d → 0⁺.
+- `coupler.py:746`: the wall's condition is `head` when V > 0, and `noflow` otherwise.
+
+**6.1 The trace (D_fo; sums over the 19 channels).** At each chunk start the network is empty: V = 0.
+- From chunk 14 (t 0.048608 d) the chunk delivers inflow.
+- The inflow is a volume per chunk, booked as a rate over the chunk's length: 0.398 m³/d at dt 0.003472 d, 0.796 at
+  0.001736, 1.593 at 0.000868 (k\* = 18). A halving doubles it.
+- Iterates fall into two states:
+
+| state | V_mid_in | contact | wet | E_proposal [m³/d] | E accepted | V_mid_out |
+|---|---|---|---|---|---|---|
+| empty | ≤ 0 | `noflow` | 0 | 0 | 0 | ½ × the chunk's delivered volume (6.91e-4 m³ at k\*) |
+| wet | > 0, however small | `head` | 0.443–0.449 | 1.38–2.25 (> inflow) | = inflow (availability correction) | 0 |
+
+**The interface map has no fixed point at these chunks:**
+- From the empty state, E = 0 sends the volume up.
+- From any V > 0, the fringe-wetted head contact proposes more exchange than the inflow can supply. The correction caps
+  it at the inflow, and the volume returns to 0.
+- The physical answer is a corner: all delivered water infiltrates, the fill stays empty, and E = inflow at V = 0. In
+  the map's formulation, V = 0 is the `noflow` branch, so that corner is reached only as a limit from above.
+
+**6.2 Why chunks 14–17 converged and chunk 18 does not.**
+- Chunks 14–16 converged in 3–4 iterates. Their last two iterates both stayed on the V > 0 side (final V_mid_in
+  3.2e-13 to 4.1e-10 m³), both with E = inflow, so the host's response repeated.
+- In chunk 17, attempt 0, iterate 3: Aitken's ω ≈ 1 extrapolated V_mid_in to −1.4e-15 m³ (from 3.9e-9). That landed on
+  the `noflow` branch; the residual jumped from 1.01 to 37.83.
+  - After that the iterates cycle. ω is clamped to 0.05 after the empty iterate, so V_mid_in = 0.05 × 6.69e-4. Two wet
+    iterates follow. Then ω ≈ 1 extrapolates to V ≤ 0 again.
+  - Attempt 0 ended at the limit. Chunk 17 converged on attempt 1 (dt 0.001736 d), at iterate 2, still on the wet side.
+- From k\* = 18, every attempt starts empty (V = 0 at the chunk start), returns to the empty state at its third or
+  fourth iterate, and then cycles with period 3 (empty, wet, wet):
+  - residuals 168.3 / 8.42 / 8.00 / 168.3 / 8.39 (attempt 2);
+  - ω 1.000 / 0.05 / 0.05 / 1.003 / 0.05.
+- The high residual is the host's far-band response to E = 0 against E = inflow: 30–80 mm at factor 1 (153.6 / 397.4
+  / 168.3 scaled on attempts 0 / 1 / 2). Even the low residuals do not reach tol_p.
+- **Halving cannot help.** The inflow rate doubles with each halving, the fringe-wetted proposal stays above it
+  (1.38 → 1.64 → 1.95 m³/d), and the same two branches remain.
+
+**6.3 RC.** D_rc's chunk 19 has the same structure.
+- The channels switch between `noflow` and `head` exactly as FO's do.
+- The drywell switches between `seepage` (V ≤ 0) and `head` (V > 0, wet 0.0233). Its accepted exchange is 0 in both
+  states (proposal 0.063–0.123 m³/d).
+- Its top slice, `far:20:42`, carries the limiting residual of the empty iterates: 935.2 / 541.6 / 315.6 scaled on
+  attempts 0 / 1 / 2. The wet iterates' residuals are 15–46.
+
+**6.4 R1 in this light.**
+- At factor 0.1 the same period-3 cycle occurs: empty / wet / wet, with contacts `noflow` / `head` / `head`
+  (`R_f0.1/iterates.json`, attempt 1).
+- The host's response gap between the two states is smaller (84.1 against 397.4 scaled on attempt 1; 49.9 against
+  168.3 on attempt 2). That is why the final residual fell 3.5× and the reading is "partly".
+- The cycle is not removed. The tolerance is not this chunk's remedy: it shrinks the symptom, not the discontinuity.
+
+**6.5 What this points to (a candidate, not a finding).**
+- The limit at the dry-loam first wetting sits on the network side: the contact's discontinuity at the empty-to-wet
+  transition.
+  - The wet fraction jumps from 0 to the fringe's 0.444.
+  - The availability correction then caps a proposal that the jump inflated.
+- That is the §4 table's network-side entry ("the head–volume law at first wetting, the availability correction"). It
+  is not the far band's accelerator, the entry the registered cell maps to.
+- Not shown:
+  - whether this persists through the rest of D's storm (both runs stopped at t ≈ 0.063 of 0.9 d);
+  - whether a continuous contact law, or an admissible capacity-limited state (V = 0, E = inflow), would converge;
+  - what either would do to any V4 reading.
+
+## 7. Registration errors (mine)
+
+**1. D2c's contraction metric reads a period-3 cycle as contraction.**
+- ρ = (r₈ / r₄)^(1/4) took r₄ from the cycle's high phase (168.29, an empty iterate) and r₈ from its low phase (8.39,
+  a wet iterate). It returned ρ = 0.473, "slow contraction".
+- Over one period the residual does not contract at all: r₇ / r₄ = 168.31 / 168.29.
+- ρ is meaningful only for a monotone sequence. The registration should have tested for periodicity, or compared
+  iterates a period apart.
+
+**2. The oscillation flag cannot see this cycle.**
+- The flag counted sign changes of the limiting component's raw residual (≥ 5 of 7 pairs). That suits a period-2
+  oscillation of one component.
+- A period-3 (+, −, −) cycle gives at most 2 changes per 3 pairs. Here the limiting component also changed identity
+  (`far:18:2` → `far:0:2`). The count was 3 of 7: "not oscillating".
+
+**3. The §4 class table assumed a continuous interface map with a fixed point.**
+- Its rows (contraction, stagnation, growth, oscillation) are properties of an iteration toward a fixed point. Its
+  columns (D2b's limiting class) name **where** the residual shows.
+- Here the far band shows the host's response to a contact switch. It does not locate the cause.
+- The registered cell's candidate, "more iterations or a better accelerator (the far band's own)", is therefore not
+  supported. More iterations would continue the cycle, and halving does not remove it (§6.2).
+- The table had a network-side entry, but keyed it only to fill head × stagnation or growth. It had no row for "no fixed
+  point".
+
+The registered reading stays as computed: far band × slow contraction, not oscillating. **Errors 1–3 mean it should
+not be acted on.**
+
+## 8. Predictions (prereg §3.6)
+
+| item | prediction | outcome | held |
+|---|---|---|---|
+| A-2 | "normalization" wherever the old clause fails; C_sub on all 18 (E ≤ 1e-11 m³) | 11 normalization, 7 both pass; E_max 5.02e-12 | yes |
+| T1 | bit-identical | bit-identical | yes |
+| D1 | identical; k\* = 18 (FO), 19 (RC) | 136 / 164 identical; 18, 19 | yes |
+| D2a | every 24-evaluation chunk flagged | 6 of 6 flagged | yes |
+| D | far band × stagnation, not oscillating | far band × slow contraction, not oscillating (and §7) | **no** |
+| R0 | bit-identical | 72 records bit-equal | yes |
+| R1 | "does not convert"; cost ≥ 2× R0 | "partly"; wall 1.00×, Newton 1.61× | **no** |
+| T2-books | resolved on all four | 3 of 4 (RC featureless −4.08 L) | **no** |
+| T2-sub | passes on all three | passes on all three | yes |
+| T2-R | f < 0.1 (\|ΔR_fo\| ≤ 20 L); bias 13–18 % at 0.1 | f −0.083 (−16.51 L); +16.02 % | yes |
+| T2-cost | coupled wall 1.2–2.0× | 1.03× (Newton 1.55×) | **no** |
+
+## 9. The §4 decisions this feeds (each Arik's call)
+
+**A.**
+- §4's row: "normalization" on every run where the old clause fails, so the relative clause is retired as a gate meter
+  in favour of C_sub.
+- W4b-2's closure-clause failures are reported as a meter defect. Its registered verdicts stand.
+- C_sub is proposed for later registrations, not imposed.
+
+**T, the books.**
+- §4's row is "books not resolved": the 3 m hosts' books need another remedy (the linear solver or the time step)
+  before V4 can be re-registered.
+- The miss is narrow and on one run: the RC featureless control, at 1.13× the threshold. Both coupled runs are within
+  it by 1.9× and 4.9×.
+- The cost side would have passed (≤ 2×). The featureless controls take 30–46 s per run, so any further books remedy
+  can be measured on them cheaply.
+
+**T, the deficit.**
+- §4's row: f < 0.1, so the free-outlet recharge deficit is a modelling difference, not tolerance.
+- The review's step-4 event budget (outlet, surface export, recharge, top-cell and network storage, their timing) is
+  its diagnosis.
+
+**D / R.**
+- The registered cell maps to "more iterations or a better accelerator (the far band's own)". §7 says that mapping
+  should not be followed.
+- R1 "partly" is not in §4's mapping, which defines only "converts" and "does not convert".
+- What the files support:
+  - the tolerance reduces the residual at k\* but does not convert the flag, and does not remove the cycle;
+  - the post hoc mechanism (§6) points to the network-side contact at the empty-to-wet transition.
+
+**My recommendation for the next package (Arik's call).** One bounded registration of the first-wetting contact.
+- Either a contact law continuous at V → 0, or the capacity-limited state (V = 0, E = inflow) made admissible.
+- Tested by replay from D's checkpoints at the start of k\* (`D_rc_fo/checkpoints/c0019.npz` for k\* = 18,
+  `D_rc/checkpoints/c0020.npz` for k\* = 19; c<k\*+1>, as prereg §3.4 and R used) with R's harness and M29's
+  instruments, against D's flags.
+- The dry-loam V4 runs cannot be read until the loop converges there.
+- The review's steps 3 (W5's common control volume and surface routing) and 4 (the V4 / V8 event budgets) remain
+  queued behind it, or ahead of it, as Arik orders.
+
+## 10. What is not established
+
+- **A cause for the dry-loam limit.** §6 is post hoc. No contact change was run.
+- **Whether the cycle persists past t ≈ 0.063 d**, or recurs at later first wettings.
+- **Whether W5-i's sparse non-convergence from chunk 0 is the same mechanism.** Its archive has no iterates. M29 now
+  makes that checkable.
+- **A host setting for the 3 m box.** Factor 0.1 leaves one featureless control outside the books threshold.
+- **Any bound on a W4b-2 or W5-i quantity**, beyond A's meter reading.
+- **The cause of the free-outlet deficit beyond the tolerance.**
+- **Any spatial or temporal convergence.**
+- **Per-slice closure on W4b-2's archives.** A is segment-level.
+
+## 11. Costs and conduct
+
+**Walls:**
+
+| stage | wall | predicted |
+|---|---|---|
+| A | 0.03 s | < 1 min |
+| T1 | 600 s | ≈ 18 min |
+| D | 322 + 506 s | ≈ 10 + 17 min |
+| R | 184 + 185 s | ≈ 6 + ≤ 30 min |
+| T2 | 623 + 1610 s | ≈ 30 + 75 min |
+
+- The chain ran from 13:59:43 to 15:06:55 (`logs/chain.log`): ≈ 67 min of runs against ≈ 3 h predicted.
+- No wall cap was reached, and no stage log shows an error.
+
+**Conduct:**
+- Every stage ran under `caffeinate -s -i` on AC power, in sequence, one process per stage, in fresh directories.
+- Each JSON was written once. The save refuses an existing name.
+- **Tests:** `network/tests/test_w4b2n.py` has 22 tests (`99871e0`, written first). The network suite had 358 passing
+  at the build.
+
+**The summary stage's T2-cost.**
+- The prereg registers the native steps and Newton iterations against factor 1.
+- The summary code was completed before its only run. It added the RC native counts (factor 1 from W4b-2's run
+  directory) and the note that W4b-2's walls are confounded.
+- This is reporting the prereg already registered, not a deviation. The code is committed with this record.
+
+**Prereg §5:** no push without Arik's instruction.

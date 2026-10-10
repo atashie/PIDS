@@ -447,3 +447,22 @@ The same instruments (M29) serve the next sparse replay (step 3).
    - **The replay runs with D's own t_end (0.9 d) and ends at the first chunk end at or after D's stop.** This is
      `stop_rule(t_stop=)`, reason "window", at both factors. No flagged-chunk stop applies in R.
    - The window, the loop, the gates and the readings are unchanged.
+
+**Landed status (2026-10-09).** Every stage ran. The record is
+`validation/sanity/W4b-2n_numerical_probes__2026-10-09.md`; the archive is `~/parflow-runs/w4b2n/`
+(`W4b2n_gates.json`). The readings are as registered:
+- **A:** "normalization" on all 11 runs where the old clause fails; C_sub passes on all 18 (E_max 5.02e-12 m³).
+- **T1, D1, R0:** PASS, bit-identical.
+- **D:** k\* = 18 / 19. Every 24-evaluation chunk was flagged. D_fo's cell: far band × slow contraction, not
+  oscillating.
+- **R1:** "partly" (3 of 3 still flagged; k\*'s final residual 8.39 → 2.40).
+- **T2-books:** "not resolved" (the RC featureless control at −4.08 L against 3.61 L).
+- **T2-sub:** passes.
+- **T2-R:** f = −0.083, "the free-outlet deficit is not the host tolerance".
+
+Post hoc (the record's §6): the dry-loam limit chunks have no fixed point. The iterates cycle with period 3 between
+the `noflow` contact (V ≤ 0) and the fringe-wetted `head` contact (V > 0), and the availability correction caps the
+latter. D2c's ρ and the oscillation flag misread the cycle, and §4's table assumed a continuous map. These are named
+registration errors (record §7): the registered D reading stands as computed and is not to be acted on.
+
+No deviation beyond §7's first.
