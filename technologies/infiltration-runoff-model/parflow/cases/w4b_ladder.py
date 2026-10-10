@@ -983,24 +983,97 @@ ITERATES_SCHEMA = dict(                                           # iterates.jso
     network_full="chain-wide: any segment at V_max at the chunk's end", full_seg="per segment: at V_max at the chunk's end")
 
 
+ITERATES_JSONL_SCHEMA = "iterates-events-1"                       # Codex W4b-2n review (2026-10-10) §4; W4b-2n's own archives: schema 1
+
+
 class IterateLog:
-    """W4b-2n M29 (a) (prereg 2026-10-09 §2.2): the M17 records appended to a JSON-lines file as they become final -- one
-    record per line, flushed and fsynced -- so a run that is stopped or killed leaves its interface history on disk."""
+    """The iterate event stream, iterates.jsonl (W4b-2n M29 (a); Codex W4b-2n review 2026-10-10 §4). One JSON event per
+    line, each flushed and fsynced as written: a 'header' (schema, settings, the start checkpoint's identity), 'names' (the
+    residual's component names), 'iterate' (an M17 record, written when the coupler appends it -- after its native solve,
+    before the next), 'update' (fields set later: omega_out, ...), 'commit' (the chunk's loop ended; its retained iterate)
+    and 'end' (run_logged: ok | stopped | exception). A killed run leaves every written evaluation and no 'end';
+    `read_iterates_jsonl` keeps an uncommitted chunk's records apart. The file must not exist (a stream has one run)."""
 
-    def __init__(self, path):
+    def __init__(self, path, header=None):
         self.path, self.n = path, 0
-        open(path, "a").close()
+        self._f = open(path, "x")
+        self.write(dict(dict(header or {}), event="header", schema=ITERATES_JSONL_SCHEMA, created=time.strftime("%Y-%m-%dT%H:%M:%S")))
 
-    def flush(self, records):
-        new = records[self.n:]
-        if not new:
-            return
-        with open(self.path, "a") as f:
-            for r in new:
-                f.write(json.dumps(r, default=float) + "\n")
-            f.flush()
-            os.fsync(f.fileno())
-        self.n = len(records)
+    def write(self, ev):
+        self._f.write(json.dumps(ev, default=float) + "\n")
+        self._f.flush()
+        os.fsync(self._f.fileno())
+        self.n += 1
+
+    __call__ = write
+
+    def close(self):
+        if not self._f.closed:
+            self._f.close()
+
+
+def run_logged(c, ilog, **run_kw):
+    """`c.run(**run_kw)` with `ilog` (an IterateLog, or None for the plain run) as the coupler's iterate sink, ending the
+    stream with an 'end' event: 'ok' or 'stopped' on return, 'exception' (the error's text) on any exception, which is
+    re-raised. The sink only writes: the run is bit-identical with and without it (test_w4b2n)."""
+    if ilog is None:
+        return c.run(**run_kw)
+    c.iterate_sink = ilog
+    end = dict(status="exception", error="interrupted before the run returned")
+    try:
+        res = c.run(**run_kw)
+        end = dict(status=("stopped" if c.stopped else "ok"), stopped=c.stopped)
+        return res
+    except BaseException as err:
+        end = dict(status="exception", error=f"{type(err).__name__}: {err}"[:2000])
+        raise
+    finally:
+        c.iterate_sink = None
+        ilog.write(dict(end, event="end", n_records=len(c.fb_iterates)))
+        ilog.close()
+
+
+def read_iterates_jsonl(path):
+    """An iterate stream, as written. Schema 1 (W4b-2n's archives: one final record per line, written at chunk starts)
+    returns its records as they are. The event schema returns the committed chunks' records (updates applied, `retained`
+    from the commit) apart from `partial` (the records of a chunk without a commit: a failed or killed chunk -- never a
+    committed one), the commits, the 'end' event (None: killed), `complete` and `truncated` (a last line cut by a kill)."""
+    with open(path) as f:
+        lines = [ln for ln in f.read().split("\n") if ln.strip()]
+    evs, truncated = [], False
+    for i, ln in enumerate(lines):
+        try:
+            evs.append(json.loads(ln))
+        except json.JSONDecodeError:
+            if i != len(lines) - 1:
+                raise
+            truncated = True
+    if not evs or "event" not in evs[0]:
+        return dict(schema=1, header=None, names=None, records=evs, partial=[], commits=None, end=None, complete=None, truncated=truncated)
+    header, names, recs, idx, commits, end = None, None, [], {}, {}, None
+    for ev in evs:
+        kind = ev["event"]
+        if kind == "header":
+            header = ev
+        elif kind == "names":
+            names = ev["names"]
+        elif kind == "iterate":
+            r = ev["rec"]
+            idx[(r["k"], r["attempt"], r["it"])] = len(recs)
+            recs.append(r)
+        elif kind == "update":
+            recs[idx[(ev["k"], ev["attempt"], ev["it"])]].update(ev["fields"])
+        elif kind == "commit":
+            commits[ev["k"]] = ev
+            recs[idx[(ev["k"], ev["attempt"], ev["it"])]]["retained"] = True
+        elif kind == "end":
+            end = ev
+        else:
+            raise ValueError(f"{path}: unknown event {kind!r}")
+    return dict(schema=header["schema"] if header else None, header=header, names=names,
+                records=[r for r in recs if r["k"] in commits], partial=[r for r in recs if r["k"] not in commits],
+                commits=[commits[k] for k in sorted(commits)], end=end,
+                complete=bool(end is not None and end.get("status") in ("ok", "stopped")), truncated=truncated)
 
 
 def coupler_for(cfg, kind, S_drain, host, far="ring", r_out=R_OUT, refine=1.0, entry_gate=True, mapping="band", submodel_dt_frac=1.0 / 64,
@@ -1038,7 +1111,7 @@ def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, ent
                 submodel_dt_frac=1.0 / 64, elevation=False, profile="continuous", picard=None, drain_down=None, feedback=None,
                 archive_iterates=False, checkpoints=False, start=None, src_dir=None, schedule=None, t_end=None, host_tol_factor=1.0,
                 ic=None, capacity_law="registered", min_chunk_frac=None, contact="lumped", rain_schedule=None, extra_switches=(),
-                top_cells=None, chain_kw=None, incremental=False, stop_flagged=None, wall_cap_s=None, stop_t=None):
+                top_cells=None, chain_kw=None, incremental=False, stop_flagged=None, wall_cap_s=None, stop_t=None, log_header=None):
     """One coupled run (prereg §2): the pond-only drain with the ladder, the adaptive chunk on the extrapolated
     inflow with the 5 % margin, snapped to the rain switch, one clock; the chain with the two-part wall and the
     exchange correction; the far-field option `far` (ring | kernel | ring_uniform | ring_1m). `refine` scales the
@@ -1049,8 +1122,11 @@ def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, ent
     host's residual tolerance on every ladder rung (a labelled diagnostic; 1.0 = the registered deck). W4b-2 B1 / B4:
     `rain_schedule` / `extra_switches` (coupler_for; a schedule needs `t_end`); `top_cells` records `top_storage` over those
     top-layer cells at every chunk boundary (the chunk-start snapshot; the end state). W4b-2n M29: `incremental` appends the
-    iterate records to iterates.jsonl at every chunk start (needs `archive_iterates`); `stop_flagged` / `wall_cap_s` end the
-    run after that many consecutive flagged chunks / that wall time, `stop_t` at the first chunk end >= stop_t (`out['stopped']`)."""
+    iterate records to iterates.jsonl (needs `archive_iterates`); `stop_flagged` / `wall_cap_s` end the run after that many
+    consecutive flagged chunks / that wall time, `stop_t` at the first chunk end >= stop_t (`out['stopped']`). The wall cap
+    is SOFT: it is checked at chunk ends, so a chunk in progress runs to its end. Codex W4b-2n review (2026-10-10) §4:
+    iterates.jsonl is the IterateLog event stream (every evaluation written as it completes; `log_header` adds the
+    caller's identity, e.g. a start checkpoint's path and digest); W4b-2n's own runs wrote schema 1 at chunk starts."""
     if incremental and not archive_iterates:
         raise ValueError("incremental needs archive_iterates")
     if rain_schedule is not None and t_end is None:
@@ -1073,9 +1149,15 @@ def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, ent
         hooks.append(_ck)
     if top_cells is not None:
         hooks.append(lambda k, ck: top_series.append((float(ck["t"]), top_storage(cfg, ck["host"]["press"], ck["host"]["satur"], top_cells))))
-    ilog = IterateLog(os.path.join(wd, "iterates.jsonl")) if incremental else None
-    if ilog is not None:
-        hooks.append(lambda k, ck: ilog.flush(c.fb_iterates))
+    ilog = None
+    if incremental:
+        ilog = IterateLog(os.path.join(wd, "iterates.jsonl"), header=dict(
+            settings=dict(kind=kind, far=far, r_out=r_out, refine=refine, mapping=mapping, submodel_dt_frac=submodel_dt_frac, elevation=bool(elevation),
+                          profile=profile, feedback=(dict(feedback) if feedback else None), host_tol_factor=float(host_tol_factor),
+                          capacity_law=capacity_law, min_chunk_frac=min_chunk_frac, contact=contact, t_end=t_end, chain_kw=chain_kw,
+                          stop=dict(stop_flagged=stop_flagged, wall_cap_s=wall_cap_s, stop_t=stop_t, wall_cap="soft (chunk ends)")),
+            start=(None if start is None else dict(t=float(start["t"]), src_dir=src_dir)), sids=[s.sid for s in net.segments],
+            band=[int(b) for b in host.band], caller=log_header))
     if hooks:
         def on_start(k, ck):
             for f in hooks:
@@ -1083,11 +1165,9 @@ def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, ent
     t0 = time.perf_counter()
     stop_when = (None if (stop_flagged is None and wall_cap_s is None and stop_t is None)
                  else Coupler_stop_rule(consecutive=stop_flagged, wall_cap_s=wall_cap_s, t_stop=stop_t))
-    res = c.run(t_end=t_end, rain=rain, V0=(net.V_max() * float(drain_down) if (dd and start is None) else None),
-                start=start, src_dir=src_dir, schedule=schedule, on_chunk_start=on_start, stop_when=stop_when)
+    res = run_logged(c, ilog, t_end=t_end, rain=rain, V0=(net.V_max() * float(drain_down) if (dd and start is None) else None),
+                     start=start, src_dir=src_dir, schedule=schedule, on_chunk_start=on_start, stop_when=stop_when)
     wall = time.perf_counter() - t0
-    if ilog is not None:
-        ilog.flush(c.fb_iterates)
     L, H = res.ledger, host.ledger()
     ln = lanes(cfg, kind)
     rows = host.rows

@@ -228,25 +228,6 @@ def test_a_replay_window_ends_at_the_first_chunk_end_past_t_stop():
     assert c.stopped["reason"] == "window" and res.times[-1] >= 0.6 / 288 - 1e-12 and res.times[-2] < 0.6 / 288
 
 
-# ---- M29 (a): the incremental iterate archive -------------------------------------------------------------------------
-def test_the_jsonl_archive_equals_the_in_memory_records(tmp_path):
-    w = _ladder()
-    c, net, cfg, _h = _chain("pad", "loam", 0.23, 0.21, host=lambda cfg: _SnapHost(cfg, 0.23), feedback=dict(host=False), archive_iterates=True)
-    c.dt_h = 1 / 288
-    log = w.IterateLog(str(tmp_path / "iterates.jsonl"))
-    seen = []
-    def hook(k, ck):
-        log.flush(c.fb_iterates)
-        seen.append(log.n)
-    c.run(t_end=5 / 288, rain=lambda t: 0.0, V0=net.V_max() * 0.8, on_chunk_start=hook)
-    log.flush(c.fb_iterates)
-    lines = [json.loads(s) for s in open(tmp_path / "iterates.jsonl")]
-    assert lines == json.loads(json.dumps(c.fb_iterates)) and len(lines) == len(c.fb_iterates) > 5
-    assert seen[0] == 0 and all(b >= a for a, b in zip(seen, seen[1:]))
-    log.flush(c.fb_iterates)                                              # idempotent
-    assert sum(1 for _ in open(tmp_path / "iterates.jsonl")) == len(c.fb_iterates)
-
-
 # ---- M29 (c): the drywell checkpoint ----------------------------------------------------------------------------------
 class _SnapHost(HydrostaticHost):
     def snapshot(self):
@@ -357,3 +338,269 @@ def test_deck_identity(tmp_path):
     assert r["pass_"] and r["compared"] == 1 and r["missing_in_ref"] == []
     (A / "c0000a0.out.press.00001.pfb").write_bytes(b"\x00\x01\x03")
     assert not n.deck_identity(str(A), str(B))["pass_"]
+
+
+# ---- the Codex W4b-2n review (2026-10-10): the harness fixes ---------------------------------------------------------
+# §5: a non-finite, mis-shaped or overflowing input cannot produce a passing closure gate
+def test_closure_meter_rejects_non_finite_terms_and_tolerances():
+    z = np.zeros((1, 1))
+    for bad in (np.inf, -np.inf, np.nan):
+        for pos in range(4):
+            args = [z.copy(), z.copy(), z.copy(), z.copy()]
+            args[pos][0, 0] = bad
+            with pytest.raises(ValueError):
+                closure_meter(*args[:3], src=args[3])
+    for kw in (dict(eps_abs=np.nan), dict(eps_abs=np.inf), dict(eps_abs=-1e-6), dict(eps_rel=np.nan), dict(eps_rel=-1e-8)):
+        with pytest.raises(ValueError):
+            closure_meter(z, z, z, **kw)
+
+
+def test_closure_meter_rejects_mismatched_shapes():
+    with pytest.raises(ValueError):
+        closure_meter(np.zeros((2, 1)), np.zeros((2, 3)), np.zeros((2, 1)))          # the review's broadcast pass
+    with pytest.raises(ValueError):
+        closure_meter(np.zeros((2, 3)), np.zeros((2, 3)), np.zeros((2, 3)), src=np.zeros((1, 3)))
+    with pytest.raises(ValueError):
+        closure_meter(np.zeros((2, 3, 1)), np.zeros((2, 3, 1)), np.zeros((2, 3, 1)))
+
+
+def test_closure_meter_rejects_overflow_in_its_totals():
+    with pytest.raises(ValueError):
+        closure_meter([[1e308]], [[-1e308]], [[1e308]])                               # e overflows
+    big = np.full((1, 2), 1e308)
+    with pytest.raises(ValueError):
+        closure_meter(big, big, np.zeros((1, 2)))                                     # e = 0, G = 2e308 overflows
+
+
+def test_closure_meter_empty_and_inactive_contract():
+    with pytest.raises(ValueError):
+        closure_meter(np.zeros((0, 3)), np.zeros((0, 3)), np.zeros((0, 3)))
+    m = closure_meter(np.zeros((0, 3)), np.zeros((0, 3)), np.zeros((0, 3)), allow_empty=True)
+    assert m["n_entries"] == 0 and m["E"] == 0.0 and m["G"] == 0.0 and m["passes"]
+    m = closure_meter(np.zeros((4, 2)), np.zeros((4, 2)), np.zeros((4, 2)))             # inactive parts pass by construction
+    assert m["n_entries"] == 8 and m["passes"] and m["max_rel_at"] is None
+
+
+def test_closure_meter_reports_per_part_maxima_and_their_locations():
+    dS = np.zeros((3, 2))
+    Q = np.array([[1.0, 0.0], [2.0, 0.0], [0.5, 0.0]])
+    dS[:, 0] = Q[:, 0]
+    dS[1, 0] += 3e-6                                                                  # part 0: |e| 3e-6 at chunk 1, g = 2
+    dS[2, 1] = 1e-9                                                                   # part 1: inactive (g = 0), |e| 1e-9 at chunk 2
+    m = closure_meter(dS, Q, np.zeros((3, 2)))
+    assert m["max_abs"] == pytest.approx(3e-6) and m["max_abs_at"] == (1, 0)
+    assert m["max_rel"] == pytest.approx(1.5e-6) and m["max_rel_at"] == (1, 0)
+    assert np.allclose(m["per_part_max_abs"], [3e-6, 1e-9]) and np.allclose(m["per_part_max_rel"], [1.5e-6, 0.0])
+    n = _n()
+    e = n.meter_entry(m, names=["wet:0", "dw:1:0"])
+    assert e["max_abs_at"] == [1, 0] and e["max_rel_at"] == [1, 0]
+    assert e["per_part"]["wet:0"]["max_abs"] == pytest.approx(3e-6) and e["per_part"]["dw:1:0"]["max_rel"] == 0.0
+    assert e["per_part"]["dw:1:0"]["max_abs"] == pytest.approx(1e-9)
+
+
+def test_segment_terms_reject_bad_times_and_rows():
+    good = dict(times=np.array([0.0, 0.1, 0.3]), seg_dS_sub=np.zeros((3, 2)), seg_wet=np.zeros((3, 2)), seg_dry=np.zeros((3, 2)),
+                seg_far=np.zeros((3, 2)))
+    segment_terms(good)
+    for bad in (dict(good, times=np.array([0.0, 0.1, 0.1])), dict(good, times=np.array([0.0, np.nan, 0.3])),
+                dict(good, seg_far=np.zeros((2, 2))), dict(good, seg_wet=np.zeros((3, 3)))):
+        with pytest.raises(ValueError):
+            segment_terms(bad)
+
+
+# §5: a stopped run, an incomplete window or a failed replay identity cannot receive an ordinary gate reading
+def _t_json(R, books, stopped=None, wall=600.0):
+    return dict(T1=dict(passes=True), books_L=dict(coupled=books[0], featureless=books[1]), M28=dict(passes=True), R=R, stopped=stopped,
+                overflow_edge_m3=0.25, Q_outlet_m3=1.06, exchange_m3=0.39, flags=dict(count=0), coupled=dict(wall_s=wall),
+                native=dict(coupled=dict(steps=2000, nni_total=3000)))
+
+
+def _r_json(flagged, final, stopped=dict(reason="window"), passes=True, infeasible=None):
+    return dict(R0=dict(passes=passes), flagged=flagged, final_resid=final, wall_s=184.0, native=dict(steps=296, nni_total=311),
+                stopped=stopped, infeasible=infeasible)
+
+
+def _summary(J):
+    n = _n()
+    src = {"W4b2_V4_rc_loam_wet_L1": dict(R=3.336546, coupled=dict(wall_s=2579.4))}
+    return n.summary_of(J.get, src.get, lambda: dict(steps=4871, nni_total=10095))
+
+
+def test_the_summary_does_not_read_a_stopped_run_as_a_gate():
+    J = {"W4b2n_T_fo_f1": _t_json(2.275298, (-21.13, -23.87)), "W4b2n_T_fo_f01": _t_json(2.258793, (-1.94, -3.03)),
+         "W4b2n_T_rc_f01": _t_json(3.324012, (-0.73, -3.0))}
+    g = _summary(J)
+    assert g["T2_books"]["reading"] == "books resolved at x0.1" and g["T2_sub"]["T_fo_f01"] is True
+    assert g["T2_R"]["reading"] == "the free-outlet deficit is not the host tolerance"
+    J["W4b2n_T_fo_f01"]["stopped"] = dict(reason="wall_cap", t=0.4, chunk=90, flagged=0)
+    g = _summary(J)
+    assert g["T2_books"]["reading"] == "not readable (stopped)" and g["T2_books"]["stopped"] == dict(T_fo_f01=J["W4b2n_T_fo_f01"]["stopped"])
+    assert g["T2_books"]["partial"]["T_fo_f01_coupled"]["L"] == -1.94                     # the measured value kept, apart
+    assert "runs" not in g["T2_books"]
+    assert g["T2_sub"]["T_fo_f01"] == "not readable (stopped)" and g["T2_sub"]["T_rc_f01"] is True
+    assert g["T2_sub"]["partial"] == dict(T_fo_f01=True)
+    assert g["T2_R"]["reading"] == "not readable (stopped)"
+
+
+def test_the_summary_reads_r1_only_on_a_completed_window_and_a_passing_replay_identity():
+    J = {"W4b2n_R_f1": _r_json(3, 8.392), "W4b2n_R_f0.1": _r_json(3, 2.396)}
+    assert _summary(J)["R1"]["reading"] == "partly"
+    J["W4b2n_R_f0.1"]["stopped"] = dict(reason="wall_cap", t=0.0615, chunk=1, flagged=1)
+    g = _summary(J)["R1"]
+    assert g["reading"] == "not readable (the window not completed)" and g["final_r1"] == 2.396
+    J["W4b2n_R_f0.1"]["stopped"] = dict(reason="window")
+    J["W4b2n_R_f1"]["R0"]["passes"] = False
+    assert _summary(J)["R1"]["reading"] == "not readable (the replay identity failed)"
+    J["W4b2n_R_f1"]["R0"]["passes"] = True
+    J["W4b2n_R_f0.1"] = _r_json(None, None, stopped=None, infeasible="stalled: x")
+    assert _summary(J)["R1"]["reading"] == "infeasible"                                    # as registered
+
+
+def test_the_summary_reproduces_the_archived_gates():
+    """The fixes change no registered reading: the summary recomputed from W4b-2n's stage JSONs equals W4b2n_gates.json."""
+    n = _n()
+    if not os.path.exists(os.path.join(n.OUT, "W4b2n_gates.json")):
+        pytest.skip("the W4b-2n archive is not on this machine")
+    fl = n._fl()
+    g = n.summary_of(lambda nm: fl._load_json(n.OUT, nm), lambda nm: fl._load_json(n.SRC, nm),
+                     lambda: n.native_totals(os.path.join(n.SRC, "V4_rc_loam_wet_L1")))
+    assert json.loads(json.dumps(g, default=float)) == fl._load_json(n.OUT, "W4b2n_gates")
+
+
+# §4: the iterate stream is durable per evaluation, and a failure leaves an interpretable partial record
+def _stream_chain(max_iter=4, tol_p=1e-15):
+    return _chain("pad", "loam", 0.23, 0.21, host=lambda cfg: _SnapHost(cfg, 0.23),
+                  feedback=dict(host=False, tol_p=tol_p, max_iter=max_iter, on_limit="halve", max_halvings=2), archive_iterates=True)
+
+
+class _Injected(Exception):
+    pass
+
+
+def _fail_at(c, n_calls):
+    orig, count = c._iterate, [0]
+    def it(*a, **kw):
+        count[0] += 1
+        if count[0] == n_calls:
+            raise _Injected(f"injected at call {n_calls}")
+        return orig(*a, **kw)
+    c._iterate = it
+
+
+def test_the_event_stream_reconstructs_the_in_memory_records(tmp_path):
+    w = _ladder()
+    c, net, cfg, _h = _chain("pad", "loam", 0.23, 0.21, host=lambda cfg: _SnapHost(cfg, 0.23), feedback=dict(host=False), archive_iterates=True)
+    c.dt_h = 1 / 288
+    p = str(tmp_path / "iterates.jsonl")
+    log = w.IterateLog(p, header=dict(settings=dict(kind="pad")))
+    w.run_logged(c, log, t_end=5 / 288, rain=lambda t: 0.0, V0=net.V_max() * 0.8)
+    r = w.read_iterates_jsonl(p)
+    assert r["schema"] == w.ITERATES_JSONL_SCHEMA and r["header"]["settings"] == dict(kind="pad")
+    assert r["records"] == json.loads(json.dumps(c.fb_iterates)) and len(r["records"]) > 5 and r["partial"] == []
+    assert r["names"] == c.fb_iterates_names and r["end"]["status"] == "ok" and r["complete"] and not r["truncated"]
+    assert [x["k"] for x in r["commits"]] == sorted({x["k"] for x in c.fb_iterates})
+    with pytest.raises(FileExistsError):
+        w.IterateLog(p)                                                     # a stream is never appended to by a second run
+
+
+def test_a_failure_in_chunk_zero_leaves_its_completed_evaluations(tmp_path):
+    w = _ladder()
+    c, net, cfg, _h = _stream_chain()
+    c.dt_h = 1 / 288
+    _fail_at(c, 6)                                                          # attempt 0: 4 iterates; attempt 1: 1; then the failure
+    p = str(tmp_path / "iterates.jsonl")
+    with pytest.raises(_Injected):
+        w.run_logged(c, w.IterateLog(p), t_end=4 / 288, rain=lambda t: 0.0, V0=net.V_max() * 0.8)
+    r = w.read_iterates_jsonl(p)
+    assert r["records"] == [] and r["commits"] == []                        # nothing can be mistaken for a committed chunk
+    assert [(x["k"], x["attempt"], x["it"]) for x in r["partial"]] == [(0, 0, 0), (0, 0, 1), (0, 0, 2), (0, 0, 3), (0, 1, 0)]
+    assert r["partial"] == json.loads(json.dumps(c.fb_iterates))            # vectors and omega_out survive
+    assert not any(x["retained"] for x in r["partial"])
+    assert r["end"]["status"] == "exception" and "injected at call 6" in r["end"]["error"] and not r["complete"]
+
+
+def test_a_kill_leaves_an_interpretable_partial_stream(tmp_path):
+    """No end record (the process killed): the reader reports the stream incomplete and keeps the written evaluations."""
+    w = _ladder()
+    c, net, cfg, _h = _stream_chain()
+    c.dt_h = 1 / 288
+    _fail_at(c, 3)
+    p = str(tmp_path / "iterates.jsonl")
+    c.iterate_sink = w.IterateLog(p)                                        # no run_logged: nothing writes an end record
+    with pytest.raises(_Injected):
+        c.run(t_end=4 / 288, rain=lambda t: 0.0, V0=net.V_max() * 0.8)
+    with open(p, "a") as f:
+        f.write('{"event": "iterate", "rec": {"k": 0, "att')                # a line cut by the kill
+    r = w.read_iterates_jsonl(p)
+    assert r["end"] is None and not r["complete"] and r["truncated"]
+    assert [(x["attempt"], x["it"]) for x in r["partial"]] == [(0, 0), (0, 1)] and r["records"] == []
+
+
+def test_a_later_chunk_failure_keeps_the_committed_chunks_and_the_partial_one(tmp_path):
+    w = _ladder()
+    c, net, cfg, _h = _stream_chain()
+    c.dt_h = 1 / 288
+    _fail_at(c, 27)                                                         # chunks 0 (11 evaluations) and 1 (12) end; chunk 2 fails
+    p = str(tmp_path / "iterates.jsonl")
+    with pytest.raises(_Injected):
+        w.run_logged(c, w.IterateLog(p), t_end=6 / 288, rain=lambda t: 0.0, V0=net.V_max() * 0.8)
+    r = w.read_iterates_jsonl(p)
+    mem = json.loads(json.dumps(c.fb_iterates))
+    assert [x["k"] for x in r["commits"]] == [0, 1]
+    assert r["records"] == [x for x in mem if x["k"] < 2] and r["partial"] == [x for x in mem if x["k"] == 2] and len(r["partial"]) == 3
+    for cm in r["commits"]:                                                 # the commit names the chunk's last record, and its flag
+        last = [x for x in r["records"] if x["k"] == cm["k"]][-1]
+        assert (cm["attempt"], cm["it"]) == (last["attempt"], last["it"]) and last["retained"]
+        assert cm["flagged"] == (last["resid_max"] > 1.0)
+    assert [cm["flagged"] for cm in r["commits"]] == [False, True]
+    assert sum(x["retained"] for x in r["records"]) == 2 and not any(x["retained"] for x in r["partial"])
+    assert r["end"]["status"] == "exception" and r["end"]["n_records"] == len(mem)
+
+
+def test_a_sink_is_bit_identical_to_no_sink(tmp_path):
+    w = _ladder()
+    out = []
+    for sink in (False, True):
+        c, net, cfg, _h = _stream_chain(max_iter=3)
+        c.dt_h = 1 / 288
+        log = w.IterateLog(str(tmp_path / f"it{int(sink)}.jsonl")) if sink else None
+        res = w.run_logged(c, log, t_end=4 / 288, rain=lambda t: 0.0, V0=net.V_max() * 0.8)
+        out.append((res, c))
+    (a, ca), (b, cb) = out
+    for f in ("times", "V_seg", "exchange_rate", "seg_wet", "seg_far", "fb_resid", "fb_flag", "part_dS"):
+        assert np.array_equal(getattr(a, f), getattr(b, f)), f
+    assert a.ledger == b.ledger and ca.fb_iterates == cb.fb_iterates
+
+
+def test_the_reader_reads_the_schema_1_stream_as_run(tmp_path):
+    """W4b-2n's own archives: one final record per line, no events."""
+    w = _ladder()
+    p = tmp_path / "iterates.jsonl"
+    recs = [dict(k=0, attempt=0, it=0, retained=True, resid_max=1.0)]
+    p.write_text("".join(json.dumps(x) + "\n" for x in recs))
+    r = w.read_iterates_jsonl(str(p))
+    assert r["schema"] == 1 and r["records"] == recs and r["partial"] == [] and r["complete"] is None and r["end"] is None
+
+
+# the review stage's readers (W4b2n_review.json)
+def test_review_branches_lags_and_empty_iterates():
+    n = _n()
+    E_, W_ = ["noflow", "noflow"], ["head", "head"]
+    recs = [dict(it=i, contact=c, V_mid_in=v, omega_in=om, resid_scaled=r, inflow=[0.1, 0.0]) for i, (c, v, om, r) in enumerate((
+        (E_, [0.0, 0.0], None, [100.0, 1.0]), (W_, [1e-5, 2e-5], 0.5, [8.0, 1.0]), (W_, [1e-6, 1e-6], 0.9, [7.9, 1.0]),
+        (E_, [-1e-10, 0.0], 1.0001, [100.0, 1.0]), (W_, [1e-6, 1e-6], 0.05, [8.0, 1.0]), (["head", "noflow"], [1e-6, 0.0], 0.05, [7.9, 1.0])))]
+    assert "".join(n.branch(r, 2) for r in recs) == "EWWEWM"
+    d3 = n.lag_distance([r["resid_scaled"] for r in recs], 3)
+    assert d3[0] == 0.0 and d3[1] == 0.0 and d3[2] == 0.0                    # period 3: the vectors repeat
+    assert n.lag_distance([r["resid_scaled"] for r in recs], 1)[0] == pytest.approx(0.92)
+    quiet = [dict(it=i, contact=E_, V_mid_in=[0.0, 0.0], omega_in=(None if i == 0 else 0.5), resid_scaled=[0.0, 0.0], inflow=[0.0, 0.0]) for i in range(2)]
+    e = n.empty_iterates(quiet + recs, 2)                                   # a chunk without inflow is not counted
+    assert e == dict(no_inflow_iterates=2, at_start=1, at_start_exactly_zero=1, by_update=1, by_update_negative=1, by_update_omega_ge_1=1,
+                     by_update_omega_min=1.0001, W_iterates=3, M_iterates=1)
+
+
+def test_review_wet_area_limit():
+    n = _n()
+    a = n.wet_area_limit(0.25, 0.3125, -1.0 / 14.5)
+    assert a["bottom"] == pytest.approx(0.285714, abs=1e-6) and a["fringe_sidewalls"] == pytest.approx(0.157635, abs=1e-6)
+    assert a["total"] == pytest.approx(0.443350, abs=1e-6)

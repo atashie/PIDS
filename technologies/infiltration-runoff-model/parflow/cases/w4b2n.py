@@ -7,6 +7,7 @@
     R        D_fo's first limit chunk window replayed at host factor 1 / 0.1               -> W4b2n_R_f1.json, W4b2n_R_f0.1.json
     T2       FO and RC loam wet L1 + featureless at host factor 0.1                         -> W4b2n_T_fo_f01.json, W4b2n_T_rc_f01.json
     summary  the gates, readings and predictions                                          -> W4b2n_gates.json
+    review   the Codex review's (2026-10-10) numbers from the archives (read only)          -> W4b2n_review.json
 
 Every run directory is fresh (an existing one is moved aside, never overwritten); a JSON once written is not rewritten.
 W4b-2's archive (~/parflow-runs/w4b2) is read only.
@@ -30,6 +31,7 @@ import w4b_ladder as w                                             # noqa: E402
 from pids_network.exchange.closure import closure_meter, segment_terms   # noqa: E402
 
 PREREG = "docs/plans/2026-10-09-W4b-2n-numerical-probes-prereg.md"
+REVIEW = "validation/sanity/W4b-2n_critical_review__2026-10-10.md"
 OUT = os.path.expanduser("~/parflow-runs/w4b2n")
 SRC = os.path.expanduser("~/parflow-runs/w4b2")
 L = 1e-3
@@ -114,6 +116,9 @@ def r1_reading(flagged_r0, flagged_r1, final_r0, final_r1, infeasible=False):
 
 
 def t2_reading(f):
+    """As registered: a DIRECTIONAL recovery reading. Codex W4b-2n review (2026-10-10) §3: every f < 0.1 -- a movement of
+    any size away from the reference included -- reads 'not the host tolerance'; it measures recovery, not tolerance
+    independence. Later registrations read the signed recovery and the absolute observable sensitivity apart."""
     if f < 0.1:
         return "the free-outlet deficit is not the host tolerance"
     if f >= 0.5:
@@ -195,10 +200,14 @@ def old_meter(z, clause=OLD_CLAUSE):
 
 
 def meter_entry(m, names=None):
+    """M28's JSON entry. Codex W4b-2n review (2026-10-10) §5: also the (chunk, part) locations of max |e| and max |e| / g,
+    and per part max |e| and max |e| / g over g > 0 (prereg §2.1 registered them; the landed entry kept only E and G)."""
+    loc = lambda a: (None if a is None else [int(i) for i in a])
     e = dict(E=m["E"], E_net=m["E_net"], G=m["G"], max_abs=m["max_abs"], max_rel=m["max_rel"], bound=m["bound"], passes=m["passes"],
-             eps_abs=m["eps_abs"], eps_rel=m["eps_rel"])
+             eps_abs=m["eps_abs"], eps_rel=m["eps_rel"], max_abs_at=loc(m.get("max_abs_at")), max_rel_at=loc(m.get("max_rel_at")))
     if names is not None:
-        e["per_part"] = {str(n): dict(E=float(a), G=float(b)) for n, a, b in zip(names, m["per_part_E"], m["per_part_G"])}
+        e["per_part"] = {str(n): dict(E=float(a), G=float(b), max_abs=float(c), max_rel=float(d))
+                         for n, a, b, c, d in zip(names, m["per_part_E"], m["per_part_G"], m["per_part_max_abs"], m["per_part_max_rel"])}
     return e
 
 
@@ -216,6 +225,12 @@ def part_meter(z):
         diff = max(diff, float(np.abs(pdS[:, cols].sum(axis=1) - dS[:, k]).max()), float(np.abs(pQ[:, cols].sum(axis=1) - Q[:, k]).max()),
                    float(np.abs(pF[:, cols].sum(axis=1) - F[:, k]).max()))
     return meter_entry(m, names), dict(max_abs_diff_m3=diff, passes=bool(diff <= 1e-14))
+
+
+def _sha256(path):
+    import hashlib
+    with open(path, "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
 
 
 def native_totals(wd):
@@ -414,7 +429,9 @@ def stage_R(out, only=None, log=print):
     zD = fl._npz(os.path.join(dwd, "coupled.npz"))
     tD = np.asarray(zD["times"], float)
     k_stop = len(tD) - 2                                                # D's last chunk (the stop)
-    ck = dd.load_ck(os.path.join(dwd, "checkpoints", f"c{kstar + 1:04d}.npz"))
+    ck_path = os.path.join(dwd, "checkpoints", f"c{kstar + 1:04d}.npz")
+    ck = dd.load_ck(ck_path)
+    ck_id = dict(checkpoint=ck_path, checkpoint_sha256=_sha256(ck_path))      # the stream header's start identity (review §4)
     psi, cfg, S_eff, kw = w4b2.v4_kw("loam", "dry", "rc_fo", "L1")
     recD = [r for r in _records(dwd)["records"] if kstar <= int(r["k"]) <= k_stop]
     for f in (1.0, 0.1):
@@ -430,7 +447,7 @@ def stage_R(out, only=None, log=print):
         try:
             cpl, res, host = w.run_coupled(cfg, "rc_fo", S_eff, wd, log=log, ic=("const", psi), start=ck, src_dir=dwd,   # t_end: D's own (§7-1)
                                            stop_t=float(tD[-1]), host_tol_factor=f, archive_iterates=True, incremental=True,
-                                           wall_cap_s=CAP_MIN["R"] * 60.0, **kw)
+                                           wall_cap_s=CAP_MIN["R"] * 60.0, log_header=ck_id, **kw)
             r["infeasible"] = None
         except RuntimeError as err:
             cpl, r["infeasible"] = None, f"stalled: {err}"
@@ -457,11 +474,11 @@ def stage_R(out, only=None, log=print):
 
 
 # ---- the summary -----------------------------------------------------------------------------------------------------
-def stage_summary(out, log=print):
-    fl = _fl()
-    if fl._load_json(out, "W4b2n_gates") is not None:
-        raise SystemExit("W4b2n_gates.json exists (immutable)")
-    get = lambda n: fl._load_json(out, n)
+def summary_of(get, get_src, rc_native_f1):
+    """The gates from the stage JSONs (`get(name)`), W4b-2's RC factor-1 JSON (`get_src(name)`) and its native totals
+    (`rc_native_f1()`). Codex W4b-2n review (2026-10-10) §5: a stopped T run gets no T2-books / T2-sub reading (its measured
+    values are kept under `partial`), and R1 is read only on a completed window with a passing R0 replay identity
+    ('infeasible' first, as registered). On complete runs the gates are those archived (test_w4b2n checks it)."""
     A, T1, Dfo, Drc, R0, R1, Tfo, Trc = (get(n) for n in ("W4b2n_A", "W4b2n_T_fo_f1", "W4b2n_D_rc_fo", "W4b2n_D_rc", "W4b2n_R_f1", "W4b2n_R_f0.1",
                                                            "W4b2n_T_fo_f01", "W4b2n_T_rc_f01"))
     g = dict(prereg=PREREG)
@@ -477,21 +494,38 @@ def stage_summary(out, log=print):
         g["R0"] = R0.get("R0")
     if R0 and R1:
         inf = R1.get("infeasible") is not None
-        g["R1"] = dict(reading=r1_reading(R0.get("flagged"), R1.get("flagged"), R0.get("final_resid"), R1.get("final_resid"), infeasible=inf),
+        window_done = lambda r: r.get("stopped") is None or (r.get("stopped") or {}).get("reason") == "window"
+        if inf:
+            reading = r1_reading(None, None, None, None, infeasible=True)
+        elif not (R0.get("R0") or {}).get("passes"):
+            reading = "not readable (the replay identity failed)"
+        elif not (window_done(R0) and window_done(R1)):
+            reading = "not readable (the window not completed)"
+        else:
+            reading = r1_reading(R0.get("flagged"), R1.get("flagged"), R0.get("final_resid"), R1.get("final_resid"))
+        g["R1"] = dict(reading=reading,
                        flagged_r0=R0.get("flagged"), flagged_r1=R1.get("flagged"), final_r0=R0.get("final_resid"), final_r1=R1.get("final_resid"),
                        cost=dict(wall=(R1["wall_s"] / R0["wall_s"]) if R0["wall_s"] else None, steps=(R1["native"]["steps"] / max(R0["native"]["steps"], 1)),
                                  nni=(R1["native"]["nni_total"] / max(R0["native"]["nni_total"], 1))))
     if T1 and Tfo and Trc:
         rd = lambda r: r["stopped"] is None
+        T_all = (("T_fo_f1", T1), ("T_fo_f01", Tfo), ("T_rc_f01", Trc))
+        stopped = {t: r["stopped"] for t, r in T_all if not rd(r)}
         books = {f"{t}_{p}": dict(L=r["books_L"][p], passes=bool(abs(r["books_L"][p]) <= BOOKS_L)) for t, r in (("T_fo_f01", Tfo), ("T_rc_f01", Trc))
                  for p in ("coupled", "featureless")}
-        g["T2_books"] = dict(threshold_L=BOOKS_L, threshold_mm=BOOKS_L * L / AREA * 1e3, runs=books, factor1=dict(T_fo_f1=T1["books_L"]),
-                             reading=("books resolved at x0.1" if all(v["passes"] for v in books.values()) else "not resolved"))
-        g["T2_sub"] = dict(T_fo_f1=T1["M28"]["passes"], T_fo_f01=Tfo["M28"]["passes"], T_rc_f01=Trc["M28"]["passes"])
+        if not stopped:
+            g["T2_books"] = dict(threshold_L=BOOKS_L, threshold_mm=BOOKS_L * L / AREA * 1e3, runs=books, factor1=dict(T_fo_f1=T1["books_L"]),
+                                 reading=("books resolved at x0.1" if all(v["passes"] for v in books.values()) else "not resolved"))
+        else:
+            g["T2_books"] = dict(threshold_L=BOOKS_L, threshold_mm=BOOKS_L * L / AREA * 1e3, reading="not readable (stopped)", stopped=stopped,
+                                 partial=books, factor1=dict(T_fo_f1=T1["books_L"]))
+        g["T2_sub"] = {t: (r["M28"]["passes"] if rd(r) else "not readable (stopped)") for t, r in T_all}
+        if stopped:
+            g["T2_sub"]["partial"] = {t: r["M28"]["passes"] for t, r in T_all if not rd(r)}
         if rd(Tfo) and rd(Trc):
             dR = float(Tfo["R"]) - float(T1["R"])
             f = dR / (R_REF_FO - float(T1["R"]))
-            ref_rc = fl._load_json(SRC, "W4b2_V4_rc_loam_wet_L1")
+            ref_rc = get_src("W4b2_V4_rc_loam_wet_L1")
             g["T2_R"] = dict(dR_fo_L=dR / L, f=f, reading=t2_reading(f), dR_rc_L=(float(Trc["R"]) - float(ref_rc["R"])) / L,
                              increment_bias_f01=(float(Trc["R"]) - float(Tfo["R"])) / INC_REF - 1.0, increment_bias_f1=INC_BIAS_F1,
                              d_overflow_L=(Tfo["overflow_edge_m3"] - T1["overflow_edge_m3"]) / L, d_outlet_L=(Tfo["Q_outlet_m3"] - T1["Q_outlet_m3"]) / L,
@@ -501,18 +535,147 @@ def stage_summary(out, log=print):
         g["T2_cost"] = dict(fo_wall=Tfo["coupled"]["wall_s"] / T1["coupled"]["wall_s"],
                             fo_steps=Tfo["native"]["coupled"]["steps"] / max(T1["native"]["coupled"]["steps"], 1),
                             fo_nni=Tfo["native"]["coupled"]["nni_total"] / max(T1["native"]["coupled"]["nni_total"], 1),
-                            rc_wall=Trc["coupled"]["wall_s"] / fl._load_json(SRC, "W4b2_V4_rc_loam_wet_L1")["coupled"]["wall_s"],
-                            rc_native_f1=native_totals(os.path.join(SRC, "V4_rc_loam_wet_L1")), rc_native_f01=Trc["native"]["coupled"],
+                            rc_wall=Trc["coupled"]["wall_s"] / get_src("W4b2_V4_rc_loam_wet_L1")["coupled"]["wall_s"],
+                            rc_native_f1=rc_native_f1(), rc_native_f01=Trc["native"]["coupled"],
                             fo_native_f1=T1["native"]["coupled"], fo_native_f01=Tfo["native"]["coupled"],
                             note="W4b-2's factor-1 walls ran beside other runs (T1's identical run: 600 s total vs W4b-2's 1020 s coupled); "
                                  "the RC wall ratio is confounded, its native counts are not")
         g["T2_cost"]["rc_steps"] = g["T2_cost"]["rc_native_f01"]["steps"] / max(g["T2_cost"]["rc_native_f1"]["steps"], 1)
         g["T2_cost"]["rc_nni"] = g["T2_cost"]["rc_native_f01"]["nni_total"] / max(g["T2_cost"]["rc_native_f1"]["nni_total"], 1)
+    return g
+
+
+def stage_summary(out, log=print):
+    fl = _fl()
+    if fl._load_json(out, "W4b2n_gates") is not None:
+        raise SystemExit("W4b2n_gates.json exists (immutable)")
+    g = summary_of(lambda n: fl._load_json(out, n), lambda n: fl._load_json(SRC, n), lambda: native_totals(os.path.join(SRC, "V4_rc_loam_wet_L1")))
     fl._save_json(out, "W4b2n_gates", g)
     log(json.dumps(g, indent=1, default=float)[:4000])
 
 
-STAGES = {"A": stage_A, "T1": stage_T1, "D": stage_D, "R": stage_R, "T2": stage_T2, "summary": stage_summary}
+# ---- the Codex review (2026-10-10): its numbers from the archives ----------------------------------------------------
+def branch(rec, n_ch):
+    """An iterate's channel contact branch: E (every channel no-flow), W (every channel head), M (mixed)."""
+    c = rec["contact"][:n_ch]
+    return "E" if all(x == "noflow" for x in c) else ("W" if all(x == "head" for x in c) else "M")
+
+
+def lag_distance(resids, lag):
+    """max |r_i - r_{i-lag}| / max(|r_i|, |r_{i-lag}|) on the full scaled residual vectors (fixed component order), i >= lag."""
+    R = [np.asarray(r, float) for r in resids]
+    return [float(np.abs(R[i] - R[i - lag]).max() / max(np.abs(R[i]).max(), np.abs(R[i - lag]).max(), 1e-300)) for i in range(lag, len(R))]
+
+
+def attempt_trace(recs, n_ch, dw=None):
+    """The review's per-iterate table on one attempt: channel sums (the drywell, position `dw`, apart)."""
+    ch = slice(0, n_ch)
+    out = dict(branches="".join(branch(r, n_ch) for r in recs), resid_max=[float(r["resid_max"]) for r in recs],
+               omega_in=[r["omega_in"] for r in recs], omega_out=[r["omega_out"] for r in recs],
+               V_mid_in_sum=[float(np.sum(r["V_mid_in"][ch])) for r in recs], V_mid_in_min=[float(np.min(r["V_mid_in"][ch])) for r in recs],
+               V_mid_out_sum=[float(np.sum(r["V_mid_out"][ch])) for r in recs], E_proposal_sum=[float(np.sum(r["E_proposal"][ch])) for r in recs],
+               accepted_sum=[float(np.sum(r["accepted"][ch])) for r in recs], inflow_sum=[float(np.sum(r["inflow"][ch])) for r in recs],
+               wet_frac_min=[float(np.min(r["wet_frac"][ch])) for r in recs],
+               lag={str(L_): lag_distance([r["resid_scaled"] for r in recs], L_) for L_ in (1, 2, 3)})
+    if dw is not None:
+        out["drywell"] = dict(contact=[r["contact"][dw] for r in recs], E_proposal=[float(r["E_proposal"][dw]) for r in recs],
+                              accepted=[float(r["accepted"][dw]) for r in recs], V_mid_in=[float(r["V_mid_in"][dw]) for r in recs])
+    return out
+
+
+def empty_iterates(records, n_ch):
+    """On the chunks that deliver inflow to the channels: every E-branch iterate, at it 0 (the chunk-start state) or reached
+    by the update (it > 0) -- the latter's channel V_mid_in strictly negative, and the omega that produced it. Iterates of
+    chunks without inflow (empty throughout) are counted apart."""
+    live = [r for r in records if float(np.sum(r["inflow"][:n_ch])) > 0.0]
+    e0 = [r for r in live if branch(r, n_ch) == "E" and r["it"] == 0]
+    eu = [r for r in live if branch(r, n_ch) == "E" and r["it"] > 0]
+    return dict(no_inflow_iterates=len(records) - len(live),
+                at_start=len(e0), at_start_exactly_zero=int(sum(all(float(v) == 0.0 for v in r["V_mid_in"][:n_ch]) for r in e0)),
+                by_update=len(eu), by_update_negative=int(sum(min(r["V_mid_in"][:n_ch]) < 0.0 for r in eu)),
+                by_update_omega_ge_1=int(sum((r["omega_in"] or 0.0) >= 1.0 for r in eu)),
+                by_update_omega_min=(float(min(r["omega_in"] for r in eu)) if eu else None),
+                W_iterates=int(sum(branch(r, n_ch) == "W" for r in live)), M_iterates=int(sum(branch(r, n_ch) == "M" for r in live)))
+
+
+def wet_area_limit(w_, D_, h_ae_f):
+    """The channel's wet fraction as d -> 0+ (coupler.contacts): the bottom w / (2D + w) plus the fringe's sidewalls."""
+    per = 2.0 * D_ + w_
+    fr = 2.0 * min(-float(h_ae_f), D_) / per
+    return dict(w=float(w_), D=float(D_), h_ae_f=float(h_ae_f), bottom=float(w_ / per), fringe_sidewalls=float(fr), total=float(w_ / per + fr))
+
+
+def part_maxima(z, t0=0.0):
+    names = [str(x) for x in np.asarray(z["part_names"], dtype=object)]
+    m = closure_meter(*(np.asarray(z[k], float)[1:] for k in ("part_dS", "part_Q", "part_F")), src=np.asarray(z["part_src"], float)[1:])
+    t = np.asarray(z["times"], float)
+    at = lambda loc: None if loc is None else dict(chunk=int(loc[0]), part=names[loc[1]], t_end=float(t[loc[0] + 1]),
+                                                     e=float(m["e"][loc]), g=float(m["g"][loc]))
+    top = np.argsort(m["per_part_max_abs"])[::-1][:3]
+    return dict(E=m["E"], G=m["G"], passes=m["passes"], max_abs=m["max_abs"], max_abs_at=at(m["max_abs_at"]), max_rel=m["max_rel"],
+                max_rel_at=at(m["max_rel_at"]), parts=len(names), parts_active=int(np.sum(m["per_part_G"] > 0)),
+                top_parts_by_max_abs={names[i]: dict(max_abs=float(m["per_part_max_abs"][i]), max_rel=float(m["per_part_max_rel"][i])) for i in top})
+
+
+def stage_review(out, log=print):
+    """The review's numbers -> W4b2n_review.json (written once). Archives read only; no simulation."""
+    fl = _fl()
+    if fl._load_json(out, "W4b2n_review") is not None:
+        raise SystemExit("W4b2n_review.json exists (immutable)")
+    import w4b2
+    from pids_network.sidecar.coupler import H_AE_SAND
+    t0 = time.perf_counter()
+    get = lambda n: fl._load_json(out, n)
+    res = dict(prereg=PREREG, review=REVIEW, units="m^3 and m^3/d unless named; residuals scaled by tol_p", label="post hoc: archives read only")
+    res["traces"], res["empty_iterates"] = {}, {}
+    for tag, src in (("D_fo", "D_rc_fo"), ("D_rc", "D_rc"), ("R_f0.1", "R_f0.1")):
+        it = _records(os.path.join(out, src))
+        sids = it.get("sids") or []
+        n_seg = len(it["records"][0]["contact"])
+        J = get(f"W4b2n_{src}") if src.startswith("D") else get("W4b2n_D_rc_fo")
+        kstar = J["D2"]["k_star"]
+        k0 = 0 if src.startswith("R") else kstar
+        dw = n_seg - 1 if src == "D_rc" else None
+        n_ch = n_seg - 1 if src == "D_rc" else n_seg
+        byk = by_chunk(it["records"])
+        res["traces"][tag] = dict(chunk=k0, k_star=kstar, attempts={str(a): attempt_trace(byk[k0][a], n_ch, dw) for a in sorted(byk[k0])})
+        res["empty_iterates"][tag] = empty_iterates(it["records"], n_ch)
+    psi, cfg, S_eff, kw = w4b2.v4_kw("loam", "dry", "rc_fo", "L1")
+    netw = w.chain(cfg, "rc_fo", S_eff, profile=kw.get("profile", "continuous"), **(kw.get("chain_kw") or {}))[0]
+    s0 = netw.segments[0]
+    res["wet_area_limit"] = wet_area_limit(s0.w, s0.D, H_AE_SAND)
+    res["wet_area_limit"]["observed_min_on_W_at_k_star_fo"] = float(min(min(a["wet_frac_min"][i] for i, b in enumerate(a["branches"]) if b == "W")
+                                                                      for a in res["traces"]["D_fo"]["attempts"].values()))
+    res["M28_per_part"] = {}
+    for d in ("T_fo_f1", "T_fo_f01", "T_rc_f01", "D_rc_fo", "D_rc", "R_f1", "R_f0.1"):
+        z = fl._npz(os.path.join(out, d, "coupled.npz"))
+        e = part_maxima(z)
+        J = get(f"W4b2n_{d}")
+        e["E_saved"] = (J or {}).get("M28", {}).get("E")
+        res["M28_per_part"][d] = e
+    T1, Tfo, Trc = get("W4b2n_T_fo_f1"), get("W4b2n_T_fo_f01"), get("W4b2n_T_rc_f01")
+    ref_rc = fl._load_json(SRC, "W4b2_V4_rc_loam_wet_L1")
+    chunks = lambda d: int(len(np.asarray(fl._npz(d)["times"])) - 1)
+    dR_fo, dR_rc = float(Tfo["R"]) - float(T1["R"]), float(Trc["R"]) - float(ref_rc["R"])
+    def1, def01 = R_REF_FO - float(T1["R"]), R_REF_FO - float(Tfo["R"])
+    res["T2_R_split"] = dict(signed_recovery_f=dR_fo / def1, abs_sensitivity_over_deficit=abs(dR_fo) / def1,
+                             dR_fo_L=dR_fo / L, dR_rc_L=dR_rc / L, deficit_f1_L=def1 / L, deficit_f01_L=def01 / L,
+                             abs_dR_over_loam_diff=dict(fo=abs(dR_fo) / L / LOAM_DIFF_L, rc=abs(dR_rc) / L / LOAM_DIFF_L),
+                             chunks=dict(fo_f1=chunks(os.path.join(out, "T_fo_f1", "coupled.npz")), fo_f01=chunks(os.path.join(out, "T_fo_f01", "coupled.npz")),
+                                         rc_f1=chunks(os.path.join(SRC, "V4_rc_loam_wet_L1", "coupled.npz")), rc_f01=chunks(os.path.join(out, "T_rc_f01", "coupled.npz"))),
+                             books_change_L=dict(fo=(Tfo["books_L"]["coupled"] - T1["books_L"]["coupled"])),
+                             note="f < 0.1 is directional recovery (t2_reading); one tolerance pair through the full adaptive algorithm, not an error bound")
+    R0, R1 = get("W4b2n_R_f1"), get("W4b2n_R_f0.1")
+    res["R1_flags"] = dict(flagged_r0=R0["flagged"], flagged_r1=R1["flagged"], converted=int(R0["flagged"] - R1["flagged"]), chunks=R1["chunks"],
+                           stopped=dict(R_f1=R0["stopped"], R_f01=R1["stopped"]))
+    g = summary_of(get, lambda n: fl._load_json(SRC, n), lambda: native_totals(os.path.join(SRC, "V4_rc_loam_wet_L1")))
+    res["gates_reproduced"] = bool(json.loads(json.dumps(g, default=float)) == get("W4b2n_gates"))
+    res["wall_s"] = time.perf_counter() - t0
+    fl._save_json(out, "W4b2n_review", res)
+    log(json.dumps({k: v for k, v in res.items() if k not in ("traces",)}, indent=1, default=float)[:6000])
+
+
+STAGES = {"A": stage_A, "T1": stage_T1, "D": stage_D, "R": stage_R, "T2": stage_T2, "summary": stage_summary, "review": stage_review}
 
 
 def main():

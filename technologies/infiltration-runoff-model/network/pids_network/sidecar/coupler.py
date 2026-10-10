@@ -270,6 +270,9 @@ class Coupler:
         # W4b-1d-diag M17 (prereg 2026-09-30 §2.1): every iterate of every attempt of every chunk, discarded attempts included
         self.archive_iterates = bool(archive_iterates)
         self.fb_iterates, self.fb_iterates_names = [], None
+        # Codex W4b-2n review (2026-10-10) §4: an optional event sink -- each iterate record is handed over when appended
+        # (before the next native solve), its later fields as 'update' events, the chunk's retained iterate as 'commit'
+        self.iterate_sink = None
         self.fb_last = None                                       # the last measured iterate's inputs/outputs (tests)
         # W4b-1e M21 (prereg 2026-10-02 §2.1, §8-4): the fixed-history mode -- dict(capture=(chunks, n) m^3 captured per chunk,
         # psi={sid: (chunks, band layers)} the far pressures the sub-models see, handoff='lag'|'same', pending0=(n,) m^3,
@@ -1066,6 +1069,7 @@ class Coupler:
             if rvec.size > net.n:
                 names += [f"far:{sid}:{j}" for sid in Psi for j in range(np.asarray(Psi[sid]).size)]
             self.fb_iterates_names = names
+            self._emit(dict(event="names", names=list(names)))
         raw = rvec * tol_p
         imax = int(np.argmax(np.abs(rvec))) if rvec.size else -1
         rows = getattr(host, "rows", None)
@@ -1099,6 +1103,23 @@ class Coupler:
                                                       rung=(rows[-1].get("attempt") if rows else None), tol_used=(rows[-1].get("tol_used") if rows else None))),
                    capture_diag_m3=(None if hs is None else self._capture_diag(dt, hs, cells_all)))
         self.fb_iterates.append(rec)
+        self._emit(dict(event="iterate", rec=rec))
+
+    def _emit(self, ev):
+        if self.iterate_sink is not None:
+            self.iterate_sink(ev)
+
+    def _iter_set(self, **fields):
+        """Set fields on the last iterate record, and hand them to the sink as an 'update' keyed by (k, attempt, it)."""
+        rec = self.fb_iterates[-1]
+        rec.update(fields)
+        self._emit(dict(event="update", k=rec["k"], attempt=rec["attempt"], it=rec["it"], fields=fields))
+
+    def _iter_commit(self, flagged):
+        """The chunk's loop has ended: its last record is the booked (retained) iterate."""
+        rec = self.fb_iterates[-1]
+        rec["retained"] = True
+        self._emit(dict(event="commit", k=rec["k"], attempt=rec["attempt"], it=rec["it"], t=rec["t"], dt=rec["dt"], flagged=bool(flagged)))
 
     def run(self, t_end, rain, V0=None, start=None, src_dir=None, schedule=None, on_chunk_start=None, stop_when=None):
         """V0: the segments' stored volumes at t = 0 (W4b-1c T2': a drain-down from a filled chain); default empty.
@@ -1298,7 +1319,7 @@ class Coupler:
                         if fb.get("relax") == "aitken" and r_prev is not None:
                             om = aitken_omega(om, r_prev, rvec)
                         if arch:
-                            self.fb_iterates[-1]["omega_out"] = float(om)
+                            self._iter_set(omega_out=float(om))
                         om_used = om
                         r_prev = rvec
                         V_mid = V_mid + om * (V_mid_out - V_mid)
@@ -1316,7 +1337,7 @@ class Coupler:
                     dt, halvings = dt2, halvings + 1
                 fb_flag = not converged
                 if arch and self.fb_iterates:
-                    self.fb_iterates[-1]["retained"] = True       # the booked iterate: the last one run
+                    self._iter_commit(fb_flag)                    # the booked iterate: the last one run
                 fb_shift = float(np.abs(E - E_first).max())
                 if fb_flag:
                     self.fb_log.append(dict(t=float(t), dt=float(dt), resid=[float(x) for x in hist], iters=int(n_fb), halvings=int(halvings), omega=float(om)))
@@ -1497,7 +1518,7 @@ class Coupler:
                 if arch:
                     self._archive_iterate(k_chunk, 0, it, t, dt, inflow, V_mid, Psi, V_mid_out, Psi, rvec, tol_p, om_used,
                                           E, Ew, Ed, F, accepted, gap_chunk, wets, cts, res, None, [], proposal=prop)
-                    self.fb_iterates[-1]["capture_prescribed_m3"] = {str(s.sid): float(C[k_chunk, k]) for k, s in enumerate(net.segments)}
+                    self._iter_set(capture_prescribed_m3={str(s.sid): float(C[k_chunk, k]) for k, s in enumerate(net.segments)})
                 if fb_resid <= 1.0:
                     converged = True
                     break
@@ -1506,13 +1527,13 @@ class Coupler:
                 if fb.get("relax") == "aitken" and r_prev is not None:
                     om = aitken_omega(om, r_prev, rvec)
                 if arch:
-                    self.fb_iterates[-1]["omega_out"] = float(om)
+                    self._iter_set(omega_out=float(om))
                 om_used = om
                 r_prev = rvec
                 V_mid = V_mid + om * (V_mid_out - V_mid)
             fb_flag = not converged
             if arch and self.fb_iterates:
-                self.fb_iterates[-1]["retained"] = True
+                self._iter_commit(fb_flag)
             fb_shift = float(np.abs(E - E_first).max())
             if fb_flag:
                 self.fb_log.append(dict(t=float(t), dt=float(dt), resid=[float(x) for x in hist], iters=int(n_fb), halvings=0, omega=float(om)))

@@ -466,3 +466,20 @@ latter. D2c's ρ and the oscillation flag misread the cycle, and §4's table ass
 registration errors (record §7): the registered D reading stands as computed and is not to be acted on.
 
 No deviation beyond §7's first.
+
+**Review integration (2026-10-10).** Codex's review (`validation/sanity/W4b-2n_critical_review__2026-10-10.md`,
+untracked) is integrated in the record's §12. No gate, criterion, reading or prediction here changed, and the summary
+recomputed by the fixed code equals `W4b2n_gates.json`. Notes against this prereg:
+- **§2.1:** the per-part max |e| and max |e| / g were registered but not saved by the landed `meter_entry`. They are
+  computed now from the archived part series (record §12.5), and `meter_entry` carries them.
+- **§2.1, M28's inputs:** the meter now rejects non-finite or mis-shaped terms and overflowing totals (it had passed
+  them).
+- **§2.2 (a):** the chunk-start flush kept completed chunks only; a failure lost its chunk (chunk 0 entirely).
+  `iterates.jsonl` is now a per-evaluation event stream with commits and an end record. This package's archives are
+  schema 1 and are read as such.
+- **§3.6 / §4, T2-R:** f < 0.1 is a directional recovery reading, from one tolerance pair. The deficit row's "a
+  modelling difference, not tolerance" is withdrawn (record §12.6).
+- **§4, the books row:** "another remedy" omitted further nonlinear tightening.
+- **The summary:** a stopped T run no longer receives a T2-books or T2-sub reading. R1 needs a completed window and a
+  passing R0.
+
