@@ -408,31 +408,51 @@ def test_segment_terms_reject_bad_times_and_rows():
             segment_terms(bad)
 
 
-# §5: a stopped run, an incomplete window or a failed replay identity cannot receive an ordinary gate reading
-def _t_json(R, books, stopped=None, wall=600.0):
+# §5: a stopped run, an incomplete window or a failed replay identity cannot receive an ordinary gate reading; Codex follow-up
+# (2026-10-11) §2: every operand of a comparative reading (the baselines too) needs positive completion evidence -- both clocks
+# at the requested endpoint, the registered tolerance factor, the same endpoint and configuration -- and its identity gate
+def _t_json(R, books, stopped=None, wall=600.0, kind="rc_fo", factor=0.1, t_end=0.9, t_coupler=None, t_host=None):
+    tc = t_end if t_coupler is None else t_coupler
     return dict(T1=dict(passes=True), books_L=dict(coupled=books[0], featureless=books[1]), M28=dict(passes=True), R=R, stopped=stopped,
-                overflow_edge_m3=0.25, Q_outlet_m3=1.06, exchange_m3=0.39, flags=dict(count=0), coupled=dict(wall_s=wall),
-                native=dict(coupled=dict(steps=2000, nni_total=3000)))
+                overflow_edge_m3=0.25, Q_outlet_m3=1.06, exchange_m3=0.39, flags=dict(count=0),
+                coupled=dict(wall_s=wall, t_end=t_end, t_end_coupler=tc, t_end_host=tc if t_host is None else t_host, stopped=stopped),
+                native=dict(coupled=dict(steps=2000, nni_total=3000)), run=f"{kind}_loam_wet_L1", soil="loam", level="L1", ic="wet",
+                kind=kind, long=False, host_tol_factor=factor)
 
 
-def _r_json(flagged, final, stopped=dict(reason="window"), passes=True, infeasible=None):
+def _t_set():
+    return {"W4b2n_T_fo_f1": _t_json(2.275298, (-21.13, -23.87), factor=1.0), "W4b2n_T_fo_f01": _t_json(2.258793, (-1.94, -3.03)),
+            "W4b2n_T_rc_f01": _t_json(3.324012, (-0.73, -3.0), kind="rc")}
+
+
+def _src_rc(**coupled):
+    return dict(R=3.336546, coupled=dict(dict(wall_s=2579.4, t_end=0.9, t_end_coupler=0.9, t_end_host=0.9, stopped=None), **coupled),
+                run="rc_loam_wet_L1", soil="loam", level="L1", ic="wet", kind="rc", long=False)
+
+
+def _r_json(flagged, final, factor=1.0, stopped=dict(reason="window"), passes=True, infeasible=None, times=(0.06076, 0.0620, 0.063364),
+            t_start=0.06076, t_end=0.063364):
     return dict(R0=dict(passes=passes), flagged=flagged, final_resid=final, wall_s=184.0, native=dict(steps=296, nni_total=311),
-                stopped=stopped, infeasible=infeasible)
+                stopped=stopped, infeasible=infeasible, factor=factor, k_star=18, source="D_rc_fo", t_start=t_start, t_end=t_end,
+                times=None if times is None else list(times))
 
 
-def _summary(J):
+def _r_set():
+    return {"W4b2n_R_f1": _r_json(3, 8.392), "W4b2n_R_f0.1": _r_json(3, 2.396, factor=0.1)}
+
+
+def _summary(J, src_rc=None):
     n = _n()
-    src = {"W4b2_V4_rc_loam_wet_L1": dict(R=3.336546, coupled=dict(wall_s=2579.4))}
+    src = {"W4b2_V4_rc_loam_wet_L1": _src_rc() if src_rc is None else src_rc}
     return n.summary_of(J.get, src.get, lambda: dict(steps=4871, nni_total=10095))
 
 
 def test_the_summary_does_not_read_a_stopped_run_as_a_gate():
-    J = {"W4b2n_T_fo_f1": _t_json(2.275298, (-21.13, -23.87)), "W4b2n_T_fo_f01": _t_json(2.258793, (-1.94, -3.03)),
-         "W4b2n_T_rc_f01": _t_json(3.324012, (-0.73, -3.0))}
+    J = _t_set()
     g = _summary(J)
     assert g["T2_books"]["reading"] == "books resolved at x0.1" and g["T2_sub"]["T_fo_f01"] is True
     assert g["T2_R"]["reading"] == "the free-outlet deficit is not the host tolerance"
-    J["W4b2n_T_fo_f01"]["stopped"] = dict(reason="wall_cap", t=0.4, chunk=90, flagged=0)
+    J["W4b2n_T_fo_f01"]["stopped"] = J["W4b2n_T_fo_f01"]["coupled"]["stopped"] = dict(reason="wall_cap", t=0.4, chunk=90, flagged=0)
     g = _summary(J)
     assert g["T2_books"]["reading"] == "not readable (stopped)" and g["T2_books"]["stopped"] == dict(T_fo_f01=J["W4b2n_T_fo_f01"]["stopped"])
     assert g["T2_books"]["partial"]["T_fo_f01_coupled"]["L"] == -1.94                     # the measured value kept, apart
@@ -442,18 +462,90 @@ def test_the_summary_does_not_read_a_stopped_run_as_a_gate():
     assert g["T2_R"]["reading"] == "not readable (stopped)"
 
 
+def _no_comparison(g, why):
+    """No comparative T gate is read: T2-R not readable for `why`, its ratios absent; the cost ratios withheld, the raw counts kept."""
+    assert g["T2_R"]["reading"] == f"not readable ({why})" and "f" not in g["T2_R"] and "dR_fo_L" not in g["T2_R"]
+    assert g["T2_R"]["ineligible"] and "R" in g["T2_R"]["partial"]["T_fo_f1"]
+    assert g["T2_cost"]["reading"].startswith("withheld") and "fo_wall" not in g["T2_cost"] and "rc_nni" not in g["T2_cost"]
+    assert g["T2_cost"]["partial"]["fo_native_f1"] == dict(steps=2000, nni_total=3000)
+
+
+def test_a_stopped_baseline_alone_gets_no_comparative_reading():
+    """Codex's reproduction: only the factor-1 baseline stopped, the tighter runs complete."""
+    J = _t_set()
+    J["W4b2n_T_fo_f1"]["stopped"] = J["W4b2n_T_fo_f1"]["coupled"]["stopped"] = dict(reason="wall_cap", t=0.4, chunk=90, flagged=0)
+    J["W4b2n_T_fo_f1"]["coupled"]["t_end_coupler"] = J["W4b2n_T_fo_f1"]["coupled"]["t_end_host"] = 0.4
+    g = _summary(J)
+    _no_comparison(g, "stopped")
+    assert any(x.startswith("T_fo_f1:") for x in g["T2_R"]["ineligible"])
+
+
+def test_a_failed_baseline_identity_alone_gets_no_comparative_reading():
+    J = _t_set()
+    J["W4b2n_T_fo_f1"]["T1"]["passes"] = False
+    g = _summary(J)
+    assert g["T2_R"]["reading"] == "not readable (the baseline identity failed)" and "f" not in g["T2_R"]
+    assert g["T2_books"]["reading"] == "books resolved at x0.1"                           # not a comparison against T1
+
+
+def test_mismatched_or_unevidenced_endpoints_get_no_comparative_reading():
+    J = _t_set()                                                            # both clocks complete -- on a different requested endpoint
+    J["W4b2n_T_fo_f01"]["coupled"].update(t_end=0.5, t_end_coupler=0.5, t_end_host=0.5)
+    g = _summary(J)
+    _no_comparison(g, "not comparable")
+    assert g["T2_books"]["reading"] == "not readable (not comparable)"
+    J = _t_set()                                                            # no stop reason, but the host clock short of the endpoint
+    J["W4b2n_T_rc_f01"]["coupled"]["t_end_host"] = 0.7
+    g = _summary(J)
+    _no_comparison(g, "not complete")
+    assert g["T2_sub"]["T_rc_f01"] == "not readable (not complete)"
+    J = _t_set()                                                            # a different tolerance factor than registered
+    J["W4b2n_T_fo_f01"]["host_tol_factor"] = 1.0
+    _no_comparison(_summary(J), "not comparable")
+    J = _t_set()                                                            # a different construction
+    J["W4b2n_T_fo_f01"]["level"] = "L2"
+    _no_comparison(_summary(J), "not comparable")
+
+
+def test_the_source_rc_baseline_needs_completion_evidence_too():
+    g = _summary(_t_set(), src_rc=_src_rc(t_end_host=0.6))
+    _no_comparison(g, "not complete")
+    assert any(x.startswith("W4b2_rc_f1:") for x in g["T2_R"]["ineligible"])
+    g = _summary(_t_set(), src_rc=dict(_src_rc(), ic="dry"))
+    _no_comparison(g, "not comparable")
+
+
 def test_the_summary_reads_r1_only_on_a_completed_window_and_a_passing_replay_identity():
-    J = {"W4b2n_R_f1": _r_json(3, 8.392), "W4b2n_R_f0.1": _r_json(3, 2.396)}
-    assert _summary(J)["R1"]["reading"] == "partly"
+    J = _r_set()
+    g = _summary(J)["R1"]
+    assert g["reading"] == "partly" and g["cost"]["nni"] == 1.0 and "cost_partial" not in g
     J["W4b2n_R_f0.1"]["stopped"] = dict(reason="wall_cap", t=0.0615, chunk=1, flagged=1)
     g = _summary(J)["R1"]
     assert g["reading"] == "not readable (the window not completed)" and g["final_r1"] == 2.396
+    assert "cost" not in g and g["cost_partial"]["nni"] == 1.0                             # a partial run's cost, labelled
     J["W4b2n_R_f0.1"]["stopped"] = dict(reason="window")
     J["W4b2n_R_f1"]["R0"]["passes"] = False
     assert _summary(J)["R1"]["reading"] == "not readable (the replay identity failed)"
     J["W4b2n_R_f1"]["R0"]["passes"] = True
-    J["W4b2n_R_f0.1"] = _r_json(None, None, stopped=None, infeasible="stalled: x")
-    assert _summary(J)["R1"]["reading"] == "infeasible"                                    # as registered
+    J["W4b2n_R_f0.1"] = _r_json(None, None, factor=0.1, stopped=None, infeasible="stalled: x", times=None)
+    g = _summary(J)["R1"]
+    assert g["reading"] == "infeasible" and "cost" not in g and "cost_partial" in g          # as registered; its cost partial
+
+
+def test_r1_needs_positive_window_evidence_and_matching_windows():
+    J = _r_set()                                                            # 'window' named, but the times stop short of it
+    J["W4b2n_R_f0.1"]["times"] = [0.06076, 0.0620]
+    assert _summary(J)["R1"]["reading"] == "not readable (the window not completed)"
+    J = _r_set()                                                            # no stop reason and the window unreached
+    J["W4b2n_R_f1"].update(stopped=None, times=[0.06076, 0.0620])
+    assert _summary(J)["R1"]["reading"] == "not readable (the window not completed)"
+    J = _r_set()                                                            # both complete, on different windows
+    J["W4b2n_R_f0.1"].update(t_end=0.0700, times=[0.06076, 0.0700])
+    g = _summary(J)["R1"]
+    assert g["reading"] == "not readable (not comparable)" and "cost" not in g and g["ineligible"]
+    J = _r_set()
+    J["W4b2n_R_f0.1"]["factor"] = 1.0
+    assert _summary(J)["R1"]["reading"] == "not readable (not comparable)"
 
 
 def test_the_summary_reproduces_the_archived_gates():
@@ -493,12 +585,15 @@ def test_the_event_stream_reconstructs_the_in_memory_records(tmp_path):
     c.dt_h = 1 / 288
     p = str(tmp_path / "iterates.jsonl")
     log = w.IterateLog(p, header=dict(settings=dict(kind="pad")))
-    w.run_logged(c, log, t_end=5 / 288, rain=lambda t: 0.0, V0=net.V_max() * 0.8)
+    res = w.run_logged(c, log, t_end=5 / 288, rain=lambda t: 0.0, V0=net.V_max() * 0.8)
     r = w.read_iterates_jsonl(p)
     assert r["schema"] == w.ITERATES_JSONL_SCHEMA and r["header"]["settings"] == dict(kind="pad")
     assert r["records"] == json.loads(json.dumps(c.fb_iterates)) and len(r["records"]) > 5 and r["partial"] == []
     assert r["names"] == c.fb_iterates_names and r["end"]["status"] == "ok" and r["complete"] and not r["truncated"]
-    assert [x["k"] for x in r["commits"]] == sorted({x["k"] for x in c.fb_iterates})
+    ks = sorted({x["k"] for x in c.fb_iterates})
+    assert [x["k"] for x in r["accepts"]] == ks and [x["k"] for x in r["commits"]] == ks
+    for cm in r["commits"]:                                                 # a chunk commit = the booked chunk, on the run's clock
+        assert cm["t"] == res.times[cm["k"]] and cm["t_end"] == res.times[cm["k"] + 1] and cm["flagged"] == bool(res.fb_flag[cm["k"] + 1])
     with pytest.raises(FileExistsError):
         w.IterateLog(p)                                                     # a stream is never appended to by a second run
 
@@ -512,7 +607,7 @@ def test_a_failure_in_chunk_zero_leaves_its_completed_evaluations(tmp_path):
     with pytest.raises(_Injected):
         w.run_logged(c, w.IterateLog(p), t_end=4 / 288, rain=lambda t: 0.0, V0=net.V_max() * 0.8)
     r = w.read_iterates_jsonl(p)
-    assert r["records"] == [] and r["commits"] == []                        # nothing can be mistaken for a committed chunk
+    assert r["records"] == [] and r["commits"] == [] and r["accepts"] == []   # nothing can be mistaken for a committed chunk
     assert [(x["k"], x["attempt"], x["it"]) for x in r["partial"]] == [(0, 0, 0), (0, 0, 1), (0, 0, 2), (0, 0, 3), (0, 1, 0)]
     assert r["partial"] == json.loads(json.dumps(c.fb_iterates))            # vectors and omega_out survive
     assert not any(x["retained"] for x in r["partial"])
@@ -546,15 +641,70 @@ def test_a_later_chunk_failure_keeps_the_committed_chunks_and_the_partial_one(tm
         w.run_logged(c, w.IterateLog(p), t_end=6 / 288, rain=lambda t: 0.0, V0=net.V_max() * 0.8)
     r = w.read_iterates_jsonl(p)
     mem = json.loads(json.dumps(c.fb_iterates))
-    assert [x["k"] for x in r["commits"]] == [0, 1]
+    assert [x["k"] for x in r["commits"]] == [0, 1] and [x["k"] for x in r["accepts"]] == [0, 1]
     assert r["records"] == [x for x in mem if x["k"] < 2] and r["partial"] == [x for x in mem if x["k"] == 2] and len(r["partial"]) == 3
-    for cm in r["commits"]:                                                 # the commit names the chunk's last record, and its flag
-        last = [x for x in r["records"] if x["k"] == cm["k"]][-1]
-        assert (cm["attempt"], cm["it"]) == (last["attempt"], last["it"]) and last["retained"]
-        assert cm["flagged"] == (last["resid_max"] > 1.0)
-    assert [cm["flagged"] for cm in r["commits"]] == [False, True]
+    for acc in r["accepts"]:                                                # the acceptance names the chunk's last record, and its flag
+        last = [x for x in r["records"] if x["k"] == acc["k"]][-1]
+        assert (acc["attempt"], acc["it"]) == (last["attempt"], last["it"]) and last["retained"]
+        assert acc["flagged"] == (last["resid_max"] > 1.0)
+    assert [cm["flagged"] for cm in r["commits"]] == [False, True] == [acc["flagged"] for acc in r["accepts"]]
     assert sum(x["retained"] for x in r["records"]) == 2 and not any(x["retained"] for x in r["partial"])
     assert r["end"]["status"] == "exception" and r["end"]["n_records"] == len(mem)
+
+
+# Codex follow-up (2026-10-11) §3: the interface's acceptance of an iterate is not a booked chunk -- the chunk commit comes after
+# the host step (feedback without the host), the read-back and the chunk's bookkeeping; an accepted, unbooked iterate stays partial
+def _fail_method(c, name, n_calls):
+    orig, count = getattr(c, name), [0]
+    def f(*a, **kw):
+        count[0] += 1
+        if count[0] == n_calls:
+            raise _Injected(f"{name} injected at call {n_calls}")
+        return orig(*a, **kw)
+    setattr(c, name, f)
+
+
+@pytest.mark.parametrize("where", ["_readback", "_host_step"])
+def test_an_accepted_iterate_whose_chunk_fails_after_acceptance_stays_partial(tmp_path, where):
+    w = _ladder()
+    c, net, cfg, _h = _stream_chain()
+    c.dt_h = 1 / 288
+    _fail_method(c, where, 1)
+    p = str(tmp_path / "iterates.jsonl")
+    with pytest.raises(_Injected):
+        w.run_logged(c, w.IterateLog(p), t_end=4 / 288, rain=lambda t: 0.0, V0=net.V_max() * 0.8)
+    r = w.read_iterates_jsonl(p)
+    mem = json.loads(json.dumps(c.fb_iterates))
+    assert r["commits"] == [] and r["records"] == []                       # no chunk was booked
+    assert r["partial"] == mem and len(mem) == 11                           # chunk 0's evaluations, the selected one included
+    assert [x["retained"] for x in r["partial"]] == [False] * 10 + [True]
+    assert [(a["k"], a["attempt"], a["it"]) for a in r["accepts"]] == [(0, mem[-1]["attempt"], mem[-1]["it"])]
+    assert r["end"]["status"] == "exception" and f"{where} injected" in r["end"]["error"] and not r["complete"]
+
+
+def test_a_later_readback_failure_keeps_the_booked_chunks_and_the_accepted_iterate_apart(tmp_path):
+    w = _ladder()
+    c, net, cfg, _h = _stream_chain()
+    c.dt_h = 1 / 288
+    _fail_method(c, "_readback", 3)                                         # chunks 0 and 1 booked; chunk 2 accepted, not read back
+    p = str(tmp_path / "iterates.jsonl")
+    with pytest.raises(_Injected):
+        w.run_logged(c, w.IterateLog(p), t_end=6 / 288, rain=lambda t: 0.0, V0=net.V_max() * 0.8)
+    r = w.read_iterates_jsonl(p)
+    mem = json.loads(json.dumps(c.fb_iterates))
+    assert [x["k"] for x in r["commits"]] == [0, 1] and [x["k"] for x in r["accepts"]] == [0, 1, 2]
+    assert r["records"] == [x for x in mem if x["k"] < 2] and r["partial"] == [x for x in mem if x["k"] == 2]
+    assert r["partial"][-1]["retained"] and sum(x["retained"] for x in r["partial"]) == 1
+    assert sum(x["retained"] for x in r["records"]) == 2
+
+
+def test_the_reader_refuses_the_superseded_event_schema(tmp_path):
+    """iterates-events-1 (9ea6bb6) committed at the interface's acceptance; no such archive exists, and none is read as booked."""
+    w = _ladder()
+    p = tmp_path / "iterates.jsonl"
+    p.write_text(json.dumps(dict(event="header", schema="iterates-events-1")) + "\n")
+    with pytest.raises(ValueError, match="iterates-events-1"):
+        w.read_iterates_jsonl(str(p))
 
 
 def test_a_sink_is_bit_identical_to_no_sink(tmp_path):

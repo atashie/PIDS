@@ -474,11 +474,85 @@ def stage_R(out, only=None, log=print):
 
 
 # ---- the summary -----------------------------------------------------------------------------------------------------
+CLOCK_TOL = 1e-9                                                      # [d] a clock at its endpoint
+SHARED_KEYS = ("soil", "level", "ic", "long")                         # the construction every T operand shares
+PAIR_KEYS = ("run", "kind")                                           # ... and each compared pair besides
+NOT_READABLE = ("stopped", "the baseline identity failed", "not complete", "not comparable")   # a reading names the first
+
+
+def run_problems(r, factor):
+    """Codex W4b-2n follow-up review (2026-10-11) §2: positive completion evidence for a full run -- no stop, the coupler's
+    and the host's clocks at the requested endpoint, the registered host tolerance factor. A list of (class, text); [] =
+    complete. The absence of a stop reason alone is not enough."""
+    c = r.get("coupled") or {}
+    out = []
+    st = r.get("stopped") or c.get("stopped")
+    if st:
+        out.append(("stopped", f"stopped {st}"))
+    te = c.get("t_end")
+    for key in ("t_end_coupler", "t_end_host"):
+        v = c.get(key)
+        if te is None or v is None or not abs(float(v) - float(te)) <= CLOCK_TOL:
+            out.append(("not complete", f"{key} {v} is not the requested endpoint {te}"))
+    f = float(r.get("host_tol_factor", 1.0))
+    if f != factor:
+        out.append(("not comparable", f"host_tol_factor {f} (registered {factor})"))
+    return out
+
+
+def cross_problems(runs, pairs):
+    """The operands of one comparison: one requested endpoint, one construction (SHARED_KEYS), each pair the same run."""
+    out = []
+    ends = {nm: (r.get("coupled") or {}).get("t_end") for nm, r in runs.items()}
+    if any(v is None for v in ends.values()) or max(ends.values()) - min(ends.values()) > CLOCK_TOL:
+        out.append(("not comparable", f"requested endpoints {ends}"))
+    for k in SHARED_KEYS:
+        vs = {nm: r.get(k) for nm, r in runs.items()}
+        if len({json.dumps(v) for v in vs.values()}) > 1:
+            out.append(("not comparable", f"{k} {vs}"))
+    for x, y in pairs:
+        for k in PAIR_KEYS:
+            if runs[x].get(k) != runs[y].get(k):
+                out.append(("not comparable", f"{x} vs {y}: {k} {runs[x].get(k)!r} != {runs[y].get(k)!r}"))
+    return out
+
+
+def window_problems(R0, R1):
+    """R1's operands: each covers its window [t_start, t_end] (the times, not only the stop reason), on the registered
+    factor; both the same window from the same checkpoint."""
+    out = []
+    for nm, r, f in (("R_f1", R0, 1.0), ("R_f0.1", R1, 0.1)):
+        st, tt, t0, t1 = r.get("stopped"), r.get("times"), r.get("t_start"), r.get("t_end")
+        if st and st.get("reason") != "window":
+            out.append(("stopped", f"{nm}: stopped {st}"))
+        if not tt or t0 is None or t1 is None or abs(float(tt[0]) - float(t0)) > CLOCK_TOL or float(tt[-1]) < float(t1) - CLOCK_TOL:
+            out.append(("not complete", f"{nm}: times {None if not tt else (tt[0], tt[-1])} do not cover [{t0}, {t1}]"))
+        if r.get("factor") != f:
+            out.append(("not comparable", f"{nm}: factor {r.get('factor')} (registered {f})"))
+    for k in ("t_start", "t_end"):
+        a, b = R0.get(k), R1.get(k)
+        if a is None or b is None or abs(float(a) - float(b)) > CLOCK_TOL:
+            out.append(("not comparable", f"{k}: {a!r} != {b!r}"))
+    for k in ("k_star", "source"):
+        if R0.get(k) != R1.get(k):
+            out.append(("not comparable", f"{k}: {R0.get(k)!r} != {R1.get(k)!r}"))
+    return out
+
+
+def _not_readable(probs):
+    cls = {c for c, _ in probs}
+    return next(c for c in NOT_READABLE if c in cls)
+
+
 def summary_of(get, get_src, rc_native_f1):
     """The gates from the stage JSONs (`get(name)`), W4b-2's RC factor-1 JSON (`get_src(name)`) and its native totals
     (`rc_native_f1()`). Codex W4b-2n review (2026-10-10) §5: a stopped T run gets no T2-books / T2-sub reading (its measured
     values are kept under `partial`), and R1 is read only on a completed window with a passing R0 replay identity
-    ('infeasible' first, as registered). On complete runs the gates are those archived (test_w4b2n checks it)."""
+    ('infeasible' first, as registered). Codex follow-up (2026-10-11) §2: every operand of a comparison -- the factor-1 FO
+    baseline and W4b-2's RC run too -- needs positive completion evidence (`run_problems`, `window_problems`), one endpoint
+    and one construction (`cross_problems`); T2-R also the baseline's T1 identity; else the reading is 'not readable (...)'
+    with `ineligible` and `partial`, and the cost ratios are withheld (T2) or labelled `cost_partial` (R1). On complete runs
+    the gates are those archived (test_w4b2n checks it)."""
     A, T1, Dfo, Drc, R0, R1, Tfo, Trc = (get(n) for n in ("W4b2n_A", "W4b2n_T_fo_f1", "W4b2n_D_rc_fo", "W4b2n_D_rc", "W4b2n_R_f1", "W4b2n_R_f0.1",
                                                            "W4b2n_T_fo_f01", "W4b2n_T_rc_f01"))
     g = dict(prereg=PREREG)
@@ -494,54 +568,82 @@ def summary_of(get, get_src, rc_native_f1):
         g["R0"] = R0.get("R0")
     if R0 and R1:
         inf = R1.get("infeasible") is not None
-        window_done = lambda r: r.get("stopped") is None or (r.get("stopped") or {}).get("reason") == "window"
+        wp = window_problems(R0, R1)
         if inf:
             reading = r1_reading(None, None, None, None, infeasible=True)
         elif not (R0.get("R0") or {}).get("passes"):
             reading = "not readable (the replay identity failed)"
-        elif not (window_done(R0) and window_done(R1)):
+        elif any(c in ("stopped", "not complete") for c, _ in wp):
             reading = "not readable (the window not completed)"
+        elif wp:
+            reading = "not readable (not comparable)"
         else:
             reading = r1_reading(R0.get("flagged"), R1.get("flagged"), R0.get("final_resid"), R1.get("final_resid"))
+        cost = dict(wall=(R1["wall_s"] / R0["wall_s"]) if R0["wall_s"] else None, steps=(R1["native"]["steps"] / max(R0["native"]["steps"], 1)),
+                    nni=(R1["native"]["nni_total"] / max(R0["native"]["nni_total"], 1)))
         g["R1"] = dict(reading=reading,
-                       flagged_r0=R0.get("flagged"), flagged_r1=R1.get("flagged"), final_r0=R0.get("final_resid"), final_r1=R1.get("final_resid"),
-                       cost=dict(wall=(R1["wall_s"] / R0["wall_s"]) if R0["wall_s"] else None, steps=(R1["native"]["steps"] / max(R0["native"]["steps"], 1)),
-                                 nni=(R1["native"]["nni_total"] / max(R0["native"]["nni_total"], 1))))
+                       flagged_r0=R0.get("flagged"), flagged_r1=R1.get("flagged"), final_r0=R0.get("final_resid"), final_r1=R1.get("final_resid"))
+        if inf or reading.startswith("not readable"):
+            g["R1"]["cost_partial"] = cost                                # a partial or unreadable pair's cost, labelled
+            if wp:
+                g["R1"]["ineligible"] = [t for _, t in wp]
+        else:
+            g["R1"]["cost"] = cost
     if T1 and Tfo and Trc:
-        rd = lambda r: r["stopped"] is None
-        T_all = (("T_fo_f1", T1), ("T_fo_f01", Tfo), ("T_rc_f01", Trc))
-        stopped = {t: r["stopped"] for t, r in T_all if not rd(r)}
+        ref_rc = get_src("W4b2_V4_rc_loam_wet_L1")
+        T_all = (("T_fo_f1", T1, 1.0), ("T_fo_f01", Tfo, 0.1), ("T_rc_f01", Trc, 0.1))
+        own = {t: run_problems(r, f) for t, r, f in T_all}
+        own["W4b2_rc_f1"] = run_problems(ref_rc, 1.0)
+        runs3 = {t: r for t, r, _ in T_all}
+        runs4 = dict(runs3, W4b2_rc_f1=ref_rc)
+        cross3 = cross_problems(runs3, [("T_fo_f1", "T_fo_f01")])
+        cross4 = cross_problems(runs4, [("T_fo_f1", "T_fo_f01"), ("T_rc_f01", "W4b2_rc_f1")])
+        ident = [] if (T1.get("T1") or {}).get("passes") else [("the baseline identity failed", "the T1 identity did not pass")]
+        listed = lambda names, cross, extra=(): ([f"{nm}: {t}" for nm in names for _, t in own[nm]] + [f"cross: {t}" for _, t in cross]
+                                                 + [f"T_fo_f1: {t}" for _, t in extra])
+        flat = lambda names, cross, extra=(): [p for nm in names for p in own[nm]] + list(cross) + list(extra)
+        stopped = {t: r["stopped"] for t, r, _ in T_all if r.get("stopped")}
         books = {f"{t}_{p}": dict(L=r["books_L"][p], passes=bool(abs(r["books_L"][p]) <= BOOKS_L)) for t, r in (("T_fo_f01", Tfo), ("T_rc_f01", Trc))
                  for p in ("coupled", "featureless")}
-        if not stopped:
+        pb = flat(runs3, cross3)
+        if not pb:
             g["T2_books"] = dict(threshold_L=BOOKS_L, threshold_mm=BOOKS_L * L / AREA * 1e3, runs=books, factor1=dict(T_fo_f1=T1["books_L"]),
                                  reading=("books resolved at x0.1" if all(v["passes"] for v in books.values()) else "not resolved"))
         else:
-            g["T2_books"] = dict(threshold_L=BOOKS_L, threshold_mm=BOOKS_L * L / AREA * 1e3, reading="not readable (stopped)", stopped=stopped,
-                                 partial=books, factor1=dict(T_fo_f1=T1["books_L"]))
-        g["T2_sub"] = {t: (r["M28"]["passes"] if rd(r) else "not readable (stopped)") for t, r in T_all}
-        if stopped:
-            g["T2_sub"]["partial"] = {t: r["M28"]["passes"] for t, r in T_all if not rd(r)}
-        if rd(Tfo) and rd(Trc):
+            g["T2_books"] = dict(threshold_L=BOOKS_L, threshold_mm=BOOKS_L * L / AREA * 1e3, reading=f"not readable ({_not_readable(pb)})",
+                                 stopped=stopped, ineligible=listed(runs3, cross3), partial=books, factor1=dict(T_fo_f1=T1["books_L"]))
+        g["T2_sub"] = {t: (r["M28"]["passes"] if not own[t] else f"not readable ({_not_readable(own[t])})") for t, r, _ in T_all}
+        if any(own[t] for t in runs3):
+            g["T2_sub"]["partial"] = {t: r["M28"]["passes"] for t, r, _ in T_all if own[t]}
+        pr = flat(runs4, cross4, ident)
+        if not pr:
             dR = float(Tfo["R"]) - float(T1["R"])
             f = dR / (R_REF_FO - float(T1["R"]))
-            ref_rc = get_src("W4b2_V4_rc_loam_wet_L1")
             g["T2_R"] = dict(dR_fo_L=dR / L, f=f, reading=t2_reading(f), dR_rc_L=(float(Trc["R"]) - float(ref_rc["R"])) / L,
                              increment_bias_f01=(float(Trc["R"]) - float(Tfo["R"])) / INC_REF - 1.0, increment_bias_f1=INC_BIAS_F1,
                              d_overflow_L=(Tfo["overflow_edge_m3"] - T1["overflow_edge_m3"]) / L, d_outlet_L=(Tfo["Q_outlet_m3"] - T1["Q_outlet_m3"]) / L,
                              d_exchange_L=(Tfo["exchange_m3"] - T1["exchange_m3"]) / L, flags=dict(T_fo_f01=Tfo["flags"]["count"], T_rc_f01=Trc["flags"]["count"]))
         else:
-            g["T2_R"] = dict(reading="not readable (stopped)", stopped=dict(T_fo_f01=Tfo["stopped"], T_rc_f01=Trc["stopped"]))
-        g["T2_cost"] = dict(fo_wall=Tfo["coupled"]["wall_s"] / T1["coupled"]["wall_s"],
-                            fo_steps=Tfo["native"]["coupled"]["steps"] / max(T1["native"]["coupled"]["steps"], 1),
-                            fo_nni=Tfo["native"]["coupled"]["nni_total"] / max(T1["native"]["coupled"]["nni_total"], 1),
-                            rc_wall=Trc["coupled"]["wall_s"] / get_src("W4b2_V4_rc_loam_wet_L1")["coupled"]["wall_s"],
-                            rc_native_f1=rc_native_f1(), rc_native_f01=Trc["native"]["coupled"],
-                            fo_native_f1=T1["native"]["coupled"], fo_native_f01=Tfo["native"]["coupled"],
-                            note="W4b-2's factor-1 walls ran beside other runs (T1's identical run: 600 s total vs W4b-2's 1020 s coupled); "
-                                 "the RC wall ratio is confounded, its native counts are not")
-        g["T2_cost"]["rc_steps"] = g["T2_cost"]["rc_native_f01"]["steps"] / max(g["T2_cost"]["rc_native_f1"]["steps"], 1)
-        g["T2_cost"]["rc_nni"] = g["T2_cost"]["rc_native_f01"]["nni_total"] / max(g["T2_cost"]["rc_native_f1"]["nni_total"], 1)
+            g["T2_R"] = dict(reading=f"not readable ({_not_readable(pr)})", ineligible=listed(runs4, cross4, ident),
+                             partial={nm: dict(R=r.get("R"), stopped=r.get("stopped"), t_end_coupler=(r.get("coupled") or {}).get("t_end_coupler"))
+                                      for nm, r in runs4.items()})
+        pc = flat(runs4, cross4)
+        if not pc:
+            g["T2_cost"] = dict(fo_wall=Tfo["coupled"]["wall_s"] / T1["coupled"]["wall_s"],
+                                fo_steps=Tfo["native"]["coupled"]["steps"] / max(T1["native"]["coupled"]["steps"], 1),
+                                fo_nni=Tfo["native"]["coupled"]["nni_total"] / max(T1["native"]["coupled"]["nni_total"], 1),
+                                rc_wall=Trc["coupled"]["wall_s"] / ref_rc["coupled"]["wall_s"],
+                                rc_native_f1=rc_native_f1(), rc_native_f01=Trc["native"]["coupled"],
+                                fo_native_f1=T1["native"]["coupled"], fo_native_f01=Tfo["native"]["coupled"],
+                                note="W4b-2's factor-1 walls ran beside other runs (T1's identical run: 600 s total vs W4b-2's 1020 s coupled); "
+                                     "the RC wall ratio is confounded, its native counts are not")
+            g["T2_cost"]["rc_steps"] = g["T2_cost"]["rc_native_f01"]["steps"] / max(g["T2_cost"]["rc_native_f1"]["steps"], 1)
+            g["T2_cost"]["rc_nni"] = g["T2_cost"]["rc_native_f01"]["nni_total"] / max(g["T2_cost"]["rc_native_f1"]["nni_total"], 1)
+        else:
+            g["T2_cost"] = dict(reading=f"withheld ({_not_readable(pc)})", ineligible=listed(runs4, cross4),
+                                partial=dict(fo_native_f1=T1["native"]["coupled"], fo_native_f01=Tfo["native"]["coupled"],
+                                             rc_native_f01=Trc["native"]["coupled"], rc_native_f1=rc_native_f1(),
+                                             wall_s={nm: (r.get("coupled") or {}).get("wall_s") for nm, r in runs4.items()}))
     return g
 
 

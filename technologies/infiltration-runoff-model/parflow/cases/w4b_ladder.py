@@ -983,16 +983,19 @@ ITERATES_SCHEMA = dict(                                           # iterates.jso
     network_full="chain-wide: any segment at V_max at the chunk's end", full_seg="per segment: at V_max at the chunk's end")
 
 
-ITERATES_JSONL_SCHEMA = "iterates-events-1"                       # Codex W4b-2n review (2026-10-10) §4; W4b-2n's own archives: schema 1
+ITERATES_JSONL_SCHEMA = "iterates-events-2"                       # Codex W4b-2n review (2026-10-10) §4; W4b-2n's own archives: schema 1
+ITERATES_JSONL_SUPERSEDED = ("iterates-events-1",)                 # 9ea6bb6: its 'commit' was the interface's acceptance (follow-up §3); never archived
 
 
 class IterateLog:
     """The iterate event stream, iterates.jsonl (W4b-2n M29 (a); Codex W4b-2n review 2026-10-10 §4). One JSON event per
     line, each flushed and fsynced as written: a 'header' (schema, settings, the start checkpoint's identity), 'names' (the
     residual's component names), 'iterate' (an M17 record, written when the coupler appends it -- after its native solve,
-    before the next), 'update' (fields set later: omega_out, ...), 'commit' (the chunk's loop ended; its retained iterate)
-    and 'end' (run_logged: ok | stopped | exception). A killed run leaves every written evaluation and no 'end';
-    `read_iterates_jsonl` keeps an uncommitted chunk's records apart. The file must not exist (a stream has one run)."""
+    before the next), 'update' (fields set later: omega_out, ...), 'accept' (the chunk's interface loop ended: its selected,
+    retained iterate), 'chunk_commit' (the chunk booked: after the host step, the read-back and the chunk's bookkeeping;
+    Codex W4b-2n follow-up review 2026-10-11 §3) and 'end' (run_logged: ok | stopped | exception). A killed run leaves
+    every written evaluation and no 'end'; `read_iterates_jsonl` keeps the records of a chunk without a chunk commit apart
+    (an accepted one included). The file must not exist (a stream has one run)."""
 
     def __init__(self, path, header=None):
         self.path, self.n = path, 0
@@ -1035,9 +1038,10 @@ def run_logged(c, ilog, **run_kw):
 
 def read_iterates_jsonl(path):
     """An iterate stream, as written. Schema 1 (W4b-2n's archives: one final record per line, written at chunk starts)
-    returns its records as they are. The event schema returns the committed chunks' records (updates applied, `retained`
-    from the commit) apart from `partial` (the records of a chunk without a commit: a failed or killed chunk -- never a
-    committed one), the commits, the 'end' event (None: killed), `complete` and `truncated` (a last line cut by a kill)."""
+    returns its records as they are. The event schema returns the booked chunks' records (updates applied, `retained` from
+    the acceptance) apart from `partial` (the records of a chunk without a chunk commit: a failed or killed chunk, its
+    accepted iterate included -- never a booked one), the acceptances (`accepts`), the chunk commits (`commits`), the 'end'
+    event (None: killed), `complete` and `truncated` (a last line cut by a kill). A superseded event schema raises."""
     with open(path) as f:
         lines = [ln for ln in f.read().split("\n") if ln.strip()]
     evs, truncated = [], False
@@ -1049,11 +1053,14 @@ def read_iterates_jsonl(path):
                 raise
             truncated = True
     if not evs or "event" not in evs[0]:
-        return dict(schema=1, header=None, names=None, records=evs, partial=[], commits=None, end=None, complete=None, truncated=truncated)
-    header, names, recs, idx, commits, end = None, None, [], {}, {}, None
+        return dict(schema=1, header=None, names=None, records=evs, partial=[], accepts=None, commits=None, end=None, complete=None, truncated=truncated)
+    header, names, recs, idx, accepts, commits, end = None, None, [], {}, {}, {}, None
     for ev in evs:
         kind = ev["event"]
         if kind == "header":
+            if ev.get("schema") != ITERATES_JSONL_SCHEMA:
+                raise ValueError(f"{path}: iterate stream schema {ev.get('schema')!r} is not {ITERATES_JSONL_SCHEMA!r}"
+                                 + (" (superseded: its 'commit' did not mean a booked chunk)" if ev.get("schema") in ITERATES_JSONL_SUPERSEDED else ""))
             header = ev
         elif kind == "names":
             names = ev["names"]
@@ -1063,16 +1070,18 @@ def read_iterates_jsonl(path):
             recs.append(r)
         elif kind == "update":
             recs[idx[(ev["k"], ev["attempt"], ev["it"])]].update(ev["fields"])
-        elif kind == "commit":
-            commits[ev["k"]] = ev
+        elif kind == "accept":
+            accepts[ev["k"]] = ev
             recs[idx[(ev["k"], ev["attempt"], ev["it"])]]["retained"] = True
+        elif kind == "chunk_commit":
+            commits[ev["k"]] = ev
         elif kind == "end":
             end = ev
         else:
             raise ValueError(f"{path}: unknown event {kind!r}")
     return dict(schema=header["schema"] if header else None, header=header, names=names,
                 records=[r for r in recs if r["k"] in commits], partial=[r for r in recs if r["k"] not in commits],
-                commits=[commits[k] for k in sorted(commits)], end=end,
+                accepts=[accepts[k] for k in sorted(accepts)], commits=[commits[k] for k in sorted(commits)], end=end,
                 complete=bool(end is not None and end.get("status") in ("ok", "stopped")), truncated=truncated)
 
 

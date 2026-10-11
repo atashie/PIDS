@@ -483,3 +483,14 @@ recomputed by the fixed code equals `W4b2n_gates.json`. Notes against this prere
 - **The summary:** a stopped T run no longer receives a T2-books or T2-sub reading. R1 needs a completed window and a
   passing R0.
 
+
+**Follow-up review integration (2026-10-11).** Codex's follow-up
+(`validation/sanity/W4b-2n_followup_critical_review__2026-10-11.md`, untracked) is integrated in the record's §13.
+Nothing registered here changed; the summary still reproduces `W4b2n_gates.json`.
+- **The summary:** every operand of a comparative reading now needs positive completion evidence: both clocks at the
+  requested endpoint, the registered factor, one endpoint and construction, and T1's identity for T2-R. That includes
+  the factor-1 FO baseline and W4b-2's RC run. Cost ratios on ineligible operands are withheld (T2) or labelled
+  `cost_partial` (R1).
+- **§2.2 (a):** the stream's `commit` marked the interface's acceptance, not a booked chunk. It is now split into
+  `accept` and `chunk_commit` (after the read-back and bookkeeping), schema `iterates-events-2`. No
+  `iterates-events-1` archive exists.

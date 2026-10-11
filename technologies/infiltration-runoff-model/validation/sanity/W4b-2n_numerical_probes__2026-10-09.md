@@ -24,6 +24,10 @@ read from the archives after the readings, and it re-reads no gate.
 **Codex review (2026-10-10).** Integrated in §12. Corrections are marked in place ("Review 2026-10-10"), with the
 original wording kept. No gate, criterion, reading, prediction or cited archive changed.
 
+**Codex follow-up review (2026-10-11).** Integrated in §13: two harness defects fixed, my water-limited outline
+(§12.7) corrected, and the next steps re-ordered (§13.4 supersedes §12.8). Marked in place ("Follow-up 2026-10-11").
+Again nothing registered changed.
+
 ## 0. Verdict
 
 Nothing here re-reads a W4b-2 or W5-i criterion. **W4b-2 does not pass and W5-i is not readable; both stand.**
@@ -686,7 +690,9 @@ it is not a solve. A small iterate update alone is not convergence either.
   - `names`: the residual's component names.
   - `iterate`: an M17 record, written as soon as the coupler appends it, after its native solve and before the next.
   - `update`: fields set later (omega_out, …).
-  - `commit`: the chunk's retained iterate and its flag.
+  - `commit`: the chunk's retained iterate and its flag. *Follow-up 2026-10-11:* wrong as a "booked chunk". It was
+    emitted at the interface's acceptance, before the host step, the read-back and the bookkeeping. It is now split
+    into `accept` and `chunk_commit` (schema `iterates-events-2`, §13.2).
   - `end`: ok, stopped or exception (with the error), written in a `finally`.
 - **The reader** keeps the records of a chunk without a commit apart (`partial`). It reports a missing `end` (a kill)
   and a cut last line.
@@ -714,7 +720,8 @@ it is not a solve. A small iterate update alone is not convergence either.
   - inactive parts still pass.
 - `segment_terms` now requires finite, strictly increasing times and one row per time.
 
-**3. Stopped runs in the summary** (`summary_of`).
+**3. Stopped runs in the summary** (`summary_of`). *Follow-up 2026-10-11:* incomplete. Only the tighter runs were
+checked before T2-R, and the absence of a stop reason was taken as completion. Fixed in §13.1.
 - A stopped T run's T2-books and T2-sub read "not readable (stopped)", with its values kept under `partial`.
 - R1 needs a passing R0 and both windows completed. "Infeasible" is checked first, as registered.
 - On W4b-2n's complete runs the recomputed gates equal the archived file.
@@ -782,7 +789,10 @@ but moves recharge farther from the reference. It does not explain away the FO d
 
 1. **Wall cost:** FO only (§12.6).
 2. **ω ≥ 1, not only ω > 1,** reaches the empty branch (§12.1).
-3. **The taper: I disagree with the mechanism, not the conclusion.**
+3. **The taper: I disagree with the mechanism, not the conclusion.** *Follow-up 2026-10-11:* the review accepts the
+   mechanism with a qualification I accept. Mine is an equilibrium argument. Finite storm windows, competing outlets
+   and moisture-dependent capacity can change the integrated infiltration as well as its timing, so it guarantees
+   nothing for this coupled transient problem.
    - The review: forcing the area smoothly to zero "could suppress legitimate infiltration through the bottom of a
      barely ponded trench". In a supply-limited chunk a taper with capacity → 0 as V → 0 would not suppress
      infiltration. The fill would pond to the small V_eq at which capacity(V_eq) = supply, and infiltrate the supply
@@ -793,7 +803,9 @@ but moves recharge farther from the reference. It does not explain away the FO d
      - a split of the flux over the wall that the taper sets rather than the physics.
    - The review's test (state the physical meaning; check sensitivity to the scale) is the right one. I agree an
      explicit water-limited state is preferable.
-4. **The water-limited state, framed.** It is the switch infiltration makes under rainfall: limited by supply before
+4. **The water-limited state, framed.** *Follow-up 2026-10-11:* an outline, not a scheme. Its notation mixes a volume
+   (A_k) with rates (E_k, C_k), and it double-counts soil supply. It does not say which V is complementary to capacity.
+   Corrected in §13.3. It is the switch infiltration makes under rainfall: limited by supply before
    ponding, by capacity after.
    - **Notation, per segment k:**
      - A_k = the local available supply over the chunk, all signed: start storage, pending delivery, link transfers,
@@ -809,6 +821,9 @@ but moves recharge farther from the reference. It does not explain away the FO d
 5. **The conditional argument for generality** (§12.2).
 
 ### 12.8 Next (the review's programme; Arik's call)
+
+*Follow-up 2026-10-11:* superseded by §13.4. The comparator below must be strictly under-relaxed (ω < 1); ω = 1 can
+reach exactly zero, by my own §12.1. The candidate is registered only after the probe reads.
 
 1. **Done here:** the interpretation, and the harness fixes (the review's step 1).
 2. **RC replay identity.** Replay `D_rc/checkpoints/c0020.npz` in a fresh process with unchanged physics; FO's R0
@@ -839,3 +854,199 @@ but moves recharge farther from the reference. It does not explain away the FO d
 **My recommendation:**
 - Steps 2 and 3 as one package, with 2 as its identity gate (minutes: FO's R0 window took 184 s). Preregister it first.
 - Step 4's event budget needs no native runs. It can go first or alongside, as you order.
+
+## 13. Codex follow-up review integration (2026-10-11)
+
+**The review.** `validation/sanity/W4b-2n_followup_critical_review__2026-10-11.md`, written at `9ea6bb6`. It supplements
+the 2026-10-10 review and, like every review file, is untracked.
+- **What it checked independently:**
+  - the branch returns, 20 / 26 / 18 empty-branch returns, all after ω ≥ 1;
+  - the lag-3 vectors;
+  - all seven per-part closure totals and maxima (largest |e| 1.62235e-14 m³);
+  - JSONL = JSON on all seven archives.
+- **It finds two remaining harness defects**, asks for a complete time-discrete specification of the water-limited
+  candidate, and re-orders the pathway.
+- **Nothing registered changed.** No native solver ran for the review or for this integration. The recomputed gates
+  still equal `W4b2n_gates.json` (the reproduction test passes). The review sees no reason to rerun the original
+  experiments to give their archives the new log schema; I agree.
+
+**Disposition.**
+
+| review | finding | reproduced | disposition |
+|---|---|---|---|
+| §1 | The revised claims reproduce; keep the corrections | their independent checks | accepted |
+| §2 | A stopped baseline still gets an ordinary T2-R; the cost ratios are unqualified | yes, at `9ea6bb6`: with only T1 stopped, T2-R read "…not the host tolerance" with f = −0.0831 and fo_wall was computed | fixed (§13.1) |
+| §3 | `commit` marks the interface's acceptance, not a booked chunk | yes, at `9ea6bb6`: after a read-back failure in chunk 0, all 11 records read as committed and 0 as partial | fixed (§13.2) |
+| §4 | The water-limited candidate is an outline: units, signed exchange, the midpoint proxy, the capacity's dependencies | — | accepted. My errors are named, plus one addition from the code (§13.3) |
+| §5 | My pushback accepted, with one qualification on the taper | — | accepted (§12.7 marker) |
+| §6 | The pathway: the map probe before the candidate; a strictly under-relaxed comparator; the tolerance pair on one schedule | — | accepted. §13.4 supersedes §12.8 |
+
+### 13.1 A comparative reading needs eligible operands (review §2; tests first)
+
+**The defect.** I reproduced it at `9ea6bb6` in a scratch worktree, on the summary tests' synthetic fixtures.
+- **Setup:** stop only the factor-1 FO baseline, at t = 0.4 d.
+- **Result:** T2-books read "not readable (stopped)". T2-R still read "the free-outlet deficit is not the host
+  tolerance", with f = −0.0831, and the FO cost ratio was computed.
+- **The archive:** the archived baseline completed, so the archived result stands.
+
+**The fix** (`w4b2n.summary_of`). A comparative reading now needs positive evidence that every operand completed and is
+comparable; the absence of a stop reason is not enough.
+- **Completion** (`run_problems`), per full run:
+  - no stop;
+  - the coupler's and the host's clocks within 1e-9 d of the requested endpoint;
+  - the registered host tolerance factor.
+- **Comparability** (`cross_problems`):
+  - one requested endpoint across the operands;
+  - one construction (soil, level, IC, `long`);
+  - each compared pair is the same run and kind.
+- **Which operands each gate checks:**
+  - T2-R and T2-cost check all four operands, W4b-2's RC run included. T2-R also needs T1's identity.
+  - T2-books and T2-sub check the three T runs. T2-books compares no run against T1, so T1's identity does not gate it.
+  - R1 (`window_problems`): each run's times must cover [t_start, t_end], not just name "window" as the stop reason,
+    on its registered factor (1 / 0.1). Both runs must share the window, k* and source.
+- **On failure:**
+  - **The reading:** "not readable (…)", naming the first of: stopped, the baseline identity failed, not complete,
+    not comparable.
+  - **What is kept:** `ineligible` lists each reason, and `partial` keeps the measured values.
+  - **T2-cost** reads "withheld (…)" and keeps the raw native counts and walls.
+  - **R1, when not readable or infeasible,** puts its cost under `cost_partial`.
+
+**Tests.** No comparative gate is read in any of these cases:
+- the baseline stopped alone;
+- its identity failed alone;
+- both clocks complete on a different requested endpoint;
+- the host clock short with no stop reason;
+- a different tolerance factor;
+- a different level;
+- W4b-2's RC run short, or on a different IC;
+- R: times short of a named window, no stop reason with the window unreached, different windows, a wrong factor.
+
+**Limits.**
+- The T JSONs carry no start time. All T runs start at t = 0 from the registered IC, so start identity is checked
+  only for R. The next driver should record t_start.
+- W4b-2's RC run has no identity gate in W4b-2n: it is the cited archive itself. The RC replay identity is §13.4
+  step 2.
+
+### 13.2 Acceptance is not a booked chunk (review §3; tests first)
+
+**The defect.**
+- **Where:** `Coupler._iter_commit` ran when the interface loop ended. That was before:
+  - the host step (with feedback that excludes the host);
+  - `_readback`, which can legitimately reject a clock mismatch, an excess removal or a negative capture;
+  - the pending update, the clock and the chunk series.
+- **Reproduced at `9ea6bb6`:** an injected read-back failure in chunk 0 left all 11 of its records reported as
+  committed, 0 as partial, and an exception `end`. On the review's mock chain it was 1 record; it is the same defect.
+
+**The fix.** There are now two events, and the schema is `iterates-events-2`.
+- **`accept`:** the interface loop's selected iterate. It sets `retained`.
+- **`chunk_commit`:** (k, t, dt, t_end, flagged), emitted after the read-back and the chunk's bookkeeping, and before
+  the stop rule. The prescribed-history loop emits it after its bookkeeping.
+- **The reader** returns `accepts` and `commits` apart.
+  - A chunk's records count as `records` only after its chunk commit.
+  - An accepted but unbooked iterate stays in `partial` with `retained` true. It is kept as diagnostic evidence.
+- **`iterates-events-1` is refused, with the reason.** No archive of it exists; there is no event-schema
+  `iterates*.jsonl` under `~/parflow-runs`. W4b-2n's schema-1 archives read unchanged.
+
+**Tests:**
+- a read-back failure, and a host-step failure, after acceptance in chunk 0: 11 partial records, the last retained,
+  one acceptance, no commit;
+- a read-back failure in chunk 2: chunks 0–1 booked, and chunk 2's accepted iterate partial;
+- a successful run: each commit carries the run's clock (t and t_end equal `res.times`) and its flag;
+- the superseded schema is refused;
+- the sink stays bit-identical to no sink;
+- the prescribed-history loop: one acceptance and one chunk commit per chunk, on the run's clock
+  (`test_w4b1e_timing.py`).
+
+### 13.3 The water-limited candidate: what §12.7 got wrong, and what its registration must specify (review §4)
+
+**My errors in §12.7 item 4:**
+1. **Units.** A_k is a volume over the chunk; E_k and C_k are rates. "E_k = A_k" mixed them.
+2. **A double count.** A_k included the soil supply, but E_k is the signed net exchange, which already contains it.
+3. **A missing step.** The inequalities do not give E = A on an empty segment. That needs the balance and a stated
+   endpoint state.
+4. **Which V.** The complementarity was put on "V_k" without saying which. The interface's
+   V_mid = (V_start + V_end)/2 is not the state at which a segment empties or begins to pond.
+
+**Accepted: the registration must specify, before any build:**
+- **The balance:** the segment balance in m³ over the chunk (the review's template), with every transfer defined on
+  the actual discretisation.
+- **The exchange:** either signed net exchange or two directional transfers, each booked once. Soil-to-fill supply is
+  distinct from network-to-surface return.
+- **The complementary volume:** which volume is complementary to capacity, and how within-chunk emptying and ponding
+  onset are resolved. The options are substeps, a chunk split, or a justified implicit approximation whose timing
+  error is measured.
+- **The capacity:** its dependencies (the restored sub-model state, dt, the trial head, the far pressure) and the
+  flux-boundary solve under a supply limit.
+  - The layer weights and the fringe inventory are physical choices.
+  - Gross directional transfers are metered as well as the net.
+- **Acceptance:** only when nonnegative storage, local balance, contact admissibility and the host / interface
+  residual all pass at the same retained state.
+- **Two tests added:** initially ponded depletion within a chunk; ponding onset within a chunk.
+
+**My addition** (from reading the code; no run): part of the machinery already exists.
+- **The solver's substep cap.** The network solver caps each backward-Euler substep's exchange at
+  min(E, V_n/dt + I) (`solver.py:114`).
+  - The cap counts storage at the substep start plus prescribed inflow. It does not count same-substep link inflow.
+  - So, in the head branch, an initially ponded segment that empties within the chunk is already resolved in volume
+    at the substep scale.
+- **The correction.** `Coupler._correct` then re-advances the wet sub-model under a flux wall equal to the accepted net
+  (`wet_only_flux`). That is already a flux-boundary solve under a supply limit.
+- **What neither does:**
+  - at V_mid ≤ 0 the contact is no-flow and E = 0, so the cap never binds and no flux wall is applied. This is
+    §12.1's empty branch;
+  - the flux wall is spread over the contact chosen at V_mid.
+- **So the candidate's real content is the empty-with-supply branch and the flux's distribution.** Its registration
+  should say whether it builds on the cap and the correction or replaces them.
+- **Two discretisation choices to state:**
+  - the cap's exclusion of same-substep link inflow (it matters for a segment fed only by links);
+  - the step's clip of V to [0, V_max] after its Newton solve. The candidate's balance must show the clip inactive,
+    or book it.
+
+### 13.4 Next (the follow-up's pathway; supersedes §12.8; Arik's call)
+
+1. **Done here:** the harness fixes and their regressions (the pathway's step 1).
+2. **RC replay identity.** Replay `D_rc/checkpoints/c0020.npz` in a fresh process, with unchanged physics and the new
+   logger. Trajectory, ledger and window identity are required before any RC candidate is compared. The drywell
+   checkpoint test checks only restoration.
+3. **The empty-transition map probe, plus one relaxation-only comparator.**
+   - **The probe** measures two maps, which are not to be confused: a root of the first is not a fixed point of the
+     second.
+     - The local map, with the far pressures fixed: it measures the contact discontinuity.
+     - The coupled map, with the host's response included.
+   - **Its conduct:** restored chunk-start states throughout, with the trial-volume range and the evaluation budget
+     registered in advance.
+   - **The comparator** is strictly under-relaxed, ω < 1. That keeps V_mid > 0 from a positive trial, whereas ω = 1
+     can reach exactly zero (§12.1).
+     - It keeps the undamped residual and every state constraint, and compares evaluation cost.
+     - A small damped step is not convergence, and no storage floor is tuned.
+   - **If the probe is inconclusive, that is the reading.** It is not a finding that no fixed point exists.
+4. **One fully specified water-limited candidate (§13.3),** registered after step 3 reads.
+   - It is replayed on the FO and RC windows.
+   - It needs balance, admissibility, the residuals, and a bounded native cost.
+   - Then depletion, rain-off and rewetting.
+   - The pending delivery is unchanged in the primary comparison.
+5. **Independent of these:**
+   - **The archived event budget:**
+     - matching footprints and storm / recession windows;
+     - top-cell and network storage, and pending, included;
+     - each internal transfer counted once;
+     - RC − FO labelled a construction contrast.
+   - **The featureless tolerance pair:** factors 0.1 and 0.01 on the same archived schedule for each geometry.
+     - The existing ×0.1 controls ran on their own coupled schedules, so they cannot be the 0.1 arm.
+     - It checks recharge, storage and exports as well as closure.
+     - A plateau would justify a setting, not establish convergence.
+6. **After those gates:** a small resolved first-wetting comparison; then the dry-loam FO / RC runs to completion and a
+   temporal refinement.
+7. **W5's restart:** a common footprint control volume, a routing mini-test, and an instrumented first sparse chunk.
+
+**My recommendation:**
+- Steps 2 and 3 as one preregistered package, with step 2 as its identity gate.
+- The event budget alongside; it needs no native run.
+- Step 4 is registered only once step 3 has read.
+
+**Tests and conduct.**
+- **Tests:** `test_w4b2n.py` gained 9 tests and five tests were updated, so it now has 47; `test_w4b1e_timing.py`
+  gained one. The network and cases suite
+  counts are in the commit message. No native run, archive write or push was made for this integration.
+- **Conduct:** both defects were in fixes I had just made and called done (§12.4). The first assumed that "not
+  stopped" means "complete". The second named the event `commit` at the wrong point in the chunk.

@@ -88,11 +88,12 @@ def _with_captures(r_c, feedback, n_chunks=8, dt_h=1 / 48):
     return c, net, res, recs, C
 
 
-def _prescribed_run(r_c, prescribed, schedule, feedback=None):
+def _prescribed_run(r_c, prescribed, schedule, feedback=None, sink=None):
     """M21 on the same chain: the host object supplies the geometry and the t = 0 state only (it is never run)."""
     make = lambda cfg: PondingHost(cfg, 0.25, r_c=r_c, kernel_cols=(5, 6, 7), ring_cols=(4, 8), q_on=Q_ON)
     fb = dict(host=False, on_limit="flag") if feedback is None else feedback
     c, net, cfg, host = _chain("pad", "loam", 0.25, 0.21, host=make, feedback=fb, archive_iterates=True, prescribed=prescribed)
+    c.iterate_sink = sink
     t_host = host.t
     res = c.run(t_end=float(sum(schedule)), rain=lambda t: 0.0, schedule=list(schedule))
     assert host.t == t_host                                              # no host step
@@ -189,6 +190,23 @@ def test_M21_under_the_registered_loop_delivers_the_inflows_to_the_bit_and_the_e
     assert a0b["pass_"] and a0b["rate_not_bitwise"] == 0, a0b
     _c, _net, _res, recs4, C4 = _with_captures(r_c, dict(host=True), n_chunks=8)
     assert np.array_equal(C4, np.array([[r["capture_diag_m3"][s.sid] for s in net.segments] for r in recs4]))
+
+
+def test_M21_the_iterate_stream_commits_each_prescribed_chunk_after_its_acceptance(r_c, tmp_path):
+    """Codex W4b-2n follow-up review (2026-10-11) §3 on the fixed-history loop: one acceptance and one chunk commit per
+    chunk, the commit on the run's clock; the stream's records equal the in-memory ones."""
+    w = _ladder()
+    c, net, res, recs, C = _with_captures(r_c, dict(host=False, on_limit="flag"), n_chunks=4)
+    psi = {s.sid: np.array([r["Psi_in"][str(s.sid)] for r in recs]) for s in net.segments}
+    dts = [r["dt"] for r in recs]
+    p = str(tmp_path / "iterates.jsonl")
+    log = w.IterateLog(p)
+    c2, res2 = _prescribed_run(r_c, dict(capture=C, psi=psi, handoff="lag"), dts, sink=log)
+    log.close()
+    r = w.read_iterates_jsonl(p)
+    assert [a["k"] for a in r["accepts"]] == [cm["k"] for cm in r["commits"]] == [0, 1, 2, 3]
+    assert [(cm["t"], cm["t_end"]) for cm in r["commits"]] == [(res2.times[k], res2.times[k + 1]) for k in range(4)]
+    assert r["records"] == json.loads(json.dumps(c2.fb_iterates)) and r["partial"] == [] and r["end"] is None
 
 
 def test_M21_same_delivers_each_chunks_own_capture_with_a_zero_tail_and_the_books_close(r_c):

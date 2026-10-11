@@ -1115,11 +1115,17 @@ class Coupler:
         rec.update(fields)
         self._emit(dict(event="update", k=rec["k"], attempt=rec["attempt"], it=rec["it"], fields=fields))
 
-    def _iter_commit(self, flagged):
-        """The chunk's loop has ended: its last record is the booked (retained) iterate."""
+    def _iter_accept(self, flagged):
+        """The chunk's interface loop has ended: its last record is the selected (retained) iterate. Not yet a booked chunk --
+        the host step (feedback without the host), the read-back and the bookkeeping follow (`_chunk_commit`; Codex W4b-2n
+        follow-up review 2026-10-11 §3)."""
         rec = self.fb_iterates[-1]
         rec["retained"] = True
-        self._emit(dict(event="commit", k=rec["k"], attempt=rec["attempt"], it=rec["it"], t=rec["t"], dt=rec["dt"], flagged=bool(flagged)))
+        self._emit(dict(event="accept", k=rec["k"], attempt=rec["attempt"], it=rec["it"], t=rec["t"], dt=rec["dt"], flagged=bool(flagged)))
+
+    def _chunk_commit(self, k, t0, dt, t1, flagged):
+        """Chunk k is booked: read back, its pending, clock and series written (the sink only)."""
+        self._emit(dict(event="chunk_commit", k=int(k), t=float(t0), dt=float(dt), t_end=float(t1), flagged=bool(flagged)))
 
     def run(self, t_end, rain, V0=None, start=None, src_dir=None, schedule=None, on_chunk_start=None, stop_when=None):
         """V0: the segments' stored volumes at t = 0 (W4b-1c T2': a drain-down from a filled chain); default empty.
@@ -1337,7 +1343,7 @@ class Coupler:
                     dt, halvings = dt2, halvings + 1
                 fb_flag = not converged
                 if arch and self.fb_iterates:
-                    self._iter_commit(fb_flag)                    # the booked iterate: the last one run
+                    self._iter_accept(fb_flag)                    # the selected iterate: the last one run (booked at the chunk commit)
                 fb_shift = float(np.abs(E - E_first).max())
                 if fb_flag:
                     self.fb_log.append(dict(t=float(t), dt=float(dt), resid=[float(x) for x in hist], iters=int(n_fb), halvings=int(halvings), omega=float(om)))
@@ -1397,6 +1403,8 @@ class Coupler:
             pics.append(n_pic); picc.append(pic_change); picf.append(pic_shift)
             fbi.append(n_fb); fbr.append(fb_resid); fbf.append(fb_flag); fbh.append(halvings); fbo.append(om); fbs.append(fb_shift); fbn.append(n_rest)
             runoff_prev = host.runoff_out
+            if self.archive_iterates:
+                self._chunk_commit(k_chunk, times[-2], dt, t, fb_flag)
             if stop_when is not None:                             # W4b-2n M29 (b)
                 why = stop_when(k_chunk, dict(t=float(t), flagged=bool(fb_flag), wall_s=time.perf_counter() - t_run0))
                 if why:
@@ -1533,7 +1541,7 @@ class Coupler:
                 V_mid = V_mid + om * (V_mid_out - V_mid)
             fb_flag = not converged
             if arch and self.fb_iterates:
-                self._iter_commit(fb_flag)
+                self._iter_accept(fb_flag)
             fb_shift = float(np.abs(E - E_first).max())
             if fb_flag:
                 self.fb_log.append(dict(t=float(t), dt=float(dt), resid=[float(x) for x in hist], iters=int(n_fb), halvings=0, omega=float(om)))
@@ -1569,6 +1577,8 @@ class Coupler:
             s_wf.append(wets.copy()); s_head.append(self._diag["head"].copy()); s_dS.append(self._diag["dS_sub"].copy()); s_cl.append(self._diag["closure"].copy())
             fbi.append(n_fb); fbr.append(fb_resid); fbf.append(fb_flag); fbo.append(om); fbs.append(fb_shift)
             caps.append(float(C[k_chunk].sum())); s_cap.append(C[k_chunk].copy()); s_inf.append(inflow * dt)
+            if arch:
+                self._chunk_commit(k_chunk, times[-2], dt, t, fb_flag)
         pending = float(C[-1].sum()) if (handoff == "lag" and m) else 0.0
         if handoff == "lag" and m == 0:
             pending = float(P0.sum())
