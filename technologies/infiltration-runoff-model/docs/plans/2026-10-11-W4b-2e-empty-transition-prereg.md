@@ -360,4 +360,6 @@ A miss stays a miss.
 
 ## 7. Deviations
 
-(None yet.)
+1. **(2026-10-11, before any build or run) F5 overstated.** F5 says W4b-2n's `R_f1` satisfies "every clause of gate I".
+   It satisfies clauses 1–5. Clause 6 checks the event stream, which `R_f1` predates (schema 1). No gate, reading or
+   prediction changes.
