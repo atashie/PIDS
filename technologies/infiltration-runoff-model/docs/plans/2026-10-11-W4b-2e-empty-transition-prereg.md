@@ -15,6 +15,8 @@ with step 2 as its identity gate; the event budget alongside; step 4 registered 
 
 **Status:** FINAL when committed. Deviations go in §7 before the affected gate or reading is evaluated.
 
+**Landed 2026-10-12:** record `validation/sanity/W4b-2e_empty_transition__2026-10-12.md`. Gate I, M0 and every registered reading as predicted (P1–P6 hit); the combined reading is "the extrapolation path" on both windows. Deviations 2–3 were logged with the build, before any run.
+
 **Label.** W4b-2e ("the empty transition"). It changes no physics and no registered algorithm. The comparator is a
 diagnostic, not a candidate: whatever it reads, nothing here adopts a setting. **W4b-2 does not pass and W5-i is not
 readable; both stand.** No W4b-2, W5-i or W4b-2n gate or reading is re-read.
