@@ -900,7 +900,9 @@ class Coupler:
         `probe` = {index, host} and `it` None (not a loop iterate). host=False is the local map: Psi_out = Psi, the residual's fill
         part alone. info: k, t, dt, rain, V, inflow, Psi0 (the chunk-start far pressures) and the residual's names. Nothing is
         booked: no iterate archived or emitted, no chunk committed, no series row, no ledger; the sub-models and the host are
-        left at the chunk start. Returns fn's value."""
+        left at the chunk start -- after a failed evaluation too (review 2026-10-12 §4: the host is restored, its run files
+        stay on disk, and the evaluation's own exception is raised, a failed restore attached as a note). `probe.index` counts
+        the evaluations that reached the iterate, failed ones included. Returns fn's value."""
         net = self.net
         n_far = sum(np.asarray(v).size for v in Psi0.values())
         names = self._resid_names(Psi0, net.n + n_far)
@@ -914,12 +916,21 @@ class Coupler:
                 raise ValueError(f"V_mid has shape {Vm.shape}, not ({net.n},)")
             Ps = {sid: np.array(Psi[sid] if sid in Psi else Psi[str(sid)], float).copy() for sid in Psi0}
             self._restore_submodels(states0)
-            x = self._fb_iterate(dt, r, V, inflow, Vm, Ps, bool(host), q_hat, cells_all)
-            rec = self._iterate_record(self._resid_names(Ps, x["rvec"].size), k, 0, 0, t, dt, inflow, Vm, Ps, x["V_mid_out"], x["Psi_out"],
-                                       x["rvec"], x["tol_p"], None, x["E"], x["Ew"], x["Ed"], x["F"], x["accepted"], x["gap_chunk"],
-                                       x["wets"], x["cts"], x["res"], x["hs"], cells_all, proposal=x["proposal"])
-            rec["it"], rec["probe"] = None, dict(index=count[0], host=bool(host))
+            index = count[0]
             count[0] += 1
+            try:
+                x = self._fb_iterate(dt, r, V, inflow, Vm, Ps, bool(host), q_hat, cells_all)
+                rec = self._iterate_record(self._resid_names(Ps, x["rvec"].size), k, 0, 0, t, dt, inflow, Vm, Ps, x["V_mid_out"],
+                                           x["Psi_out"], x["rvec"], x["tol_p"], None, x["E"], x["Ew"], x["Ed"], x["F"], x["accepted"],
+                                           x["gap_chunk"], x["wets"], x["cts"], x["res"], x["hs"], cells_all, proposal=x["proposal"])
+            except BaseException as err:
+                if host:                         # review 2026-10-12 §4: a failed evaluation leaves the host at the chunk start too
+                    try:
+                        self.host.restore(snap, reason="probe")
+                    except Exception as rerr:    # noqa: BLE001 -- the evaluation's own failure is the one raised
+                        err.add_note(f"probe: the host restore after this failure also failed: {type(rerr).__name__}: {rerr}")
+                raise
+            rec["it"], rec["probe"] = None, dict(index=index, host=bool(host))
             if host:
                 self.host.restore(snap, reason="probe")
             return rec

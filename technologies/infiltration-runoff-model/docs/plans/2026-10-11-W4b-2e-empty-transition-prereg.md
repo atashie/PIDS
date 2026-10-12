@@ -389,3 +389,20 @@ A miss stays a miss.
      - M has no chunk end, so a probe over 20 min is reported `cost_limited` after it returns.
      - C1's "cost-limited" is the wall cap ending the run at k\* itself (the stop rule's `wall_cap` at chunk 0).
      - A probe record has `it` = None and `probe` = {index, host}: it is not a loop iterate.
+
+**Review integration (2026-10-12, after landing).** Codex's review
+(`validation/sanity/W4b-2e_critical_review__2026-10-12.md`, untracked) is integrated in the record's §10. No gate,
+reading, prediction or cited archive changed; the summary recomputed from the stage JSONs equals `W4b2e_gates.json`.
+Notes against this prereg:
+- **§3.2's third M1 label asserted more than its test.** "ponded root" (V_out(s) ≥ s·U at some sampled s) was read as
+  a positive-volume fixed point on the ray. A channel sum cannot establish a root of a vector map: u = (1, 1) with
+  T(s u) = (2, 0) passes it with no root. The classifier's label is now "aggregate non-depletion" (a root search is
+  warranted, none is established). Neither window took that branch, so M1 is unchanged. Condition (c) excludes a root at
+  the sampled points only.
+- **§2.2's probe contract** ("the host restored after a host evaluation") held on the successful path only. A failed
+  evaluation now restores the host too and re-raises its own exception. Every archived probe evaluation succeeded.
+- **Gate I clause 2 and M0's reported native comparison** read two deck keys and `press.00001`, not the complete deck.
+  The complete decks were compared afterwards, read only, and are byte-equal (72 of 72 per window; M0 2 of 2). The gate
+  is unchanged.
+- **§4's decision wording:** the 0.95 clamp is a diagnostic comparator, not one of two interchangeable treatments. The
+  candidate is an explicit water-limited extension at exact zero (record §10.2, §10.7).

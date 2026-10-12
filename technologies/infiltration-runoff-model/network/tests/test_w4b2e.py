@@ -24,8 +24,9 @@ def _e():
     return w4b2e
 
 
-def _mock(clamp=None, n_chunks=2, start=None, t_end=None, probe=None, on_chunk_start=None, archive=True, sink=None, host=True):
-    make = lambda cfg: RespondingHost(cfg, WT, r_c=np.full(cfg.ny, 0.3), kernel_cols=(5, 6, 7), ring_cols=(4, 8))
+def _mock(clamp=None, n_chunks=2, start=None, t_end=None, probe=None, on_chunk_start=None, archive=True, sink=None, host=True,
+          host_cls=RespondingHost):
+    make = lambda cfg: host_cls(cfg, WT, r_c=np.full(cfg.ny, 0.3), kernel_cols=(5, 6, 7), ring_cols=(4, 8))
     fb = dict(host=host)
     if clamp is not None:
         fb["clamp"] = clamp
@@ -159,6 +160,89 @@ def test_the_probe_needs_the_feedback_loop_and_a_host_evaluation_needs_the_host(
         _mock(start=base["cks"][1], t_end=2 * DT, probe=fn, host=False)
 
 
+# ---- review 2026-10-12 §4: a failed probe evaluation leaves the host at the chunk start too -------------------------------------
+class _FailingHost(RespondingHost):
+    """RespondingHost that counts its restores by reason. `fail = "advance"` fails the next chunk part-way, after its clock and
+    pressure have moved (a native failure inside the host advance); `fail_restore` makes the next restore raise."""
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        self.restores, self.fail, self.fail_restore = {}, None, False
+
+    def run_chunk(self, dt, top, src):
+        if self.fail == "advance":
+            self.fail = None
+            self.press = self.press + 0.125
+            self.t += 0.5 * dt
+            raise RuntimeError("injected native failure")
+        super().run_chunk(dt, top, src)
+
+    def restore(self, snap, reason="policy"):
+        self.restores[reason] = self.restores.get(reason, 0) + 1
+        if self.fail_restore:
+            self.fail_restore = False
+            raise OSError("injected restore failure")
+        super().restore(snap, reason)
+
+
+def _failing_probe(base, monkeypatch, where, restore_fails=False):
+    """From chunk 1's checkpoint: a host evaluation of iterate 1's input that fails `where` ('advance': inside the host's chunk;
+    'after': building the record, after a successful host step), then -- the failure caught -- the same evaluation again.
+    Returns (the caught error, the host's state at the catch, the recovered record, the host)."""
+    from pids_network.sidecar.coupler import Coupler
+    r1 = [r for r in base["recs"] if r["k"] == 1 and r["attempt"] == 0][1]
+    Psi = {int(k): v for k, v in r1["Psi_in"].items()}
+    arm = dict(after=False)
+    real = Coupler._iterate_record
+    def record(self, *a, **kw):
+        if arm["after"]:
+            arm["after"] = False
+            raise KeyError("injected record failure")
+        return real(self, *a, **kw)
+    monkeypatch.setattr(Coupler, "_iterate_record", record)
+    hosts, seen = [], {}
+    def cls(*a, **kw):
+        hosts.append(_FailingHost(*a, **kw))
+        return hosts[-1]
+    def fn(evaluate, info):
+        h = hosts[0]
+        h.restores = {}                                                 # count from the probe's start (run(start=) restored once)
+        if where == "advance":
+            h.fail = "advance"
+        else:
+            arm["after"] = True
+        h.fail_restore = restore_fails
+        try:
+            evaluate(r1["V_mid_in"], Psi, host=True)
+        except Exception as err:                                        # noqa: BLE001 -- the test inspects it
+            seen["err"] = err
+            seen["state"] = dict(t=h.t, press=h.press.copy(), Q=h.Q_rows.copy(), restores=dict(h.restores))
+        seen["rec"] = evaluate(r1["V_mid_in"], Psi, host=True)
+        return seen
+    c, net, h, out = _mock(start=base["cks"][1], t_end=2 * DT, probe=fn, host_cls=cls)
+    return seen.get("err"), seen.get("state"), json.loads(json.dumps(seen["rec"])), h, r1
+
+
+@pytest.mark.parametrize("where", ["advance", "after"])
+def test_a_failed_probe_evaluation_restores_the_host_and_a_later_one_is_unaffected(base, monkeypatch, where):
+    e = _e()
+    ck = base["cks"][1]
+    err, st, rec, h, r1 = _failing_probe(base, monkeypatch, where)
+    want = RuntimeError if where == "advance" else KeyError
+    assert type(err) is want and "injected" in str(err)                  # the original exception, not a restore's
+    assert st["t"] == ck["t"] and np.array_equal(st["press"], ck["host"]["press"]) and np.array_equal(st["Q"], ck["host"]["Q"])
+    assert st["restores"] == {"probe": 1}                                 # the host's own bookkeeping: one probe restore, nothing else
+    # the recovered evaluation equals the loop's iterate 1 from a fresh checkpoint (M0's coupled fields, bit for bit)
+    assert e.fields_identical(r1, rec, e.M0_COUPLED)["pass_"], e.fields_identical(r1, rec, e.M0_COUPLED)
+    assert rec["probe"] == dict(index=1, host=True) and h.restores == {"probe": 2}
+    assert h.t == ck["t"] and np.array_equal(h.press, ck["host"]["press"])
+
+
+def test_a_failed_restore_after_a_failed_evaluation_keeps_the_original_exception(base, monkeypatch):
+    err, st, rec, h, r1 = _failing_probe(base, monkeypatch, "after", restore_fails=True)
+    assert type(err) is KeyError and "injected record failure" in str(err)
+    assert any("restore" in n and "injected restore failure" in n for n in getattr(err, "__notes__", []))
+
+
 # ---- the readings (prereg §3), one synthetic case per class ------------------------------------------------------------------
 def _lrec(V_out, contact, E_prop, acc, r_fill):
     return dict(V_mid_out=list(V_out), contact=list(contact), E_proposal=list(E_prop), accepted=list(acc), resid_scaled=list(r_fill),
@@ -187,7 +271,7 @@ def _ray(kind):
 
 def test_m1_reads_each_class():
     e = _e()
-    for kind, want in (("corner", "inadmissible corner"), ("ponded", "ponded root"), ("neither", "neither")):
+    for kind, want in (("corner", "inadmissible corner"), ("ponded", "aggregate non-depletion"), ("neither", "neither")):
         ray, u = _ray(kind)
         m = e.m1_reading(ray, u, channels=[0, 1])
         assert m["reading"] == want, (kind, m)
@@ -196,6 +280,19 @@ def test_m1_reads_each_class():
     assert m["a"] and m["b"] and m["c"] and m["U"] == pytest.approx(3e-5, rel=1e-12) and m["points"][0]["r_fill"] == -60.0
     ray[3][1]["E_proposal"][2] = 0.0                                     # the drywell's proposal at or below its accepted: (b) fails
     assert not e.m1_reading(ray, u, channels=[0, 1])["b"]
+
+
+def test_m1_aggregate_non_depletion_is_not_a_root():
+    """Review 2026-10-12 §3: u = (1e-5, 1e-5) and T(s u) = (2e-5, 0) at every s. The channel sums meet at s = 1, but no s solves
+    both components (the first needs s = 2, the second s = 0). The classifier reports the aggregate observation, never a root."""
+    e = _e()
+    u = np.array([1e-5, 1e-5])
+    ray = [(s, _lrec([2e-5, 0.0], ["noflow" if s == 0 else "head"] * 2, [0.0, 0.0] if s == 0 else [1.4, 1.5],
+                     [0.0, 0.0] if s == 0 else [0.39, 0.40], [-50.0, -60.0] if s == 0 else [0.3, -0.2])) for s in e.S_L]
+    m = e.m1_reading(ray, u, channels=[0, 1])
+    assert not m["c"] and m["reading"] == "aggregate non-depletion" and "root" not in m["reading"]
+    for s, rec in ray:                                                    # no sampled s is a componentwise fixed point
+        assert not np.allclose(rec["V_mid_out"], s * u, rtol=0.0, atol=1e-12)
 
 
 def _crec(psi_out):
@@ -393,3 +490,55 @@ def test_a_one_bit_change_fails_the_window_identity(tmp_path, where):
         open(p, "w").write("\n".join(lines) + "\n")
     g = e.window_identity(D, I, kstar=3, host_k0=3, lanes=LANES)
     assert not g["passes"], (where, g)
+
+
+# ---- the review stage's helpers (review 2026-10-12 §1, §2; read only) ---------------------------------------------------------
+def test_full_decks_equal_compares_every_byte_of_each_named_deck(tmp_path):
+    e = _e()
+    a, b = tmp_path / "a", tmp_path / "b"
+    a.mkdir(); b.mkdir()
+    for nm, txt in (("c0018a0", "pfset A 1\npfset B 2\n"), ("c0018r1a0", "pfset A 1\n")):
+        (a / f"{nm}.out.pftcl").write_text(txt); (b / f"{nm}.out.pftcl").write_text(txt)
+    r = e.full_decks_equal(str(a), str(b), ["c0018a0", "c0018r1a0"])
+    assert r["pass_"] and r["compared"] == 2 and r["equal"] == 2
+    (b / "c0018r1a0.out.pftcl").write_text("pfset A 1 \n")                # one byte the two-field comparator would not read
+    r = e.full_decks_equal(str(a), str(b), ["c0018a0", "c0018r1a0"])
+    assert not r["pass_"] and r["unequal"] == ["c0018r1a0"]
+    r = e.full_decks_equal(str(a), str(b), ["c0018a0", "c0018r9a0"])
+    assert not r["pass_"] and r["missing"] == ["c0018r9a0"] and r["compared"] == 1
+
+
+def test_relaxation_trace_reads_the_update_and_the_ratios():
+    e = _e()
+    om = 0.95
+    V = [np.array([2e-5, 1e-5, 7.0])]                                     # two channels and a drywell (not read)
+    for _ in range(3):
+        V.append(V[-1] + om * (np.array([0.0, 0.0, 7.0]) - V[-1]))
+    res = [100.0, 5.001, 0.25, 0.0125]
+    recs = [dict(it=i, omega_in=(None if i == 0 else om), resid_max=res[i], V_mid_in=list(V[i]), V_mid_out=[0.0, 0.0, 7.0])
+            for i in range(4)]
+    t = e.relaxation_trace(recs, n_ch=2)
+    assert [x["it"] for x in t] == [0, 1, 2, 3] and "ratio" not in t[0]
+    assert t[1]["ratio"] == pytest.approx(0.05001) and t[1]["ratio_minus_1_minus_omega"] == pytest.approx(1e-5, abs=1e-12)
+    assert all(x["update_rel_dev"] <= 1e-15 for x in t[1:])
+    assert t[3]["V_in_max"] == pytest.approx(2e-5 * 0.05 ** 3) and t[3]["V_out_max"] == 0.0
+    recs[2]["V_mid_in"][0] *= 1.001                                      # an update the loop's formula does not give
+    assert e.relaxation_trace(recs, n_ch=2)[2]["update_rel_dev"] > 1e-4
+
+
+ARCH = os.path.expanduser("~/parflow-runs/w4b2e")
+
+
+@pytest.mark.skipif(not os.path.exists(os.path.join(ARCH, "W4b2e_gates.json")), reason="the W4b-2e archive is not on this machine")
+def test_the_archived_readings_and_gates_reproduce_after_the_review_fixes():
+    """Review 2026-10-12 §3: the renamed label is a branch neither window took. M1 and M2, recomputed from each window's
+    probe_records.json, equal W4b2e_M.json; the summary, recomputed from the stage JSONs, equals W4b2e_gates.json."""
+    e = _e()
+    M = json.load(open(os.path.join(ARCH, "W4b2e_M.json")))
+    for name in e.WINDOWS:
+        win = e.window(name)
+        got = json.load(open(os.path.join(ARCH, f"M_{name}", "probe_records.json")))
+        r = json.loads(json.dumps(e.m_readings(win, got), default=float))
+        for key in ("M1", "M2"):
+            assert r[key] == M["windows"][name][key], (name, key)
+    assert json.loads(json.dumps(e.summary_of(ARCH), default=float)) == json.load(open(os.path.join(ARCH, "W4b2e_gates.json")))

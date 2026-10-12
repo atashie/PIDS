@@ -13,7 +13,8 @@ Three §7 deviations, all logged before any run:
 - per stage: `W4b2e_I_fo.json`, `W4b2e_I_rc.json`, `W4b2e_M.json`, `W4b2e_C_fo.json`, `W4b2e_C_rc.json`;
 - the run directories `I_fo`, `I_rc`, `C_fo`, `C_rc` (`iterates.json`, `iterates.jsonl`, `coupled.npz`, the natives) and
   `M_fo`, `M_rc` (`probe_records.json`, the natives);
-- `logs/` (one log per stage).
+- `logs/` (one log per stage);
+- `W4b2e_review.json` and `logs/review.log`: the read-only review stage, added at the review's integration (§10).
 
 W4b-2n's archive (`~/parflow-runs/w4b2n/`: `D_rc_fo`, `D_rc`, their checkpoints and JSONs) was read only.
 
@@ -21,7 +22,8 @@ W4b-2n's archive (`~/parflow-runs/w4b2n/`: `D_rc_fo`, `D_rc`, their checkpoints 
 2e-4 m.
 
 **Labels.** Registered readings are reported as computed. §5 is **post hoc** and labelled so: it was read from the
-archives after the readings, and it re-reads no gate.
+archives after the readings, and it re-reads no gate. Codex's review (2026-10-12) is integrated in §10. Corrections are
+marked in place ("Review 2026-10-12"), with the original wording kept.
 
 ## 0. Verdict
 
@@ -31,6 +33,9 @@ stand.** The comparator is a diagnostic: nothing here adopts a setting.
 1. **Gate I passes on both windows, all six clauses.** On each window:
    - the 72 iterate records match on every registered field;
    - all 72 native evaluations' decks and pressure outputs are byte-equal, with none missing either way;
+     *Review 2026-10-12:* the gate's comparator reads two deck keys (StopTime, ICPressure) and `press.00001`, not the
+     complete deck. The complete decks were compared afterwards, read only: 72 of 72 byte-equal on each window (§10.1).
+     The gate does not enforce that;
    - the window times, the 3 host rows, the 42 per-chunk series and the end fields match;
    - the event stream holds one accept and one chunk commit per chunk, ends "stopped (window)", and its records equal
      the archived records.
@@ -39,10 +44,12 @@ stand.** The comparator is a diagnostic: nothing here adopts a setting.
    the registered loop.
 2. **M0 passes on both windows.** The probe reproduces D's attempt-0 iterates 0 and 1 bit for bit, on the local and the
    coupled map. Its two host runs also take D's own run names, and their decks and pressure outputs are byte-equal
-   (reported, not gated).
+   (reported, not gated). *Review 2026-10-12:* compared on two deck keys plus `press.00001`. The complete decks were
+   compared afterwards and are byte-equal too (§10.1).
 3. **M1: "inadmissible corner" on both windows.** At the reference far pressure, the fill residual jumps from 14.64
    (FO) / 5.747 (RC) at V = 0 to 1.5e-5 / 5.7e-6 at s = 1e-6. On the head side the cap binds on every head-contact
    segment at every sampled s, and V_out = 0 at every s > 0: no ponded root on the ray.
+   *Review 2026-10-12:* no root at the sampled points of the ray; nothing between them or off the ray was searched (§10.3).
 4. **M2: "discontinuous at zero" on both windows.**
    - FO: J = 0.0653 m (327 tol_p) against K = 1.6e-5 m;
    - RC: J = 0.187 m (935 tol_p) against K = 3.5e-5 m, on the drywell slice `far:20:42`.
@@ -53,16 +60,27 @@ stand.** The comparator is a diagnostic: nothing here adopts a setting.
    **The combined reading is "the extrapolation path" on both.** The registered loop's failure at k\* came from
    extrapolating (ω ≥ 1) into the empty branch.
 6. **All six registered predictions hit** (P1–P6, §4).
+   *Review 2026-10-12:* they are related predictions about one mechanism, not six independent demonstrations of physical
+   validity.
 
 **What this does and does not settle.**
 - **It settles,** for these two chunks:
   - the dry-loam first-wetting failure is the contact rule's branch at V = 0, exposed by ω ≥ 1;
   - with ω ≤ 0.95 the loop reaches the water-limited corner from above: accepted = inflow, V_end = 0.
+    *Review 2026-10-12:* the retained iterate is a positive trial beside the discontinuity: channel trials 1.56e-9 to
+    2.90e-9 m³ (FO) and 2.6e-13 to 5.7e-11 m³ (RC), every output exactly 0. That is a one-sided limiting state, not a
+    fixed point of the present map at V = 0, where the rule selects no-flow. C1 met the registered stopping rule on the
+    undamped residual, and that is what it establishes (§10.2). The clamp stays a diagnostic comparator. It is not
+    adopted as a repair.
 - **It does not settle:**
   - that this corner state is physically right. The accepted flux spreads over the head contact's 0.443 of the wall,
     the registered contact's distribution, which is not validated;
   - anything past the one chunk C ran;
-  - any dry-loam run to completion, or any V4 / V8 / W5 decision quantity.
+  - any dry-loam run to completion, or any V4 / V8 / W5 decision quantity;
+  - *(added 2026-10-12)* the accuracy of the booked recharge. The host / coupler residual is 0.483 L (FO) and 0.231 L
+    (RC), 35 % and 33 % of the accepted exchange (§10.4);
+  - *(added 2026-10-12)* a matched-horizon comparison. C's chunk delivers the pending volume at a quarter of the rate of
+    D's retained attempt (§10.4).
 
 ## 1. I — identity (`W4b2e_I_fo.json`, `W4b2e_I_rc.json`)
 
@@ -79,6 +97,10 @@ SHA-256 (FO `aaa71be566ce…`, RC `e22d810e4200…`).
 | 5 series from row k\* + 1; `press`, `satur`, `pond`; `part_names` | 42 equal; lanes by deviation 2 | 42 equal; lanes by deviation 2 |
 | 6 stream | accepts and commits 0, 1, 2; end "stopped" (window); 72 records = `iterates.json` | the same |
 | **gate I** | **PASS** | **PASS** |
+
+*Review 2026-10-12:* clause 2's "deck" is two keys (StopTime, ICPressure; `n2.deck_identity`). The complete decks are
+byte-equal too, 72 of 72 per window (`W4b2e_review.json`), but that was checked after the gate, which does not enforce
+it (§10.1).
 
 **The window's own flags reproduce:** 3 of 3 chunks flagged, 24 evaluations each.
 
@@ -107,6 +129,9 @@ Nothing else was evaluated.
 | the hook's Ψ0 = D's iterate-0 Psi_in; dt, inflow and V equal | yes | yes |
 | (reported) the host runs vs D's same-named natives | `c0018a0`, `c0018r1a0` byte-equal | `c0019a0`, `c0019r1a0` byte-equal |
 | **M0** | **PASS** | **PASS** |
+
+*Review 2026-10-12:* "byte-equal" in the reported row was two deck keys plus `press.00001` (`_native_equal`). The
+complete decks are byte-equal too, 2 of 2 per window (`W4b2e_review.json`).
 
 **The ray** is V_mid = s·u, with u = D's attempt-0 iterate-0 V_mid_out:
 - FO: Σ over the channels 6.9132e-4;
@@ -139,6 +164,9 @@ The conditions:
 - **(b) the cap binds on the head side:** holds on both, every head-contact segment at every s > 0. RC's drywell included:
   proposal 0.0632, accepted 0;
 - **(c) no ponded root on the sampled ray:** holds on both, since V_out = 0 < s·U at every s > 0.
+  *Review 2026-10-12:* this excludes a root at the sampled points, not between them or off the ray. The registered
+  alternative, "ponded root" (V_out ≥ s·U at some s), would not have established a root of the vector map either
+  (§10.3). Neither window took it.
 
 **M1 = "inadmissible corner" on both windows.** At fixed far pressure, the head branch's only consistent limit on the
 ray is V → 0⁺ with the supply accepted. The registered rule assigns V = 0 itself to the no-flow branch.
@@ -210,6 +238,9 @@ The final residuals are 0.298 (FO) and 0.0831 (RC).
 
 C's window is one full-length chunk and I's is three quarter-length chunks: different spans. The window rows compare
 the work each loop did to get past k\*'s start. Wall times are reported, not compared across processes.
+*Review 2026-10-12:* the forcing rates differ too. D's retained attempt delivered the same pending volume at 4× C's rate
+(1.592892 against 0.398223 m³/d, FO). The matched comparison is k\*'s attempt 0 (same dt, same forcing). The window rows
+are not matched-horizon accuracy or general performance comparisons (§10.4).
 
 ### 3.4 C4 — the state and the books (reported; gates nothing)
 
@@ -224,12 +255,17 @@ is positive.
 | RC | 0.199189 | 0.199189 | 0 |
 
 The accepted exchange equals the inflow, and the network ends empty: **the water-limited signature.**
+*Review 2026-10-12:* in volume, 1.38263 L (FO) and 0.691585 L (RC) were accepted, each exactly the chunk-start pending
+volume. The proposal was reduced by 3.37409 L and 4.70848 L. So the flux-wall correction is central to the booked soil
+state, not a small adjustment, and M28's closure establishes its balance, not the distribution (§10.4).
 
 **M28's C_sub passes:** E = 9.5e-14 m³ (FO) and 2.9e-17 m³ (RC).
 
 **The coupler ledger's residual** is −4.83e-4 m³ (FO) and −2.31e-4 (RC), against I's −1.98e-4 and −1.82e-4. The spans
 differ (one full chunk against three quarter-chunks), so these are reported, not compared. The size is host books at
 factor 1, of the kind W4b-2n measured.
+*Review 2026-10-12:* that is 2.32 % (FO) and 1.11 % (RC) of the chunk's rain, and 35 % and 33 % of the accepted exchange.
+It is not an allocation or an error bar. It is why this package supports no short-window recharge claim (§10.4).
 
 ### 3.5 The combined reading
 
@@ -253,6 +289,11 @@ factor 1, of the kind W4b-2n measured.
 
 Read from `C_<window>/iterates.json` after the readings.
 
+*Review 2026-10-12:* the title's "exactly" and the general claims in items 1, 2 and 5 are narrowed in §10.2:
+- apart from FO's second ratio (0.0134), the ratios are 1 − ω to within 3.9e-7 (FO) and 4.6e-10 (RC), not exactly;
+- this is observed local contraction along the loop's path near the corner, not a bound on the interface Jacobian or
+  a guarantee for every ω < 1.
+
 **1. The residual ratio is exactly 1 − ω.** After the first relaxed update, every ratio of successive scaled maxima is
 0.0500:
 - FO: 5.961 / 119.2 and 0.298 / 5.961;
@@ -269,13 +310,19 @@ FO's first ratio, 119.2 / 8911 = 0.0134, is the exception. Between iterates 1 an
   - RC: 8.3e-5 m against 0.126 m (≈ 6.6e-4).
 
   The accepted flux is fixed at the inflow, so the host's response does not depend on the iterate.
+  *Review 2026-10-12:* too strong. The total is fixed, but its layer placement (the wet fraction moves with the trial V),
+  the capture and the other host forcing need not be. Observed: the far output varies little along this path.
 - **So the update contracts the residual by (1 − ω)(1 + O(1e-3)).** The fixed point is x\* = (0⁺, Ψ_out at the corner).
   Each update moves V_mid to (1 − ω) of its value and Ψ to within (1 − ω) of x\*.
+  *Review 2026-10-12:* x\* is a one-sided limit of the head branch, not a fixed point of the present map: at a real-valued
+  V = 0 the rule selects no-flow. A residual approaching zero does not remove the discontinuity (§10.2).
 
 **3. Why ω ≥ 1 fails.** From any head-branch trial, V_mid_out = 0, so V_mid + ω(0 − V_mid) = (1 − ω) V_mid.
 - With ω = 1 this is exactly 0, and with ω > 1 it is negative. Either way the update returns the iterate to the no-flow
   branch.
 - That is F4's observation (every return came from ω ≥ 1; the smallest 1.00000003), now with its mechanism.
+- *Review 2026-10-12:* confirmed. On every C iterate the channel update equals V + ω(V_out − V) to the last bit
+  (`W4b2e_review.json`), and V_out is exactly 0 on every head iterate.
 - Aitken's estimate exceeds 1 here because the residual changes almost linearly along a nearly constant map. Its
   extrapolation then lands in the one region where the rule changes branch.
 
@@ -315,11 +362,22 @@ Outcome 1 holds on both windows: "inadmissible corner" + "discontinuous at zero"
 - **The first-wetting failure at these two chunks is the branch rule at V = 0, exposed by extrapolation.** The
   water-limited corner is the continuous limit of the head branch with the cap, and the loop reaches it from above with
   any ω < 1. Its rate is 1 − ω, because the map is nearly constant there.
+  *Review 2026-10-12:* overgeneralized. For 0 < ω < 1 a positive trial stays positive, because the output is ≥ 0. That
+  does not establish convergence of the coupled far map for every such ω, or within 8 evaluations. Observed:
+  contraction at ≈ 1 − ω for ω = 0.95 along these two paths (§10.2).
 - **The step-4 candidate can now be specified** (W4b-2n record §13.3), as one of two treatments of the same corner:
+  *Review 2026-10-12:* they are not interchangeable. The physics-side extension is the candidate. The 0.95 clamp stays a
+  diagnostic comparator (§10.2, §10.7).
   - **physics side:** an explicit water-limited contact at V = 0 with supply (accepted = supply, V = 0 an admissible
     state). It needs §13.3's full specification: the m³ balance, signed against directional exchange, the within-chunk
     onset and depletion, and the capacity's dependencies;
   - **solver side:** a projected or strictly under-relaxed interface update (ω < 1, or a projection of V onto V ≥ 0⁺).
+    *Review 2026-10-12:* the projection is withdrawn as stated.
+    - Projection onto V ≥ 0 lands on the no-flow branch.
+    - A negative scalar has no nearest strictly positive point, so "V ≥ 0⁺" needs either a floor (a scale) or a
+      retained branch label (a selection rule).
+    - Strict under-relaxation avoids crossing zero, but it does not make the zero-volume limit an admissible state
+      (§10.2).
     It changes no physics. This package shows it converts these two chunks, but not that it holds over the rest of the
     first wetting, rain-off or rewetting. A clamp of 0.95 forgoes Aitken's acceleration wherever ω > 0.95 helped.
 - **Either way, the flux distribution over the contact is a physical choice to defend:** 0.443 of the wall, the fringe
@@ -328,6 +386,9 @@ Outcome 1 holds on both windows: "inadmissible corner" + "discontinuous at zero"
   - the rest of D_fo / D_rc's first wetting to their stop rules (where the W4b-2n loop flagged 3 consecutive chunks);
   - the transition out of the corner (the first chunk where the soil can no longer take the supply);
   - the wet-loam and clay runs' bit-identity where no iterate reaches the corner (T1-style).
+    *Review 2026-10-12:* wrong for a global clamp. It changes any run whose registered Aitken weight exceeded 0.95,
+    whether or not it nears the corner. Bit identity is the test only where a candidate leaves both the contact and the
+    iteration path untouched; elsewhere, prospective accuracy and cost comparisons apply (§10.7).
 
 ## 8. What is not established
 
@@ -340,6 +401,9 @@ Outcome 1 holds on both windows: "inadmissible corner" + "discontinuous at zero"
 - Any dry-loam run to completion, or any V4 / V8 / W5 decision quantity.
 - That a fixed point does or does not exist off the sampled ray. M samples one ray at one far pressure. C's converged
   iterate is the corner approached along the loop's own path.
+- *(added 2026-10-12)* That the retained state is a fixed point at V = 0: it is a one-sided limit (§10.2).
+- *(added 2026-10-12)* The accuracy of the booked recharge, or the distribution of the corrected flux over the contact
+  (§10.4).
 
 ## 9. Costs and conduct
 
@@ -364,3 +428,222 @@ No wall cap was reached, and no native evaluation failed (0 step-tolerance stops
 - **Suites at the build:** network 412 passed / 3 skipped / 2 xfailed; `parflow/cases` 207 passed.
 - Run directories are fresh, and each JSON was written once. W4b-2n's archive was read only.
 - Nothing is pushed.
+
+## 10. Codex review integration (2026-10-12)
+
+**The review.** `validation/sanity/W4b-2e_critical_review__2026-10-12.md`, written at `2aae3fa`. Like every review file,
+it is untracked.
+- **What it checked independently:**
+  - both six-clause identities and all 144 complete replay decks;
+  - M0 / M1 / M2, reconstructed from `probe_records.json`;
+  - the comparator traces, the post-hoc ratios, M28 and the ledger.
+
+  It also reran `test_w4b2e.py` and `test_w4b2n.py` (76 passed). No native solve and no archive write.
+- **Its assessment:** a successful, bounded diagnosis of the two first-failing chunks.
+  - Proceed to one explicitly specified water-limited contact candidate.
+  - Do not adopt the clamp as a completed physical or numerical repair.
+  - W4b-2 remains unpassed and W5-i unreadable.
+
+**How it was integrated.**
+- **A read-only review stage.** `w4b2e.py --stage review` recomputed every number below from the archives. It wrote
+  `W4b2e_review.json` and `logs/review.log` in 0.15 s; no native solver ran.
+- **The two tool defects** (review §3, §4) were reproduced at `2aae3fa` and fixed, tests first.
+  - `test_w4b2e.py` gained 6 tests (7 cases), and one test's label was updated, so it now has 36 cases.
+  - Suites: network 420 passed, 3 skipped, 2 xfailed; `parflow/cases` 207 passed.
+- **Nothing registered changed:** no gate, reading, prediction or cited archive.
+  - With the fixes, M1 and M2 recomputed from each window's `probe_records.json` equal `W4b2e_M.json`.
+  - The summary recomputed from the stage JSONs (`summary_of`, factored out of the summary stage) equals
+    `W4b2e_gates.json`. Both are a test.
+
+**Disposition.** Every value the review cites reproduces, and no finding is rejected.
+
+| review | finding | reproduced | disposition |
+|---|---|---|---|
+| §1 | The central result holds: gate I, M1 / M2, C, M28 | yes (`W4b2e_review.json`) | accepted |
+| §1 | The comparators read two deck keys, not the complete deck; the record's wording is stronger | yes; the complete decks are 72 / 72 per window, M0 2 / 2 | accepted. Wording marked (§0, §1, §2.1); §10.1 |
+| §1 | Six related predictions, not six independent demonstrations | — | accepted (§0 marker) |
+| §2 | The retained state is a positive trial beside a discontinuity: a one-sided limit, not a fixed point at V = 0 | yes: trials 1.56e-9 to 2.90e-9 m³ (FO), 2.6e-13 to 5.7e-11 m³ (RC); outputs 0 | accepted (§10.2) |
+| §2 | "Projection onto V ≥ 0⁺" is not well posed | — | accepted. Withdrawn (§7 marker) |
+| §2 | "Any ω < 1", "exactly 0.05" and the host response "not depending on the iterate" overgeneralize | yes: late ratios 0.04999961 (FO), 0.0500000004 (RC) | accepted. Narrowed (§5, §7 markers; §10.2) |
+| §2 | Keep the clamp as a diagnostic comparator; prefer an explicit extension at exact zero | — | accepted (§10.7) |
+| §3 | "ponded root" asserts a root that its aggregate test cannot establish | yes: at `2aae3fa` the asymmetric counterexample read "ponded root" | fixed: renamed "aggregate non-depletion", test first (§10.3) |
+| §4 | The probe leaves the host advanced after a failed evaluation | yes: clock 0.006944 d against the chunk start 0.003472 d | fixed, tests first (§10.5) |
+| §5 | The flux-wall correction is central; the host / coupler residual is 35 % / 33 % of the accepted exchange; C and D differ in forcing rate | yes, every value | accepted (§10.4) |
+| §6 | One implementation candidate with a bounded acceptance sequence; the bit-identity condition matched to the implementation | — | accepted (§10.7; §7 marker) |
+
+### 10.1 The identity and the deck wording (review §1)
+
+- **What the comparators read.** Gate I's clause 2 (`n2.deck_identity`) and M0's reported comparison
+  (`_native_equal`) read two deck keys (`TimingInfo.StopTime`, `ICPressure.FileName`) and the `press.00001.pfb` bytes.
+  The record said "decks … byte-equal".
+- **The complete decks, compared afterwards** (read only, `full_decks_equal`): every one is byte-equal against D's
+  same-named deck.
+  - `I_fo` and `I_rc`: 72 of 72 each.
+  - M0's host runs: 2 of 2 per window.
+
+  The review found the same for the 144 replay decks.
+- **So the wording holds for these archives, but no gate enforced it.** The reusable comparators still don't. A later
+  package that needs full-deck identity should register it.
+
+### 10.2 The retained state is a one-sided limit (review §2)
+
+From `W4b2e_review.json` → `windows.<w>.trace` and `retained`, k\*'s attempt 0:
+
+| | FO | RC |
+|---|---|---|
+| retained iterate | 4 | 5 |
+| channel V_mid_in, min to max [m³] | 1.56e-9 to 2.90e-9 | 2.6e-13 to 5.7e-11 |
+| Σ channel V_mid_in [m³] | 4.32e-8 | 1.07e-9 |
+| channel V_mid_out, max | 0 | 0 |
+| channel contacts | head | head (the drywell at V_mid 8.8e-12 m³) |
+| resid_max ratios (ω_in) | 0.5000002 (0.5); 0.0134, 0.04999961, 0.04999961 (0.95) | 0.50000001 (0.5); 0.0500000004 four times (0.95) |
+| update against V + ω(V_out − V) | identical on every iterate | identical |
+
+**What follows:**
+- **The loop accepts a positive trial, and zero is a different branch.** It accepted the head branch because the
+  undamped residual at a positive trial fell below tolerance. Evaluating the present rule at V = 0 selects the no-flow
+  contact (M1's s = 0 row). So §5.2's x\* = (0⁺, Ψ_out) is a one-sided limiting state, not a fixed point of the existing
+  map at a real-valued zero volume.
+- **C1 stands.** It met its registered stopping rule on the genuine undamped residual. That is what it establishes.
+- **Narrowed:**
+  - **Positivity:** for 0 < ω < 1 and V_out ≥ 0, a positive trial stays positive. That is all ω < 1 guarantees. It
+    does not give convergence of the coupled far map for every such ω, or within 8 evaluations.
+  - **The ratios:** 1 − ω to within 3.9e-7 (FO) and 4.6e-10 (RC), apart from FO's second ratio. Not exactly.
+  - **The host's response:** the total accepted flux is fixed, but layer placement, capture and other host forcing need
+    not be. A nearly constant response along the observed path does not bound the interface Jacobian.
+  - **The wording to use:** "observed local contraction near the corner".
+- **The solver-side "projection onto V ≥ 0⁺" is withdrawn.**
+  - Projection onto V ≥ 0 lands on the no-flow branch.
+  - A negative scalar has no nearest strictly positive point, so the alternatives are a floor (a scale) or a retained
+    branch label (a selection rule).
+  - Strict under-relaxation avoids crossing zero. It keeps the equations evaluated at each positive trial, but does not
+    make their zero-volume limit an admissible state of the contact rule.
+- **The clamp's status:** a diagnostic comparator, not adopted. The candidate (§10.7) is an extension that makes the
+  water-limited state meaningful at exact zero.
+
+### 10.3 The "ponded root" label (review §3; tests first)
+
+- **The defect.** `m1_reading` labelled a ray "ponded root" when the channel sum V_out(s) ≥ s·U at some sampled s. The
+  prereg (§3.2) read that as a positive-volume fixed point on the ray. That inference is invalid for a vector map.
+  - The counterexample: u = (1e-5, 1e-5) with T(s u) = (2e-5, 0) at every s.
+  - The sums meet at s = 1, but the components need s = 2 and s = 0, so there is no root.
+  - At `2aae3fa` the classifier read it "ponded root".
+- **Fixed.** The label is now "aggregate non-depletion": a root search is warranted, and no root is established.
+  - A local root needs the full fill residual; a coupled root needs the far residual too.
+  - `test_m1_aggregate_non_depletion_is_not_a_root` holds the counterexample, and the class test's label is updated.
+- **No reading changes.** Neither window took this branch, and M1 and M2 recomputed with the fix equal `W4b2e_M.json`
+  (a test).
+- **Condition (c)** excludes a root at the sampled points only (§0, §2.2 markers).
+
+### 10.4 The books, the correction and the forcing (review §5)
+
+From `W4b2e_review.json` → `windows.<w>.books`, `retained` and `D_retained`. Volumes in L:
+
+| | FO | RC |
+|---|---|---|
+| C's chunk [d] | 0.060760 → 0.064232 | 0.059892 → 0.063364 |
+| rain | 20.832 | 20.832 |
+| pending at the chunk start = accepted exchange | 1.38263 | 0.691585 |
+| the sub-models' proposal | 4.75672 | 5.40007 |
+| reduced by the correction (the gap) | 3.37409 | 4.70848 |
+| gap after the correction [m³] | 5.4e-17 | 1.1e-17 |
+| host / coupler residual | −0.483 | −0.231 |
+| residual / rain | −2.32 % | −1.11 % |
+| \|residual\| / accepted | 35 % | 33 % |
+| C's inflow rate (dt 0.003472 d) [m³/d] | 0.398223 | 0.199189 |
+| D's retained attempt (attempt 2, dt 0.000868 d) [m³/d] | 1.592892 | 0.796757 |
+
+**What follows (accepted):**
+- **The correction sets the booked soil state.** The proposal is cut by 2.4× (FO) and 6.8× (RC) the accepted
+  volume.
+  - M28's closure (9.5e-14 / 2.9e-17 m³) establishes the correction's balance. It does not validate spreading the
+    supply over the 0.44335 contact.
+  - So a physical candidate exposes the corrected boundary pressures, per-layer fluxes and soil-storage changes, and
+    tests its dry / ponded condition against them.
+  - It keeps directional exchange and local ownership separate. The RC drywell's positive proposal
+    (0.0632 m³/d) gives it no claim on upstream water, and these windows correctly give it 0.
+- **The residual bounds what these books can claim.** The ratios do not allocate the residual to infiltration or give an
+  error bar. They show that passing the interface residual and M28 does not support a short-window recharge accuracy
+  claim. The common-schedule host-tolerance pair and the event budget continue, independently.
+- **The forcing differs.** With no halving, C delivers the same pending volume over a 4× longer chunk.
+  - The matched comparison is k\*'s attempt 0, with the same dt and forcing as D's attempt 0. It supports the
+    relaxation diagnosis.
+  - The window totals and cost ratios are not matched-horizon accuracy or general performance comparisons.
+
+### 10.5 The probe after a failed evaluation (review §4; tests first)
+
+- **The defect.** At `2aae3fa`, `_probe.evaluate` restored the host only after the iterate and its record had both
+  succeeded. The outer `finally` restored the sub-models only. Reproduced on the mock (`_FailingHost`, from chunk 1's
+  checkpoint at t = 0.003472 d):
+  - a record failure after a successful host step left the host clock at 0.006944 d;
+  - a failure inside the host's advance left it at 0.005208 d.
+- **Fixed** (`coupler.py`, `_probe.evaluate`):
+  - A failed host evaluation restores the host (reason "probe"; its run files stay on disk) and re-raises its own
+    exception.
+  - If that restore also fails, its error is attached to the original exception as a note, not raised in its place.
+  - `probe.index` counts every evaluation that reached the iterate, failed ones included.
+  - The successful path is unchanged: M0's identity, order and nothing-booked tests pass as before.
+- **Tests.** For failures inside the host advance and after it:
+  - at the catch, the original exception, the clock, the pressure and the host's restore count (one "probe" restore);
+  - a later evaluation equals the loop's iterate on M0's coupled fields, bit for bit;
+  - the restore-failure note.
+- **The archives are unaffected.** Every archived probe evaluation succeeded.
+
+### 10.6 My errors (named by the review)
+
+1. **"Exactly 1 − ω" and "any ω < 1"** (§5, §7). In my session report I also said every ratio was "exactly 0.0500",
+   and that "any ω < 1 converges, at rate 1 − ω". The ratios are within 3.9e-7 / 4.6e-10 of 0.05, and nothing proved
+   the general claim.
+2. **x\* called a fixed point** (§5.2), although §5.5 said correctly that the corner is approached from above.
+3. **"Projection onto V ≥ 0⁺"** (§7): not a defined operation.
+4. **The bit-identity regression** (§7): a global clamp does not give it.
+5. **"Decks byte-equal"** (§0, §1, §2.1): stronger than the comparators. It is true, but it was checked only
+   afterwards.
+6. **"ponded root"** (prereg §3.2, my registration): a label and an interpretation that its test could not support.
+7. **The probe's restoration contract** (the build): the docstring promised it, but it held on the successful path
+   only.
+
+None of these changed a gate, a reading or a prediction.
+
+### 10.7 Next (the review's §6 pathway; Arik's call)
+
+1. **Done here:** the tool repairs and the narrowed interpretation.
+2. **Register one water-limited contact candidate (prereg first).** It makes the water-limited state meaningful at
+   exact zero, with no hidden positive storage floor. It specifies:
+   - the local volume balance in m³ over the chunk, on the actual discretisation;
+   - the capacity, evaluated from the restored soil state over the chosen interval;
+   - the exact-zero branch selection;
+   - the flux correction. Reusing the solver's cap and `_correct`'s flux wall is allowed; a wholesale replacement
+     solver is not called for;
+   - within-chunk depletion and ponding onset;
+   - directional transfers, each booked once, and local ownership: no chain-wide redistribution and no double-counted
+     soil supply.
+
+   Re-evaluating the retained state must reproduce its contact and flux.
+3. **Cheap transition tests on the mock:**
+   - empty with no supply, and empty with supply below and above capacity;
+   - initially ponded depletion, and soil-to-fill gain;
+   - supply interruption and rewetting;
+   - asymmetric linked segments.
+
+   Evidence: nonnegative storage, local conservation, an admissible contact, reproducible re-evaluation.
+4. **Native checkpoint tests on both k\* chunks,** with the 0.95 clamp as the diagnostic reference.
+   - Evidence: at the retained state, the undamped full residual and contact admissibility; the component books; the
+     layer fluxes; a bounded cost.
+   - Pending delivery and the host settings stay unchanged.
+   - Any subdivision is registered separately, with forcing-preserving delivery and the undelivered volume carried
+     conservatively.
+5. **A short continuation:** several subsequent chunks, plus controlled transitions out of water limitation, rain-off
+   and rewetting, compared at registered common physical endpoints. Evidence: no repeated empty-branch failure, an
+   acceptable cost, and integrated transfers stable under a tighter interface tolerance.
+6. **A physical check, then the ladder.** First a small resolved first-wetting comparison: the flux distribution and the
+   onset and depletion timing, within prospective tolerances. Then the complete dry-loam FO / RC runs and a temporal
+   refinement.
+
+**The regression rule:** bit identity only where the candidate leaves both the contact and the iteration path
+untouched. Elsewhere, prospective accuracy and cost comparisons apply, and an expected solver difference is not a
+physical regression.
+
+**Independent of these:**
+- the factor-0.1 / 0.01 common-schedule host test and the archived event budget;
+- W5's common-footprint accounting and routing checks. This package does not establish dense / sparse comparability.

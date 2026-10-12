@@ -5,6 +5,7 @@
     M        the map probe (M31): the local and coupled maps on the registered ray        -> W4b2e_M.json
     C        each window replayed with the Aitken clamp (0.05, 0.95) (M30)                  -> W4b2e_C_fo.json, W4b2e_C_rc.json
     summary  the gates, readings and predictions                                          -> W4b2e_gates.json
+    review   read only (Codex review 2026-10-12): complete decks, the comparator's update trace, the books -> W4b2e_review.json
 
 The windows are W4b-2n's: D_rc_fo's chunk 18 and D_rc's chunk 19 (prereg F2), from W4b-2n's archive, read only. Every run
 directory is fresh (an existing one is moved aside, never overwritten); a JSON once written is not rewritten. M and C need
@@ -133,7 +134,12 @@ def window_identity(d_dir, i_dir, kstar, host_k0, lanes=None):
 
 
 def m1_reading(ray, u, channels):
-    """M1 (prereg §3.2) on the local map's records [(s, record)] along V_mid = s u."""
+    """M1 (prereg §3.2) on the local map's records [(s, record)] along V_mid = s u.
+
+    Review 2026-10-12 §3: the registered third label, "ponded root", is renamed "aggregate non-depletion". Its test -- the
+    channel sum V_out(s) >= s U at some sampled s -- does not establish a fixed point of a vector map (u = (1, 1),
+    T(s u) = (2, 0) passes it with no root). A root needs the full fill residual (local) and the far residual too (coupled).
+    (c) excludes a root at the sampled points only. Neither window took this branch."""
     u = np.asarray(u, float)
     ch = [k for k in channels if u[k] > 0.0]
     U = float(u[ch].sum())
@@ -152,7 +158,7 @@ def m1_reading(ray, u, channels):
     a = bool(abs(at[0]["r_fill"]) > 1.0 and abs(at[1e-6]["r_fill"]) <= 1.0)
     b = bool(all(p["min_E_minus_A"] is None or p["min_E_minus_A"] > 0.0 for p in pts if p["s"] > 0))
     c = bool(all(p["V_out"] < p["sU"] for p in pts if p["s"] > 0))
-    reading = "ponded root" if not c else ("inadmissible corner" if a and b else "neither")
+    reading = "aggregate non-depletion" if not c else ("inadmissible corner" if a and b else "neither")
     return dict(reading=reading, a=a, b=b, c=c, U=U, channels=ch, points=pts)
 
 
@@ -452,6 +458,14 @@ def stage_summary(out, log=print):
     fl = n2._fl()
     if fl._load_json(out, "W4b2e_gates") is not None:
         raise SystemExit("W4b2e_gates.json exists (immutable)")
+    g = summary_of(out)
+    fl._save_json(out, "W4b2e_gates", g)
+    log(json.dumps(g, indent=1, default=float))
+
+
+def summary_of(out):
+    """The gates, readings and predictions from the stage JSONs (read only; review 2026-10-12: it reproduces W4b2e_gates.json)."""
+    fl = n2._fl()
     get = lambda nm: fl._load_json(out, nm)
     M = get("W4b2e_M") or dict(windows={})
     win = {}
@@ -461,12 +475,96 @@ def stage_summary(out, log=print):
                          M1=(m.get("M1") or {}).get("reading"), M2=(m.get("M2") or {}).get("reading"), J=(m.get("M2") or {}).get("J"),
                          C1=(None if C is None else C["C1"]["reading"]), combined=(None if C is None else C["combined"]),
                          k_star_evals=(None if C is None else C["C3"]["k_star"]["evaluations"]))
-    g = dict(prereg=PREREG, windows=win, predictions=score_predictions(win, TOL_P))
-    fl._save_json(out, "W4b2e_gates", g)
-    log(json.dumps(g, indent=1, default=float))
+    return dict(prereg=PREREG, windows=win, predictions=score_predictions(win, TOL_P))
 
 
-STAGES = {"I": stage_I, "M": stage_M, "C": stage_C, "summary": stage_summary}
+# ---- the review (2026-10-12): read only; the values the record's §10 cites ---------------------------------------------------
+def full_decks_equal(new_dir, ref_dir, names):
+    """Review 2026-10-12 §1: each named native's complete deck (.out.pftcl), byte for byte, against the same-named one of
+    `ref_dir`. (`_native_equal`, the registered comparator, reads two deck keys and press.00001 only.)"""
+    r = dict(compared=0, equal=0, unequal=[], missing=[])
+    for nm in sorted(names):
+        pa, pb = (os.path.join(d, f"{nm}.out.pftcl") for d in (new_dir, ref_dir))
+        if not (os.path.exists(pa) and os.path.exists(pb)):
+            r["missing"].append(nm)
+            continue
+        r["compared"] += 1
+        with open(pa, "rb") as fa, open(pb, "rb") as fb:
+            if fa.read() == fb.read():
+                r["equal"] += 1
+            else:
+                r["unequal"].append(nm)
+    r["pass_"] = bool(r["compared"] > 0 and not r["unequal"] and not r["missing"])
+    return r
+
+
+def relaxation_trace(recs, n_ch):
+    """Review 2026-10-12 §2: one attempt's records, in order. Per iterate: the scaled residual maximum; from the second on, its
+    ratio to the previous one against 1 - omega_in, and the channel update V_in[n+1] against the loop's
+    V_in[n] + omega (V_out[n] - V_in[n]) (the largest relative deviation over the channels)."""
+    out = []
+    for i, rec in enumerate(recs):
+        vi = np.asarray(rec["V_mid_in"], float)[:n_ch]
+        e = dict(it=int(rec["it"]), omega_in=(None if rec["omega_in"] is None else float(rec["omega_in"])), resid_max=float(rec["resid_max"]),
+                 V_in_min=float(vi.min()), V_in_max=float(vi.max()), V_in_sum=float(vi.sum()),
+                 V_out_max=float(np.abs(np.asarray(rec["V_mid_out"], float)[:n_ch]).max()))
+        if i > 0:
+            prev = recs[i - 1]
+            om = float(rec["omega_in"])
+            e["ratio"] = e["resid_max"] / float(prev["resid_max"])
+            e["ratio_minus_1_minus_omega"] = e["ratio"] - (1.0 - om)
+            v0, vo = (np.asarray(prev[k], float)[:n_ch] for k in ("V_mid_in", "V_mid_out"))
+            want = v0 + om * (vo - v0)
+            den = np.maximum(np.abs(vi), np.abs(want))
+            e["update_rel_dev"] = float(np.max(np.where(den > 0.0, np.abs(vi - want) / np.where(den > 0.0, den, 1.0), 0.0)))
+        out.append(e)
+    return out
+
+
+def stage_review(out, log=print):
+    """Read only: nothing is run and no earlier JSON is rewritten."""
+    fl = n2._fl()
+    if fl._load_json(out, "W4b2e_review") is not None:
+        raise SystemExit("W4b2e_review.json exists (immutable)")
+    t0 = time.perf_counter()
+    M = fl._load_json(out, "W4b2e_M")
+    rv = dict(prereg=PREREG, review="validation/sanity/W4b-2e_critical_review__2026-10-12.md", read_only=True, windows={})
+    for name in WINDOWS:
+        win = window(name)
+        ch = slice(0, win["n_ch"])
+        e = {}
+        i_dir, m_dir, c_dir = (os.path.join(out, f"{x}_{name}") for x in ("I", "M", "C"))
+        e["decks_I"] = full_decks_equal(i_dir, win["dwd"], _deck_names(i_dir))
+        e["decks_M0"] = full_decks_equal(m_dir, win["dwd"], list(M["windows"][name]["M0"]["natives"]))
+        recs = n2._records(c_dir)["records"]
+        k0 = [r for r in recs if int(r["k"]) == 0 and int(r["attempt"]) == 0]
+        e["trace"] = relaxation_trace(k0, win["n_ch"])
+        ret = [r for r in k0 if r["retained"]][-1]
+        vi = np.asarray(ret["V_mid_in"], float)
+        e["retained"] = dict(it=int(ret["it"]), dt=float(ret["dt"]), channel_V_in_min=float(vi[ch].min()), channel_V_in_max=float(vi[ch].max()),
+                             channel_V_in_sum=float(vi[ch].sum()), channel_V_out_max=float(np.abs(np.asarray(ret["V_mid_out"], float)[ch]).max()),
+                             contacts=sorted(set(ret["contact"][ch])), inflow_sum=float(np.sum(ret["inflow"][ch])),
+                             drywell_V_in=(None if win["dw"] is None else float(vi[win["dw"]])))
+        dret = [r for r in n2._records(win["dwd"])["records"] if int(r["k"]) == win["kstar"] and r["retained"]][-1]
+        e["D_retained"] = dict(attempt=int(dret["attempt"]), it=int(dret["it"]), dt=float(dret["dt"]), inflow_sum=float(np.sum(dret["inflow"][ch])))
+        z = fl._npz(os.path.join(c_dir, "coupled.npz"))
+        L = fl._json(z, "coupler_ledger")
+        e["books"] = dict(rain=float(L["rain"]), pending0=float(L["pending0"]), accepted=float(L["exchange_accepted"]),
+                          proposed=float(L["exchange_proposed"]), gap=float(L["exchange_gap"]), gap_after=float(L["exchange_gap_after"]),
+                          resid=float(L["resid"]), resid_over_rain=float(L["resid"]) / float(L["rain"]),
+                          abs_resid_over_accepted=abs(float(L["resid"])) / float(L["exchange_accepted"]),
+                          chunk=[float(x) for x in np.asarray(z["times"], float)])
+        rv["windows"][name] = e
+        r = e["trace"]
+        log(f"  review {name}: decks I {e['decks_I']['equal']}/{e['decks_I']['compared']} M0 {e['decks_M0']['equal']}/{e['decks_M0']['compared']}; "
+            f"ratios {[round(x['ratio'], 6) for x in r[1:]]}; update dev max {max(x['update_rel_dev'] for x in r[1:]):.2e}; "
+            f"retained channel V_in {e['retained']['channel_V_in_min']:.3e}..{e['retained']['channel_V_in_max']:.3e}; "
+            f"accepted {e['books']['accepted']:.6e} resid {e['books']['resid']:.4e}")
+    rv["wall_s"] = time.perf_counter() - t0
+    fl._save_json(out, "W4b2e_review", rv)
+
+
+STAGES = {"I": stage_I, "M": stage_M, "C": stage_C, "summary": stage_summary, "review": stage_review}
 
 
 def main():
