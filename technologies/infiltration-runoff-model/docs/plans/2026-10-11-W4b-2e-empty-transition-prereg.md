@@ -363,3 +363,27 @@ A miss stays a miss.
 1. **(2026-10-11, before any build or run) F5 overstated.** F5 says W4b-2n's `R_f1` satisfies "every clause of gate I".
    It satisfies clauses 1–5. Clause 6 checks the event stream, which `R_f1` predates (schema 1). No gate, reading or
    prediction changes.
+2. **(2026-10-12, during B, before any run) Gate I clause 5's lane arrays are cumulative.**
+   - `lane_all` / `lane_gap` in `coupled.npz` are `lane_series(rows, cols)`: the cumulative edge outflow over the host's
+     own rows, starting at (0, 0). A replay's host starts with no rows, so its lane arrays start at zero. D's carry the
+     outflow before the window.
+   - For FO that outflow is 0 at k\*, so the registered column-wise comparison is exact (F5's check passed on it). For RC
+     it is 1.474e-4 m³ (`lane_all[1, 19]` of `D_rc/coupled.npz`), so a column-wise comparison would fail by construction,
+     whatever the replay did.
+   - **Changed:** each lane array is compared bit for bit with `lane_series` of D's window rows (rows k\* onward), with
+     the columns `run_coupled` uses (`w4b_ladder.lanes`). Clause 4 already compares those rows field by field.
+   - **Checked at the change, archives read only:** `lane_series` of D's full rows reproduces D's stored lane arrays
+     bit for bit on both windows. On W4b-2n's FO replay `R_f1`, the new form and the column-wise form both pass.
+   - No other clause, gate, reading or prediction changes. A synthetic test (`test_w4b2e.py`) shows the column-wise form
+     failing and the new form passing when D has outflow before the window.
+3. **(2026-10-12, during B, before any run) Count and wording slips; clarifications.**
+   - §1's "the local map (13 points)" and §2.3's "26 local evaluations" are wrong. The local evaluations per window are
+     S_L's 12 ray points plus the 2 identity points: 14 per window, 28 in all. The native evaluations stay 7 per window
+     (14 in all). Nothing evaluated is added or removed: S_L, S_C and the identity points are as listed.
+   - §2.4 test 1's "no ω_in ≥ 0.95 occurs" should read "no ω_in > 0.95". The clamp's upper bound is attained, so ω = 0.95
+     itself occurs. The test checks ω_in ≤ 0.95.
+   - **Clarifications (implementation, not changes):**
+     - The wall caps are soft, as in W4b-2n: checked at chunk ends.
+     - M has no chunk end, so a probe over 20 min is reported `cost_limited` after it returns.
+     - C1's "cost-limited" is the wall cap ending the run at k\* itself (the stop rule's `wall_cap` at chunk 0).
+     - A probe record has `it` = None and `probe` = {index, host}: it is not a loop iterate.

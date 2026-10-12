@@ -264,6 +264,11 @@ class Coupler:
             d.setdefault("max_iter", 8); d.setdefault("tol_p", 2e-4)
             d.setdefault("relax", "aitken"); d.setdefault("omega0", 0.5)
             d.setdefault("on_limit", "halve"); d.setdefault("max_halvings", 2); d.setdefault("host", False)
+            if "clamp" in d:                                      # W4b-2e M30: the Aitken weight's clamp (absent: aitken_omega's (0.05, 1.5))
+                lo, hi = (float(x) for x in d["clamp"])
+                if not (0.0 < lo < hi):
+                    raise ValueError(f"feedback clamp {d['clamp']!r} must be (lo, hi) with 0 < lo < hi")
+                d["clamp"] = (lo, hi)
             if d["host"] and not (hasattr(host, "snapshot") and hasattr(host, "restore")):
                 raise ValueError("feedback host=True needs host.snapshot/restore")
         self.fb_log = []                                          # the flagged chunks' iterate sequences (archived by the driver)
@@ -854,6 +859,78 @@ class Coupler:
         self.timing["network"] += time.perf_counter() - tw
         return cts, E, Ew, Ed, F, states, wets, res
 
+    def _fb_iterate(self, dt, r, V, inflow, V_mid, Psi, host_step, q_hat, cells_all, on_fail=None):
+        """One iterate of the interface loop (W4b-1d M15), the loop's own body -- shared with W4b-2e M31's map probe, so the two
+        cannot drift apart (prereg 2026-10-11 §2.2). The contacts at (V_mid, Psi) and every sub-model from its CURRENT state (the
+        caller restores the chunk-start state), the network from V, the availability correction; with `host_step` the host's
+        chunk and the far pressures it leaves (the caller restores the host). `on_fail(err)` sees a sub-model / network failure
+        before it is re-raised. Returns the iterate's pieces and its residual vector rvec [scaled by tol_p]."""
+        try:
+            cts, E, Ew, Ed, F, states, wets, res = self._iterate(dt, V, inflow, V_mid, Psi)
+        except RuntimeError as err:
+            if on_fail is not None:
+                on_fail(err)
+            raise
+        prop = dict(E=E.copy(), Ew=Ew.copy(), Ed=Ed.copy(), F=F.copy())          # the PRE-correction proposal (archive schema 2)
+        E, Ew, Ed, F, gap_chunk, gap_after, accepted, proposed = self._correct(dt, V_mid, cts, E, Ew, Ed, F, states, res)
+        V_end = res.V[-1]
+        hs = None
+        if host_step:
+            hs = self._host_step(dt, r, V_end, res.overflow_cum[-1] / dt, accepted, Ew, Ed, cts, q_hat, cells_all)
+            Psi_out = {sid: np.array(self._far_psi(sid), float) for sid in Psi}
+        else:
+            Psi_out = Psi
+        V_mid_out = 0.5 * (V + V_end)
+        tol_p = float(self.feedback["tol_p"])
+        rvec = (self.net.h_of_V(V_mid_out) - self.net.h_of_V(V_mid)) / tol_p          # the wall head's residual [m / tol]
+        if host_step:
+            rvec = np.concatenate([rvec] + [(Psi_out[sid] - Psi[sid]) / tol_p for sid in Psi])
+        return dict(cts=cts, E=E, Ew=Ew, Ed=Ed, F=F, states=states, wets=wets, res=res, proposal=prop, gap_chunk=gap_chunk,
+                    gap_after=gap_after, accepted=accepted, proposed=proposed, hs=hs, Psi_out=Psi_out, V_mid_out=V_mid_out, rvec=rvec, tol_p=tol_p)
+
+    def _aitken(self, om, r_prev, rvec):
+        """The Aitken weight with the loop's clamp (W4b-2e M30: feedback['clamp']; absent: aitken_omega's own, bit-identical)."""
+        fb = self.feedback
+        return aitken_omega(om, r_prev, rvec) if "clamp" not in fb else aitken_omega(om, r_prev, rvec, clamp=fb["clamp"])
+
+    def _probe(self, fn, k, t, dt, r, V, inflow, states0, snap, Psi0, q_hat, cells_all):
+        """W4b-2e M31 (prereg 2026-10-11 §2.2): the interface map at this chunk's attempt-0 state. `fn(evaluate, info)` is called
+        once. evaluate(V_mid, Psi, host=True) runs the loop's own iterate body (`_fb_iterate`) from the chunk-start state -- every
+        sub-model restored before, the host restored after a host evaluation -- and returns M17's record of it, with
+        `probe` = {index, host} and `it` None (not a loop iterate). host=False is the local map: Psi_out = Psi, the residual's fill
+        part alone. info: k, t, dt, rain, V, inflow, Psi0 (the chunk-start far pressures) and the residual's names. Nothing is
+        booked: no iterate archived or emitted, no chunk committed, no series row, no ledger; the sub-models and the host are
+        left at the chunk start. Returns fn's value."""
+        net = self.net
+        n_far = sum(np.asarray(v).size for v in Psi0.values())
+        names = self._resid_names(Psi0, net.n + n_far)
+        count = [0]
+
+        def evaluate(V_mid, Psi, host=True):
+            if host and snap is None:
+                raise ValueError("a host evaluation needs feedback host=True (the chunk-start host snapshot)")
+            Vm = np.array(V_mid, float).copy()
+            if Vm.shape != (net.n,):
+                raise ValueError(f"V_mid has shape {Vm.shape}, not ({net.n},)")
+            Ps = {sid: np.array(Psi[sid] if sid in Psi else Psi[str(sid)], float).copy() for sid in Psi0}
+            self._restore_submodels(states0)
+            x = self._fb_iterate(dt, r, V, inflow, Vm, Ps, bool(host), q_hat, cells_all)
+            rec = self._iterate_record(self._resid_names(Ps, x["rvec"].size), k, 0, 0, t, dt, inflow, Vm, Ps, x["V_mid_out"], x["Psi_out"],
+                                       x["rvec"], x["tol_p"], None, x["E"], x["Ew"], x["Ed"], x["F"], x["accepted"], x["gap_chunk"],
+                                       x["wets"], x["cts"], x["res"], x["hs"], cells_all, proposal=x["proposal"])
+            rec["it"], rec["probe"] = None, dict(index=count[0], host=bool(host))
+            count[0] += 1
+            if host:
+                self.host.restore(snap, reason="probe")
+            return rec
+
+        info = dict(k=int(k), t=float(t), dt=float(dt), rain=float(r), V=np.array(V, float).copy(), inflow=np.array(inflow, float).copy(),
+                    Psi0={sid: np.array(v, float).copy() for sid, v in Psi0.items()}, names=list(names), names_local=list(names[:net.n]))
+        try:
+            return fn(evaluate, info)
+        finally:
+            self._restore_submodels(states0)
+
     def _correct(self, dt, V, cts, E, Ew, Ed, F, states, res):
         """The availability correction (W4b-1): where the network could not give up what the sub-model proposed, the
         flagged segments' wet sub-models are re-advanced under a flux wall equal to the accepted net. Returns
@@ -1062,14 +1139,27 @@ class Coupler:
         the dry part's as the rule of `_advance_submodels` hands it (seepage where wet < 1, else noflow) -- the radial
         model's own per-step seepage -> noflow re-solve is NOT archived; `s_sum` / `u_sum` are the layer-weight sums;
         `network_full` is chain-wide and `full_seg` per segment."""
-        net, host = self.net, self.host
         rvec = np.asarray(rvec, float)
         if self.fb_iterates_names is None or len(self.fb_iterates_names) != rvec.size:
-            names = [f"fill:{s.sid}" for s in net.segments]
-            if rvec.size > net.n:
-                names += [f"far:{sid}:{j}" for sid in Psi for j in range(np.asarray(Psi[sid]).size)]
-            self.fb_iterates_names = names
-            self._emit(dict(event="names", names=list(names)))
+            self.fb_iterates_names = self._resid_names(Psi, rvec.size)
+            self._emit(dict(event="names", names=list(self.fb_iterates_names)))
+        rec = self._iterate_record(self.fb_iterates_names, k, attempt, it, t, dt, inflow, V_mid, Psi, V_mid_out, Psi_out, rvec, tol_p, omega_in,
+                                   E, Ew, Ed, F, accepted, gap_chunk, wets, cts, res, hs, cells_all, proposal=proposal)
+        self.fb_iterates.append(rec)
+        self._emit(dict(event="iterate", rec=rec))
+
+    def _resid_names(self, Psi, size):
+        """The residual vector's component names: fill:<sid> per segment, then far:<sid>:<j> per band layer when it has them."""
+        names = [f"fill:{s.sid}" for s in self.net.segments]
+        if size > self.net.n:
+            names += [f"far:{sid}:{j}" for sid in Psi for j in range(np.asarray(Psi[sid]).size)]
+        return names
+
+    def _iterate_record(self, names, k, attempt, it, t, dt, inflow, V_mid, Psi, V_mid_out, Psi_out, rvec, tol_p, omega_in,
+                        E, Ew, Ed, F, accepted, gap_chunk, wets, cts, res, hs, cells_all, proposal=None):
+        """M17's record of one iterate (`_archive_iterate`; W4b-2e M31's probe records)."""
+        net, host = self.net, self.host
+        rvec = np.asarray(rvec, float)
         raw = rvec * tol_p
         imax = int(np.argmax(np.abs(rvec))) if rvec.size else -1
         rows = getattr(host, "rows", None)
@@ -1080,7 +1170,7 @@ class Coupler:
                    Psi_out={str(sid): [float(x) for x in np.atleast_1d(Psi_out[sid])] for sid in Psi},
                    resid_raw_m=[float(x) for x in raw], resid_scaled=[float(x) for x in rvec],
                    resid_max=float(np.abs(rvec).max()) if rvec.size else 0.0,
-                   limiting=(self.fb_iterates_names[imax] if imax >= 0 else None), limiting_raw_m=(float(raw[imax]) if imax >= 0 else 0.0),
+                   limiting=(names[imax] if imax >= 0 else None), limiting_raw_m=(float(raw[imax]) if imax >= 0 else 0.0),
                    omega_in=(None if omega_in is None else float(omega_in)), omega_out=None,
                    E=[float(x) for x in E], Ew=[float(x) for x in Ew], Ed=[float(x) for x in Ed], F=[float(x) for x in F],
                    accepted=[float(x) for x in accepted], gap_m3=float(gap_chunk),
@@ -1102,8 +1192,7 @@ class Coupler:
                                                       native=(rows[-1].get("native") if rows else None),     # W4b-1d-tol M19 (schema 3)
                                                       rung=(rows[-1].get("attempt") if rows else None), tol_used=(rows[-1].get("tol_used") if rows else None))),
                    capture_diag_m3=(None if hs is None else self._capture_diag(dt, hs, cells_all)))
-        self.fb_iterates.append(rec)
-        self._emit(dict(event="iterate", rec=rec))
+        return rec
 
     def _emit(self, ev):
         if self.iterate_sink is not None:
@@ -1127,15 +1216,19 @@ class Coupler:
         """Chunk k is booked: read back, its pending, clock and series written (the sink only)."""
         self._emit(dict(event="chunk_commit", k=int(k), t=float(t0), dt=float(dt), t_end=float(t1), flagged=bool(flagged)))
 
-    def run(self, t_end, rain, V0=None, start=None, src_dir=None, schedule=None, on_chunk_start=None, stop_when=None):
+    def run(self, t_end, rain, V0=None, start=None, src_dir=None, schedule=None, on_chunk_start=None, stop_when=None, probe=None):
         """V0: the segments' stored volumes at t = 0 (W4b-1c T2': a drain-down from a filled chain); default empty.
         W4b-1d-diag M18: `start` = a checkpoint() to resume from (the host restored through restore_from(snap, src_dir)
         when it has one, else restore(snap)); `schedule` = the chunk lengths forced (must tile [t_start, t_end] on the
         host clock; needs on_limit != 'halve'); `on_chunk_start(k, ck)` receives every chunk's checkpoint.
         W4b-2n M29 (b): `stop_when(k, info)` is asked after every chunk (info: t, flagged, wall_s); a truthy reason ends the
-        run there, booked and returned as usual, with `self.stopped` = {reason, t, chunk, flagged} (None: the loop as before)."""
+        run there, booked and returned as usual, with `self.stopped` = {reason, t, chunk, flagged} (None: the loop as before).
+        W4b-2e M31: `probe` = fn(evaluate, info) is called at the first chunk's attempt 0, once the loop has set it up, and the run
+        returns fn's value with nothing booked (`_probe`); it needs feedback= (typically on a run from a checkpoint)."""
         self.stopped = None
         t_run0 = time.perf_counter()
+        if probe is not None and (self.feedback is None or self.prescribed is not None):
+            raise ValueError("probe= needs the interface loop (feedback=) and a host (not prescribed=)")
         if self.prescribed is not None:                           # W4b-1e M21: the fixed-history mode (no host step)
             if start is not None or on_chunk_start is not None:
                 raise ValueError("prescribed= runs from t = 0 without checkpoints")
@@ -1283,32 +1376,22 @@ class Coupler:
                     snap = host.snapshot() if fb_host else None
                     Psi = {s.sid: np.array(self._far_psi(s.sid), float) for s in net.segments if s.sid in self.subs}
                     V_mid = V.copy()
+                    if probe is not None:                         # W4b-2e M31: the map probe at the first chunk's attempt 0; nothing booked
+                        return self._probe(probe, k_chunk, t, dt, r, V, inflow, states0, snap, Psi, q_hat, cells_all)
                     om, r_prev, E_first, converged, hist = float(fb["omega0"]), None, None, False, []
                     om_used = None
+                    crash = lambda err: self._crash_dump(err, t, dt, V, np.array([0.0] * n), times, Vs, rseg, ews, eds, fars, spills, infl, ponds)
                     for it in range(int(fb["max_iter"])):
                         if it > 0:
                             self._restore_submodels(states0)
-                        try:
-                            cts, E, Ew, Ed, F, states, wets, res = self._iterate(dt, V, inflow, V_mid, Psi)
-                        except RuntimeError as err:
-                            psi_far = np.array([0.0] * n)
-                            self._crash_dump(err, t, dt, V, psi_far, times, Vs, rseg, ews, eds, fars, spills, infl, ponds)
-                            raise
-                        prop = dict(E=E.copy(), Ew=Ew.copy(), Ed=Ed.copy(), F=F.copy()) if arch else None   # the PRE-correction proposal (archive schema 2)
-                        E, Ew, Ed, F, gap_chunk, gap_after, accepted, proposed = self._correct(dt, V_mid, cts, E, Ew, Ed, F, states, res)
+                        x = self._fb_iterate(dt, r, V, inflow, V_mid, Psi, fb_host, q_hat, cells_all, on_fail=crash)   # W4b-2e: the shared body
+                        cts, E, Ew, Ed, F, states, wets, res = (x[k_] for k_ in ("cts", "E", "Ew", "Ed", "F", "states", "wets", "res"))
+                        gap_chunk, gap_after, accepted, proposed = x["gap_chunk"], x["gap_after"], x["accepted"], x["proposed"]
                         if E_first is None:
                             E_first = E.copy()
-                        V_end = res.V[-1]
                         if fb_host:
-                            hs = self._host_step(dt, r, V_end, res.overflow_cum[-1] / dt, accepted, Ew, Ed, cts, q_hat, cells_all)
-                            Psi_out = {sid: np.array(self._far_psi(sid), float) for sid in Psi}
-                        else:
-                            Psi_out = Psi
-                        V_mid_out = 0.5 * (V + V_end)
-                        tol_p = float(fb["tol_p"])
-                        rvec = (net.h_of_V(V_mid_out) - net.h_of_V(V_mid)) / tol_p          # the wall head's residual [m / tol]
-                        if fb_host:
-                            rvec = np.concatenate([rvec] + [(Psi_out[sid] - Psi[sid]) / tol_p for sid in Psi])
+                            hs = x["hs"]
+                        Psi_out, V_mid_out, rvec, tol_p, prop = x["Psi_out"], x["V_mid_out"], x["rvec"], x["tol_p"], x["proposal"]
                         fb_resid = float(np.abs(rvec).max()) if rvec.size else 0.0
                         hist.append(fb_resid)
                         self.fb_last = dict(V_mid=V_mid.copy(), V_mid_out=V_mid_out.copy(), Psi={k_: v_.copy() for k_, v_ in Psi.items()},
@@ -1323,7 +1406,7 @@ class Coupler:
                         if it == int(fb["max_iter"]) - 1:
                             break                                 # the limit: the last iterate stands unless the chunk is halved
                         if fb.get("relax") == "aitken" and r_prev is not None:
-                            om = aitken_omega(om, r_prev, rvec)
+                            om = self._aitken(om, r_prev, rvec)
                         if arch:
                             self._iter_set(omega_out=float(om))
                         om_used = om
@@ -1533,7 +1616,7 @@ class Coupler:
                 if it == int(fb["max_iter"]) - 1:
                     break
                 if fb.get("relax") == "aitken" and r_prev is not None:
-                    om = aitken_omega(om, r_prev, rvec)
+                    om = self._aitken(om, r_prev, rvec)
                 if arch:
                     self._iter_set(omega_out=float(om))
                 om_used = om
