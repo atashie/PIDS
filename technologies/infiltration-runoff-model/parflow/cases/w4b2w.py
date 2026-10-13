@@ -50,13 +50,15 @@ R_CHUNKS = (10, 12)                                                # §3.3: c001
 A_START = 14                                                       # §3.6: c0015 (chunk 14's start)
 A_MATCHED = dict(fo=(14, 15, 16), rc=(14, 15))                     # §3.6: the chunks before D's first halving
 STAGE_JSON = dict(I=["W4b2w_I_fo", "W4b2w_I_rc"], R=["W4b2w_R_fo", "W4b2w_R_rc"], M=["W4b2w_M"], N=["W4b2w_N_fo", "W4b2w_N_rc"],
-                  A=["W4b2w_A_fo", "W4b2w_A_rc"], summary=["W4b2w_gates"], B=["W4b2w_B"])
+                  A=["W4b2w_A_fo", "W4b2w_A_rc"], summary=["W4b2w_gates"], B=["W4b2w_B"], B2=["W4b2w_B2"])
 
 
 # ---- the readings (prereg §3, as amended §8) -------------------------------------------------------------------------------
 def wl_clauses(rec, tol=TOL_V):
     """N2's clauses (a)-(e) and (g) on one retained record with its `wl` block (§3.5 as amended §8-1, §8-2, §8-4, §8-5). (f), the
-    re-evaluation, and M28's closure are the caller's. Returns {clauses, failing, admissible, detail}."""
+    re-evaluation, and M28's closure are the caller's. §7 deviation 2 (a): the end-of-chunk volume clauses at the balance scale
+    `tol` (1e-12 m^3), not exact zero -- the network solver closes each substep to its Newton tolerance; the trial's V+ = 0 in (d)
+    and (g) stays exact. Returns {clauses, failing, admissible, detail}."""
     wl = rec["wl"]
     b, pr = wl["books"], wl["pressure"]
     n = len(rec["V_mid_in"])
@@ -74,13 +76,13 @@ def wl_clauses(rec, tol=TOL_V):
         if br == "wl":
             Ep = float(rec["E_proposal"][k])
             ok = (Vp[k] == 0.0
-                  and (b["V_end"][k] == 0.0 or (fed and b["V_end"][k] <= b["transfer_in_last"][k] * (1.0 + 1e-12)))
+                  and b["V_end"][k] <= (b["transfer_in_last"][k] * (1.0 + 1e-12) if fed else 0.0) + tol
                   and float(rec["accepted"][k]) <= Ep + 1e-12 * abs(Ep) + 1e-18
                   and pr["ok"][k] is True)
         elif br == "head":
             ok = Vp[k] > 0.0 and (not wl["corrected"][k] or pr["ok"][k] is True)
         else:
-            ok = wl["sigma"][k] == 0 and b["A_dt"][k] == 0.0 and b["V_end"][k] == 0.0
+            ok = wl["sigma"][k] == 0 and abs(b["A_dt"][k]) <= tol and b["V_end"][k] <= tol
         if not ok:
             d_bad.append(k)
     e_bad = [k for k in range(n) if b["A_dt"][k] > b["V0"][k] + b["I_dt"][k] + b["L_in"][k] + b["R_in"][k] + tol]
@@ -106,7 +108,7 @@ def m1p_reading(rec, n_ch):
     inf, acc = [float(x) for x in rec["inflow"]], [float(x) for x in rec["accepted"]]
     if any(inf[k] > 0.0 and rec["wl"]["branch"][k] != "wl" for k in ch):
         fails.append("branch")
-    if any(float(rec["V_mid_out"][k]) != 0.0 for k in ch):
+    if any(abs(float(rec["V_mid_out"][k])) > TOL_V for k in ch):                 # §7 deviation 2 (a)
         fails.append("V_out")
     if any(abs(acc[k] - inf[k]) > 1e-12 * inf[k] for k in ch):
         fails.append("A")
@@ -275,11 +277,12 @@ def _ck_path(win, k):
     return os.path.join(win["dwd"], "checkpoints", f"c{k + 1:04d}.npz")
 
 
-def stage_B(out, log=print):
-    """The build's tests (the mock gates T among them) run once; their outcome archived (P1's evidence)."""
-    _refuse(out, STAGE_JSON["B"])
+def stage_B(out, log=print, tag="B"):
+    """The build's tests (the mock gates T among them) run once; their outcome archived (P1's evidence). tag "B2": the re-run
+    under §7 deviation 2 (the registered B reading stands)."""
+    _refuse(out, STAGE_JSON[tag])
     os.makedirs(out, exist_ok=True)
-    xml = os.path.join(out, "B_junit.xml")
+    xml = os.path.join(out, f"{tag}_junit.xml")
     if os.path.exists(xml):
         raise SystemExit(f"{xml} exists (immutable)")
     net_dir = os.path.normpath(os.path.join(HERE, "..", "..", "network"))
@@ -292,20 +295,27 @@ def stage_B(out, log=print):
         st = "failed" if tc.find("failure") is not None or tc.find("error") is not None else ("skipped" if tc.find("skipped") is not None else "passed")
         cases[tc.get("name")] = dict(status=st, time_s=float(tc.get("time") or 0.0))
     t_cases = {k: v["status"] for k, v in cases.items() if k.startswith("test_T")}
-    r = dict(prereg=PREREG, returncode=p.returncode, wall_s=time.perf_counter() - t0, cases=cases, t_outcomes=t_cases,
+    r = dict(prereg=PREREG, tag=tag, deviation=(2 if tag == "B2" else None), returncode=p.returncode, wall_s=time.perf_counter() - t0, cases=cases, t_outcomes=t_cases,
              t_pass=bool(t_cases and all(v == "passed" for v in t_cases.values())), all_pass=bool(p.returncode == 0),
              tail=p.stdout.splitlines()[-5:])
-    n2._fl()._save_json(out, "W4b2w_B", r)
-    log(f"  B: {sum(v['status'] == 'passed' for v in cases.values())} passed of {len(cases)}; T pass {r['t_pass']}; {r['wall_s']:.0f} s")
+    n2._fl()._save_json(out, f"W4b2w_{tag}", r)
+    log(f"  {tag}: {sum(v['status'] == 'passed' for v in cases.values())} passed of {len(cases)}; T pass {r['t_pass']}; {r['wall_s']:.0f} s")
     if not r["t_pass"]:
         raise SystemExit("a T gate failed: no native stage runs (prereg §1)")
 
 
+def stage_B2(out, log=print):
+    return stage_B(out, log=log, tag="B2")
+
+
 def _b_passed(out):
-    B = n2._fl()._load_json(out, "W4b2w_B")
-    if B is None or not B["t_pass"]:
-        raise SystemExit("the T gates have not passed (W4b2w_B.json): no native stage runs (prereg §1)")
-    return B
+    """The T gates passed as registered (B) or under §7 deviation 2 (B2)."""
+    fl = n2._fl()
+    for tag in ("B", "B2"):
+        B = fl._load_json(out, f"W4b2w_{tag}")
+        if B is not None and B["t_pass"]:
+            return B
+    raise SystemExit("the T gates have not passed (W4b2w_B.json, W4b2w_B2.json): no native stage runs (prereg §1)")
 
 
 def stage_I(out, only=None, log=print):
@@ -583,7 +593,7 @@ def stage_A(out, only=None, log=print):
 def summary_of(out):
     fl = n2._fl()
     get = lambda nm: fl._load_json(out, nm)
-    B, M = get("W4b2w_B"), get("W4b2w_M") or dict(windows={})
+    B, B2, M = get("W4b2w_B"), get("W4b2w_B2"), get("W4b2w_M") or dict(windows={})
     win = {}
     for name in WINDOWS:
         I, R, N, A = (get(f"W4b2w_{s}_{name}") for s in ("I", "R", "N", "A"))
@@ -601,6 +611,7 @@ def summary_of(out):
         win[name]["combined"] = combined_reading(win[name]["I"], win[name]["R"], win[name]["M0"], win[name]["M1"], win[name]["M2"],
                                                  win[name]["N1"], win[name]["N2"], [dict(N1=x["N1"], A2=x["A2"]) for x in Ar])
     return dict(prereg=PREREG, B=dict(t_pass=(None if B is None else B["t_pass"]), all_pass=(None if B is None else B["all_pass"])),
+                B2=dict(t_pass=(None if B2 is None else B2["t_pass"]), all_pass=(None if B2 is None else B2["all_pass"]), deviation=2),
                 windows=win, predictions=score_predictions(B, win))
 
 
@@ -611,7 +622,7 @@ def stage_summary(out, log=print):
     log(json.dumps(g, indent=1, default=float))
 
 
-STAGES = {"B": stage_B, "I": stage_I, "R": stage_R, "M": stage_M, "N": stage_N, "A": stage_A, "summary": stage_summary}
+STAGES = {"B": stage_B, "B2": stage_B2, "I": stage_I, "R": stage_R, "M": stage_M, "N": stage_N, "A": stage_A, "summary": stage_summary}
 
 
 def main():

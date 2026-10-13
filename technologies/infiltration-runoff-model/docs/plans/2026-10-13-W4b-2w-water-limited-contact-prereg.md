@@ -657,7 +657,7 @@ segment.
 - (4) is a genuine finding about the reused correction's timing (§2.5, "the flux wall carries the chunk-mean accepted
   rate"), as Codex anticipated.
 
-### Proposed deviation 2 (NOT applied; Arik's call), before any native stage
+### Proposed deviation 2 (as proposed; approved below), before any native stage
 
 - **(a) The volume clauses at the balance gate's scale, 1e-12 m³, not exact zero.**
   - In N2(d): a WL segment's V_end ≤ its last substep's transfer inflow + 1e-12 m³; an empty segment's |A·dt| ≤ 1e-12
@@ -907,3 +907,26 @@ M28's closure, which alone does not show that.
     separately.
 - **What a pass establishes:** a consistent numerical extension of the existing contact on the tested states. It does
   not settle the ≈ 20.7 L fringe scale (F6), the recharge accuracy or W5's readability.
+
+### Deviation 2 (2026-10-13, approved by Arik: "a-b) agreed. c) i"), before the B re-run and before any native stage
+
+Applied as proposed in (a), (b) and (c)(i) above.
+- **(a) The end-of-chunk volume clauses at the balance gate's scale, 1e-12 m³.**
+  - N2(d) / A2(d), as `wl_clauses`: a WL segment's V_end ≤ its last substep's transfer inflow + 1e-12 m³; an "empty"
+    segment's |A·dt| ≤ 1e-12 m³ and V_end ≤ 1e-12 m³.
+  - M1′'s "V_out = 0 on every channel" reads V_out ≤ 1e-12 m³. It is the same end-of-chunk volume: V_mid_out = V_end / 2
+    at V = 0.
+  - T2's V_end and T4's chunk-0 V_end read ≤ 1e-12 m³. T4's next-chunk branch is asserted on the segments that start
+    the chunk at exactly V = 0, and the residue segments are reported.
+  - Unchanged and exact: σ and the contact rule; N2(g)'s V⁺ = 0 (the trial); R's selector clause; "no source: A = 0".
+- **(b) T5's contrast reads** "with WL off the set-up does not reach an exact-zero state: it flags, returns to the empty
+  branch, or retains a positive trial".
+- **(c)(i) T7c (b) is a recorded finding about the reused correction,** outside WL's own contract.
+  - The test pins it: on chunk 0 the only failing clause is (d) on channel 0, a corrected *head* segment whose step-wise
+    pressure check fails.
+  - The WL-specific items hold: channel 0 is route-eligible with R_in > 0, and every other clause and the re-evaluation
+    pass.
+  - The native stages keep the step-wise check on WL and corrected head segments. N2 and A2 read it, and a native failure
+    there is decision 2 of §4.
+- **The registered B reading above stands** (P1 a miss). B is re-run under deviation 2 as `W4b2w_B2.json`. The native
+  stages require B or B2 to pass.
