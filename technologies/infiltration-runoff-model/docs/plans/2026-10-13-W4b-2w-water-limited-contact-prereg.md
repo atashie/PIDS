@@ -16,7 +16,10 @@ contact that makes 'empty network with supply' a valid state at exactly V = 0, w
 
 **Status:** FINAL when committed. Deviations go in §7 before the affected gate or reading is evaluated. **Amended
 2026-10-13 before the build on the Codex review of the registration** (`validation/sanity/W4b-2w_prereg_critical_review__2026-10-13.md`,
-untracked): the amendments are §8; the originals are kept with markers.
+untracked): the amendments are §8; the originals are kept with markers. **Landed 2026-10-13**
+(`validation/sanity/W4b-2w_water_limited__2026-10-13.md`): the registered T reading failed (§7; P1 a miss); under §7
+deviation 2 (approved) B2 passed and I → R → M → N → A ran. The combined reading is "admissible candidate" on both
+windows; P2–P8 hit.
 
 **Label.** W4b-2w ("the water-limited contact"). One candidate, a setting that is off by default. **W4b-2 does not pass
 and W5-i is not readable; both stand.** No W4b-2, W5-i, W4b-2n or W4b-2e gate or reading is re-read. The 0.95 clamp stays
