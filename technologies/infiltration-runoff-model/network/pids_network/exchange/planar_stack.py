@@ -55,6 +55,7 @@ class PlanarStack:
         self.n_steps = 0
         self.n_fail = 0
         self.history = []
+        self.monitor = None                                               # W4b-2w M33: a radial.WallMonitor over the m columns, or None
 
     # ---- state ----
     def set_initial(self, psi_i):
@@ -227,6 +228,8 @@ class PlanarStack:
         if src is not None:
             self.I_src[idx] += add / self.A_wall
         self.n_steps += 1
+        if self.monitor is not None:                                      # W4b-2w M33: a diagnostic; the march is unchanged
+            self.monitor.see(h, self.soil.phi(psi)[:, 0], Q[:, 0], cols=idx)
         return True, int(its.max())
 
     def advance(self, idx, h_total, kind, val, far, src=None, dt_max_frac=1.0 / 64):

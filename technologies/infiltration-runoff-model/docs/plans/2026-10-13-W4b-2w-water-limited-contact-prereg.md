@@ -556,7 +556,129 @@ difference is not a physical regression.
 
 ## 7. Deviations
 
-None. (The amendments before the build are §8; nothing has been built or run.)
+None before the build. (The amendments before the build are §8.)
+
+### Deviation 1 (2026-10-13, during B, before the T reading): the build's set-up choices and additions; no gate changed
+
+- **T3's supply is 0.4 m³/d per segment, not 0.15.** Segment 18 spans three rows, so its WL capacity is 0.1906 m³/d
+  against 0.0635 for the others. 0.15 was below twice its capacity, and the test's own registered assertion caught it.
+- **T8's table is at 4.0 m, below the 3 m domain.** At `_dw_coupler(1.5)` the empty drywell's WL proposal is
+  −1.12 m³/d (the soil seeps into it), so "a supply below its capacity" does not exist there.
+- **T7c (b)'s supply is 10 m³/d,** at least twice the full drywell's measured acceptance of 4.50 m³/d (asserted). 2 m³/d
+  routed nothing, and the test's non-vacuity assertion caught it.
+- **The drywell tests run on a hydrostatic mock with snapshot / restore and the surface return dropped,** as
+  `RespondingHost` drops it. Checkpoints and the re-evaluation need `snapshot()`, and the static mock refuses a surface
+  flux. The T gates read the network's and the sub-models' books, not the host's.
+- **The T gates' re-evaluation runs to the original run's t_end.** A last chunk's length is t_end − t, not dt_h; T6's
+  chunk 5 differed by rounding otherwise. A loop without the host is re-evaluated on the local map, and records are
+  compared in their archived (JSON) form.
+- **The driver adds stage B:** `W4b2w_B.json` archives the test file's outcome, which is P1's evidence. R's end-field
+  clause compares the replay's end with D's checkpoint at chunk 13's start, because D's run end is not R's end. The record
+  adds §2.7's host placement per band layer.
+- **Found while building (not a gate): the W4b-2e mock's construction.**
+  - The W4b-2e mock (`test_w4b1d_stability._chain`) runs without the correction.
+  - Built with it (§8-4, as the native runs are), the WL-off mock cycles head ↔ no-flow every third iterate and is
+    flagged at the halving limit on chunks 1 and 3. Chunk 0 converges only at attempt 2; the last attempts' iterates are 7,
+    8, 4, 8, 4 over 5 chunks. That is the native pattern.
+  - Without the correction it converged on head (4 and 7 iterates).
+  - T2's WL-off contrast is therefore the native failure.
+- **The goldens.** "Off = the code before it" is tested against fingerprints taken at `8e5ff80` before any change: the
+  W4b-2e mock with and without the correction, P1′, the drywell mock, the solver (3 runs), the radial march and the stack
+  march. Every one is reproduced bit for bit, the monitors included.
+
+### The B reading (2026-10-13): the T gates do not pass as registered — no native stage runs (§1)
+
+**Evidence:**
+- `~/parflow-runs/w4b2w/W4b2w_B.json` (stage B: 50 of 54 tests pass, 327 s);
+- `B_junit.xml`;
+- `B_T_reading.json`: every clause of the four failing cases evaluated in full, because the pytest assertions stop at the
+  first failure.
+
+**Unchanged code elsewhere:** network suite 420 passed, 3 skipped, 2 xfailed; cases 207.
+
+**Passed.**
+
+| case | what it showed |
+|---|---|
+| T1, T5b, T8b, T8c, T9 | WL on is bit-identical to WL off (T9 against the goldens) |
+| T2 | 3 and 1 iterates; chunk 0's residual 30 → 15 → 0.0 (F2's pattern on the mock); A = I to 1e-12; V_end = 0; every step supply-limited; never the empty branch while I > 0 |
+| T2b | the review's 18 of 82 steps reproduced by the monitor |
+| T3 | onset on the head branch, the cap not binding |
+| T6 | wl, wl, empty, empty, wl, wl |
+| T7 (b) | — |
+| T7c (a) | — |
+| T8 | the drywell takes its supply at exact zero |
+| tests 1–4, 6, 7 | the refusals, continuity bit for bit, the projection, the selector (term 4's dry advance bit-identical between branches), the readings, the stages |
+
+T3's timing against 8 sub-chunks (reported): accepted 6.000e-3 vs 5.843e-3 m³ (+2.7 %), V_end 0.02039 vs 0.02055 m³,
+ponding in the first sub-chunk.
+
+**Failed:**
+
+1. **T4, both variants: exact zero below the solver's tolerance.**
+   - Chunk 0 empties on the head branch at V_mid > 0, with the cap bound and the correction applied. Every N2 clause and
+     the re-evaluation pass.
+   - But segments 15 and 16 end at **3.9e-22 and 2.2e-21 m³**, not exactly 0 (registered "V_end = 0"). The other 17 end
+     at exactly 0.
+   - Those two then start chunk 1 at that volume, so σ's term 1 fires and they take the head branch at a trial of that
+     size, not "empty" (q = 0) or "wl" (q = Q) as registered. Every chunk-1 clause passes.
+   - Cause: with link flows, the network solver closes each substep to its Newton tolerance, rtol 1e-12 × max(V_max,
+     dt Σ|S|), about 1.8e-14 m³ here. The cap's exact emptying is therefore exact only to that tolerance.
+2. **T7 (a): an empty segment holds a substep cascade that σ cannot see.**
+   - Chunk 0 fails N2(d) on segments 4 and 5. They are on the empty branch (σ = 0 at the trial heads) and end with
+     **3.9e-18 and 1.5e-32 m³** of link inflow.
+   - Segment 1 is WL and link-fed. It holds each substep's inflow (the cap's lag) and passes it on within the chunk. That
+     cascade happens at substep heads, not at the trial heads σ reads.
+   - Ownership, the balance and the re-evaluation pass; chunk 1 passes.
+3. **T5: the registered contrast is narrower than what WL off does.**
+   - Every WL-on assertion passes: σ by term 4 alone, WL with G > 0, A = 0 net, the wet wall carrying G, V_end = 0, the
+     gates and the re-evaluation.
+   - With WL off the set-up neither flags nor returns to the empty branch. It retains a positive trial of
+     **1.09e-6 m³** on the head branch at iterate 2: the one-sided limit, as the clamp's in W4b-2e.
+4. **T7c (b): the correction's chunk-mean flux wall is not supply-limited on every step (Codex's finding 3, in the reused
+   `_correct`).**
+   - Channel 0 is fed only by the full drywell's routed excess (0.042 m³ in chunk 0) and is on the head branch at
+     V_mid 3.0e-3 m³.
+   - The first substep takes nothing (the routed lag), so it accepts 0.258 of a 0.272 m³/d proposal and is corrected.
+   - `_correct` re-advances its wet model under a constant flux equal to the chunk-mean accepted rate. On **29 of 77**
+     accepted steps q exceeds the head's capacity at p0 = +0.044 m. At the chunk end q = 1.61 against Q_cap = −6.96: the
+     wall cell is wetter than the fill's head, and the soil would push water back into the fill.
+   - This is the head branch's registered correction (since W4b-1), not WL. The amended check (§8-2) applies to
+     corrected head segments, and it fails here.
+
+**P1 (every T gate passes, moderate) is a miss.** It stays a miss under any later deviation.
+
+**What the failures are not.** None shows water created, a negative storage, a balance or ownership failure, or a
+re-evaluation that does not reproduce. The only pressure violation (4) is in the head branch's correction, not on a WL
+segment.
+- (1) and (2) are exactness clauses at volumes below the network solver's own tolerance. That is my registration error:
+  the solver's Newton tolerance was not considered when "V_end = 0" and "A = 0" were made exact.
+- (3) is a contrast I registered too narrowly.
+- (4) is a genuine finding about the reused correction's timing (§2.5, "the flux wall carries the chunk-mean accepted
+  rate"), as Codex anticipated.
+
+### Proposed deviation 2 (NOT applied; Arik's call), before any native stage
+
+- **(a) The volume clauses at the balance gate's scale, 1e-12 m³, not exact zero.**
+  - In N2(d): a WL segment's V_end ≤ its last substep's transfer inflow + 1e-12 m³; an empty segment's |A·dt| ≤ 1e-12
+    and V_end ≤ 1e-12 m³, booked in V. In T2 and T4 likewise.
+  - T4's next-chunk branch is read on the segments that start at exactly V = 0; the residue segments are reported.
+  - σ and the contact rule stay exact: no minimum volume enters the rule, only the readings.
+  - An empty segment's received transfer above 1e-12 m³ still fails (d), so a real transfer σ missed is still caught.
+- **(b) T5's contrast reads:** "with WL off the set-up does not reach an exact-zero state: it flags, returns to the empty
+  branch, or retains a positive trial".
+- **(c) T7c (b) is a recorded finding about the reused correction, outside WL's own contract,** with two options:
+  - **(i)** proceed to the native stages, which keep the step-wise check on WL and corrected head segments: N2 and A2
+    read it natively, and a failure there is decision 2 of §4;
+  - **(ii)** first change the correction's timing (for example, a flux wall that follows the head march's own profile,
+    scaled to the accepted volume). That is a separate registration before any native run.
+- **Recommended: (a), (b) and (c)(i).**
+  - At k\* WL's corrected flux is the supply: 0.0210 against about 0.073 m³/d per channel (0.29 of the WL capacity).
+  - T2's mock analogue (0.02 against 0.0635, 0.31) passed on every step. That is evidence, not a guarantee, for the
+    native windows.
+  - (c)(ii) belongs with the continuation's depletion cases, where corrected head segments are the rule.
+- On approval: B is re-run under deviation 2. The registered B reading above stands, and then I → R → M → N → A run as
+  registered.
 
 ## 8. Amendments before the build (the Codex review of the registration, 2026-10-13)
 

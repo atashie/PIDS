@@ -19,6 +19,63 @@ import numpy as np
 from scipy.linalg import solve_banded
 
 
+def _sign(x):
+    return "negative" if x < 0.0 else ("zero" if x == 0.0 else "positive")
+
+
+class WallMonitor:
+    """W4b-2w M33 (prereg 2026-10-13 §8-2, §8-3): a diagnostic on the accepted steps of a march -- it changes nothing in it.
+
+    Per column (one for `RadialRichards`, one per slice for `PlanarStack`) and per accepted step of length h: the wall face's
+    gross directional volumes h max(Q0, 0) (into the soil) and h max(-Q0, 0) (out of it), in the model's face-volume units; and,
+    where a head p0 is given (not NaN), the supply-limited condition's signed margin m = q - Q_cap, with q = Q0 the step's actual
+    face flux and Q_cap = -A_wall (phi(psi_wall) - phi(p0)) / d_w the head-p0 face flux at the step's end state (the face law of
+    `_fluxes`). A step violates when m > REL max(|q|, |Q_cap|). No ratio q / Q_cap is formed."""
+    REL = 1e-9
+
+    def __init__(self, soil, A_wall, d_w, p0=None, m=1):
+        self.soil, self.A_wall, self.d_w = soil, float(A_wall), float(d_w)
+        self.p0 = np.broadcast_to(np.asarray(np.nan if p0 is None else p0, float), (m,)).copy()
+        self.phi0 = np.where(np.isfinite(self.p0), soil.phi(np.where(np.isfinite(self.p0), self.p0, 0.0)), np.nan)
+        self.t = np.zeros(m)
+        self.gross_in, self.gross_out = np.zeros(m), np.zeros(m)
+        self.n, self.n_viol = np.zeros(m, int), np.zeros(m, int)
+        self.m_max = np.full(m, -np.inf)
+        self.t_max, self.q_max, self.Qcap_max = np.full(m, np.nan), np.full(m, np.nan), np.full(m, np.nan)
+        self.q_end, self.Qcap_end = np.full(m, np.nan), np.full(m, np.nan)
+
+    def see(self, h, phi_wall, Q0, cols=None):
+        """One accepted step of the columns `cols` (all: None): h, the wall cells' phi(psi) and the wall face fluxes Q0."""
+        cols = np.arange(self.p0.size) if cols is None else np.asarray(cols, int)
+        phi_wall, Q0 = np.atleast_1d(np.asarray(phi_wall, float)), np.atleast_1d(np.asarray(Q0, float))
+        self.t[cols] += h
+        self.gross_in[cols] += h * np.maximum(Q0, 0.0)
+        self.gross_out[cols] += h * np.maximum(-Q0, 0.0)
+        self.n[cols] += 1
+        chk = np.isfinite(self.p0[cols])
+        if chk.any():
+            c = cols[chk]
+            Qcap = -self.A_wall * (phi_wall[chk] - self.phi0[c]) / self.d_w
+            q = Q0[chk]
+            m = q - Qcap
+            self.n_viol[c] += (m > self.REL * np.maximum(np.abs(q), np.abs(Qcap))).astype(int)
+            new = m > self.m_max[c]
+            cn = c[new]
+            self.m_max[cn], self.t_max[cn], self.q_max[cn], self.Qcap_max[cn] = m[new], self.t[cn], q[new], Qcap[new]
+            self.q_end[c], self.Qcap_end[c] = q, Qcap
+
+    def summary(self, j=0):
+        """Column j: the record's pressure and direction fields (JSON-ready; m_max None when no head was given)."""
+        chk = bool(np.isfinite(self.p0[j]))
+        f = lambda x: (None if not np.isfinite(x) else float(x))
+        return dict(p0=f(self.p0[j]), n_steps=int(self.n[j]), n_viol=int(self.n_viol[j]), ok=(bool(self.n_viol[j] == 0) if chk else None),
+                    m_max=(f(self.m_max[j]) if chk and self.n[j] else None), t_max=f(self.t_max[j]), q_at=f(self.q_max[j]),
+                    Qcap_at=f(self.Qcap_max[j]), q_end=f(self.q_end[j]), Qcap_end=f(self.Qcap_end[j]),
+                    sign_q=(_sign(self.q_max[j]) if chk and np.isfinite(self.q_max[j]) else None),
+                    sign_Qcap=(_sign(self.Qcap_max[j]) if chk and np.isfinite(self.Qcap_max[j]) else None),
+                    gross_in=float(self.gross_in[j]), gross_out=float(self.gross_out[j]))
+
+
 class RadialRichards:
     def __init__(self, soil, r_w, r_out, n=48, geometry="cylindrical", gravity_sign=0,
                  dt0=1e-8, rtol=1e-10, max_newton=30):
@@ -49,6 +106,7 @@ class RadialRichards:
         self.n_steps = 0
         self.n_fail = 0
         self.history = []                                                # the last 400 (t, h, ok, it) of the march (post-mortems)
+        self.monitor = None                                              # W4b-2w M33: a WallMonitor on the accepted steps, or None
 
     # ---- state ----
     def set_initial(self, psi_i):
@@ -188,6 +246,8 @@ class RadialRichards:
         self.I_wall += dt * Q[0] / self.A_wall
         self.I_far += dt * Q[-1] / self.A_wall
         self.n_steps += 1
+        if self.monitor is not None:                                     # W4b-2w M33: a diagnostic; the march is unchanged
+            self.monitor.see(dt, self.soil.phi(psi)[0], Q[0])
         return True, it
 
     def advance_to(self, t_target, wall, far, dt_max_frac=1.0 / 64):

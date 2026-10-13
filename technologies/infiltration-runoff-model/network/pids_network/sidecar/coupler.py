@@ -49,8 +49,8 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from ..solver import NetworkSolver
-from ..exchange.radial import RadialRichards
+from ..solver import NetworkSolver, segment_books
+from ..exchange.radial import RadialRichards, WallMonitor
 from ..exchange.planar_stack import PlanarStack, HEAD as K_HEAD, SEEPAGE as K_SEEP, FLUX as K_FLUX
 from ..exchange.gate import H_AE_SAND
 from .interface_stability import aitken_omega
@@ -165,7 +165,7 @@ class Coupler:
                  h_ae_f=H_AE_SAND, exchange_correction=False, mapping="band", submodel_dt_frac=1.0 / 64,
                  elevation=False, picard=None, feedback=None, archive_iterates=False, prescribed=None, capacity_law="registered",
                  supply=None, min_chunk_frac=None, footprint_sealed=False, contact="lumped", drywells=None, sump_rain_frac=None,
-                 spill_chain=False):
+                 spill_chain=False, water_limited=False):
         """spill_to / d_s (plan §3.4 rev. 3.1): the SIDECAR spills -- at each chunk boundary the pond above the rim
         d_s in a sump cell (after the drain) is moved to spill_to[cell] as a positive top flux over the next chunk
         and removed from the sump by an equal negative flux (a kinematic pit never overtops by itself). dt_h_fn(t)
@@ -195,7 +195,25 @@ class Coupler:
         W5-i B2 (prereg 2026-10-05 §2.3): sump_rain_frac = the HOST's share of the rain on every sump cell (the sparse
         closure's 1 - f_c; the rest enters the network through `supply`); the ledger's rain is what the host received.
         spill_chain = a spill may enter a sump cell downslope (as a positive flux, like a return), which the W4a rule refuses
-        otherwise (every sparse cell is a pit)."""
+        otherwise (every sparse cell is a pit).
+        W4b-2w M32 (prereg 2026-10-13 §2, as amended §8): water_limited = an empty segment (trial V+ = 0) that is ELIGIBLE for
+        supply takes the head contact at zero depth (its d -> 0+ limit), the update is projected onto V >= 0, and every iterate
+        record gains a `wl` block; off (the default) is the code before it, bit for bit. It needs feedback=, mapping 'layers',
+        contact 'lumped', a sub-model, exchange_correction=True, the entry gate where a channel has a sub-model, and no
+        prescribed= (§8-4)."""
+        self.water_limited = bool(water_limited)
+        if self.water_limited:                                    # W4b-2w §8-4: refused outside its configuration
+            dws = set(drywells or {})
+            need = [("feedback=", feedback is not None), ("mapping='layers'", mapping == "layers"), ("contact='lumped'", contact == "lumped"),
+                    ("a submodel", submodel is not None), ("exchange_correction=True", bool(exchange_correction)),
+                    ("entry_gate=True (a channel's two-part wall)", bool(entry_gate) or submodel is None
+                     or not any(sg.sid not in dws for sg in net.segments)),
+                    ("no prescribed=", prescribed is None)]
+            miss = [nm for nm, ok in need if not ok]
+            if miss:
+                raise ValueError("water_limited needs " + ", ".join(miss))
+        self.wl_eval = None                                       # W4b-2w M33: the last evaluation's selector (the record reads it)
+        self._mon = {}
         self.host, self.net = host, net
         self.spill_to = dict(spill_to) if spill_to else {}
         self.d_s = float(d_s) if d_s is not None else None
@@ -439,13 +457,15 @@ class Coupler:
         """The slices' far pressures: the ring cells' mean at each slice's layer (the flat grid's own layers)."""
         return np.asarray(self.host.psi_at(dw["ring"], dw["depth"]), float).mean(axis=0)
 
-    def _contacts_dw(self, k, seg, V, far=None):
+    def _contacts_dw(self, k, seg, V, far=None, wl=False):
         """The slices' walls: the fill's hydrostatic pressure p = h - z at each slice centre (deviation 2: a FULL drywell's h
         is its sink's level, never below its own top), a head wall where p >= h_ae,f, a seepage face above; an empty
         drywell is all seepage."""
         dw = self.drywells[seg.sid]
         psi = self._dw_far(dw) if far is None else np.asarray(far[seg.sid], float)
-        if V[k] <= 0.0:
+        if V[k] <= 0.0 and wl:                                    # W4b-2w M32: the zero-depth head (the d -> 0+ limit)
+            p = seg.z_bed - dw["z"]
+        elif V[k] <= 0.0:
             p = np.full(dw["k"].size, -np.inf)
         else:
             if V[k] >= seg.V_max * (1.0 - 1e-12):
@@ -464,16 +484,17 @@ class Coupler:
         bc = ("head", float((t[wet] * p[wet]).sum() / S)) if S > 0 else ("seepage", self.h_ae_f)
         return (bc, S / (S + U), far_wet, far_dry, dict(dw=True, kind=kind, val=val, far=psi, wet=wet), None)
 
-    def _advance_dw(self, dt, contacts, wet_only_flux, E, Ew, Ed, F, states, wets):
+    def _advance_dw(self, dt, contacts, wet_only_flux, E, Ew, Ed, F, states, wets, only=None):
         """Advance each drywell's slices (K1's rule under the availability correction: the head slices carry the accepted net
         less the seepage part in proportion to their proposals, the seepage slices their own proposal, all as FLUX walls)."""
         for sid, dw in self.drywells.items():
             k = self._k_of_sid[sid]
-            if k not in contacts or (wet_only_flux is not None and k not in wet_only_flux):
+            if k not in contacts or (wet_only_flux is not None and k not in wet_only_flux) or (only is not None and k not in only):
                 continue
             bc, wf, fw, fd, info, _u = contacts[k]
             st, idx, sc, hm = dw["stack"], np.arange(dw["k"].size), dw["scale"], info["wet"]
             kd, vl = info["kind"].copy(), info["val"].astype(float).copy()
+            share = None
             if wet_only_flux is not None:
                 if not hm.any():
                     continue                                       # no head slice: nothing to correct
@@ -485,7 +506,13 @@ class Coupler:
                 kd[:] = K_FLUX
             states[k] = (st.state(idx), None)
             I0, F0, S0 = st.I_wall.copy(), st.I_far.copy(), st.storage_cols()
+            if self.water_limited:                                 # W4b-2w M33: the head slices' margin at their own p; directions
+                st.monitor = WallMonitor(st.soil, st.A_wall, st.d_w, p0=np.where(hm, info["val"], np.nan), m=st.m)
             st.advance(idx, dt, kd, vl, np.asarray(info["far"], float), dt_max_frac=self.submodel_dt_frac)
+            if self.water_limited:
+                self._mon[k] = dict(stack=st.monitor, scale=sc / st.A_wall, head=hm.copy(),
+                                    shares=(None if share is None else [float(x) for x in share]))
+                st.monitor = None
             Ecol = (st.I_wall - I0) * sc / dt
             dw["E"] = Ecol
             Ew[k], Ed[k], E[k] = float(Ecol[hm].sum()), float(Ecol[~hm].sum()), float(Ecol.sum())
@@ -715,9 +742,10 @@ class Coupler:
         self._off_wet, self._off_dry = mid_wet - self._c, mid_dry - self._c
         return s, u, mid_wet - z_f
 
-    def contacts(self, V, far=None):
+    def contacts(self, V, far=None, wl=None):
         """Per segment: (wet_bc, wet_frac, far_wet, far_dry, s_k, u_k) for this chunk's boundaries. `far` (W4b-1d): a
-        {sid: band-layer pressures} override of the host's chunk-start reading -- the interface loop's iterate."""
+        {sid: band-layer pressures} override of the host's chunk-start reading -- the interface loop's iterate. `wl` (W4b-2w M32):
+        the segment indices at V <= 0 that take the water-limited contact, the head contact at zero depth."""
         if far is not None and self.mapping != "layers":
             raise ValueError("a far override needs mapping='layers'")
         if self.contact != "lumped":
@@ -726,8 +754,9 @@ class Coupler:
         for k, seg in enumerate(self.net.segments):
             if seg.sid not in self.subs:
                 continue
+            z0 = wl is not None and k in wl and V[k] <= 0.0            # W4b-2w M32
             if seg.sid in self.drywells:                                  # W4b-2 M5
-                out[k] = self._contacts_dw(k, seg, V, far)
+                out[k] = self._contacts_dw(k, seg, V, far, wl=z0)
                 continue
             bc, wet = self._wall_bc(seg, V[k])
             if self.mapping == "band":
@@ -735,8 +764,8 @@ class Coupler:
                 out[k] = (bc, wet, pf, pf, None, None)
                 continue
             s, u, p = self.layer_weights(seg, V[k])
-            if V[k] > 0.0:                                        # the wet contact's area includes the fringe (capped at the wall)
-                d = seg.h_of_V(V[k]) - seg.z_bed
+            if V[k] > 0.0 or z0:                                  # the wet contact's area includes the fringe (capped at the wall)
+                d = seg.h_of_V(V[k]) - seg.z_bed if not z0 else 0.0
                 wet = min((2 * min(d - self.h_ae_f, seg.D) + seg.w) / (2 * seg.D + seg.w), 1.0) if seg.kind == "channel" else min((d - self.h_ae_f) / seg.D, 1.0)
             psi = self._far_psi(seg.sid) if far is None else np.asarray(far[seg.sid], float)
             if self.far_field is not None and self.far_field.get("weights") == "uniform":
@@ -751,7 +780,7 @@ class Coupler:
                 wet = 0.0
             far_wet = float((s * (psi + self._off_wet)).sum() / S) if S > 0 else float("nan")
             far_dry = float((u * (psi + self._off_dry)).sum() / U) if U > 0 else float("nan")
-            if S > 0 and V[k] > 0.0:
+            if S > 0 and (V[k] > 0.0 or z0):
                 bc = ("head", float((s * p).sum() / S))
             else:
                 bc = ("noflow", None)
@@ -786,11 +815,11 @@ class Coupler:
             dt = float(quantize(dt))
         return dt
 
-    def _advance_submodels(self, dt, V, contacts, wet_only_flux=None):
+    def _advance_submodels(self, dt, V, contacts, wet_only_flux=None, only=None):
         """Advance every segment's sub-model(s) over dt with the contact boundaries from `contacts(V)`. Returns
         (E proposed per segment [m^3/d, + = leaving the segment into the soil], E_wet, E_dry, far rate, per-segment
         states before the advance, wet fractions). wet_only_flux[k] (m^3/d) re-advances segment k's WET model under
-        a flux wall instead of its head."""
+        a flux wall instead of its head. `only` (W4b-2w M32): advance these segment indices only (term 4's re-advance)."""
         if self.contact != "lumped":
             return self._advance_k1(dt, V, contacts, wet_only_flux)
         net = self.net
@@ -801,7 +830,8 @@ class Coupler:
                           far_wet=np.full(n, np.nan), far_dry=np.full(n, np.nan), s_sum=np.zeros(n), u_sum=np.zeros(n), **self._part_zeros())
         frac = self.submodel_dt_frac
         for k, s in enumerate(net.segments):
-            if s.sid not in self.subs or s.sid in self.drywells or (wet_only_flux is not None and k not in wet_only_flux):
+            if s.sid not in self.subs or s.sid in self.drywells or (wet_only_flux is not None and k not in wet_only_flux) \
+                    or (only is not None and k not in only):
                 continue                                   # a re-advance touches the flagged segments only (drywells below)
             m = self.subs[s.sid]
             bc, wet, far_wet, far_dry, sk, uk = contacts[k]
@@ -815,6 +845,8 @@ class Coupler:
             states[k] = (m.state(), self.dry[s.sid].state() if s.sid in self.dry else None)
             S0w = m.storage
             I0, F0 = m.I_wall, m.I_far
+            if self.water_limited:                                # W4b-2w M33: the booked march's margin at the contact's head
+                m.monitor = WallMonitor(m.soil, m.A_wall, m.d_w, p0=(bc[1] if bc[0] == "head" else None))
             if wet_only_flux is not None and k in wet_only_flux:
                 q0 = wet_only_flux[k] / (s.L * wet) if wet > 0 else 0.0     # face rate per unit axial length
                 m.advance_to(m.t + dt, wall=("flux", q0), far=far, dt_max_frac=frac)
@@ -834,6 +866,8 @@ class Coupler:
                 S0d = md.storage
                 dry_bc = ("seepage", self.h_ae_f) if wet < 1.0 - 1e-12 else ("noflow", None)
                 far_d = ("dirichlet", far_dry) if np.isfinite(far_dry) else ("noflow", None)
+                if self.water_limited:
+                    md.monitor = WallMonitor(md.soil, md.A_wall, md.d_w)
                 md.advance_to(md.t + dt, wall=dry_bc, far=far_d, dt_max_frac=frac)
                 Ed[k] = (md.I_wall - I0d) * md.A_wall * s.L * (1.0 - wet) / dt   # <= 0 by the seepage rule
                 F[k] += (md.I_far - F0d) * md.A_wall * s.L * (1.0 - wet) / dt
@@ -842,15 +876,24 @@ class Coupler:
                 self._diag["part_dS"][o_p + 1] = (md.storage - S0d) * s.L * (1.0 - wet)        # the dry model
                 self._diag["part_Q"][o_p + 1] = (md.I_wall - I0d) * md.A_wall * s.L * (1.0 - wet)
                 self._diag["part_F"][o_p + 1] = (md.I_far - F0d) * md.A_wall * s.L * (1.0 - wet)
+            if self.water_limited:                                # W4b-2w M33: the booked march's monitors, in m^3 by their scales
+                md_ = self.dry.get(s.sid)
+                self._mon[k] = dict(wet=m.monitor, wet_scale=s.L * wet, dry=(md_.monitor if md_ is not None else None),
+                                    dry_scale=s.L * (1.0 - wet), dry_dI=((md_.I_wall - I0d) if md_ is not None else None))
+                m.monitor = None
+                if md_ is not None:
+                    md_.monitor = None
             E[k] = Ew[k] + Ed[k]
         if self.drywells:
-            self._advance_dw(dt, contacts, wet_only_flux, E, Ew, Ed, F, states, wets)
+            self._advance_dw(dt, contacts, wet_only_flux, E, Ew, Ed, F, states, wets, only=only)
         return E, Ew, Ed, F, states, wets
 
     # ---- W4b-1d (prereg 2026-09-29 §2.3-2.4): the chunk's pieces, so the interface loop can repeat them ----------------
     def _iterate(self, dt, V, inflow, V_mid, far):
         """One interface iterate: the contacts at (V_mid, far), every sub-model advanced from its chunk-start state, the
         network from V under E. Returns (cts, E, Ew, Ed, F, states, wets, res)."""
+        if self.water_limited:
+            return self._iterate_wl(dt, V, inflow, V_mid, far)
         cts = self.contacts(V_mid, far=far)
         tw = time.perf_counter()
         E, Ew, Ed, F, states, wets = self._advance_submodels(dt, V_mid, cts)
@@ -858,6 +901,155 @@ class Coupler:
         res = self.solver.run(V, t_end=dt, dt=dt / self.substeps, inflow=lambda tt: inflow, exchange=lambda tt, h: E)
         self.timing["network"] += time.perf_counter() - tw
         return cts, E, Ew, Ed, F, states, wets, res
+
+    # ---- W4b-2w M32 (prereg 2026-10-13 §2.2 as amended §8-3): the branch at exact zero ----------------------------------------
+    def _wl_eligibility(self, V, inflow, Vp):
+        """Sigma's terms 1-3 per segment, each compared with exact 0: the chunk-start storage V, the prescribed inflow, and a
+        network transfer at the trial heads h(V+) -- (a) the link flow toward k [m^3/d, a rate], (b) route eligibility: k is the
+        solver's sink (through full targets) of a segment with V+ >= V_max (a Boolean, never a rate). `sel` = any term. Term 4
+        (the soil, channels only) needs the empty prepass (`_iterate_wl`)."""
+        net = self.net
+        V, I, Vp = (np.asarray(x, float) for x in (V, inflow, Vp))
+        full = Vp >= net.V_max() * (1.0 - 1e-12)                  # the coupler's fullness convention (`_contacts_dw`)
+        h = net.h_of_V(Vp)
+        link_in = np.zeros(net.n)
+        if net.links:
+            for q, ln in zip(net.link_flows(h)[0], net.links):
+                if q > 0.0:
+                    link_in[ln.j] += q
+                elif q < 0.0:
+                    link_in[ln.i] -= q
+        route = np.zeros(net.n, bool)
+        for f in self.solver._route:
+            if full[f]:
+                route[self.solver._sink(f, full)] = True
+        sel = (V > 0.0) | (I > 0.0) | (link_in > 0.0) | route
+        return dict(V0=V.copy(), I=I.copy(), link_in=link_in, route=route, full=full, sel=sel)
+
+    def _merge_diag(self, keep, ks):
+        """Keep `self._diag` for the segments `ks` (and their parts), the rest from `keep` (a partial re-advance resets it)."""
+        n = self.net.n
+        mask = np.zeros(n, bool); mask[list(ks)] = True
+        pmask = np.zeros(len(self.part_names), bool)
+        for k in ks:
+            pmask[self.part_slices[k]] = True
+        self._diag = {kk: np.where(pmask if kk.startswith("part_") else mask, v, keep[kk]) for kk, v in self._diag.items()}
+
+    def _iterate_wl(self, dt, V, inflow, V_mid, far):
+        """`_iterate` with M32: the trial projected (V+ = max(V_mid, 0)); an eligible segment at V+ = 0 takes WL, the head contact
+        at zero depth; the others at V+ = 0 the registered empty contact, whose advance is the prepass of term 4 -- a channel whose
+        dry model booked a gain (Ed < 0) is restored and re-advanced on WL. A drywell's term 4 is not applied (§8-3: its zero-depth
+        head changes the bottom slice's kind and its slices share one step); its prepass gain is archived. The selector is a
+        function of (V, inflow, V+) and the restored states only, so a re-evaluation reproduces it."""
+        net = self.net
+        Vp = np.maximum(np.asarray(V_mid, float), 0.0)
+        has = np.array([s.sid in self.subs for s in net.segments])
+        el = self._wl_eligibility(V, inflow, Vp)
+        zero = has & (Vp == 0.0)
+        wl = set(np.flatnonzero(zero & el["sel"]).tolist())
+        cts = self.contacts(Vp, far=far, wl=wl)
+        self._mon = {}
+        tw = time.perf_counter()
+        E, Ew, Ed, F, states, wets = self._advance_submodels(dt, Vp, cts)
+        cand = [int(k) for k in np.flatnonzero(zero & ~el["sel"]) if net.segments[k].sid not in self.drywells]
+        Ed_pre = {k: float(Ed[k]) for k in cand}
+        dry_pre = {k: self._mon[k]["dry_dI"] for k in cand if k in self._mon}
+        sg_empty = {int(k): float(np.minimum(self.drywells[net.segments[k].sid]["E"], 0.0).sum())
+                    for k in np.flatnonzero(zero & ~el["sel"]) if net.segments[k].sid in self.drywells}
+        t4 = [k for k in cand if net.segments[k].sid in self.dry and Ed[k] < 0.0]
+        if t4:
+            for k in t4:
+                self.subs[net.segments[k].sid].restore(states[k][0])
+                self.dry[net.segments[k].sid].restore(states[k][1])
+            wl |= set(t4)
+            cts = self.contacts(Vp, far=far, wl=wl)
+            keep = {kk: v.copy() for kk, v in self._diag.items()}
+            E2, Ew2, Ed2, F2, _st, w2 = self._advance_submodels(dt, Vp, cts, only=set(t4))
+            self._merge_diag(keep, t4)
+            for k in t4:
+                E[k], Ew[k], Ed[k], F[k], wets[k] = E2[k], Ew2[k], Ed2[k], F2[k], w2[k]
+        self.timing["submodels"] += time.perf_counter() - tw; tw = time.perf_counter()
+        branch = [(None if not has[k] else ("head" if Vp[k] > 0.0 else ("wl" if k in wl else "empty"))) for k in range(net.n)]
+        self.wl_eval = dict(el=el, Vp=Vp, branch=branch, sigma=[int(bool(el["sel"][k]) or k in t4) for k in range(net.n)],
+                            Ed_pre=Ed_pre, dry_pre=dry_pre, sg_empty=sg_empty, t4=list(t4))
+        res = self.solver.run(V, t_end=dt, dt=dt / self.substeps, inflow=lambda tt: inflow, exchange=lambda tt, h: E)
+        self.timing["network"] += time.perf_counter() - tw
+        return cts, E, Ew, Ed, F, states, wets, res
+
+    def _fb_update(self, V_mid, om, V_mid_out):
+        """The interface update of the fill trial; with M32 projected onto V >= 0 (a nonnegative update unchanged, bit for bit)."""
+        x = V_mid + om * (V_mid_out - V_mid)
+        return np.maximum(x, 0.0) if self.water_limited else x
+
+    def _wl_record(self, dt, inflow, E, accepted, proposal, wets, res, cts=None, Ew=None, Ed=None):
+        """M33 (prereg 2026-10-13 §2.7 as amended §8): the evaluation's `wl` block, per segment -- the branch; sigma's terms as
+        values (`eligibility`, separate from the booked sources); the books from the solver's own result (`segment_books`) with the
+        sub-models' directional volumes (G, the wet wall in / out); the supply-limited condition on every step of the booked march
+        (`pressure`); the correction and the transfer agreement; for a drywell its slices; the host placement per band layer
+        [m^3/d] (`_host_step`'s rule: Ew s / S + Ed u / U; a drywell's slice exchange in its own layers)."""
+        net = self.net
+        ev = self.wl_eval
+        n = net.n
+        el = ev["el"]
+        b = segment_books(net, res, inflow)
+        nr = b.pop("newton_resid_max")
+        G, w_in, w_out = [0.0] * n, [0.0] * n, [0.0] * n
+        pres = {key: [None] * n for key in ("p0", "m_max", "t_max", "q_at", "Qcap_at", "q_end", "Qcap_end", "sign_q", "sign_Qcap", "ok", "slice")}
+        pres["n_steps"], pres["n_viol"] = [0] * n, [0] * n
+        slices, dry_sel = [None] * n, [None] * n
+        for k, mon in self._mon.items():
+            if "stack" in mon:
+                st, sc, hm = mon["stack"], mon["scale"], mon["head"]
+                gi, go = st.gross_in * sc, st.gross_out * sc
+                w_in[k], w_out[k], G[k] = float(gi[hm].sum()), float(go[hm].sum()), float(go[~hm].sum())
+                slices[k] = dict(head=[bool(x) for x in hm], gross_in=[float(x) for x in gi], gross_out=[float(x) for x in go], shares=mon["shares"])
+                hs = np.flatnonzero(hm)
+                if hs.size:
+                    j = int(hs[np.argmax(np.where(np.isfinite(st.m_max[hs]), st.m_max[hs], -np.inf))])
+                    sm = st.summary(j)
+                    for key in pres:
+                        if key in sm:
+                            pres[key][k] = sm[key]
+                    pres["ok"][k] = bool(all(st.n_viol[hs] == 0))
+                    pres["n_viol"][k] = int(st.n_viol[hs].sum())
+                    pres["n_steps"][k] = int(st.n[hs].max())
+                    pres["slice"][k] = j
+                continue
+            sm = mon["wet"].summary(0)
+            for key in pres:
+                if key in sm:
+                    pres[key][k] = sm[key]
+            w_in[k], w_out[k] = sm["gross_in"] * mon["wet_scale"], sm["gross_out"] * mon["wet_scale"]
+            if mon["dry"] is not None:
+                G[k] = float(mon["dry"].gross_out[0] * mon["dry_scale"])
+                dry_sel[k] = mon["dry_dI"]
+        placement = [None] * n
+        if cts is not None and Ew is not None:
+            for k, sg in enumerate(net.segments):
+                if k not in cts:
+                    continue
+                if sg.sid in self.drywells:
+                    placement[k] = [float(x) for x in self.drywells[sg.sid]["E"]]
+                    continue
+                sk, uk = cts[k][4], cts[k][5]
+                if sk is None:
+                    continue
+                wsum, usum = float(sk.sum()), float(uk.sum())
+                lay = np.zeros(len(sk))
+                if wsum > 0:
+                    lay += Ew[k] * sk / wsum
+                if usum > 0:
+                    lay += Ed[k] * uk / usum
+                placement[k] = [float(x) for x in lay]
+        Ep = np.asarray(E if proposal is None else proposal["E"], float)
+        f = lambda a: [float(x) for x in a]
+        return dict(version=1, kind=[s.kind for s in net.segments], branch=list(ev["branch"]), sigma=list(ev["sigma"]),
+                    eligibility=dict(V0=f(el["V0"]), I_dt=f(el["I"] * dt), link_in=f(el["link_in"]), route=[bool(x) for x in el["route"]],
+                                     Ed_prepass=[ev["Ed_pre"].get(k) for k in range(n)], soil_gain_empty=[ev["sg_empty"].get(k) for k in range(n)]),
+                    books=dict(b, G=G, wet_in=f(w_in), wet_out=f(w_out)), pressure=pres,
+                    corrected=[bool(x) for x in (Ep != np.asarray(E, float))],
+                    transfer_gap_m3=f(np.abs(np.asarray(E, float) - np.asarray(accepted, float)) * dt), newton_resid_max=nr,
+                    dry_per_area=dict(prepass=[ev["dry_pre"].get(k) for k in range(n)], selected=dry_sel), slices=slices, placement=placement)
 
     def _fb_iterate(self, dt, r, V, inflow, V_mid, Psi, host_step, q_hat, cells_all, on_fail=None):
         """One iterate of the interface loop (W4b-1d M15), the loop's own body -- shared with W4b-2e M31's map probe, so the two
@@ -1203,6 +1395,8 @@ class Coupler:
                                                       native=(rows[-1].get("native") if rows else None),     # W4b-1d-tol M19 (schema 3)
                                                       rung=(rows[-1].get("attempt") if rows else None), tol_used=(rows[-1].get("tol_used") if rows else None))),
                    capture_diag_m3=(None if hs is None else self._capture_diag(dt, hs, cells_all)))
+        if self.water_limited:                                    # W4b-2w M33 (off: no `wl` key, the record unchanged)
+            rec["wl"] = self._wl_record(dt, inflow, E, accepted, proposal, wets, res, cts=cts, Ew=Ew, Ed=Ed)
         return rec
 
     def _emit(self, ev):
@@ -1227,7 +1421,8 @@ class Coupler:
         """Chunk k is booked: read back, its pending, clock and series written (the sink only)."""
         self._emit(dict(event="chunk_commit", k=int(k), t=float(t0), dt=float(dt), t_end=float(t1), flagged=bool(flagged)))
 
-    def run(self, t_end, rain, V0=None, start=None, src_dir=None, schedule=None, on_chunk_start=None, stop_when=None, probe=None):
+    def run(self, t_end, rain, V0=None, start=None, src_dir=None, schedule=None, on_chunk_start=None, stop_when=None, probe=None,
+            probe_attempt=0):
         """V0: the segments' stored volumes at t = 0 (W4b-1c T2': a drain-down from a filled chain); default empty.
         W4b-1d-diag M18: `start` = a checkpoint() to resume from (the host restored through restore_from(snap, src_dir)
         when it has one, else restore(snap)); `schedule` = the chunk lengths forced (must tile [t_start, t_end] on the
@@ -1235,7 +1430,9 @@ class Coupler:
         W4b-2n M29 (b): `stop_when(k, info)` is asked after every chunk (info: t, flagged, wall_s); a truthy reason ends the
         run there, booked and returned as usual, with `self.stopped` = {reason, t, chunk, flagged} (None: the loop as before).
         W4b-2e M31: `probe` = fn(evaluate, info) is called at the first chunk's attempt 0, once the loop has set it up, and the run
-        returns fn's value with nothing booked (`_probe`); it needs feedback= (typically on a run from a checkpoint)."""
+        returns fn's value with nothing booked (`_probe`); it needs feedback= (typically on a run from a checkpoint).
+        W4b-2w (prereg 2026-10-13 §8-5): `probe_attempt` = the first chunk's attempt at which the probe is called (the earlier
+        attempts run as the loop runs them; default 0, bit-identical); not reached -> ValueError."""
         self.stopped = None
         t_run0 = time.perf_counter()
         if probe is not None and (self.feedback is None or self.prescribed is not None):
@@ -1387,7 +1584,7 @@ class Coupler:
                     snap = host.snapshot() if fb_host else None
                     Psi = {s.sid: np.array(self._far_psi(s.sid), float) for s in net.segments if s.sid in self.subs}
                     V_mid = V.copy()
-                    if probe is not None:                         # W4b-2e M31: the map probe at the first chunk's attempt 0; nothing booked
+                    if probe is not None and halvings == int(probe_attempt):     # W4b-2e M31 (W4b-2w: at the attempt); nothing booked
                         return self._probe(probe, k_chunk, t, dt, r, V, inflow, states0, snap, Psi, q_hat, cells_all)
                     om, r_prev, E_first, converged, hist = float(fb["omega0"]), None, None, False, []
                     om_used = None
@@ -1422,7 +1619,7 @@ class Coupler:
                             self._iter_set(omega_out=float(om))
                         om_used = om
                         r_prev = rvec
-                        V_mid = V_mid + om * (V_mid_out - V_mid)
+                        V_mid = self._fb_update(V_mid, om, V_mid_out)            # W4b-2w M32: projected with WL
                         if fb_host:
                             Psi = {sid: Psi[sid] + om * (Psi_out[sid] - Psi[sid]) for sid in Psi}
                             host.restore(snap, reason="feedback"); n_rest += 1
@@ -1435,6 +1632,8 @@ class Coupler:
                     if fb_host:
                         host.restore(snap, reason="feedback"); n_rest += 1
                     dt, halvings = dt2, halvings + 1
+                if probe is not None:
+                    raise ValueError(f"probe_attempt {probe_attempt}: the first chunk ended at attempt {halvings}")
                 fb_flag = not converged
                 if arch and self.fb_iterates:
                     self._iter_accept(fb_flag)                    # the selected iterate: the last one run (booked at the chunk commit)

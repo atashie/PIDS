@@ -1087,7 +1087,8 @@ def read_iterates_jsonl(path):
 
 def coupler_for(cfg, kind, S_drain, host, far="ring", r_out=R_OUT, refine=1.0, entry_gate=True, mapping="band", submodel_dt_frac=1.0 / 64,
                 elevation=False, profile="continuous", picard=None, drain_down=None, feedback=None, archive_iterates=False, prescribed=None,
-                capacity_law="registered", min_chunk_frac=None, contact="lumped", rain_schedule=None, extra_switches=(), chain_kw=None):
+                capacity_law="registered", min_chunk_frac=None, contact="lumped", rain_schedule=None, extra_switches=(), chain_kw=None,
+                water_limited=False):
     """The coupled run's Coupler on `host` (run_coupled's construction; W4b-1e M21 builds its fixed-history coupler here with
     `prescribed`, so the two cannot drift apart). Returns (coupler, net, chain info, rain, drain_down?). W4b-2 B1:
     `rain_schedule` ((t0, t1, rate), ...) replaces the single storm (None: `rain_of`, switch [STORM], bit-identical);
@@ -1112,7 +1113,8 @@ def coupler_for(cfg, kind, S_drain, host, far="ring", r_out=R_OUT, refine=1.0, e
                 capacity_law=capacity_law,                                # W4b-1f M24 ('registered' = the recorded runs)
                 min_chunk_frac=min_chunk_frac, footprint_sealed=bool(getattr(cfg, "seal_footprint", False)),   # W4b-1g M25, M23
                 contact=contact,                                          # W4b-1g K1 ('lumped' = the recorded runs)
-                drywells=info.get("drywells"))                            # W4b-2 M5 (None = no drywell)
+                drywells=info.get("drywells"),                            # W4b-2 M5 (None = no drywell)
+                water_limited=water_limited)                              # W4b-2w M32 (False = the registered contact)
     return c, net, info, rain, dd
 
 
@@ -1120,7 +1122,8 @@ def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, ent
                 submodel_dt_frac=1.0 / 64, elevation=False, profile="continuous", picard=None, drain_down=None, feedback=None,
                 archive_iterates=False, checkpoints=False, start=None, src_dir=None, schedule=None, t_end=None, host_tol_factor=1.0,
                 ic=None, capacity_law="registered", min_chunk_frac=None, contact="lumped", rain_schedule=None, extra_switches=(),
-                top_cells=None, chain_kw=None, incremental=False, stop_flagged=None, wall_cap_s=None, stop_t=None, log_header=None, probe=None):
+                top_cells=None, chain_kw=None, incremental=False, stop_flagged=None, wall_cap_s=None, stop_t=None, log_header=None, probe=None,
+                water_limited=False, probe_attempt=0):
     """One coupled run (prereg §2): the pond-only drain with the ladder, the adaptive chunk on the extrapolated
     inflow with the 5 % margin, snapped to the rain switch, one clock; the chain with the two-part wall and the
     exchange correction; the far-field option `far` (ring | kernel | ring_uniform | ring_1m). `refine` scales the
@@ -1137,7 +1140,8 @@ def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, ent
     iterates.jsonl is the IterateLog event stream (every evaluation written as it completes; `log_header` adds the
     caller's identity, e.g. a start checkpoint's path and digest); W4b-2n's own runs wrote schema 1 at chunk starts.
     W4b-2e M31: `probe` = fn(evaluate, info) is handed to Coupler.run (the map probe at the first chunk's attempt 0); the run
-    books nothing and run_coupled returns (dict(probe=fn's value, wall_s), None, host) with no archive written."""
+    books nothing and run_coupled returns (dict(probe=fn's value, wall_s), None, host) with no archive written.
+    W4b-2w: `water_limited` (M32) is handed to the Coupler; `probe_attempt` to Coupler.run (the probe at that attempt)."""
     if probe is not None and (incremental or checkpoints or top_cells is not None):
         raise ValueError("probe= books nothing: no incremental stream, checkpoints or top-cell series")
     if incremental and not archive_iterates:
@@ -1149,7 +1153,7 @@ def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, ent
                                          submodel_dt_frac=submodel_dt_frac, elevation=elevation, profile=profile, picard=picard,
                                          drain_down=drain_down, feedback=feedback, archive_iterates=archive_iterates, capacity_law=capacity_law,
                                          min_chunk_frac=min_chunk_frac, contact=contact, rain_schedule=rain_schedule,
-                                         extra_switches=extra_switches, chain_kw=chain_kw)
+                                         extra_switches=extra_switches, chain_kw=chain_kw, water_limited=water_limited)
     t_end = (T_DD if dd else T_END) if t_end is None else float(t_end)
     storm_end = STORM if rain_schedule is None else schedule_end(rain_schedule)
     on_start = None
@@ -1180,7 +1184,7 @@ def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, ent
                  else Coupler_stop_rule(consecutive=stop_flagged, wall_cap_s=wall_cap_s, t_stop=stop_t))
     if probe is not None:
         got = c.run(t_end=t_end, rain=rain, V0=(net.V_max() * float(drain_down) if (dd and start is None) else None), start=start,
-                    src_dir=src_dir, schedule=schedule, probe=probe)
+                    src_dir=src_dir, schedule=schedule, probe=probe, probe_attempt=probe_attempt)
         return dict(probe=got, wall_s=time.perf_counter() - t0), None, host
     res = run_logged(c, ilog, t_end=t_end, rain=rain, V0=(net.V_max() * float(drain_down) if (dd and start is None) else None),
                      start=start, src_dir=src_dir, schedule=schedule, on_chunk_start=on_start, stop_when=stop_when)
