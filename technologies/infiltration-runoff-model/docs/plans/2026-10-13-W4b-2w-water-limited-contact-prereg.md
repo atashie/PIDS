@@ -14,7 +14,9 @@ record §13.3. This package is the review's pathway steps 2–4:
 **Approved by Arik 2026-10-13:** "proceed", on the reply that ended "Next (your call): pre-register one water-limited
 contact that makes 'empty network with supply' a valid state at exactly V = 0, with no hidden minimum volume".
 
-**Status:** FINAL when committed. Deviations go in §7 before the affected gate or reading is evaluated.
+**Status:** FINAL when committed. Deviations go in §7 before the affected gate or reading is evaluated. **Amended
+2026-10-13 before the build on the Codex review of the registration** (`validation/sanity/W4b-2w_prereg_critical_review__2026-10-13.md`,
+untracked): the amendments are §8; the originals are kept with markers.
 
 **Label.** W4b-2w ("the water-limited contact"). One candidate, a setting that is off by default. **W4b-2 does not pass
 and W5-i is not readable; both stand.** No W4b-2, W5-i, W4b-2n or W4b-2e gate or reading is re-read. The 0.95 clamp stays
@@ -144,7 +146,8 @@ a fresh directory (an existing one is moved aside, never overwritten). A JSON, o
 
 `Coupler(water_limited=False)` is the default, and it is bit-identical to the current code. `water_limited=True` needs
 the interface loop (`feedback=`), mapping "layers" and contact "lumped" (channels and drywells). Any other configuration
-is refused (a ValueError). Nothing else changes:
+is refused (a ValueError). *(Amended 2026-10-13, §8-4: it also requires a sub-model, `exchange_correction=True`, and
+`entry_gate=True` if any channel has a sub-model.)* Nothing else changes:
 - `FEEDBACK_1D` (ω0 0.5, clamp (0.05, 1.5), max_iter 8, tol_p, on_limit "halve", max_halvings 2, host True);
 - the pending-delivery convention, the chunk rule, the host tolerance (factor 1) and the stop rules;
 - the head branch, the fringe, the solver (its cap, its clip, its link treatment), `_correct` and the host step.
@@ -164,7 +167,8 @@ exactly 0, with no threshold or floor:
 1. the chunk-start storage V_k > 0;
 2. the prescribed inflow I_k > 0 (the pending delivery plus any `supply`);
 3. a network transfer into k at the trial heads h(V⁺): a link flow toward k, or k being the `overflow_to` target of a
-   segment whose V⁺ ≥ V_max;
+   segment whose V⁺ ≥ V_max; *(amended 2026-10-13, §8-3: σ is an eligibility test, not a booked source; (b) is route
+   eligibility to the solver's sink through full targets, a Boolean)*
 4. **the soil's gain through k's dry wall.** The segment's empty-branch advance booked water into the fill: Ed_k < 0 for
    a channel, or any seepage slice with E < 0 for a drywell.
    - Term 4 is known only after the advance. The evaluation therefore runs the empty branch for every segment with
@@ -172,7 +176,9 @@ exactly 0, with no threshold or floor:
    - If term 4 is positive, that segment's sub-models are restored to the chunk start and re-advanced on WL, before the
      network solve.
    - The dry part's per-area advance is the same in both branches (F1: the same boundary, the same far pressure), so
-     term 4 does not depend on which branch measured it.
+     term 4 does not depend on which branch measured it. *(Amended 2026-10-13, §8-3: this stands for channels, per area
+     and not in total; it is false for drywells, whose zero-depth head changes the bottom slice's kind and whose slices
+     share one step. Term 4 is not applied to drywells in this package.)*
 
 **σ is a function of the trial and the chunk's inputs only:** the trial, V, the inflow and the restored sub-model state.
 So re-evaluating a retained state reproduces its branch. It carries no branch label from earlier iterates or chunks.
@@ -206,6 +212,9 @@ For a nonnegative result this is the registered update, bit for bit.
 
 V_end,k − V_k = I_k·dt + L_in,k − L_out,k − Q_out,k − O_k − R_k − A_k·dt
 
+*(Amended 2026-10-13, §8-1: R split into gross R_in and R_out; directional link volumes from the substep increments
+split by sign; outlets mapped to their segments.)*
+
 where:
 - L_in / L_out are the gross link volumes into and out of k (`link_cum`, i → j positive);
 - Q_out is the outlet volume, O the overflow and R the routed excess;
@@ -213,26 +222,31 @@ where:
 
 **The directional transfers:**
 - the soil-to-fill gain through the dry wall: G_k = −Ed,k·dt ≥ 0;
-- the fill-to-soil transfer through the wet wall: Ew,k·dt.
+- the fill-to-soil transfer through the wet wall: Ew,k·dt. *(Amended 2026-10-13, §8-3: Ew is a net; the gross
+  directional transfers per part come from each sub-model step split by sign.)*
 
 Each is booked once. G enters the network balance only inside the net A, never as inflow. So the soil supply is not
 double counted, and it is distinct from the network's return to the surface (O, R).
 
 **Ownership.** The cap is per segment and per substep. A segment cannot take more than its own storage plus its own
 inflow. So A_k·dt ≤ V_k + I_k·dt + L_in,k, and no chain-wide redistribution is possible. RC's drywell, with no supply,
-takes 0.
+takes 0. *(Amended 2026-10-13, §8-1: the bound omitted routed inflow and rejects a conservative routed-only receiver;
+it is A_k·dt ≤ V_k + I_k·dt + L_in,k + R_in,k.)*
 
 **Two discretisation facts, stated (not changed):**
 - **The cap excludes same-substep link inflow.** A segment fed only by links ends the chunk holding up to its last
-  substep's link inflow. That water is booked in V, not lost.
+  substep's link inflow. That water is booked in V, not lost. *(Amended 2026-10-13, §8-1: routed inflow too; and only
+  when the capacity exceeds the transfer inflow on every substep.)*
 - **The solver's clip of V to [0, V_max]** after its Newton solve. The balance above shows it inactive. A per-segment
-  balance residual above 1e-12 m³ is an active clip, and it is reported and booked.
+  balance residual above 1e-12 m³ is an active clip, and it is reported and booked. *(Amended 2026-10-13, §8-1: a residual above 1e-12 m³ is a balance failure, attributed from the recorded clip
+  volume and Newton residual.)*
 
 ### 2.5 Within-chunk depletion and onset: which volume, and the timing approximation
 
 - **The branch is chosen once per evaluation, on the mid-chunk trial V⁺.** It holds over the whole chunk.
 - **Within the chunk, complementarity holds on the substep-end volume:** the substep cap gives either E_eff = C_k or
-  V_{n+1} = 0. The one exception is the link lag above.
+  V_{n+1} = 0. The one exception is the link lag above. *(Amended 2026-10-13, §8-1: this holds only for a segment with no
+  transfer in or out in the substep.)*
 - **Depletion** (V_k > 0, emptying in the chunk). The fixed point has V_mid = V_k/2 > 0, so the contact is the head
   contact at that depth. The cap resolves the emptying in volume at the substep scale; the contact's area and head stay
   frozen at the mid-chunk depth.
@@ -254,7 +268,9 @@ takes 0.
   where ψ_0 is the wall cell's pressure and φ is the Kirchhoff potential. Q_cap is the head-p0 face flux at the current
   state. If q exceeded it, the soil would need a pond to take the supply.
 - **It is evaluated at the chunk end.** Under a constant flux into a wetting soil the face pressure rises, so the chunk
-  end is the binding time. T2 checks this on the mock, step by step.
+  end is the binding time. T2 checks this on the mock, step by step. *(Withdrawn 2026-10-13, §8-2: the review's
+  counterexample, reproduced, has 18 of 82 steps in violation while the end passes. The condition is checked on every
+  accepted step of the booked march, with the signed margin.)*
 - For a drywell, the same test applies per head slice, on the stack's discretisation.
 
 **Why the zero-depth limit of the existing contact, fringe included.** WL's area must equal the head branch's as d → 0⁺.
@@ -273,6 +289,9 @@ With WL on, every iterate record (and its stream event) gains a `wl` block. With
 - **σ's four terms as values:** V_k, I_k·dt, the trial transfer into k [m³/d], and the empty branch's dry-wall gain per
   unit area;
 - **p0, q, Q_cap at the chunk end:** for WL segments and for corrected head segments. Per head slice for a drywell;
+  *(amended 2026-10-13, §8-2: the step-wise maximum signed margin, its time and its segment / slice, with the endpoint
+  values as diagnostics; §8-3: `wl.eligibility` separate from `wl.books`; §8-1: the solver's gross routed volumes, clip
+  volume and Newton residual)*
 - **the host placement per band layer** [m³/d] for WL segments;
 - **the books over the chunk:** V_k, I_k·dt, L_in, L_out, Q_out, O, R, G, Ew·dt, A·dt, V_end, and the balance residual.
 
@@ -286,12 +305,14 @@ lists, its probe stage and its stop rule.
 
 **Tests** (`network/tests/test_w4b2w.py`), written before the code:
 1. **The setting:** off is bit-identical to the current code on records, series and ledger, on the W4b-2e mock and on
-   every existing feedback test. On is refused outside its configuration.
+   every existing feedback test. On is refused outside its configuration. *(Amended 2026-10-13: §8-4's prerequisites, one
+   refusal test each; the added solver and sub-model diagnostics of §8-6 covered by the bit identity.)*
 2. **Continuity:** at V = 0 with σ = 1, WL's contact tuple equals the head contact's at the smallest positive V whose
    depth rounds to 0, bit for bit, for a channel and a drywell.
 3. **The projection:** an update that would give V_mid < 0 gives 0, and every nonnegative update is unchanged.
 4. **σ:** each term alone switches a segment at V⁺ = 0 from empty to WL, and with all four terms zero it stays empty.
-   Term 4 re-advances only the segments it selects, from their restored state.
+   Term 4 re-advances only the segments it selects, from their restored state. *(Amended 2026-10-13, §8-3: the channel dry
+   model's per-area advance bit-identical between the branches; term 4 not applied to a drywell.)*
 5. **The mock transition gates T1–T9** (§3.1).
 6. **The readings** (§3) on synthetic inputs, one case per class, including each admissibility clause failing alone.
 7. **The stages** refuse an existing output.
@@ -310,6 +331,8 @@ re-evaluation on the local map.
   registered bound;
 - **an admissible contact** (§3.5 N2's clause (d));
 - **ownership** (§2.4);
+- *(added 2026-10-13: the transfer agreement, §8-4; the pressure check on every step, §8-2; ownership with R_in, §8-1;
+  the balances computed from the solver's books, independently of the selector's fields, §8-6)*
 - **reproducible re-evaluation:** the probe at the retained (V_mid_in, Ψ_in), from the chunk's checkpoint, equals the
   retained record on M0's coupled fields plus `wl`, bit for bit.
 
@@ -323,8 +346,13 @@ Every T case also asserts that it is not vacuous: the stated phenomenon occurs.
 | T4 initially ponded, depletion | V0 > 0 chosen in B so the fill empties within chunk 0 (asserted), supply 0 and then Q below capacity | chunk 0: head at V_mid > 0, V_end = 0, cap bound, corrected. The next chunk: "empty" without supply, "wl" with it. Timing error vs 8 sub-chunks reported |
 | T5 soil-to-fill gain | no prescribed supply; the dry sub-models set wet at the wall (seeping), the wet ones dry, chosen in B so that the gain G is below the WL capacity (asserted) | σ by term 4 only; "wl" with G > 0, A = 0 net, wet wall = G, V_end = 0. With WL off the same set-up flags or returns to the empty branch (asserted) |
 | T6 interruption and rewetting | supply on (chunks 0–1), off (2–3), on (4–5), below capacity | branches wl, wl, empty, empty, wl, wl; no flag; the run's ledger closes |
-| T7 asymmetric links | supply on segment 0 only: (a) above its capacity, (b) below it | (a) segment 1 gets σ by term 3 and holds at most its last substep's link inflow; segments with no source have A = 0 exactly. (b) segment 0 "wl", every other segment "empty", A = 0 (no redistribution) |
+| T7 asymmetric links | supply on segment 0 only: (a) above its capacity, (b) below it | (a) segment 1 gets σ by term 3 and holds at most its last substep's link inflow; segments with no source have A = 0 exactly. (b) segment 0 "wl", every other segment "empty", A = 0 (no redistribution) *(amended 2026-10-13, §8-1: "at most its last substep's inflow" only when its capacity exceeds the transfer inflow on every substep)* |
 | T8 the drywell | the channel + drywell mock (`test_w4b2._dw_coupler`), supply into the drywell below its capacity | the drywell "wl" (its zero-depth head slices), A = I to rounding, V_end = 0, the supply-limited condition per head slice |
+| T2b *(added 2026-10-13, §8-2)* the monitor | the review's sub-model counterexample (planar loam, ψ_i −0.02 m, far −150 m, q 1e-5, p0 −0.03125 m, 0.003472 d) | 18 of 82 steps in violation, the maximum +2.00225 at t 2.64e-6 d, the endpoint passing (Q_cap 12.9472) |
+| T5b *(added 2026-10-13, §8-3)* the wet part's soil-to-fill direction | a channel's wet model wetter than p0 at the wall, its dry model dry, no supply | "empty", bit-identical to WL off; not vacuous: the WL wet face flux at the restored state points soil → fill |
+| T7c *(added 2026-10-13, §8-1)* the routed-only receiver | (a) the review's solver case; (b) `_dw_coupler` with the drywell full and supplied, channel 0 empty | (a) R_in 1e-3, A·dt 9e-4, V_end 1e-4 m³, the amended ownership holding and the original failing; (b) channel 0 route-eligible, R_in > 0, the gates hold |
+| T8b *(added 2026-10-13, §8-3)* the drywell slice that changes kind | the bottom slice's wall cell between h_ae,f and −0.03125 m, the others dry, no supply | σ4 not applied: "empty", bit-identical to WL off; not vacuous: the face law reverses at that state |
+| T8c *(added 2026-10-13, §8-3)* mixed-sign head slices | a ponded drywell with at least two head slices, one wall cell wetter than its p and one drier | the gross directional books per slice sum to the net, each booked once; if the cap binds, the per-slice shares reported, any reversal named |
 | T9 untouched states | the P1′ drain-down and the M-mock runs (fills ponded throughout; asserted: no iterate with V_mid ≤ 0) | WL on is bit-identical to WL off on records (without `wl`), series and ledger |
 
 ### 3.2 I — identity with WL off (`W4b2w_I_fo.json`, `W4b2w_I_rc.json`; gate)
@@ -352,7 +380,8 @@ on every segment, W4b-2e F3), so WL must not touch it. The local records at the 
 (`M_<w>/probe_records.json`) on M0_LOCAL. The coupled record at s = 1e-6 must equal W4b-2e's on M0_COUPLED. If not, the
 window's M readings are "not readable (identity)".
 
-**M1′, the local map at zero.** It reads **"admissible at zero"** when, at s = 0, all of these hold:
+**M1′, the local map at zero.** It reads **"admissible at zero"** when, at s = 0, all of these hold: *(label amended 2026-10-13, §8-5: "locally
+consistent at zero"; the clauses unchanged)*
 - every channel with inflow > 0 is "wl";
 - V_out = 0 on every channel;
 - A = I on every channel, to rounding (|A − I| ≤ 1e-12·I);
@@ -364,6 +393,8 @@ Otherwise it reads **"jump at zero"**, with the failing condition named. W4b-2e'
 **M2′, the coupled map at zero.** J′ = max_j |Ψ_out,j(0) − Ψ_out,j(1e-6)|.
 - **"continuous":** J′ ≤ tol_p.
 - **"discontinuous at zero":** otherwise.
+
+*(Labels amended 2026-10-13, §8-5: "no jump on this ray" / "jump on this ray"; the threshold unchanged.)*
 
 W4b-2e's J was 0.0653 m (FO) and 0.187 m (RC).
 
@@ -391,8 +422,11 @@ branch vector, ω and the fill / far split of the residual.
     end. V_end may be positive only up to its last substep's link inflow, and that is reported;
   - every "head" segment has V⁺ > 0;
   - every "empty" segment has all σ terms 0, A = 0 and V_end = 0.
-- **(e) ownership:** A_k·dt ≤ V_k + I_k·dt + L_in,k + 1e-12 m³ for every segment.
-- **(f) re-evaluation:** the probe's record equals the retained record on M0_COUPLED plus `wl`, bit for bit.
+- **(e) ownership:** A_k·dt ≤ V_k + I_k·dt + L_in,k + 1e-12 m³ for every segment. *(Amended 2026-10-13, §8-1: + R_in,k.)*
+- **(f) re-evaluation:** the probe's record equals the retained record on M0_COUPLED plus `wl`, bit for bit. *(Amended
+  2026-10-13, §8-5: at the retained attempt's state, duration and inflow.)*
+- *(Added 2026-10-13. To (c): the transfer agreement, §8-4. To (d): the pressure check on every step for WL and corrected
+  head segments, §8-2, and the transfer lag's condition, §8-1. **(g) exact zero realized**, §8-5.)*
 
 Otherwise it reads **"not admissible"**, with the failing clauses named.
 
@@ -400,7 +434,7 @@ The coupler ledger's host / coupler residual is reported against C's, and gates 
 under separate study (W4b-2e record §10.4).
 
 **N3, against the reference (C's retained iterate, `~/parflow-runs/w4b2e/C_<w>/iterates.json`).** The two share k\*'s
-start state, dt and forcing.
+start state, dt and forcing. *(Amended 2026-10-13, §8-5: only at attempt 0; otherwise "unmatched (attempt a)".)*
 - **"agrees with the reference":** every segment's accepted volume equals C's within 1e-12 m³, and
   max_j |Ψ_out,j − Ψ_out,j(C)| ≤ 2e-5 m (0.1 tol_p).
 - **"differs":** otherwise, reported per segment and per component.
@@ -419,9 +453,11 @@ window end. This covers the first-wetting chunks where the registered loop conve
 candidate's own schedule.
 
 - **A1:** per chunk, N1's classes and costs.
-- **A2:** per chunk, N2's clauses (a)–(e). Clause (f) is N's.
+- **A2:** per chunk, N2's clauses (a)–(e). Clause (f) is N's. *(Amended 2026-10-13, §8-5: and (g).)*
 - **A3, against D on the matched chunks.** These are the chunks before D's first halving: FO 14–16, RC 14–15. The start
-  state, dt and forcing match at the first of them. Each later one's inflow is the previous chunk's capture.
+  state, dt and forcing match at the first of them. Each later one's inflow is the previous chunk's capture. *(Amended
+  2026-10-13, §8-5: matched start and end times asserted first, else "unmatched (schedule)"; the inflow and capture
+  differences reported.)*
   - **"agrees with D":** per chunk, |ΣA·dt − ΣA_D·dt| ≤ 1e-6 × ΣA_D·dt, and max_j |Ψ_out,j − Ψ_out,j(D)| ≤ 2e-5 m.
   - **"differs":** otherwise.
 - **A4:** the books, as N4 (reported).
@@ -429,7 +465,8 @@ candidate's own schedule.
 ### 3.7 The combined reading, per window
 
 - **"admissible candidate":** I and R pass; M′0 passes, M1′ reads "admissible at zero" and M2′ "continuous"; N1
-  converts at attempt 0, N2 is admissible; and every A chunk converts (at any attempt) with A2 admissible.
+  converts at attempt 0, N2 is admissible; and every A chunk converts (at any attempt) with A2 admissible. *(Amended
+  2026-10-13, §8-5: the labels "locally consistent at zero" and "no jump on this ray"; N2 and A2 include (g).)*
 - **Otherwise:** "not admissible (…)", naming the first failing piece in the order T, I, R, M, N, A.
 
 N3 and A3 are reported beside the combined reading. They say whether WL changes the converged first-wetting results
@@ -441,11 +478,13 @@ beyond the interface tolerance. They are not part of admissibility.
 - **P2.** I passes on both windows. (High.)
 - **P3.** R passes on both windows. (High.)
 - **P4.** M′0 passes. M1′ reads "admissible at zero" and M2′ "continuous" on both windows, with J′ < 1e-6 m. (High.)
+  *(Labels renamed 2026-10-13, §8-5; the content unchanged.)*
 - **P5.** N1: k\* converts at attempt 0 in exactly 3 evaluations on both windows, with the fill residual exactly 0 on
   every iterate. (High: F2. Under WL the accepted exchange and its placement are the same on every iterate. The dry
   chunks show the same 3-iterate pattern: the residual halves at ω0 = 0.5, then Aitken's ω = 1.000 lands on it.)
   Also: max |ΔΨ_out| across the three iterates < 1e-9 m. (Moderate: the corrected Ew can differ at rounding between
-  iterates, because the sub-model's adaptive steps depend on Ψ.)
+  iterates, because the sub-model's adaptive steps depend on Ψ.) *(Basis amended 2026-10-13, §8-5: it also needs
+  identical accepted layer forcing, a constant relevant map and the predicted Aitken steps; the prediction unchanged.)*
 - **P6.** N2 reads "admissible" on both windows. (Moderate: the supply-limited condition at the chunk end is untested
   natively.)
 - **P7.** N3 reads "agrees with the reference" on both windows. (High.) Also: max |ΔΨ_out| < 1e-6 m. (Moderate.)
@@ -466,10 +505,11 @@ A miss stays a miss.
      registered common physical endpoints.
    - Then the resolved first-wetting comparison and the ladder (step 6).
 2. **N2 fails the supply-limited condition** (q > Q_cap at the chunk end, while the chunk-mean capacity exceeds the
-   supply). The chunk-mean capacity hides an onset within the chunk. The timing treatment (§2.5) then has to change:
+   supply). *(Amended 2026-10-13, §8-2: q > Q_cap on any step of the booked march.)* The chunk-mean capacity hides an onset within the chunk. The timing treatment (§2.5) then has to change:
    substeps, or a chunk split with forcing-preserving delivery. That is registered next.
 3. **N1 does not convert, or converts slowly.** This contradicts F2, so it is diagnosed from the trace (the branch
-   vectors, σ, the far split) before anything else.
+   vectors, σ, the far split) before anything else. *(Amended 2026-10-13, §8-5: it does not by itself contradict F2; it
+   is diagnosed against the three further premises first.)*
 4. **R, I or M′0 fails.** WL, or the build, touches what it must not. This is a construction failure: it is found and
    fixed, logged as a deviation, and the stage is rerun.
 5. **Admissible, but N3 or A3 "differs".** WL changes the converged results beyond the interface tolerance where the
@@ -496,6 +536,8 @@ per window. A capped run is "cost-limited". **Total predicted:** ≈ 12 min of r
 - Run directories are fresh, and a JSON once written is not rewritten.
 - Long stages run under `caffeinate -s -i` on AC power (`pmset -g batt` checked first).
 - Nothing is pushed.
+- *(Added 2026-10-13, §8-6: a failed expectation about the reused solver, correction or sub-model is a finding, and the
+  reused code is not changed to pass a test; the balances come from the solver's books, independent of the selector.)*
 
 **The regression rule** (review §6): bit identity is required only where WL leaves both the contact and the iteration path
 untouched: I (WL off), R, M′0 and T9. Elsewhere the comparisons are prospective (N3, A3), and an expected solver
@@ -514,4 +556,232 @@ difference is not a physical regression.
 
 ## 7. Deviations
 
-None.
+None. (The amendments before the build are §8; nothing has been built or run.)
+
+## 8. Amendments before the build (the Codex review of the registration, 2026-10-13)
+
+Codex reviewed commit `49c1808` (`validation/sanity/W4b-2w_prereg_critical_review__2026-10-13.md`, untracked, Codex's
+file). Its recommendation: "proceed with this candidate after a small specification amendment, before implementing its
+gates or running native cases". Four counterexamples and two configuration facts were reproduced here on the actual
+network solver, sub-model and drywell stack (the integration record
+`validation/sanity/W4b-2w_prereg_review_integration__2026-10-13.md`). **Nothing has been built or run.**
+
+The amendments below REPLACE the marked clauses; the originals stay in place with markers. These are amendments of a
+registration before its build, not §7 deviations. **Unchanged:** the candidate (WL at d = 0 for eligible empty segments,
+the projected update), the stages and their order, the stop rules, the costs (nothing added runs natively), the content
+of every prediction P1–P8, and every threshold of the original gates. Gates are only added or made stricter, except
+ownership (8-1), whose original bound rejected a conservative state.
+
+### 8-1 (finding 2, HIGH) — routed inflow in the books and in ownership; the transfer lag; a balance failure's cause
+
+**Reproduced** on `NetworkSolver`: two unlinked channels (L 0.2, w 0.25, D 0.3 m, n_f 0.4), the donor full, `overflow_to`
+{0: 1}, donor inflow 0.1 m³/d, receiver proposal 1 m³/d, ten 0.001 d substeps. The receiver received 1.0e-3 m³ routed
+(1e-4 per substep), accepted 9.0e-4 m³ (0 at the first substep, 1e-4 at each later one) and ended at 1.0e-4 m³. The
+global residual is −2.17e-19 m³; the receiver's local balance with signed R closes to −2.4e-18 m³. **The registered
+ownership bound V + I·dt + L_in = 0 rejects this conservative state.** `routed_cum` is signed per segment (+ donor,
+− receiver).
+
+**The local balance** (replaces §2.4's):
+
+ΔV_k = I_k·dt + L_in,k + R_in,k − L_out,k − R_out,k − Q_out,k − O_k − A_k·dt.
+
+- **L_in / L_out:** each substep's per-link increment of `link_cum` (i → j positive), split by sign *before* summing:
+  a positive increment is out of i and into j. The final signed cumulative value is not used (it loses reversals).
+- **R_in / R_out:** the build adds per-substep gross routed volumes to the solver's result, `routed_in_cum` (received
+  as a sink) and `routed_out_cum` (sent as a donor). The signed `routed_cum` nets a segment that is both in one substep.
+- **Q_out:** each outlet's volume booked to its owning segment through `net.outlets` (segment index, outlet).
+- **O:** the overflow a full sink keeps (`overflow_cum`).
+
+**Ownership** (replaces §2.4's and N2(e)):
+
+A_k·dt ≤ V_k + I_k·dt + L_in,k + R_in,k + 1e-12 m³.
+
+**The transfer lag** (replaces §2.4's first discretisation fact). The cap reserves V_n/dt_s + I only. Link *and routed*
+inflow of the same substep are not in it.
+- A transfer-fed segment whose capacity exceeds its transfer inflow on every substep ends holding at most its last
+  substep's transfer inflow.
+- One whose transfer inflow exceeds its capacity accumulates the excess. That is onset, and the fill residual sees it.
+- N2(d)'s and T7's "at most its last substep's link inflow" carry this condition and cover routed inflow.
+
+**Complementarity** (replaces §2.5's second bullet). "E_eff = C_k or V_{n+1} = 0" holds for a segment with no transfer
+in or out in the substep.
+- With a transfer in: the lag above.
+- With an exit (link out, outlet, overflow): the cap does not reserve it, so the Newton's V ≥ 0 clamp or the final clip
+  can bind. The balance gate and the clip record (below) see it.
+
+**A balance failure** (replaces "A per-segment balance residual above 1e-12 m³ is an active clip"). A residual above
+1e-12 m³ is a balance failure. Newton nonconvergence, a book error or the clip can each cause it. The build adds two
+diagnostics to the solver's result: per substep and segment, the clip's volume (`clip_cum`: V after the clip minus V
+from the Newton solve), and per substep the final Newton residual over its tolerance (`newton_resid`). The failure is
+attributed from them. None of the added solver fields changes a result (test 1's bit identity covers them).
+
+**Added T case T7c, the routed-only receiver.**
+- (a) The review's case on the solver: R_in = 1e-3 m³, A·dt = 9e-4 m³, V_end = 1e-4 m³, the balance ≤ 1e-12 m³. The
+  amended ownership holds; the original bound fails (asserted, so the amendment itself is tested).
+- (b) The coupled case on `test_w4b2._dw_coupler` (`overflow_to` {1: 0}): the drywell full and supplied, channel 0
+  empty. Channel 0 is route-eligible (8-3), R_in > 0 (asserted: not vacuous), and the T gates hold.
+
+### 8-2 (finding 3, HIGH) — the pressure condition on every step of the march, not at its end
+
+**Reproduced** on `RadialRichards` (the `_dw_coupler` loam, planar, r_w 0.1 m, r_out 0.12 m, 12 cells, ψ_i −0.02 m,
+far Dirichlet −150 m, wall flux q = 1e-5, p0 −0.03125 m, to 0.003472 d): 82 accepted steps, 0 failed.
+- Q_cap = −2.00223 at the first step and 12.9472 at the last.
+- **18 of 82 steps have q > Q_cap**, the last at t 7.0e-5 d. The maximum q − Q_cap is +2.00225, at t 2.64e-6 d.
+- The wall cell went from −0.0200 m to −0.2505 m: it drained to the dry far boundary under a constant positive flux.
+
+**§2.6's "It is evaluated at the chunk end … the chunk end is the binding time" is withdrawn.** The condition is now
+checked on every accepted step of the march that produces the booked state. That is the corrected march where `_correct`
+re-advanced the segment, and the proposal's march otherwise.
+- **Per step i:** the signed margin m_i = q_i − Q_cap,i.
+  - q_i is the step's actual wall face flux Q[0]: the flux wall's value when corrected; the head flux when not, which
+    equals Q_cap,i bit for bit.
+  - Q_cap,i = −A_wall (φ(ψ_0,i) − φ(p0)) / d_w, at the step's end state.
+- **It passes iff** max_i m_i ≤ 1e-9 · max(|q_i|, |Q_cap,i|), a numerical comparison tolerance.
+- **Archived:** the maximum signed margin, its time and its segment / slice; the endpoint values (diagnostics only);
+  the sign classes of q and of Q_cap at the maximum (negative / zero / positive). No ratio q / Q_cap is used anywhere.
+- **Applied to** WL segments, and to corrected head segments at their own head (Σ s·p / S; per head slice for a
+  drywell).
+- **Built as** a monitor on the sub-models' accepted steps (`RadialRichards` and the stack): no extra solve, no change to
+  the march (test 1's bit identity covers it). It needs no native host solve.
+- N2(d) and every T case use it; T2's step-by-step clause becomes the general gate.
+
+**Added T case T2b, the monitor's own test:** the review's counterexample above. The monitor reports 18 of 82 steps in
+violation and the maximum +2.00225 at t 2.64e-6 d, while the endpoint value passes (Q_cap 12.9472).
+
+### 8-3 (finding 4, HIGH) — σ is an eligibility test; the booked sources are the selected branch's; drywells; directions
+
+**Reproduced** on `test_w4b2._dw_coupler`:
+- At V = 0 all 43 slices are seepage at h_ae,f = −0.0689655 m. At the zero-depth limit the bottom slice (centre 0.03125
+  m above the bed) is head at −0.03125 m, wet fraction 0.023256; at V = 1e-15 m³ the head is −0.03125 m to 5e-14 m.
+- At a wall cell of −0.0501078 m the implemented face law gives −0.7017 (soil → fill) under the seepage face, and
+  +0.8956 (into the soil) under the zero-depth head.
+- The stack advances its slices with one common adaptive step on the worst column's Newton count
+  (`PlanarStack.advance`). So a slice's march depends on the other slices' boundary kinds.
+
+**σ decides the branch; it does not book anything.** The transfers booked are the selected branch's. The record keeps the
+two apart: `wl.eligibility` holds σ's four terms; `wl.books` holds the booked V, I·dt, L_in, R_in and G.
+
+**Term 3** (replaces §2.2's):
+- (a) the link flow toward k at the trial heads h(V⁺) is positive (a rate, recorded); or
+- (b) **route eligibility:** k is the solver's sink (`_sink`, through full targets) of a segment with V⁺ ≥ V_max. This
+  is a Boolean, recorded as one, never as a rate.
+
+A route-eligible segment can receive nothing, when its donor has no excess or is draining. It is then WL with A = 0
+exactly and V_end = 0, recorded as "eligible, unsupplied".
+
+**Term 4 for a channel.** The dry model's gain, Ed_k < 0 in the empty prepass.
+- The dry model is a separate `RadialRichards`. In the WL branch it has the same boundary (seepage at h_ae,f, since
+  w0 < 1), the same far pressure (u-weighted, the same at d = 0 in both branches) and the same restored state. So its
+  *per-area* advance is bit-identical between the branches (asserted in B, test 4).
+- Its booked total changes weight from 1 to 1 − w0. The prepass Ed is therefore not the booked G; the booked G is the WL
+  advance's.
+
+**Term 4 for a drywell: NOT applied in this package** (σ4 ≡ 0 for a drywell).
+- Its zero-depth head changes the bottom slice's kind, which can reverse the triggering source (reproduced above).
+- And the shared step makes even an unchanged slice's advance depend on the others' kinds.
+- A drywell at V = 0 whose only source is the soil keeps the registered empty branch, bit for bit. The empty prepass's
+  slice gains are archived as a diagnostic (`soil_gain_empty`).
+- **Disclosed:** WL's drywell coverage is terms 1–3.
+
+§2.2's claim "the dry part's per-area advance is the same in both branches … so term 4 does not depend on which branch
+measured it" stands for channels, per area and not in total. It is withdrawn for drywells.
+
+**A limitation found in this integration (not in the review): the wet part's soil-to-fill direction.**
+- WL's head admits soil → fill flow when the wet model's wall cell is wetter than p0, for example after a ponded period.
+- σ cannot see that source, because the empty branch's wet part is no-flow.
+- So a segment at V = 0 with no other source keeps the empty branch, while the d → 0⁺ head limit would drain soil water
+  into the fill.
+- That is the registered rule's behaviour. WL neither creates nor resolves it. It is outside the windows (dry loam, F3)
+  and is a case for the continuation's depletion and rain-off. T5b documents it.
+
+**The directional books** (replaces §2.4's "the fill-to-soil transfer through the wet wall: Ew,k·dt").
+- Ew is a net over the wet part's sub-steps, and for a drywell over its head slices.
+- The gross directional transfers per part (per slice) are accumulated from each accepted sub-model step's face volume,
+  split by sign (the monitor of 8-2).
+- G is the dry part's (the seepage slices') gross soil → fill volume. Each is booked once.
+
+**Added T cases:**
+- **T5b, the wet part's soil-to-fill direction.** A channel's wet model with its wall cell set wetter than p0, its dry
+  model dry, no supply. It reads "empty", bit-identical to WL off. Not vacuous: the WL wet face flux at the restored
+  state points soil → fill.
+- **T8b, the drywell soil-gain case whose triggering slice changes kind.** The bottom slice's wall cell between
+  h_ae,f and −0.03125 m, the other slices dry, no supply. σ4 is not applied: "empty", bit-identical to WL off. Not
+  vacuous: the face law reverses at that state, as reproduced.
+- **T8c, mixed-sign head slices.** A ponded drywell with at least two head slices, one wall cell wetter than its p and
+  one drier. The gross directional books per slice sum to the net and are booked once. Where the cap binds, the
+  correction's per-slice shares are reported (`_advance_dw` shares the accepted net in proportion to the *signed*
+  proposals), with any reversal of direction named. That is a finding about the reused correction, not changed here.
+
+### 8-4 (finding 5, MEDIUM) — the setting's prerequisites
+
+**Reproduced.**
+- `Coupler(exchange_correction=False)` and `entry_gate=False` are the defaults. Without the correction, `_correct`
+  books the proposal/acceptance gap but does not re-advance the sub-model.
+- The native constructor (`w4b_ladder.coupler_for`, through `w4b2.v4_kw`) sets both to True.
+- The W4b-2e mock (`test_w4b1d_stability._chain`) and `test_w4b2._dw_coupler` leave the correction at False.
+
+**`water_limited=True` requires** (replaces §2.1's list):
+- `feedback=`, mapping "layers", contact "lumped";
+- a sub-model, and `exchange_correction=True`;
+- `entry_gate=True` if any channel has a sub-model (the two-part rule).
+
+Each missing prerequisite is refused with a ValueError, one test each (test 1).
+
+**The mocks.** The T cases build their mocks with `exchange_correction=True` in both arms (WL on and off). The W4b-2e test
+bed's property "with WL off it returns to the empty branch" is re-asserted on that construction (T2), not assumed. T9's
+drain-down and M-mock runs are built the same way.
+
+**Transfer agreement** (added to N2(c) and to the T gates). After the correction, per segment
+|E_k − A_k|·dt ≤ 1e-12 m³: the sub-models' booked wall transfer equals the network's accepted transfer. It sits beside
+M28's closure, which alone does not show that.
+
+### 8-5 (finding 6, MEDIUM) — comparisons and labels conditional on what ran
+
+- **N3 and the re-evaluation after a halving.**
+  - N3 compares with C only if the retained attempt is 0 (C's dt and forcing). Otherwise it reads "unmatched
+    (attempt a)", which is not a contact discrepancy.
+  - The re-evaluation (N2(f)) runs at the retained attempt's start state, duration and inflow. The build extends M31's
+    probe to an attempt index (default 0, bit-identical).
+- **A3.** Each matched pair's physical start and end times must equal D's to 1e-12 d, checked before the comparison.
+  Otherwise it reads "unmatched (schedule)" from that chunk on. The inflow (the previous chunk's capture) and the
+  capture differences are reported beside the exchange comparison.
+- **Labels.**
+  - M1′ "admissible at zero" becomes **"locally consistent at zero"**: it tests the local fill map, and N2 carries the
+    coupled and admissibility checks.
+  - M2′ "continuous" / "discontinuous at zero" become **"no jump on this ray"** / **"jump on this ray"**: two sample
+    points, not a proof of continuity in every direction.
+  - P4 and the combined reading use the new labels; their content is unchanged.
+- **N2(g), exact zero realized** (added; in A2 too, and in the combined reading).
+  - Z = the channels with V_k = 0, I_k > 0, no transfer in (L_in = R_in = 0) and a WL proposal ≥ I_k at the retained
+    iterate.
+  - Every channel in Z is "wl" with V⁺ = 0 exactly.
+  - Not required of ponded or transfer-fed segments.
+- **P5 and decision 3.** F2 describes the host's forcing. "Exactly three evaluations" also needs three further premises:
+  identical accepted layer forcing across the iterates, a constant relevant map, and the predicted Aitken steps. A slow
+  N1 is diagnosed against those premises, each read from the trace, before any statement about F2. P5's prediction is
+  unchanged.
+
+### 8-6 — what this adds, what is unchanged, and conduct
+
+- **Added gates:** T2b, T5b, T7c, T8b and T8c; N2(g) and A2(g); the transfer agreement. The step-wise pressure check
+  replaces the endpoint check. Ownership is amended (8-1).
+- **Added build items:**
+  - the solver's `routed_in_cum`, `routed_out_cum`, `clip_cum` and `newton_resid`;
+  - the sub-models' accepted-step monitor (the pressure margin and the gross directional face volumes);
+  - M31's attempt index;
+  - the `wl.eligibility` / `wl.books` split.
+
+  Each changes no result with WL off (test 1).
+- **Costs:** unchanged. Everything added runs inside the existing evaluations or on the mocks.
+- **Conduct** (added to §5):
+  - A failed expectation about the reused solver, correction or sub-model is a finding. It is reported, and the reused
+    code is not changed to pass the test.
+  - The balances are computed from the solver's books, independently of the fields that implement the selector.
+- **The pathway** (the review's §7), adopted:
+  - amend (this section) → B with the added cases → I → R → M → N → A;
+  - on a bounded pass, the short continuation with common physical endpoints, a tighter tolerance, and controlled
+    onset, rain-off and rewetting;
+  - then the resolved first-wetting check, with free water, fringe inventory, soil storage and layer exchange measured
+    separately.
+- **What a pass establishes:** a consistent numerical extension of the existing contact on the tested states. It does
+  not settle the ≈ 20.7 L fringe scale (F6), the recharge accuracy or W5's readability.
