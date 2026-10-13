@@ -107,6 +107,7 @@ class RadialRichards:
         self.n_fail = 0
         self.history = []                                                # the last 400 (t, h, ok, it) of the march (post-mortems)
         self.monitor = None                                              # W4b-2w M33: a WallMonitor on the accepted steps, or None
+        self.recorder = None                                             # W4b-2c M34: a list of the accepted steps' (h, Q[0]), or None
 
     # ---- state ----
     def set_initial(self, psi_i):
@@ -248,6 +249,8 @@ class RadialRichards:
         self.n_steps += 1
         if self.monitor is not None:                                     # W4b-2w M33: a diagnostic; the march is unchanged
             self.monitor.see(dt, self.soil.phi(psi)[0], Q[0])
+        if self.recorder is not None:                                    # W4b-2c M34: a diagnostic; the march is unchanged
+            self.recorder.append((dt, float(Q[0])))
         return True, it
 
     def advance_to(self, t_target, wall, far, dt_max_frac=1.0 / 64):
@@ -286,3 +289,28 @@ class RadialRichards:
                     raise err
         self.t = t_target                                                # land exactly (the loop stops within eps)
         return self
+
+    def replay(self, h, walls, far, t_target, carry):
+        """W4b-2c M34 (prereg 2026-10-13 §2.2, §7 deviation 1 (f)): march exactly the steps `h`, step i under walls[i] (the
+        contact's own wall up to the first capped step -- the march itself, bit for bit -- then ("flux", q_i)); a step that fails is
+        halved, under the same wall, until it succeeds; then land on t_target with the carried step `carry` (the march being
+        replayed left it). Returns the number of subdivisions."""
+        n_sub = 0
+        for hh, wall in zip(h, walls):
+            todo = [float(hh)]
+            while todo:
+                x = todo.pop()
+                ok, it = self.step(x, wall, far)
+                self.history.append((self.t, x, ok, it))
+                if len(self.history) > 400:
+                    del self.history[:-400]
+                if ok:
+                    continue
+                self.n_fail += 1
+                n_sub += 1
+                if x < 2e-14:
+                    raise RuntimeError(f"replay: step collapse at t={self.t:.3e} (wall {wall}, far {far})")
+                todo += [0.5 * x, 0.5 * x]
+        self.t = float(t_target)
+        self.dt = float(carry)
+        return n_sub

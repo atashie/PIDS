@@ -17,7 +17,8 @@ It carries the three items of the W4b-2w record §7:
 next step. The registered next step is the short continuation … I'd register it to fix the correction's timing first, or
 at least test it there, since its depletion chunks are where T7c failed."
 
-**Status:** FINAL when committed. Deviations go in §7 before the affected gate or reading is evaluated.
+**Status:** FINAL when committed. Deviations go in §7 before the affected gate or reading is evaluated. §7 deviation 1
+(2026-10-13, during B, before any test was written).
 
 **Label.** W4b-2c ("the continuation"). One correction candidate (M34), a setting that is off by default, run with WL
 (M32) as landed. **W4b-2 does not pass and W5-i is not readable; both stand.** No W4b-2, W5-i, W4b-2n, W4b-2e or W4b-2w
@@ -569,4 +570,69 @@ and K6. Elsewhere the comparisons are prospective, and an expected solver differ
 
 ## 7. Deviations
 
-(none)
+### Deviation 1 (2026-10-13, during B, before any test was written or run): two registration errors corrected, two set-up choices
+
+Nothing below changes M34's rule, a native stage, a threshold or a prediction.
+
+- **(a) U8's schedule (my registration error).**
+  - **The error.** The registered schedule was 2× capacity for 2 chunks, then 0 for 3 chunks, then 0.3× for 2 chunks. It
+    cannot produce a "supply end" as K3 defines it (branch "wl" in one chunk, "empty" in the next). After onset the
+    segments are on "head", and at zero supply they deplete straight to "empty", never passing through "wl".
+  - **Corrected schedule:**
+    - 2× capacity for 2 chunks (onset);
+    - 0.3× for 3 chunks (depletion while supplied, then WL);
+    - 0 for 1 chunk (supply end);
+    - 0.3× for 2 chunks (rewetting).
+  - **The mock.** It runs on W4b-2w's pad mock (19 channels), where T3, T4 and T6 were registered, not on "one channel
+    pair".
+  - **The census on the mock.** t_a is the end of the 2× phase, and t_b the start of the last phase.
+- **(b) U11's scope (my registration error).**
+  - **The two excluded tests.** Two tests of `test_w4b2w.py` assert fingerprints of the code *before W4b-2w*:
+    `test_off_is_bit_identical_to_the_code_before_the_build`, and the GOLDEN comparisons of
+    `test_T9_ponded_runs_are_untouched`.
+  - **Why they cannot pass under "capped":**
+    - every record carries M35's `m34` block, so a fingerprint of the pre-M35 record cannot match by construction;
+    - T9's runs are corrected ponded runs, where M34 is meant to change the path.
+  - **What happens instead.** Both are excluded from U11. They run unchanged under the default, in the full-suite run.
+  - **"T7c (b)'s allow is not invoked"** is read from the run's output: the allow prints its marker.
+- **(c) M35's item-2 diagnostic is a setting.**
+  - `wet_gain_diag` defaults to False and needs WL, so the default records stay those of the landed W4b-2w.
+  - All three native arms run with it on.
+  - I and K–A compare the `wl` block on W4b-2w's keys. `wet_gain_cf` is new, and is excluded from those comparisons.
+- **(d) I's identity on chunks 0–13.**
+  - I's run continues to A's stop, so `range_identity`'s window clause cannot apply as written. A sub-range variant reads
+    the records, decks, times, rows and series of chunks 0–13.
+  - I's checkpoint at chunk 14's start is compared with D's `c0015.npz`: the host fields and the sub-model states.
+  - I writes checkpoints for this. K0 is read the same way on K's run.
+
+**Addendum (2026-10-13, during B, before the B reading; nothing native has run).** Found while building the tests.
+
+- **(e) U11's plugin switches the default only where the correction is on.**
+  - It applies to couplers with `exchange_correction=True` and contact "lumped".
+  - The guard refuses "capped" for a coupler without the correction, and such a coupler has no correction wall.
+  - One test of `test_w4b2w.py` builds one (the solver and sub-model diagnostics test).
+- **(f) The replay's leading steps are the contact march itself.**
+  - **The change.** A replayed column marches under its contact's own wall (head, or seepage for a drywell's seepage slice)
+    up to its first capped step, and under the flux walls q_i from there.
+  - **Why.** Re-imposing a column's own fluxes as flux walls reproduces its state only to the sub-model's Newton tolerance.
+    On steps where q = Q_cap holds by construction, the monitor's registered relative threshold (1e-9) then flagged noise.
+    Traced on U7: 3 steps at relative 1.3–2.3e-9 on slices that were never capped, m ≤ 5.5e-13.
+  - **What is unchanged.** The delivered fluxes are unchanged, since on those steps the march gives Q_i bit for bit, so
+    Σ h q = W still holds. The registered check and its threshold are unchanged.
+  - With the change, U7's maximum margin is exactly 0.0 on its uncapped slices.
+- **(g) Mock set-up values chosen in B** (asserted in the tests):
+  - **U4:** V0 = 1.0 × the WL capacity's chunk volume, on soil at −3 m. The accepted fraction is 0.92, and the mean wall
+    fails the step-wise check on 19 of 19 segments.
+  - **U7:**
+    - level 0.3 m; the two lowest slices at −60 m; the next slices up to index 11 at −0.002 m (wet, unsaturated);
+    - one 0.2-d chunk, table 4.0 m.
+    - A saturated slice cannot feed a fill whose pressure there is positive: with no storage it re-equilibrates within one
+      step, traced. The soil-to-fill head slice is therefore a fringe-zone slice.
+  - **U8:** the phases are 1.5× capacity for 1 chunk, 0.1× for 4 chunks, 0 for 1 chunk and 0.3× for 2 chunks; t_a = 1 DT,
+    t_b = 6 DT.
+    - Deviation 1 (a)'s values (2× for 2, 0.3× for 3, 0 for 1, 0.3× for 2) never depleted the pond. Traced: every
+      segment stayed ponded through chunk 7.
+    - The phases are the same four, in the same order.
+- **(h) U7's non-vacuity clause is T8c's: both gross directions on the head slices,** plus at least one gain step.
+  - My first draft also asserted per-slice nets of both signs, which the registration does not require.
+  - The registered direction clause stands: no slice's net reverses its head march's net.

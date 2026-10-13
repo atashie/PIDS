@@ -56,6 +56,7 @@ class PlanarStack:
         self.n_fail = 0
         self.history = []
         self.monitor = None                                               # W4b-2w M33: a radial.WallMonitor over the m columns, or None
+        self.recorder = None                                              # W4b-2c M34: a list of the accepted steps' (h, Q[:, 0]), or None
 
     # ---- state ----
     def set_initial(self, psi_i):
@@ -230,6 +231,8 @@ class PlanarStack:
         self.n_steps += 1
         if self.monitor is not None:                                      # W4b-2w M33: a diagnostic; the march is unchanged
             self.monitor.see(h, self.soil.phi(psi)[:, 0], Q[:, 0], cols=idx)
+        if self.recorder is not None:                                     # W4b-2c M34: a diagnostic; the march is unchanged
+            self.recorder.append((h, Q[:, 0].copy()))
         return True, int(its.max())
 
     def advance(self, idx, h_total, kind, val, far, src=None, dt_max_frac=1.0 / 64):
@@ -271,3 +274,32 @@ class PlanarStack:
                     raise err
         self.carry[idx] = dt
         return self
+
+    def replay(self, idx, h, kinds, vals, far, carry):
+        """W4b-2c M34 (prereg 2026-10-13 §2.2, §7 deviation 1 (f)): march the columns `idx` over exactly the steps `h`, column j
+        at step i under kinds[j, i] / vals[j, i] (its contact's own wall up to its first capped step -- the march itself, column by
+        column -- then FLUX at its capped rate [per unit wall area]); a step that fails is halved, under the same walls, until it
+        succeeds; then set the carried step to `carry`. Returns the number of subdivisions."""
+        idx = np.asarray(idx, int)
+        far = np.asarray(far, float)
+        kinds = np.asarray(kinds, int)
+        vals = np.asarray(vals, float)
+        n_sub = 0
+        for i, hh in enumerate(h):
+            kd, v = kinds[:, i].copy(), vals[:, i].copy()
+            todo = [float(hh)]
+            while todo:
+                x = todo.pop()
+                ok, it = self._step(idx, x, kd, v, far, None)
+                self.history.append((None, x, ok, it))
+                if len(self.history) > 400:
+                    del self.history[:-400]
+                if ok:
+                    continue
+                self.n_fail += 1
+                n_sub += 1
+                if x < 2e-14:
+                    raise RuntimeError(f"PlanarStack.replay: step collapse ({x:.3e})")
+                todo += [0.5 * x, 0.5 * x]
+        self.carry[idx] = np.asarray(carry, float)
+        return n_sub
