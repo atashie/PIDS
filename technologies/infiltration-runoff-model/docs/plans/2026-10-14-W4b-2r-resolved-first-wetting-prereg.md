@@ -498,3 +498,10 @@ while writing them against the K_fo archive; the rest are readings of registered
   belong to the storm. This matters only for an onset exactly at t_a.
 - **(g) M-Q.** The banked meter `fo_last_interior_face` integrates the trench columns over all 48 layers. The registered
   Q_res = y_18 covers the fill's layers 43–47 only. Both are reported. M-Q is not gated.
+
+**Deviation 2 (2026-10-14, conduct; logged after B passed (`W4b2r_B.json`), before R).**
+- **The departure:** R runs on battery, not AC power. `pmset -g batt` before R: 78 %, discharging.
+  - Arik was told during B that R would run under `caffeinate -i` on battery if the Mac was not plugged in.
+  - `caffeinate -s` holds only on AC power. `-i` (no idle sleep) holds on battery.
+- **The effect:** wall time only, which P13 scores. Results, gates and readings are unaffected.
+- **The record** gives the battery level at R's start and end.
