@@ -457,4 +457,44 @@ It does not choose a fix.
 
 ## 7. Deviations
 
-(none)
+**Deviation 1 (2026-10-14, logged in B before any test, gate or reading is evaluated; no resolved series beyond F2
+read).** Arik's instruction for the round: "proceed; when this round lands please write up recent results in a md that
+I can pass to codex for another round of review". Two are my registration errors in the represented readers, found
+while writing them against the K_fo archive; the rest are readings of registered text that it leaves open.
+
+- **(a) G-K3 and §2.3's s_k: my registration error.** The registered s_k = `inflow`·dt + `pending_delivered_m3` books
+  the delivered pending water twice: the retained iterate's `inflow` already includes it.
+  - On the five chunks I checked while writing the reader (14, 15, 20, 40, 80), Σ_k `inflow`·dt equals
+    `network_inflow` to ≤ 1.3e-18 m³, and the registered sum is twice `network_inflow` wherever it is nonzero.
+  - **Corrected:** s_k = `inflow`·dt. G-K3 is unchanged otherwise (Σ_k s_k = `network_inflow`, chunk by chunk, to 1e-9
+    relative), now on every chunk.
+- **(b) G-K5 and F1's checkpoint wording: my registration error.**
+  - `checkpoints/c<n>.npz` holds the host state at the **start** of chunk n − 1 (t = `times[n−1]`): c0001 is t = 0,
+    and c0106 is t = 0.456574, the start of the last chunk. F1's "at each chunk end" is wrong.
+  - The state at t_c is only in `coupled.npz`, so G-K5's first clause (the last checkpoint equals `coupled.npz`'s final
+    state, bit for bit) cannot hold.
+  - **Replaced, stricter:**
+    - **G-K5a:** c<n>'s `t` and `host.t` equal `times[n−1]` to 1e-12, and `host.k` = n − 1, for n = 1–106.
+    - **G-K5b:** for each chunk n = 0–105, three checks on consecutive states (c<n+1> → c<n+2>, the last chunk ending at
+      `coupled.npz`'s final state), each to 1e-12 m³:
+      - the host storage change (`parflow_host.storage_of`) equals the committed row's `dS` (`coupled.npz` `rows[n]`);
+      - the pond change equals its `dPond`;
+      - the specific-storage change (`specific_storage_change`) equals its `dS_ss`.
+    - **G-K5c:** Σ_n `dS` equals the ledger's dS_host to 1e-9 relative. This is the registered second clause.
+  - E reads each endpoint's host state from the checkpoint at the start of the next chunk (every endpoint ≤ t_b < t_c).
+  - c0001 stores no saturation field: the host holds none before its first chunk. The reader takes the van Genuchten
+    saturation of c0001's pressure, as the host's `_satur_now` does.
+- **(c) Readability's "G-R2 must hold at that endpoint", for the event times (T1a, T1b, T6b), which have no endpoint.**
+  Read as: G-R2 holds at every endpoint in the event's window ([0, t_a] for T1; (t_a, t_b] for T6b). The state readings
+  T3 and T6a take G-R2 at their endpoint, as registered.
+- **(d) P10's "2 % of the rain on the box at every endpoint".** Read as 2 % of the rain to date at that endpoint: the
+  stricter reading, equal to 2 % of 1.4999 m³ from t_a on.
+- **(e) The trapezoid beside the right-endpoint rule.**
+  - ParFlow writes no flux at the initial frame, so frame 0 takes frame 1's rates, as `w4b1f_loam.phase_meter` does.
+  - The recession's frame 0 is the storm's last state and is dropped, so the series runs over 0 … t_b on 721 frames
+    (1441 in R2).
+  - The right-endpoint rule never uses frame 0.
+- **(f) Onset "in [0, t_a)".** A row's onset at a frame or chunk end ≤ t_a counts: the chunk and the frame ending at t_a
+  belong to the storm. This matters only for an onset exactly at t_a.
+- **(g) M-Q.** The banked meter `fo_last_interior_face` integrates the trench columns over all 48 layers. The registered
+  Q_res = y_18 covers the fill's layers 43–47 only. Both are reported. M-Q is not gated.
