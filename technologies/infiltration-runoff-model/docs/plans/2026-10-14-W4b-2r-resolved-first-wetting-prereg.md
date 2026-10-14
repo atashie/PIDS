@@ -16,7 +16,11 @@ construction". This package is the pathway's step 6 (the Codex W4b-2e review, §
 **Approved by Arik 2026-10-14:** "Plesae proceed with step 6", on the W4b-2c progress report that ended: "FO: go to step
 6, built with the water-limited contact and the capped wall."
 
-**Status:** FINAL when committed. Deviations go in §7 before the affected gate or reading is evaluated.
+**Status:** FINAL when committed. Deviations go in §7 before the affected gate or reading is evaluated. §7 deviation 1
+(2026-10-14, in B, before any test or reading); deviation 2 (conduct, before R). **Landed 2026-10-14**
+(`validation/sanity/W4b-2r_resolved_first_wetting__2026-10-14.md`): B passed as registered; R1–R3 complete; the combined
+reading is **"disagrees"** on T2, T3 (from t_a), T5, T6a and T6b; T1 is unreadable (G-R2 1.03 % at 0.083 d); T4 agrees.
+P1, P4, P7 and P13 hit; P2, P3, P5, P6, P8, P9, P10, P11 and P12 miss (P3 and P5 in direction).
 
 **Label.** W4b-2r ("the resolved comparison"). **FO only.** RC is not read here: W4b-2c's decision 2 has RC diagnosed
 first (its tol_p / max_iter-16 arm is independent and registered separately). **W4b-2 does not pass and W5-i is not
