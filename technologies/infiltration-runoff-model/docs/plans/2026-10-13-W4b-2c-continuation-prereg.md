@@ -18,7 +18,9 @@ next step. The registered next step is the short continuation … I'd register i
 at least test it there, since its depletion chunks are where T7c failed."
 
 **Status:** FINAL when committed. Deviations go in §7 before the affected gate or reading is evaluated. §7 deviation 1
-(2026-10-13, during B, before any test was written).
+(2026-10-13, during B, before any test was written). **Landed 2026-10-13** (`validation/sanity/W4b-2c_continuation__2026-10-13.md`): B passed as
+registered; I passes; FO reads "admissible, stable continuation", RC "admissible, not stable" (1.29 % at t_c); P1–P5, P8, P10
+hit, P6, P7, P9, P11 miss.
 
 **Label.** W4b-2c ("the continuation"). One correction candidate (M34), a setting that is off by default, run with WL
 (M32) as landed. **W4b-2 does not pass and W5-i is not readable; both stand.** No W4b-2, W5-i, W4b-2n, W4b-2e or W4b-2w
