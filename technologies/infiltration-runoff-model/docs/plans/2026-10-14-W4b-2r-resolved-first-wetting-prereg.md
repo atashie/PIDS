@@ -509,3 +509,23 @@ while writing them against the K_fo archive; the rest are readings of registered
   - `caffeinate -s` holds only on AC power. `-i` (no idle sleep) holds on battery.
 - **The effect:** wall time only, which P13 scores. Results, gates and readings are unaffected.
 - **The record** gives the battery level at R's start and end.
+
+**Review integration (2026-10-14, after landing).** Codex's review
+(`validation/sanity/W4b-2w-2c-2r_critical_review__2026-10-14.md`, untracked) is integrated in the record's §12. No gate,
+reading or prediction changed: `W4b2r_review.json` re-scores the predictions from the stage JSONs, and they equal
+`W4b2r_gates.json`. Notes against this prereg:
+- **F1 and §2.2's coefficient are wrong (correction record, record §12.1).**
+  - The represented channels' n_f is S_eff / (w·D·L_total) = 0.3166698204, not θ_s − θ_f(ψ_i) = 0.384999. F1 gives
+    S_eff = S_fo − C_top itself.
+  - So "F_j … with the represented n_f (0.384999). It is the same functional the represented V = n_f·w·L·d is" is false.
+    F uses the fill's drainable porosity, which is right for the resolved fill's water.
+  - V_thr "on both sides" is 1 mm of resolved depth and 1.216 mm of represented depth.
+  - The registered readings stand as volume comparisons.
+- **§2.2's hydrostatic justification** ("K_f = 864 m/d … about 1e-3 of dz") holds for saturated flow only. In the unsaturated
+  fill the head spreads 112–195 mm over the five layers before onset (record §12.4).
+- **§2.2's "G_j: the fill's matrix water … the volume F3 says no represented volume holds"** is narrowed. G is the non-free
+  incremental fill storage under this functional, and M26's top cells and the pending hold part of it (record §12.4).
+- **G-R2's purpose.** The record's correction ("it measures the tolerance, not the integration rule") is itself narrowed:
+  flux sampling and time discretization are not isolated (record §12.7).
+- **`rep_at`'s gross bins** summed before their sign split. They are now split per chunk, with the within-chunk books
+  beside them. The K_fo values are unchanged: nothing reverses (record §12.6).

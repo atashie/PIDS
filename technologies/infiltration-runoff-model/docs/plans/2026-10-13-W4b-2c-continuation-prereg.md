@@ -638,3 +638,12 @@ Nothing below changes M34's rule, a native stage, a threshold or a prediction.
 - **(h) U7's non-vacuity clause is T8c's: both gross directions on the head slices,** plus at least one gain step.
   - My first draft also asserted per-slice nets of both signs, which the registration does not require.
   - The registered direction clause stands: no slice's net reverses its head march's net.
+
+**Review integration (2026-10-14, after landing).** Codex's review of W4b-2w, W4b-2c and W4b-2r
+(`validation/sanity/W4b-2w-2c-2r_critical_review__2026-10-14.md`, untracked) is integrated in the record's §11. No gate,
+reading or prediction changed. Notes against this prereg:
+- **M34 (§2.2) is pressure-admissible under the registered tests, not a shared within-chunk trajectory.**
+  - The cap comes from a counterfactual head march and is scaled to the chunk-integrated accepted volume.
+  - At FO chunk 30 the soil's cumulative uptake leads the network's delivery by up to 1.348 mL (record §11.1).
+- **K10 (§2.6) changed max_iter with the tolerance.** It is a confound for RC's "not stable". A tol_p / max_iter 16 arm
+  discriminates the iteration limit. It does not isolate the delivery rule (record §11.2).

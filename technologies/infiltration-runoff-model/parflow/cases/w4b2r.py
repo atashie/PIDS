@@ -8,6 +8,7 @@ measured per trench row on both sides.
     R        R1 / R2 / R3: the deck feature_trench_tiltedv.py (unchanged) in fresh R<n>/, in parallel             -> W4b2r_R.json
     E        the meters on R1 - R3 and K_fo, G-R1 - G-R3, the gated and the measured quantities                   -> W4b2r_E.json
     summary  the combined reading and the predictions                                                         -> W4b2r_gates.json
+    review   Codex's review of 2026-10-14 (record §12): the reviewed values from the archives, read only         -> W4b2r_review.json
 
 The W4b-2c archive and the banked reference are read only. Every run directory is fresh (an existing one is moved aside, never
 overwritten); a JSON once written is not rewritten, and a stage refuses to run over one. Stops (prereg §1): B fails -> nothing
@@ -65,9 +66,9 @@ BIN_DEPTH = (0.03125, 0.09375, 0.15625, 0.21875, 0.28125, 0.3125)
 NEAR_C = (16, 31)                                                  # x 1.0-2.0 m
 # §2.3: the represented construction
 REP_COL, REP_NEAR, REP_BAND, REP_TOP = w.SUMP_COL, (4, 7), (43, 44, 45, 46), 47
-N_F = w2.v4_capacities(-150.0)["n_f"]
-SEG_W, SEG_L, SEG_D = 0.25, 0.2, w.RC_D
-V_THR = N_F * SEG_W * SEG_L * 1e-3                                 # 1 mm of free water in a row [m^3]
+N_F = w2.v4_capacities(-150.0)["n_f"]                              # the FILL's drainable porosity (the resolved F's); the
+SEG_W, SEG_L, SEG_D = 0.25, 0.2, w.RC_D                            # represented channel's is 0.316670 (§12.1: rep_coefficient)
+V_THR = N_F * SEG_W * SEG_L * 1e-3                                 # 1 mm of resolved free water in a row [m^3]; 1.216 mm represented
 BOX_AREA = 12 * 0.25 * 20 * 0.2                                    # the rain-catching top surface [m^2]
 
 # §3.3: the tolerances (prospective)
@@ -387,11 +388,16 @@ def rep_load(kdir=SRC_K):
         raise ValueError("the retained records do not cover the chunks")
     nseg = np.asarray(z["V_seg"]).shape[1]
     place = np.zeros((n, nseg, len(REP_BAND)))
+    w_in, w_out, G = np.zeros((n, nseg)), np.zeros((n, nseg)), np.zeros((n, nseg))
     for k in range(n):
         for j, pl in enumerate(ret[k]["wl"]["placement"]):
             if pl is not None:
                 place[k, j] = np.asarray(pl, float) * dt[k]
-    return dict(z=z, ret=ret, band=list(R["band"]), t=t, dt=dt,
+        bk = ret[k]["wl"]["books"]                                       # §12.6: the booked march's directional volumes [m^3]
+        w_in[k] = [0.0 if x is None else float(x) for x in bk["wet_in"]]
+        w_out[k] = [0.0 if x is None else float(x) for x in bk["wet_out"]]
+        G[k] = [0.0 if x is None else float(x) for x in bk["G"]]
+    return dict(z=z, ret=ret, band=list(R["band"]), t=t, dt=dt, w_in=w_in, w_out=w_out, G=G,
                 a=(np.asarray(z["seg_wet"], float)[1:] + np.asarray(z["seg_dry"], float)[1:]) * dt[:, None],
                 s=np.array([np.asarray(ret[k]["inflow"], float) * dt[k] for k in range(n)]),
                 E=np.array([np.asarray(ret[k]["E"], float) for k in range(n)]), place=place, V=np.asarray(z["V_seg"], float),
@@ -499,6 +505,28 @@ def gk_all(kdir=SRC_K, kjson=K_JSON):
     return out
 
 
+def directional_place(place, i):
+    """§12.6 (Codex review 2026-10-14): the placement (chunk, seg, layer) [m^3] over chunks 0..i-1 split by sign PER CHUNK, then
+    summed: (out of the fill, into it). The reader at 49b842a summed first, so a reversal across chunks cancelled in both."""
+    p = np.asarray(place, float)[:i]
+    return np.maximum(p, 0.0).sum(axis=0), np.minimum(p, 0.0).sum(axis=0)
+
+
+def layer_bins(pl):
+    """(seg, band layer 43..46) -> (seg, BINS): the represented construction places nothing in L47 or the bottom."""
+    pl = np.asarray(pl, float)
+    b = np.zeros((pl.shape[0], len(BINS)))
+    for li, k in enumerate(REP_BAND):
+        b[:, BIN_LAYERS.index(k)] = pl[:, li]
+    return b
+
+
+def directional_books(w_in, w_out, G, i):
+    """§12.6: the booked march's directional volumes per segment over chunks 0..i-1 [m^3] -- within-chunk reversals included:
+    (fill -> soil = the wet model's gross into the soil, soil -> fill = minus its gross out of it and the dry part's)."""
+    return np.asarray(w_in, float)[:i].sum(axis=0), -(np.asarray(w_out, float)[:i] + np.asarray(G, float)[:i]).sum(axis=0)
+
+
 def rep_at(kdir=SRC_K, endpoints=ENDPOINTS):
     """The represented quantities at each endpoint (§2.3): per segment V, a, a by band layer, s; A, I, Q, Roff; the host's soil
     storage change (all, near strip), the top cells' gain and pond over the fill, and the pond elsewhere."""
@@ -522,12 +550,13 @@ def rep_at(kdir=SRC_K, endpoints=ENDPOINTS):
     for e in endpoints:
         i = int(np.flatnonzero(np.abs(t - e) <= EPS_T)[0])
         st = rep_state(kdir, i, z)
-        pl = X["place"][:i].sum(axis=0)                                   # (seg, band layer 43..46)
-        bins = np.zeros((X["V"].shape[1], 6))
-        for li, k in enumerate(REP_BAND):
-            bins[:, BIN_LAYERS.index(k)] = pl[:, li]
+        pos, neg = directional_place(X["place"], i)                      # §12.6: split per chunk, then summed (seg, layer 43..46)
+        b_pos, b_neg = layer_bins(pos), layer_bins(neg)
+        bins = b_pos + b_neg
+        s_out, s_in = directional_books(X["w_in"], X["w_out"], X["G"], i)
         out[e] = dict(i=i, V=X["V"][i].tolist(), a=X["a"][:i].sum(axis=0).tolist(), a_bins=bins.tolist(),
-                      a_pos_bins=np.maximum(bins, 0.0).sum(axis=0).tolist(), a_neg_bins=np.minimum(bins, 0.0).sum(axis=0).tolist(),
+                      a_pos_bins=b_pos.sum(axis=0).tolist(), a_neg_bins=b_neg.sum(axis=0).tolist(),
+                      a_pos_sub=s_out.tolist(), a_neg_sub=s_in.tolist(),
                       s=X["s"][:i].sum(axis=0).tolist(), A=float(X["a"][:i].sum()), I=float(X["s"][:i].sum()), Q=float(X["Q"][:i].sum()),
                       Roff=float(X["Roff"][:i].sum()), V_tot=float(X["V"][i].sum()),
                       dS_soil=S(st, soil) - base["soil"], dS_near=S(st, soil & near) - base["near"], top_gain=S(st, top) - base["top"],
@@ -691,7 +720,272 @@ def measured(res, rep, extractor=None, banked=None):
 
 
 # ---- the stages ------------------------------------------------------------------------------------------------------------------
-STAGE_JSON = dict(B="W4b2r_B", R="W4b2r_R", E="W4b2r_E", summary="W4b2r_gates")
+# ---- the Codex review of 2026-10-14 (record §12; read only, no native run) ------------------------------------------------
+REVIEW = "validation/sanity/W4b-2w-2c-2r_critical_review__2026-10-14.md"
+HYDRO_T = (0.083328, 0.156240, T_A, T_B)                           # early wetting, near the resolved onset, rain-off, t_b
+
+
+def rep_coefficient(kjson=K_JSON):
+    """§12.1: the represented channel's n_f as constructed (w4b2.v4_kw -> w4b_ladder.chain: S_eff / (w D L_total), S_eff = S_fo -
+    C_top), beside the fill's drainable porosity N_F that the registration used on both sides; the 1 mm threshold in each; the
+    archived run's V_max_total as the check (None without the archive)."""
+    psi, cfg, S_eff, kw = w2.v4_kw("loam", "dry", "rc_fo", "L1")
+    built = w.chain(cfg, "rc_fo", S_eff, profile=kw["profile"])
+    net, info = built[0], built[6]
+    nfs = {float(sg.n_f) for sg in net.segments}
+    if len(nfs) != 1:
+        raise ValueError(f"the channels do not share one n_f: {sorted(nfs)}")
+    n_f = nfs.pop()
+    cap = w2.v4_capacities(psi)
+    C = dict(n_f=n_f, n_f_fill=N_F, ratio=n_f / N_F, S_eff=S_eff, S_fo=cap["S_fo"], C_top=cap["S_fo"] - S_eff, w=float(net.segments[0].w),
+             D=float(info["D"]), L_total=float(info["L_total"]), V_max_total=float(info["V_max_total"]), V_thr=n_f * SEG_W * SEG_L * 1e-3,
+             thr_mm_registered=V_THR / (n_f * SEG_W * SEG_L) * 1e3, check=None)
+    if kjson and os.path.exists(kjson):
+        arch = float(json.load(open(kjson))["coupled"]["V_max_total_m3"])
+        C["check"] = dict(archived_V_max_total=arch, diff=C["V_max_total"] - arch, pass_=bool(abs(C["V_max_total"] - arch) <= 1e-15))
+    return C
+
+
+def zero_crossing_depth(p, zc, D):
+    """§12.4: one fill column's free-water depth at its pressure-zero crossing, linear between cell centres (p (nk,) from the
+    bottom up, zc the centres' heights above the fill bottom). An unsaturated bottom cell takes the registered bottom
+    extrapolation; a column saturated to its top cell takes zc_top + p_top, capped at D."""
+    p, zc = np.asarray(p, float), np.asarray(zc, float)
+    if p[0] < 0.0:
+        return float(free_depth(p[0], 2.0 * zc[0], D))
+    neg = np.flatnonzero(p < 0.0)
+    if not neg.size:
+        return float(min(zc[-1] + p[-1], D))
+    k = int(neg[0])
+    return float(zc[k - 1] + p[k - 1] / (p[k - 1] - p[k]) * (zc[k] - zc[k - 1]))
+
+
+def head_spread(p, zc):
+    """§12.4: per fill column, max - min over its layers of the head p + z (p (nk, ...), zc (nk,)) [m]."""
+    p = np.asarray(p, float)
+    H = p + np.asarray(zc, float).reshape((-1,) + (1,) * (p.ndim - 1))
+    return H.max(axis=0) - H.min(axis=0)
+
+
+def prefix_lead(q, sc, h, inflow):
+    """§12.5: the soil's cumulative uptake under a wall profile q (per step, model units) x sc over steps h [d], against the
+    network's uniform delivery at `inflow` [m^3/d]: the lead per step end, its maximum, when, and the end-of-chunk difference."""
+    h = np.asarray(h, float)
+    up = np.cumsum(np.asarray(q, float) * float(sc) * h)
+    tt = np.cumsum(h)
+    lead = up - float(inflow) * tt
+    i = int(np.argmax(lead))
+    return dict(lead=lead.tolist(), max=float(lead[i]), at=float(tt[i]), i=i, end=float(lead[-1]))
+
+
+def domain_budget(parts, outflow, rain):
+    """§12.3: rain minus every inventory change in `parts` and the external outflow [m^3]."""
+    acc = float(sum(parts.values())) + float(outflow)
+    return dict(parts={k: float(v) for k, v in parts.items()}, outflow=float(outflow), rain=float(rain), accounted=acc, resid=float(rain) - acc)
+
+
+def _rain_to(e):
+    return sum(rate * max(0.0, min(e, t1) - t0) for (t0, t1, rate) in c.SCHEDULE) * BOX_AREA
+
+
+def _ix(t, e, tol=EPS_T):
+    hit = np.flatnonzero(np.abs(np.asarray(t, float) - e) <= tol)
+    if not hit.size:
+        raise ValueError(f"no time at {e}")
+    return int(hit[0])
+
+
+def review_free_water(E, C, kdir=SRC_K):
+    """§12.1: the represented V against the resolved F as registered and with the represented coefficient (the same depth); the
+    represented events at its actual 1 mm against the registered threshold (1.216 mm)."""
+    X = rep_load(kdir)
+    t = X["t"]
+    rows = {}
+    for e in ENDPOINTS:
+        V = float(X["V"][_ix(t, e)].sum())
+        F = float(E["resolved"]["R1"]["state"][str(e)]["F_sum"])
+        Fr = F * C["ratio"]
+        rows[str(e)] = dict(V_rep=V, F_res=F, F_res_rep_coeff=Fr, V_over_F=(V / F if F > 0 else None), V_over_F_rep_coeff=(V / Fr if Fr > 0 else None),
+                            within_T3_tol_registered=bool(abs(V - F) <= tol_T3(F)), within_T3_tol_rep_coeff=bool(abs(V - Fr) <= tol_T3(Fr)))
+    ev_reg = events(t, X["V"], V_THR, T_A, T_B)
+    ev_1 = events(t, X["V"], C["V_thr"], T_A, T_B)
+    return dict(rows=rows, onset_rows_registered=ev_reg["onset"][:NROW], onset_rows_1mm=ev_1["onset"][:NROW],
+                onsets_registered=trench_onsets(ev_reg["onset"][:NROW]), onsets_1mm=trench_onsets(ev_1["onset"][:NROW]),
+                registered_events_reproduce=bool(_js(ev_reg["onset"][:NROW]) == E["represented"]["events"]["onset"][:NROW]),
+                labels_1mm=ev_1["label"][:NROW], labels_same=bool(ev_reg["label"][:NROW] == ev_1["label"][:NROW]),
+                depletion_same=bool(ev_reg["depletion"][:NROW] == ev_1["depletion"][:NROW]))
+
+
+def review_budget(Rj, E, kdir=SRC_K, endpoints=ENDPOINTS):
+    """§12.3: both constructions' domain budgets at every endpoint on explicitly drawn control volumes. Represented: the soil
+    (v4_soil_mask), the network V, the M26 top cells, the sealed cells, the pond, the pending (captured, not yet delivered:
+    the next chunk's removed_prev), outflow = Q_outlet + edge runoff. Resolved: the soil outside the fill, the fill rows 0-18,
+    the toe fill (row 19), the pond, outflow = ParFlow's overlandsum (every boundary cell). Storage includes Ss."""
+    import w4b1g as g1
+    X = rep_load(kdir)
+    t, z = X["t"], X["z"]
+    cfg = w2.v4_cfg("loam", "rc_fo")
+    shape = np.asarray(z["press"]).shape
+    vol = cfg.dx * cfg.dy * np.asarray(cfg.thick_k(), float)[:, None, None] * np.ones(shape)
+    por, ss = np.full(shape, ph.vg_of(cfg).theta_s), np.full(shape, ph.SS)
+    soil, sealed = w2.v4_soil_mask(cfg, "rc_fo"), cfg.sealed_mask()
+    top = np.zeros(shape, bool)
+    top[REP_TOP, :NROW, REP_COL] = True
+    if (soil & sealed).any() or (soil & top).any() or (sealed & top).any() or not (soil | sealed | top).all():
+        raise ValueError("the represented masks do not partition the host")
+    S = lambda st, m: fl.storage(st["press"], st["satur"], por, ss, vol, m)
+    st0 = rep_state(kdir, 0, z)
+    base = {q: S(st0, m) for q, m in (("soil", soil), ("top", top), ("sealed", sealed))}
+    pond0 = float(st0["pond"].sum() * cfg.area)
+    rep = {}
+    for e in endpoints:
+        i = _ix(t, e)
+        st = rep_state(kdir, i, z)
+        pend = float(sum(_ck(kdir, i + 1)["removed_prev"].values()))
+        parts = dict(soil=S(st, soil) - base["soil"], network=float(X["V"][i].sum()), top_cells=S(st, top) - base["top"],
+                     sealed=S(st, sealed) - base["sealed"], pond=float(st["pond"].sum() * cfg.area) - pond0, pending=pend)
+        Q, Ro = float(X["Q"][:i].sum()), float(X["Roff"][:i].sum())
+        rep[str(e)] = dict(domain_budget(parts, Q + Ro, _rain_to(e)), Q_outlet=Q, edge_runoff=Ro, I=float(X["s"][:i].sum()),
+                           fill_system=parts["network"] + parts["top_cells"] + parts["pending"])
+    res = {}
+    for key in RUNS:
+        g = Rj["runs"][key]
+        run = ResRun(g["run_dir"], g["tag"])
+        tag = g["tag"]
+        edges, O = g1.overland_intervals(g["run_dir"], [(f"{tag}_storm", 0.0, run.dump["storm"]), (f"{tag}_rec", run.offset["rec"], run.dump["rec"])])
+        cum = np.concatenate([[0.0], np.cumsum(O.sum(axis=(1, 2)))])
+        rr = {}
+        for e in endpoints:
+            stt = E["resolved"][key]["state"][str(e)]
+            rgt = E["resolved"][key]["rules"]["right"][str(e)]
+            parts = dict(soil=stt["dS_soil"], fill_rows0_18=stt["W_sum"], toe_row19=stt["W_all"] - stt["W_sum"], pond=stt["pond_strip"] + stt["pond_else"])
+            rr[str(e)] = dict(domain_budget(parts, float(cum[_ix(edges, e, 1e-6)]), _rain_to(e)), top_intake=rgt["s"],
+                              side_inflow=float(sum(rgt["a_neg_bins"])), gross_out=float(sum(rgt["a_pos_bins"])), row19=rgt["row19"])
+        res[key] = rr
+    ta, tb = str(T_A), str(T_B)
+    d = {}
+    for e in (ta, tb):
+        d[e] = {k: dict(soil=res[k][e]["parts"]["soil"] - rep[e]["parts"]["soil"], outflow=rep[e]["outflow"] - res[k][e]["outflow"],
+                        resid=rep[e]["resid"] - res[k][e]["resid"], fill=res[k][e]["parts"]["fill_rows0_18"] - rep[e]["fill_system"]) for k in RUNS}
+    after = dict(res_side_inflow=res["R1"][tb]["side_inflow"] - res["R1"][ta]["side_inflow"], res_top_intake=res["R1"][tb]["top_intake"] - res["R1"][ta]["top_intake"],
+                 rep_I=rep[tb]["I"] - rep[ta]["I"])
+    return dict(represented=rep, resolved=res, differences=d, after_rain_off=after)
+
+
+def review_hydro(Rj, times=HYDRO_T):
+    """§12.4: in each fill column (rows 0-18), the head spread over its five layers, the saturated cells' departure from the
+    bottom-inferred head, and F at the pressure-zero crossing against the registered bottom extrapolation."""
+    out = {}
+    cs = slice(FILL_C0, FILL_C1 + 1)
+    for key in RUNS:
+        g = Rj["runs"][key]
+        run = ResRun(g["run_dir"], g["tag"])
+        gm = run.geom()
+        dzk = run.dz * gm["dzs"][FILL_K0:FILL_K1 + 1]
+        zc = np.cumsum(dzk) - 0.5 * dzk
+        idx = run.index()
+        tt = np.array([x[2] for x in idx])
+        A = run.dx * run.dy
+        rows = {}
+        for e in times:
+            ph_, fr, te = idx[_ix(tt, e, 1e-6)]
+            f = run.frame(ph_, fr)
+            p = f["press"][FILL_K0:FILL_K1 + 1, :NROW, cs]
+            sa = f["satur"][FILL_K0:FILL_K1 + 1, :NROW, cs]
+            sp = head_spread(p, zc)
+            H = p + zc[:, None, None]
+            sat = sa > 0.999
+            dep = np.abs(H - H[0][None])[sat]
+            d_reg = free_depth(p[0], dzk[0], SEG_D)
+            d_x = np.array([[zero_crossing_depth(p[:, j, i], zc, SEG_D) for i in range(p.shape[2])] for j in range(p.shape[1])])
+            rows[str(e)] = dict(t=float(te), spread_m=[float(sp.min()), float(sp.max())], n_sat=int(sat.sum()), s_max=float(sa.max()),
+                                dep_max_m=(float(dep.max()) if dep.size else None), F_reg=float(N_F * A * d_reg.sum()), F_cross=float(N_F * A * d_x.sum()))
+        out[key] = rows
+    return out
+
+
+def review_m34(chunk=30, seg=0, kdir=SRC_K):
+    """§12.5: the retained chunk's contact march rebuilt from its start checkpoint and retained iterate -- a sub-model march on
+    W4b-2c's own coupler construction (a ParFlowHost only for the coupler's geometry, in a temporary directory; no host run):
+    the capped wall's c against the archived m34 record, and the soil's uptake under it against the network's delivery."""
+    import tempfile
+    from pids_network.sidecar.coupler import capped_wall
+    ret = c._retained_by_chunk(n2._records(kdir)["records"])[chunk]
+    ck = _ck(kdir, chunk + 1)
+    psi, cfg, S_eff, kw = w2.v4_kw("loam", "dry", "rc_fo", "L1")
+    kw = dict(kw, feedback=c.feedback_of("K"))
+    keep = ("refine", "submodel_dt_frac", "mapping", "elevation", "profile", "feedback", "capacity_law", "min_chunk_frac", "contact")
+    with tempfile.TemporaryDirectory() as wd:
+        host = ph.ParFlowHost(cfg, wd, ic=("const", psi))
+        cp, net, _info, _rain, _dd = w.coupler_for(cfg, "rc_fo", S_eff, host, water_limited=True, correction_wall=c.ARMS["K"]["wall"],
+                                                   wet_gain_diag=True, **{q: kw[q] for q in keep if q in kw})
+        for sid, st in ck["subs"].items():
+            cp.subs[sid].restore(st)
+        for sid, st in ck["dry"].items():
+            cp.dry[sid].restore(st)
+        V = np.asarray(ck["V"], float)
+        dt = float(ret["dt"])
+        far = {int(s_): np.asarray(v, float) for s_, v in ret["Psi_in"].items()}
+        cts = cp.contacts(V, far=far, wl={j for j in range(net.n) if V[j] <= 0.0})
+        cp._advance_submodels(dt, V, cts)
+        pr = cp._prof[seg]
+        sg = net.segments[seg]
+        wet = float(cts[seg][1])
+        bc = [str(x) for x in cts[seg][0]]
+    sc = sg.L * wet
+    W = float(ret["accepted"][seg]) * dt
+    cw = capped_wall(pr["h"], pr["Q"][None, :], [sc], W)
+    L = prefix_lead(cw["q"][0], sc, pr["h"], float(ret["inflow"][seg]))
+    m = ret["m34"][seg]
+    bk = ret["wl"]["books"]
+    return dict(chunk=chunk, seg=seg, t0=float(ret["t"]), dt=dt, V0=float(V[seg]), link_in=float(bk["L_in"][seg]), routed_in=float(bk["R_in"][seg]),
+                pending_delivered=float(ret["pending_delivered_m3"][seg]), inflow=float(ret["inflow"][seg]), accepted=float(ret["accepted"][seg]),
+                contact=bc, wet=wet, W=W, c=cw["c"], c_archived=m["c"], c_equal=bool(cw["c"] == m["c"]), n_capped=cw["n_capped"],
+                n_capped_archived=m["n_capped"], n_steps=int(pr["h"].size), first_rate=float(cw["q"][0][0] * sc), lead_max_m3=L["max"],
+                lead_at_s=L["at"] * 86400.0, lead_end_m3=L["end"])
+
+
+def review_reader(E, kdir=SRC_K):
+    """§12.6: the fixed directional reader against the registered bins (unchanged when nothing reverses), the books' closure on
+    the net exchange, and whether anything reverses in the archive."""
+    X = rep_load(kdir)
+    rp = rep_at(kdir)
+    dmax = 0.0
+    close = 0.0
+    for e in ENDPOINTS:
+        a, reg = rp["at"][e], E["represented"]["at"][str(e)]
+        for q in ("a_pos_bins", "a_neg_bins", "a_bins"):
+            dmax = max(dmax, float(np.abs(np.asarray(a[q]) - np.asarray(reg[q])).max()))
+        close = max(close, abs(sum(a["a_pos_sub"]) + sum(a["a_neg_sub"]) - a["A"]))
+    return dict(max_abs_vs_registered_m3=dmax, books_vs_A_max_abs_m3=close, n_negative_placements=int((X["place"] < 0).sum()),
+                max_wet_out_m3=float(X["w_out"].max()), max_dry_G_m3=float(X["G"].max()),
+                books_vs_a_per_chunk_max_abs_m3=float(np.abs(X["w_in"] - X["w_out"] - X["G"] - X["a"]).max()))
+
+
+def stage_review(out, log=print):
+    """Codex's review of 2026-10-14 (record §12): the reviewed values recomputed from the archives -> W4b2r_review.json. Read
+    only: no native run, no archive rewritten; no registered gate, reading or prediction changes (the summary is re-scored)."""
+    _refuse(out, STAGE_JSON["review"])
+    B, Rj, E, gates = (_need(out, STAGE_JSON[k], f"{k} has not run") for k in ("B", "R", "E", "summary"))
+    t0 = time.perf_counter()
+    C = rep_coefficient()
+    log(f"  review: n_f {C['n_f']:.10f} (registered {N_F:.10f}; ratio {C['ratio']:.10f}); check {C['check']}")
+    r = dict(review=REVIEW, prereg=PREREG, coefficient=C, free_water=review_free_water(E, C))
+    log(f"  review: onsets registered {r['free_water']['onsets_registered']}, at 1 mm {r['free_water']['onsets_1mm']}")
+    r["budget"] = review_budget(Rj, E)
+    log(f"  review: budget at t_a {json.dumps(_js(r['budget']['differences'][str(T_A)]))}")
+    r["hydro"] = review_hydro(Rj)
+    r["m34"] = review_m34()
+    log(f"  review: m34 c equal {r['m34']['c_equal']}; lead {r['m34']['lead_max_m3'] * 1e6:.6f} mL at {r['m34']['lead_at_s']:.2f} s")
+    r["reader"] = review_reader(E)
+    P = _js(score_predictions(B, Rj, E))
+    r["unchanged"] = dict(predictions_reproduce=bool(P == gates["predictions"]), reading=gates["reading"], on=gates["on"])
+    r["wall_s"] = time.perf_counter() - t0
+    fl._save_json(out, STAGE_JSON["review"], _js(r))
+    log(f"  review: predictions reproduce {r['unchanged']['predictions_reproduce']}; {r['wall_s']:.1f} s")
+
+
+STAGE_JSON = dict(B="W4b2r_B", R="W4b2r_R", E="W4b2r_E", summary="W4b2r_gates", review="W4b2r_review")
 
 
 def _refuse(out, name):
@@ -951,7 +1245,7 @@ def stage_summary(out, log=print):
     log(json.dumps(dict(reading=g["reading"], on=g["on"], predictions={k: v["hit"] for k, v in g["predictions"].items()}), indent=1))
 
 
-STAGES = {"B": stage_B, "R": stage_R, "E": stage_E, "summary": stage_summary}
+STAGES = {"B": stage_B, "R": stage_R, "E": stage_E, "summary": stage_summary, "review": stage_review}
 
 
 def main():

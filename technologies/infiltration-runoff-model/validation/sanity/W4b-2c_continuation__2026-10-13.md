@@ -19,6 +19,10 @@ Every number below is read from these files. Units: m³ unless stated; 1 L = 1e-
 
 **Label.** W4b-2c. W4b-2 does not pass and W5-i is not readable; both stand. No earlier gate or reading is re-read.
 
+**Review.** Codex's review of W4b-2w, W4b-2c and W4b-2r (2026-10-14) is integrated in §11 here and in the W4b-2r record's
+§12. Narrowed claims are marked in place ("Review 2026-10-14"), with the original wording kept. No registered gate,
+reading or prediction changes.
+
 ## 0. The result
 
 | | FO (`rc_fo`, 19 channels) | RC (`rc`, 20 channels + drywell) |
@@ -52,12 +56,17 @@ Every number below is read from these files. Units: m³ unless stated; 1 L = 1e-
    - The replay volume gaps are ≤ 3.5e-17 m³; no subdivision, no fallback.
    - The integrated transfers are unchanged at the 1 % scale (Tm ≤ 1.6e-4).
    - Where nothing is capped it is the old path, bit for bit: K–A passes on all of A's chunks.
+   - *Review 2026-10-14:* this is pressure-admissibility under the registered tests (the step-wise check plus the
+     whole-chunk ownership). It is not a shared within-chunk trajectory: at chunk 30 the soil runs up to 1.348 mL ahead of
+     the network's delivery (§11.1).
 3. **RC is "not stable" at t_c.** K10 holds 5.06 L more in the network, 1.29 % of the cumulative accepted exchange against
    the registered 1 %.
    - Every endpoint before rain-off agrees to ≤ 6e-6.
    - The difference appears only at endpoints after chunks that K halved and K10 (with max_iter 16) did not.
    - That points to the chunk partition and the pending delivery under halving rather than the tolerance itself. The trace
      supports this; it is not established (§4.3).
+   - *Review 2026-10-14:* the max_iter change is a confound (§11.2). A tol_p / max_iter 16 arm would discriminate
+     iteration-limit and partition sensitivity. It would not isolate the pending-delivery rule.
 4. **"Supply end" (WL → empty) was not exercised in the registered window on either window.**
    - FO has no such event: its ponded channels stay ponded or deplete straight to empty.
    - RC's one event falls exactly at t_b, the first chunk of the second rain, outside [t_a, t_b).
@@ -297,6 +306,9 @@ So within the window the partition moves capture and exchange.
 would separate them: if it agrees with K10 within 1 %, the tolerance is not the cause. That arm was not registered and was
 not run.
 
+*Review 2026-10-14:* such an arm would separate the tolerance from the iteration limit. It would not separate the delivery
+rule from ordinary time discretization and evolving capture (§11.2).
+
 ## 5. Tm: the correction's timing (Km against K; `W4b2c_Km_{fo,rc}.json`)
 
 ### 5.1 The integrated transfers
@@ -377,6 +389,8 @@ where S's is not.
 - The trace points to the partition (the halving's pending delivery), not the interface tolerance (§4.3).
 - **The cheap diagnostic:** one RC arm at tol_p with max_iter 16. About 30 min.
   - If it agrees with K10 within 1 % at every endpoint, the RC reading is a halving artifact.
+  - *Review 2026-10-14:* "a halving artifact" is narrowed to iteration-limit / partition sensitivity. Attributing it to the
+    delivery rule needs a common imposed schedule (§11.2).
   - Its candidates are then the halving's delivery rule (W4b-1d-diag's "hold_rate") or a halving-free acceptance policy.
 - RC is otherwise admissible throughout, with no flags and no repeated empty-branch failure.
 
@@ -396,6 +410,8 @@ the earlier packages); a WL construction should pass `correction_wall="capped"`.
 - **RC's stability** under the tighter tolerance, and the cause of its 1.29 % (§4.3).
 - **The timing consistency between the network and the wall within a chunk.** M34 makes the wall admissible; it does not
   make the network's depletion time and the wall's agree.
+  - *Review 2026-10-14:* quantified at chunk 30 (§11.1): the soil's uptake leads the network's delivery by up to
+    1.348 mL.
 - **The drywell's within-segment distribution** under M34: one common c, uniform by flux density.
 - **The recharge,** given the ledger residual.
 - **Anything past t_c,** the complete 0.9-d event, a temporal refinement, or any V4, V8, W5 or clay quantity.
@@ -419,3 +435,66 @@ the earlier packages); a WL construction should pass `correction_wall="capped"`.
 - Nothing pushed.
 
 **Commits:** `38f6845` (the prereg), `3dc4ed5` (B), and this record's commit.
+
+## 11. Codex review integration (2026-10-14)
+
+**The review:** `validation/sanity/W4b-2w-2c-2r_critical_review__2026-10-14.md` (untracked), §1, §7 and §8. Its other
+findings concern W4b-2r and are integrated in that record's §12, with the reproduction stage `w4b2r.py --stage review`
+(`~/parflow-runs/w4b2r/W4b2r_review.json`).
+
+**Its assessment of W4b-2c.**
+- FO continues through the exercised transitions without flags, and it is insensitive to the tested tighter interface
+  setting.
+- RC does not meet the registered stability threshold.
+- The mean correction's pressure violations are real. M34 removes them in the tested cases without materially changing
+  the integrated transfers.
+- Retain M34.
+
+**Disposition.** Every value reproduces, and no finding is rejected. No gate, reading or prediction here changes.
+
+### 11.1 M34 within the chunk (review §7)
+
+Chunk 30 (t = 0.104160 d, dt 0.003472 d), channel 0. Rebuilt from `K_fo/checkpoints/c0031.npz` and the retained iterate
+by `w4b2r.review_m34`: a sub-model march on this package's own coupler construction, with no host run.
+
+| | value |
+|---|---|
+| chunk-start network volume; link and routed inputs | 0; 0; 0 |
+| the pending delivered in the chunk = the accepted volume | 8.554004e-5 m³ |
+| the network's inflow (= accepted) | 0.02463710757 m³/d |
+| the capped wall's c, rebuilt / archived (`m34`) | 0.3155853891542231 / 0.3155853891542231, bit for bit |
+| steps capped | 2 of 64 (both) |
+| the corrected soil exchange rate on the first step | 0.02798294091 m³/d |
+| the soil's maximum cumulative uptake ahead of the network's delivery | **1.348253 mL, at 117.18 s** |
+| at the chunk's end | 8.7e-18 m³ |
+
+- **The cap is built from a counterfactual head march** and then scaled to the network's chunk-integrated accepted
+  volume. The network still consumes its accepted rate on its own substeps.
+- **No water is created:** the chunk starts with the volume in the pending.
+- **What it shows:** passing the step-wise pressure check and the whole-chunk ownership check does not establish agreement
+  with the delivery history.
+- **M34 is described from here as** a conservative, pressure-admissible correction under the registered tests, with a
+  residual within-chunk splitting error.
+  - If within-chunk physical admissibility becomes a claim, add a prefix inventory / delivery check, or synchronize the
+    histories.
+- **This is not evidence** that M34 causes W4b-2r's tens-of-litres mismatch, and it does not justify another broad
+  solver search before the construction work.
+
+### 11.2 RC (review §8)
+
+- **The max_iter change is a real confound.** K10 changed the tolerance and max_iter together.
+- **A tol_p, max_iter 16 arm** is a reasonable inexpensive discriminator. If it follows K10's schedule and agrees, that
+  supports iteration-limit / partition sensitivity.
+- **It does not isolate the pending-delivery rule** from ordinary time discretization and evolving capture.
+- **For attribution:** compare both tolerances on a common imposed schedule, then alter the delivery under that same
+  schedule.
+- **Priority:** this is secondary to repairing FO's comparison (W4b-2r record §12.9). It remains necessary before any
+  claim of RC stability.
+- "RC is otherwise admissible throughout" stands.
+
+### 11.3 The numerical claims, narrowed (review §1)
+
+- "Construction rather than numerics" (the hand-off) is too exclusive.
+- FO's interface-setting sensitivity is small (1.3e-4), but its host water-budget residual is about 16 L by rain-off.
+- Neither spatial convergence nor represented chunk convergence was established here.
+- The W4b-2r construction deficiencies stand alongside these unresolved numerical errors.

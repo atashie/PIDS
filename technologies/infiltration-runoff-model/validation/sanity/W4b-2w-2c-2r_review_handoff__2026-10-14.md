@@ -10,6 +10,14 @@ No review of W4b-2w's results, W4b-2c or W4b-2r exists yet.
 
 **Repository:** `technologies/infiltration-runoff-model/`. All commits are on `main`, local, not pushed.
 
+**Review 2026-10-14.** Codex's review of this hand-off
+(`validation/sanity/W4b-2w-2c-2r_critical_review__2026-10-14.md`) is integrated in the W4b-2r record's §12 and the W4b-2c
+record's §11. This hand-off is kept as sent. These statements in it are corrected there:
+- the represented n_f: §4's F1 and the "same functional" (W4b-2r §12.1);
+- "the missing bottom and top-layer exchange paths … not at the numerics" (§1; W4b-2r §12.2 and §12.8);
+- the outfall's "65 % more" (W4b-2r §12.3);
+- the recommendation (c) "with a bottom face" (W4b-2r §12.9).
+
 **How to read this.**
 - This file summarises; each package's **record** is the authority, and every number in it is read from a named archive.
 - The archives are on Arik's Mac under `~/parflow-runs/`. They are not in the repository, but the records name every

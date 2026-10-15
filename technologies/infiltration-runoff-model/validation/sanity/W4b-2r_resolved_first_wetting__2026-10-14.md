@@ -25,6 +25,10 @@ Every number below is read from these files. Units: L unless stated (1 L = 1e-3 
 **Label.** W4b-2r. FO only. W4b-2 does not pass and W5-i is not readable; both stand. No earlier gate or reading is
 re-read.
 
+**Review.** Codex's review (2026-10-14) is integrated in §12. Corrections are marked in place ("Review 2026-10-14"), with
+the original wording kept. **Correction record §12.1:** the represented channel's n_f is 0.316670 (S_eff = S_fo − C_top),
+not the fill's 0.384999 that the registration used for both sides. No registered gate, reading or prediction changes.
+
 ## 0. The result
 
 **Combined reading (§3.5): "disagrees"**, on:
@@ -69,6 +73,11 @@ re-read.
 
 The integration-rule differences are all ≤ ⅓ of their tolerances: T2 ≤ 0.27 L, T4 ≤ 6e-5, T5 ≤ 2e-6 m.
 
+*Review 2026-10-14:*
+- T3 compares stored volumes. The two sides' coefficients differ (0.316670 against 0.384999), so it is not one depth
+  functional. On depth, t_a would fall within 10 % and 0.208 d would not (§12.1).
+- T1's represented times are at 1.216 mm of represented depth. At 1 mm the first onset is 0.114576 d (§12.1).
+
 **Predictions:** P1, P4, P7 and P13 hit. P2, P3, P5, P6, P8, P9, P10, P11 and P12 miss. **Two of my registered expectations
 were wrong in direction:**
 - the resolved trench ponds **later**, not earlier (P3);
@@ -80,6 +89,10 @@ were wrong in direction:**
    - The represented construction books no such volume (the unbooked fringe, F3). The resolved matrix water is
      1.3–2.4× F3's 20.7 L estimate at saturation, over the endpoints.
    - So the resolved first-row onset is 0.038 d later, despite a 3× larger supply early.
+   - *Review 2026-10-14:* narrowed (§12.4).
+     - G is the non-free incremental fill storage under this functional: a remainder, not a measured fringe.
+     - The represented system books part of it, in M26's top cells (20.29 L) and the pending water.
+     - V + top cells + pending is 84.38 against 97.61 L at t_a.
 2. **T2's net exchange nets two paths that the constructions book differently.**
    - **The resolved fill:** takes in 82.6 L by t_a laterally from the topsoil through its top two layers' sides (a⁻:
      L47 −67.3, L46 −14.5). It sends out 169.9 L gross, 64 % through its bottom.
@@ -87,21 +100,35 @@ were wrong in direction:**
      139.5 L, all into the band layers.
    - **On gross outward exchange,** the represented side is **16–18 % low** from 0.167 d on: 139.5 against 169.9 L at t_a.
    - **On total intake** (resolved s + |a⁻| against I), it is **low early**: 32 % at 0.083 d, 48 % at 0.125, 89 % at t_a.
+   - *Review 2026-10-14 (§12.2, §12.3):*
+     - The represented I includes the M26 top cells' lateral inflow from the topsoil, booked as supply.
+     - I also crosses the sump's delayed-transfer boundary.
+     - Gross outward exchange is not net recharge.
 3. **The depth.**
    - The resolved exchange goes 64–67 % through the fill's bottom.
    - The represented construction has no bottom bin. Its exchange sits in the band layers (43–46) by wet thickness: no
      top-layer bin, no bottom bin.
+   - *Review 2026-10-14:* this is true of the placement, not of the contact (§12.2).
+     - The radial contact's wet perimeter includes the bottom's width w: 0.443 at WL's zero depth.
+     - What is missing is a distinct bottom face, with its own pressure, gravity term, soil below and placement.
    - z̄ differs by 0.073–0.075 m, just over one layer.
 4. **The depletion.**
    - The resolved fill's surface intake stops at rain-off (s: 242.52 → 242.54 L). It drains to 0.025 L of free water by
      t_b, upstream first: rows 0–17 deplete at 0.307–0.370 d, and row 18 holds.
    - The represented network receives another 20.1 L after rain-off (I: 289.91 → 310.05 L, from the top cells' pond and
      the hillslope pond through the sump). It holds 7.5 L at t_b, and only rows 0–2 have depleted, at t_b itself.
+   - *Review 2026-10-14:*
+     - The resolved top intake stops at rain-off, but its side inflow continues 6.17 L. The represented 20.1 L is a
+       different transient, not by itself the cause of all the depletion delay (§12.3).
+     - At the represented side's actual 1 mm the row labels are unchanged (§12.1).
 5. **The resolved reference's own mass balance** (§6, post hoc, not registered).
    - At ResidualTol 1e-6, R1 creates about 14 L over the window: rain − ΔS − ΔPond falls 14.4 L below ParFlow's own
      overland outflow at t_b, and −9 L by 0.083 d.
    - R3 (1e-8) reduces this to about 2 L.
    - That is what fails G-R2 at the first endpoint: the residual is the nonlinear tolerance, not the integration rule.
+   - *Review 2026-10-14:* narrowed (§12.7, §12.3).
+     - R3 strongly implicates the tolerance. Flux sampling and time discretization are not isolated.
+     - The represented host residual (−16.1 L at t_a) is 14.4 L more negative than R3's. It is not dismissed.
 
 ## 1. B: the build and the tests (`W4b2r_B.json`)
 
@@ -205,6 +232,12 @@ show it does not:
 So the residual is ParFlow's nonlinear tolerance at 1e-6 during first wetting, not the integration rule. On R1 it fails at
 the first endpoint only, and that makes every quantity read there, and T1, unreadable.
 
+*Review 2026-10-14:* this overstates the isolation (§12.7).
+- R3 strongly implicates the nonlinear tolerance.
+- The runs also carry flux-sampling and time-discretization errors, and R2 changes the frames and the native stepping
+  together.
+- The rules' agreement is a sensitivity diagnostic, not a quadrature-error bound.
+
 **G-R3, the whole fill with the top face** (reported):
 - R1: 1.82 % and 1.24 % at 0.083 and 0.125 d, then ≤ 0.63 %.
 - So the supply s is "unreadable" at the first two endpoints.
@@ -215,6 +248,8 @@ the first endpoint only, and that makes every quantity read there, and T1, unrea
 See the table in §0. Notes:
 - **T1.** The represented onset at the 1 mm threshold is 0.118048 d: row 0 at 0.124992, rows 1–18 at 0.118048. The V > 0
   census has all 19 at 0.111104, the end of chunk 31.
+  - *Review 2026-10-14:* the registered threshold is 1.216 mm of represented depth. At 1 mm (§12.1): rows 3–16 at
+    0.114576, rows 1–2 and 17–18 at 0.118048, row 0 at 0.121520.
   - The resolved first-row onset is 0.15624 d (R2 0.15693, R3 0.15763). Its median is 0.15693.
   - The resolved onsets run **downstream first**: row 18 at 0.1562, row 0 at 0.1743. The spread is 0.018 d.
   - |Δ| = 0.038 d is twice the tolerance, but T1 is unreadable under deviation 1 (c) because G-R2 fails at 0.083 d.
@@ -270,10 +305,16 @@ The represented exchange has no a⁻: K5 = 0, and the dry exchange is 0.
 - G at 0.107632 d is 31.8 L.
 - The represented top cells over the fill reach their M26 capacity (20.29 L) by 0.083 d.
 - Is V closer to F or to W? Closer to F at every endpoint: |V − F| ≤ 22.9 L, |V − W| ≥ 26.4 L.
+- *Review 2026-10-14 (§12.1, §12.4):*
+  - G is renamed "non-free incremental fill storage under this functional".
+  - F near onset and at t_b is an extrapolation into the bottom half-cell.
+  - The same depths with the represented coefficient are 0.8225·F.
 
 **M-Q (outlet), M-Roff (edge runoff), M-pond, M-row19:**
 - **The outlet** at t_a: represented Q = 96.26 L. The resolved y_18 is 58.29 L in the fill layers, 57.95 L over all
   layers (the banked meter). At t_b: 111.15 against 66.83. The represented free outfall passes 65 % more.
+  - *Review 2026-10-14:* withdrawn as a statement about the outfall law (§12.3). Q_outlet is an external loss; y_18 is an
+    internal transfer into row 19, which stores 6.02 L and has exchanged 12.12 L by t_a.
 - **The edge runoff** at t_a: represented 43.81 L; resolved (the extractor's Manning meter) 82.19 L. At t_b: 43.81
   against 86.17.
 - **The pond** at t_a:
@@ -298,6 +339,10 @@ the fill):
 - It is the size of the represented outfall's excess discharge over the resolved conveyance (+38 L at t_a), plus the M26
   top cells (20.3 L, excluded from the mask).
 - The host residual (−16 L) and R1's own water creation (≈ −14 L, §6) are of the same order. Neither explains the gap.
+- *Review 2026-10-14:* the two bullets above are withdrawn (§12.3).
+  - The size match crossed boundaries that do not correspond.
+  - Against R3: the soil deficit is 37.75 L, the outflow excess 60.86 L, and the represented residual 14.36 L more
+    negative.
 - **E did not compute the host-residual row.** It was registered in M-S and computed after E from K_fo's rows
   (`posthoc_host_resid.txt`).
 
@@ -355,6 +400,7 @@ against the domain's storage identity rain − ΔS − ΔPond (all outflow):
    census reports chunk-start times. P6 and M-G were read at 0.107632, as registered.
 3. **What G-R2 tests.** I registered it as a test of the integration rule. R3 shows it measures the nonlinear tolerance.
    That cost the readability of T1 and of the first endpoint.
+   *Review 2026-10-14:* "it measures the nonlinear tolerance" is itself overstated (§12.7). §12.10 continues this list.
 4. **P3's mechanism.** I reasoned from the supply's timing alone. I ignored the fill's matrix storage, which F3 itself
    named and which this package was built to meter. 27 L of matrix water before any free water outweighs the strip's 3×
    early supply.
@@ -382,6 +428,11 @@ localisation. There is no ladder until a comparison agrees.
 | M-Q | the represented outfall passes 65 % more than the resolved conveyance at the same face | not a named candidate |
 | T4 | the distribution along the trench agrees (D ≤ 0.03) | — |
 
+*Review 2026-10-14:*
+- The T1 / T3 row's "unbooked: G 27–49 L" is narrowed (§12.4).
+- T5's "no bottom bin" is a statement about the placement (§12.2).
+- M-Q's row is withdrawn (§12.3).
+
 **My recommendation, if one package: (c), the contact's placement, with a bottom face and the top layer's two-way
 exchange.**
 - T2 and T5 are the largest and most consistently readable failures, and they are the recharge-bearing quantities.
@@ -389,6 +440,9 @@ exchange.**
 - (b) would move T1 and T3. It does not touch the exchange's path.
 
 The alternative ordering is (b) first. It is cheaper, because it is a booking change, not a new contact.
+
+*Review 2026-10-14:* the recommendation is withdrawn as worded. An appended bottom face would count the bottom's area
+twice. §12.9's sequence replaces it.
 
 **What any next comparison should register differently (from this package's errors):**
 - gross outward exchange and total intake as separate gated quantities;
@@ -399,6 +453,7 @@ The alternative ordering is (b) first. It is cheaper, because it is a booking ch
 
 - **Where the represented soil deficit (−47 L at t_a) goes.** The outfall's excess discharge and the top cells account for
   its size. The books were not closed term by term across the two constructions.
+  - *Review 2026-10-14:* closed at the domain level in §12.3, and the size match is withdrawn.
 - **That the resolved fill at 0.0625 m is converged in space.** The plan takes it as the resolved truth. R2 and R3 bound
   only its time step and tolerance.
 - **Anything about RC, clay, the rewetting phase, the complete event, or any V4 / V8 / W5 quantity.**
@@ -422,3 +477,397 @@ The alternative ordering is (b) first. It is cheaper, because it is a booking ch
 
 **Commits:** `5a5a131` (the prereg), `9ccac86` (B and deviation 1), `623346f` (B's reading and deviation 2), and this
 record's commit.
+
+## 12. Codex review integration (2026-10-14)
+
+**The review.** `validation/sanity/W4b-2w-2c-2r_critical_review__2026-10-14.md`, written at `49b842a` on the hand-off
+`validation/sanity/W4b-2w-2c-2r_review_handoff__2026-10-14.md`. Like every review file, it is untracked.
+- **What it checked independently:**
+  - the production capacity → porosity chain;
+  - the R1 / R3 raw pressure and saturation fields;
+  - chunk 30's head march, from its checkpoint;
+  - both constructions' state partitions, the pending water and the exits.
+
+  It also reran `test_w4b2r.py` (20 passed) and four W4b-2c tests. No native solve and no archive write.
+- **Its assessment:**
+  - Retain WL + M34 as the numerical candidate.
+  - Retain the resolved comparison's failure.
+  - Repair the comparison and storage contract before building the proposed contact extension.
+  - The evidence supports a substantial construction mismatch. It does not isolate a single remedy.
+
+**How it was integrated.**
+- **A read-only review stage.** `w4b2r.py --stage review` recomputed every number below from the archives. It wrote
+  `~/parflow-runs/w4b2r/W4b2r_review.json` and `stage_review.log` in 3.0 s.
+  - No native solver ran.
+  - §12.5's march is a sub-model march on W4b-2c's own coupler construction. Its ParFlowHost is built in a temporary
+    directory for the geometry only and never runs.
+- **The reader defect** (review §8) was reproduced at `49b842a` and fixed, tests first (§12.6).
+- **The represented coefficient** is now read from the constructed model and checked against the archived run (§12.1).
+- **Tests:** `test_w4b2r.py` gained 7 tests (20 → 27), written before the code.
+- **Suites:** network 525 passed, 2 xfailed (518 + 2 at B, plus the 7); `parflow/cases` 207 passed.
+- **Nothing registered changed:** no gate, reading, prediction or cited archive.
+  - The predictions re-scored from the stage JSONs equal `W4b2r_gates.json`.
+  - On K_fo the fixed reader reproduces the registered bins exactly (max |Δ| 0.0 m³).
+  - The combined reading stays "disagrees" on the same items.
+
+**Disposition.** Every value the review cites reproduces. Two differ only in rounding:
+- R3's overland outflow at t_a is 79.205 L unrounded. The review used 79.20, so its outflow excess (60.87) and residual
+  difference (14.36) are 60.86 and 14.355 L here.
+- The end-of-chunk volume difference in §12.5 is 8.7e-18 m³ (the review's ≈ 9e-18).
+
+No finding is rejected.
+
+| review | finding | reproduced | disposition |
+|---|---|---|---|
+| §1 | WL + M34 retained; the comparison fails; "construction rather than numerics" too exclusive | — | accepted. Hand-off §1 and §0 marked (§12.8) |
+| §2 | The free-water comparison used the fill's porosity for the represented side: the represented n_f is 0.316670, not 0.384999 | yes: 0.3166698204, ratio 0.8225210473, capacity 94.011353 L | accepted. **Correction record §12.1**; my registration error |
+| §2 | The represented 1 mm threshold was 1.216 mm; at 1 mm the onset is 0.114576 d and row 0 0.121520 d; the depletion labels are unchanged | yes | accepted (§12.1) |
+| §3 | The contact already counts the bottom's area (w in the wet perimeter); a bottom path must replace its lumped share, not append area | yes: wet 0.44335 at d = 0 | accepted. My localisation wording withdrawn (§12.2) |
+| §4 | Q_outlet is an external loss; resolved y_18 an internal transfer into row 19 | yes: row 19 holds 6.02 L at t_a, a 12.12 L | accepted. "Passes 65 % more" withdrawn as an outfall-law statement (§12.3) |
+| §4 | The domain budgets close term by term; against R3 the soil deficit is 37.75 L, not 46.83; the host residual cannot be dismissed | yes, every term | accepted (§12.3) |
+| §4 | The resolved total intake does not stop at rain-off (side inflow +6.18 L) | yes: +6.17 L | accepted (§12.3) |
+| §5 | The free-water functional is robust at rain-off, an extrapolation near onset and the recession end; G is a remainder, not a measured fringe | yes: spreads 166–194 / 112–143 mm; 0.300 mm; 62.893 against 62.751 L | accepted. G renamed (§12.4) |
+| §5 | Not all 27–49 L is missing: M26 holds 20.29 L; V + top + pending = 84.38 against 97.61 L at t_a, 26.70 against 36.21 at t_b | yes | accepted (§12.4) |
+| §6 | R3 the starting point of a new reference qualification; "G-R2 measures tolerance, not integration" overstated; deviation 1 (c) stands | yes: R3's early residual −0.88 L | accepted. Narrowed (§12.7) |
+| §7 | M34 is pressure-admissible, not a shared within-chunk trajectory: chunk 30's soil runs 1.348 mL ahead of delivery | yes: c bit for bit; 1.348253 mL at 117.18 s | accepted. W4b-2c record §11 |
+| §8 | `rep_at` summed placement before its sign split | yes: +1 then −1 read 0 and 0 | fixed, tests first (§12.6) |
+| §8 | RC's max_iter confound; a tol_p / max_iter 16 arm discriminates but does not isolate the delivery rule | — | accepted. W4b-2c record §11 |
+| §9 | Archive-only comparison and accounting repair first, then one bounded reference check, then the contact decomposition | — | accepted. It replaces §9's recommendation (§12.9) |
+
+### 12.1 Correction record: the represented coefficient (review §2; my registration error)
+
+**What I registered.**
+- Prereg F1: "19 channels … each with n_f = θ_s − θ_f(ψ_i) = 0.384999".
+- §2.2: "F_j = n_f·Σ_c dx·dy·d_c, with the represented n_f (0.384999). It is the same functional the represented
+  V = n_f·w·L·d is."
+- §2.4: "V_thr = n_f·w·L·1 mm = 1.925e-5 m³ (19.25 mL) per row, on both sides."
+
+**What the construction does.**
+- `w4b2.v4_kw` returns S_eff = S_fo − C_top.
+- `w4b2c._arm_run` passes S_eff to `run_coupled`.
+- `w4b_ladder.chain` sets each channel's n_f = S_eff / (w·D·L_total).
+
+F1 itself gave S_eff = 114.30 − 20.29 = 94.01 L. I had the number and did not carry it into the porosity.
+
+| quantity (`W4b2r_review.json` `coefficient`) | value |
+|---|---|
+| the fill's drainable porosity θ_s − θ_f(ψ_i), the registered N_F | 0.3849990482 |
+| the represented channel's n_f, from the constructed chain (19 channels, one value) | **0.3166698204** |
+| represented / fill | **0.8225210473** |
+| S_fo, C_top, S_eff | 114.296592, 20.285240, 94.011353 L |
+| check: the chain's V_max_total against the archived run's `V_max_total_m3` | 0.09401135291931349 both (Δ 0.0) |
+| the registered V_thr in represented depth | 1.2158 mm |
+
+**What it changes, and what it does not.**
+- **The registered T3 reading stands.** V and F are both correctly computed volumes: the stored free water on each side.
+  What is false is that they are "the same functional" of depth.
+- **Expressed with the represented coefficient**, the same resolved depths are 0.8225 × F:
+
+  | e | represented V | resolved F as registered | resolved depth × the represented coefficient | V / that |
+  |---|---|---|---|---|
+  | 0.167 | 29.367 | 6.471 | 5.322 | 5.52 |
+  | 0.208 | 51.079 | 50.909 | 41.874 | 1.22 |
+  | t_a | 54.182 | 62.751 | **51.614** | **1.050** |
+  | 0.292 | 30.601 | 19.705 | 16.207 | 1.89 |
+  | 0.333 | 16.424 | 3.064 | 2.520 | 6.52 |
+  | t_b | 7.529 | 0.02476 | 0.02036 | 370 |
+
+  - At t_a the represented water **depth** is 5 % greater in aggregate, although its stored volume is 14 % lower. On
+    depth, t_a would fall inside T3's 10 % band, and the apparent agreement at 0.208 d would not (22 %).
+  - After rain-off the conclusion is the same either way: the represented network drains far more slowly.
+  - These are diagnostic re-expressions, not retrospective gate changes.
+- **P4 (ΣV(t_a) < 0.9·ΣF) is a hit on volume, as registered.** On depth it would miss (54.18 against 0.9 × 51.61 =
+  46.45).
+- **The represented event threshold was 1.216 mm of its depth.** Re-read at its actual 1 mm (`free_water`):
+  - row 0: 0.121520 d (registered 0.124992);
+  - rows 1–2 and 17–18: 0.118048 (unchanged);
+  - rows 3–16: 0.114576 (registered 0.118048);
+  - the first and median onsets: 0.114576 d (registered 0.118048).
+  - The end-of-recession labels and the depletion times are unchanged: rows 0–2 depleted at t_b, rows 3–18 ponded.
+  - T1 stays unreadable (§12.7). Diagnostically, the represented onset is 0.042 d earlier than the resolved 0.15624 d,
+    not 0.038.
+- **Why the tests did not catch it.** `test_registered_constants` asserted the registered constant. No test compared it
+  with an instantiated channel. "Tests written first" encoded the same mistake as the registration.
+- **The fix (tests first).**
+  - `w4b2r.rep_coefficient()` reads n_f from the production chain and checks the archived run's capacity.
+  - `test_the_represented_coefficient_is_the_constructed_channels` and `..._against_the_archived_run` assert it.
+  - `N_F` and `V_THR` keep the registered values: they are the resolved fill's, and they produced the registered reading.
+    Their comments now say so.
+- **Required of any next comparison** (review §2). Register separately:
+  - (a) the geometric water depth / head;
+  - (b) the physical incremental fill water, with the fill's porosity;
+  - (c) the represented network plus its associated host inventories (M26's top cells, the pending water).
+
+  Read the represented coefficient from the constructed model and assert it against the comparison's metadata.
+
+### 12.2 The bottom's area is already in the contact (review §3)
+
+**What the coupler does** (`Coupler.__init__`, `Coupler.contacts`):
+- A channel's radial model has r_eq = (2D + w)/(2π), so its contact perimeter is 2D + w.
+- Its wet fraction is [2·min(d − h_ae, D) + w] / (2D + w).
+- At WL's zero depth that is 0.44335 (chunk 30, `m34.wet`): the whole bottom w plus the fringe's side area.
+- The lumped exchange is then placed in the band layers 43–46 by wet thickness, with the band's averaged far pressure.
+
+**So my localisation was wrong as worded.**
+- "The represented construction has no bottom bin … no bottom bin" (§0 item 3, §5) is true of the **placement**.
+- It is not true of the **contact**: the bottom's area is in it.
+- What the represented side lacks is a distinct bottom face: its own pressure, its gravity term, the soil response below
+  the footprint, and placement there.
+
+**Likewise for the top layer.**
+- "The represented network takes all its water as supply (I) through the open top cell and the sump" (§0 item 2) omits
+  that M26's open top cells (layer 47, column 6) are host cells. They exchange laterally with the topsoil, and they drain
+  to the network through the sump.
+- That lateral flow is real on the represented side. It is not metered separately, and it reaches the network as supply.
+- So "neither in the represented construction" (the hand-off, §0) is withdrawn. The top-layer path exists in another
+  form, booked as supply.
+
+**Consequence: decomposition, not appended area.**
+- Appending a bottom model to the existing contact would count the bottom's area twice.
+- Adding a top-layer side exchange must account for the open M26 cells. Otherwise the same water is withdrawn twice.
+- Before any implementation, specify each physical face once: its area, normal, gravity term, near/far pressure, host
+  recipient and storage ownership.
+- The resolved 64–67 % bottom share is a reason to separate the paths, not a fraction to impose.
+
+### 12.3 The budgets, the outlet and the soil deficit (review §4)
+
+**Domain budgets** (`W4b2r_review.json` `budget`, L). Rain − every inventory change − the external outflow, on explicitly
+drawn control volumes. Storage includes Ss.
+- **Represented:** the soil (`v4_soil_mask`), the network V, the M26 top cells, the sealed cells, the pond, the pending
+  water (captured, not yet delivered: the next chunk's `removed_prev`). Outflow = Q_outlet + edge runoff.
+- **Resolved:** the soil outside the fill, the fill rows 0–18, the toe fill (row 19), the pond. Outflow = ParFlow's
+  `overlandsum` over every boundary cell.
+
+| at t_a (rain 1499.904) | represented | R1 | R2 | R3 |
+|---|---|---|---|---|
+| soil storage gain | 1279.787 | 1326.620 | 1320.851 | 1317.533 |
+| network / resolved fill rows 0–18 | 54.182 | 97.607 | 97.511 | 97.452 |
+| M26 top cells | 20.285 | in the fill | in the fill | in the fill |
+| sealed cells | 0.124 | — | — | — |
+| toe fill (row 19) | in the soil | 6.016 | 6.016 | 6.016 |
+| pond | 11.615 | 1.421 | 1.419 | 1.418 |
+| pending | 9.916 | — | — | — |
+| external outflow | 140.069 (Q 96.263 + edge 43.806) | 82.430 | 80.319 | 79.205 |
+| **residual** | **−16.075** | **−14.190** | **−6.212** | **−1.720** |
+
+| at t_b | represented | R1 | R2 | R3 |
+|---|---|---|---|---|
+| soil storage gain | 1334.418 | 1387.544 | 1381.654 | 1378.499 |
+| network / fill rows 0–18 | 7.529 | 36.214 | 36.148 | 36.078 |
+| M26 top cells / sealed | 19.172 / 0.161 | — | — | — |
+| toe fill | in the soil | 4.289 | 4.285 | 4.280 |
+| external outflow | 154.959 (Q 111.153 + edge 43.806) | 86.293 | 84.146 | 82.972 |
+| **residual** | **−16.334** | **−14.437** | **−6.328** | **−1.925** |
+
+At 0.083 d the residuals are −5.748 (represented), −9.195 (R1), −4.753 (R2) and −0.879 L (R3).
+
+**What it changes.**
+- **The soil deficit at t_a is 37.75 L against R3,** not R1's 46.83 (44.08 at t_b).
+- **The external outflow excess is 60.86 L against R3** (57.64 against R1). It is offset by the other inventories and the
+  residuals.
+- **The residuals.** The represented residual is 14.36 L more negative than R3's.
+  - My §5 bullet, "the host residual (−16 L) and R1's own water creation (≈ −14 L) are of the same order. Neither
+    explains the gap", is withdrawn.
+  - The represented residual matched R1's only because R1's is large. Against the tightened reference it is a 14 L term
+    that a litre-scale attribution must carry.
+- **"It is the size of the represented outfall's excess discharge … plus the M26 top cells" (§5) is withdrawn.** It
+  matched sizes across boundaries that do not correspond.
+- **The outlet.**
+  - Q_outlet is an **external loss** in the represented ledger, never returned to the toe row.
+  - The resolved y_18 is an **internal transfer** into row 19, which stores 6.02 L at t_a and exchanges 12.12 L with the
+    soil by then.
+  - The face-18 | 19 comparison is a comparison of upstream export under different upstream histories and different
+    downstream states. "The represented free outfall passes 65 % more" (§5) does not isolate the outfall law's error.
+  - Before any outlet change, compare its response under prescribed, matched upstream and downstream heads, with the
+    terrain-following face datum. Do not tune its coefficient to the cumulative 65 %.
+- **The intake after rain-off.**
+  - The resolved **top** intake stops at rain-off (+0.02 L to t_b). Its **side** inflow continues: 6.17 L more, soil to
+    fill, by t_b.
+  - The represented supply continues 20.13 L.
+  - That is evidence of a different transient. It is not by itself the cause of all the depletion delay (§0 item 4 marked).
+- **Gross outward exchange is not net recharge.** Soil water that enters the trench and leaves elsewhere adds to the gross
+  without adding water to the domain. Keep net, gross out, gross in, top intake, total intake, the external outflow, the
+  inventories and the residuals as separate meters.
+- **The represented fill-system intake.** I crosses an internal, delayed-transfer boundary (the sump's pending). Derive the
+  intake from the top cells' boundary balance as well as from the network's delivery.
+
+§10's "the books were not closed term by term" is now closed at the domain level. The local soil volumes still differ:
+- the masks cover different materials;
+- the footprint offset remains;
+- the toe fill is soil on the represented side.
+
+### 12.4 The free-water meter and the matrix water (review §5)
+
+**The head profiles in the fill** (`hydro`; rows 0–18, the five fill layers; heads H = p + z within each column):
+
+| run | at | head spread over the five layers [mm] | cells with s > 0.999 | max departure from the bottom-inferred head [mm] | F registered → at the pressure-zero crossing [L] |
+|---|---|---|---|---|---|
+| R1 | 0.083328 | 166.1–194.0 | 0 (s ≤ 0.479) | — | 0 → 0 |
+| R1 | 0.156240 | 111.7–142.9 | 0 (s ≤ 0.954) | — | 0.226 → 0.226 |
+| R1 | t_a | 6.0–14.9 | 226 | 0.300 | 62.751 → **62.893** |
+| R1 | t_b | 17.3–40.2 | 0 (s ≤ 0.950) | — | 0.025 → 0.025 |
+| R2 | 0.156240 / t_a | 114.3–143.7 / 6.0–15.1 | 0 / 226 | — / 0.299 | 0.031 / 62.613 → 62.755 |
+| R3 | 0.083328 / 0.156240 / t_a | 167.8–195.6 / 116.1–144.2 / 6.1–15.2 | 0 / 0 / 226 | — / — / 0.299 | 0 / **0.000** / 62.529 → 62.670 |
+
+- **At rain-off the saturated part is close to hydrostatic.** The pressure-zero reconstruction moves F by 0.142 L (R1) and
+  0.141 L (R3).
+- **Near onset and at the recession's end no fill cell centre is saturated.** The positive F there is an extrapolation of
+  the bottom cell's pressure into its lower half-cell.
+- **Near onset F is sensitive to the reference's numerics** (my addition): at 0.156240 d it is 0.226 L in R1, 0.031 in R2
+  and 0.000 in R3.
+- **Prereg §2.2's justification ("K_f = 864 m/d, so a through-flow of 1 m/d bends the profile by about 1e-3 of dz")
+  holds for saturated flow only.** The unsaturated wetting front spreads the head by 112–195 mm.
+- **The 1 mm threshold is far below the 62.5 mm cell.** It is legitimate as a numerical functional. Its physical reading
+  needs a reconstruction and grid check.
+
+**G is renamed.** G = W_gain − F is the remainder of an incremental-storage decomposition: it carries the reconstruction,
+the discrete cells and the specific storage. From here it is **"non-free incremental fill storage under this
+functional"**, not "the fill's matrix water" as a measured fringe reservoir. The evidence for water held before free-water
+onset stays strong: W = 27.3 L at 0.083 d with no saturated cell.
+
+**Not all of it is missing from the represented system** (`budget`):
+- M26's top cells hold 20.29 L, and the M26 subtraction lowers the channel's coefficient (§12.1).
+- The pending water is a further inventory.
+- Represented V + top cells + pending against the resolved fill gain (rows 0–18):
+
+  | at | represented V + top + pending | resolved fill | gap |
+  |---|---|---|---|
+  | 0.083 | 21.83 | 27.32 | 5.50 |
+  | t_a | 84.38 | 97.61 | 13.22 |
+  | t_b | 26.70 | 36.21 | 9.51 |
+
+  These deficits differ from G itself. They do not imply that a constant reservoir would fix them.
+- **"The represented construction books no such volume" (§0 item 1) is narrowed:** it books part of it, in M26's top
+  cells and the pending, under a different state.
+- **A matrix-storage change** needs a conserving storage–head relation and a clear replacement for M26's allocation, not
+  an extra ledger entry. The saturated capacity must stay consistent, with no water counted both in a new state and in the
+  reduced free-water capacity or the top-cell proxy.
+
+### 12.5 M34 within the chunk (review §7; W4b-2c's construction)
+
+Chunk 30 (t = 0.104160 d, dt 0.003472 d), channel 0, rebuilt from `K_fo/checkpoints/c0031.npz` and its retained iterate
+(`m34`):
+
+| | value |
+|---|---|
+| chunk-start network volume; link and routed inputs | 0; 0; 0 |
+| pending delivered in the chunk = the accepted volume W | 8.554004e-5 m³ |
+| the network's inflow (= accepted) | 0.02463710757 m³/d |
+| the contact | head −0.03448 m, wet 0.44335 |
+| the capped wall's c, rebuilt / archived | 0.3155853891542231 / 0.3155853891542231 (bit for bit; 2 of 64 steps capped, both) |
+| the corrected soil exchange rate on the first step | **0.02798294091 m³/d** |
+| the soil's maximum cumulative uptake ahead of the network's delivery | **1.348253 mL, at 117.18 s** |
+| at the chunk's end | 8.7e-18 m³ |
+
+- **This is not water creation.** The chunk starts with that volume in the pending.
+- **It does show** that the step-wise pressure check plus the whole-chunk ownership check do not establish agreement with
+  the delivery history: the soil uses pending water earlier than the network delivers it.
+- **M34 is described from here as** a conservative, pressure-admissible correction under the registered tests, with a
+  residual within-chunk splitting error. It is not a shared within-chunk vessel–soil trajectory.
+  - If within-chunk admissibility becomes a claim, add a prefix inventory / delivery check, or synchronize the two
+    histories.
+- **This millilitre is not evidence** that M34 causes the tens-of-litres mismatch. It does not justify another solver
+  search before the construction work.
+- The W4b-2c record carries this in its §11.
+
+### 12.6 The directional reader (review §8; fixed, tests first)
+
+**The defect.** At `49b842a`, `rep_at` summed the placement over chunks and only then split it by sign.
+- A reversal cancels: +1 L in one chunk and −1 L in another read 0 out and 0 in.
+- `test_the_directional_split_comes_before_the_temporal_sum` shows the old order losing it.
+
+**The fix.**
+- `directional_place` splits per chunk, then sums.
+- `directional_books` adds the within-chunk gross volumes from the booked march's monitors: the wet model's gross into
+  the soil (`wet_in`), and its gross out of it (`wet_out`) plus the dry part's (`G`).
+- `rep_at` reports both: `a_pos_bins` / `a_neg_bins` by layer, and `a_pos_sub` / `a_neg_sub` per segment.
+
+**On K_fo nothing reverses** (`reader`):
+- 0 negative placements, `wet_out` 0, G 0;
+- the fixed bins equal the registered ones exactly (max |Δ| 0.0 m³);
+- the books close on the net exchange to 1.4e-16 m³ (3.3e-17 m³ per chunk).
+
+So no reported gross total changes. The fix matters for the two-way contact the next construction package would add.
+
+### 12.7 The reference's quality and readability (review §6)
+
+- **R1's registered readings stay.** R3 is the starting point of a **new** reference qualification.
+- **R3's early residual is −0.88 L at 0.083 d.** That is 7 % of the 12 L early exchange. Assess it against the early
+  exchange's error allowance, not only the 1.5 m³ of rain.
+- **"G-R2 measures the nonlinear tolerance, not the integration rule" (§0 item 5, §3, §8 item 3) is narrowed.**
+  - R3 strongly implicates the nonlinear tolerance.
+  - The runs also carry flux-sampling and time-discretization errors, and R2 changes the frames and the native stepping
+    together.
+  - Right-endpoint against trapezoid agreement is a sensitivity diagnostic, not a quadrature-error bound.
+- **Deviation 1 (c) stands, and T1 stays unreadable.** "The represented onset appears earlier" stays a diagnostic.
+- **For the next registration:**
+  - state-event readability covers the state's sensitivity, the reconstruction and the event-time bracketing;
+  - conservation is a separate qualification.
+- **The next reference check:** R3's tolerance with R2's half step.
+  - The relevant state and flux spreads and the closure errors must fit a prospective fraction of each comparison
+    tolerance.
+  - Tighten further only if that fails.
+  - A later spatial check keeps the physical trench, footprint and outlet geometry.
+
+### 12.8 Claims narrowed in place (marked "Review 2026-10-14", the original wording kept)
+
+- §0 item 1: "The represented construction books no such volume" (§12.4).
+- §0 item 2: the represented supply "through the open top cell and the sump" (§12.2).
+- §0 item 3: "no top-layer bin, no bottom bin" (§12.2).
+- §0 item 4: the supply's continuation as the depletion's cause (§12.3).
+- §0 item 5: "the residual is the nonlinear tolerance, not the integration rule" (§12.7).
+- §3: "What G-R2 measures" (§12.7).
+- §5:
+  - M-G's "matrix water" (§12.4);
+  - M-Q's "passes 65 % more" (§12.3);
+  - M-S's last bullets (§12.3).
+- §8 item 3 (§12.7).
+- §9: the table's T1 / T3 and T5 rows, M-Q's row, and the recommendation (§12.9).
+- §10's first bullet (§12.3).
+- The hand-off §1: "the missing bottom and top-layer exchange paths … not at the numerics". From here: the construction
+  deficiencies alongside unresolved numerical errors (the represented host residual of −16 L; R1's own residual; no
+  spatial or represented chunk convergence).
+
+### 12.9 Next (the review's §9; replaces §9's recommendation; Arik's call)
+
+**My recommendation (c), "with a bottom face and the top layer's two-way exchange", is withdrawn as worded.** An appended
+bottom face would count the bottom's area twice (§12.2). The sequence, one package at a time:
+
+1. **An archive-only comparison and accounting repair**, before any production contact change. Steps 1 and 2 are new
+   work; 3 and 4 are done here as review diagnostics and would be registered as such.
+   1. The corrected coefficient metadata, and separate head, incremental-water and total represented-inventory
+      comparisons. Events re-read at actual 1 mm depths, with the registered scores beside them.
+   2. The free-water reconstruction validated against the archived vertical profiles, with the subcell uncertainty near
+      onset and depletion.
+   3. Both constructions' budgets closed (§12.3: the M26 top cells, the sealed cells, the pending, the toe storage and
+      exchange, the external outflow, Ss), and which geometric volumes differ.
+   4. The directional reader (§12.6), and an exclusive face-area / storage map for the candidate contact (§12.2).
+2. **One bounded numerical cross-check of the reference:** R3 with its step halved, under an error budget tied to the
+   comparison quantities. The represented host residual is qualified too, preferably on a common schedule.
+3. **One targeted construction package:** an explicit bottom / side contact decomposition.
+   - It replaces the existing bottom and top-side contributions instead of appending area.
+   - Prescribed-state tests come first, to separate the face law from supply and storage feedback. Then the same short
+     FO window with prospective head, directional-transfer, inventory and timing tolerances.
+   - Matrix storage is specified at the same time, so the interface has a coherent state. Whether it is built in that
+     package depends on what step 1 shows. If both go in one package, register independent ablations.
+   - Contact, storage, intake timing and the outlet law are not changed together in one coupled arm.
+
+**Separately:**
+- the outlet as an offline, prescribed-head comparison;
+- RC's controlled discriminator after the comparison contract is settled (W4b-2c record §11).
+
+**Deferred until the repaired short comparison supports proceeding:** the complete FO / RC ladder and W5.
+
+### 12.10 My errors (named by the review)
+
+Continuing §8:
+
+6. **The represented coefficient** (§12.1). I registered the fill's porosity as the channel's, and called the two meters
+   one functional, with S_eff = S_fo − C_top in the same paragraph. My tests asserted the registered constant, so they
+   could not catch it.
+7. **The localisation's "no bottom" and "neither in the represented construction"** (§12.2). I read the placement bins as
+   the contact's geometry, and the represented supply as excluding the top cells' lateral flow.
+8. **The outlet comparison across an external and an internal boundary** (§12.3), stated as the outfall's excess.
+9. **The host residual dismissed because it resembled R1's** (§12.3). Against R3 it is a 14 L term.
+10. **"Construction, not numerics"** (the hand-off §1). It is too exclusive while the residuals and the convergence are
+    open.

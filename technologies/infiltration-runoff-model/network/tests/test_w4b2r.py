@@ -388,3 +388,105 @@ def test_rep_at_reproduces_the_archived_integrals():
         assert abs(sum(a["a_pos_bins"]) + sum(a["a_neg_bins"]) - a["A"]) <= 1e-9 * max(a["A"], 1e-12)
         assert a["a_pos_bins"][0] == 0.0 and a["a_pos_bins"][5] == 0.0
     assert len(X["events"]["onset"]) == 19 and X["onsets"][2] <= 19
+
+
+# ---- the Codex review of 2026-10-14 (record §12): written before the code ---------------------------------------------------
+def test_the_represented_coefficient_is_the_constructed_channels():
+    """§12.1: the represented channel's n_f is S_eff / (w D L_total) after M26's C_top, not the fill's drainable porosity."""
+    r = _r()
+    import w4b2 as w2
+    import w4b_ladder as w
+    C = r.rep_coefficient()
+    psi, cfg, S_eff, kw = w2.v4_kw("loam", "dry", "rc_fo", "L1")
+    out = w.chain(cfg, "rc_fo", S_eff, profile=kw["profile"])
+    assert all(s.n_f == C["n_f"] for s in out[0].segments)
+    assert C["n_f"] == out[6]["n_f_eff"] and C["S_eff"] == S_eff
+    assert C["n_f"] == pytest.approx(C["S_eff"] / (0.25 * 0.3125 * 3.8), rel=1e-15)
+    assert C["n_f"] == pytest.approx(0.3166698204, abs=1e-10)
+    assert C["ratio"] == pytest.approx(0.8225210473, abs=1e-10)
+    assert C["n_f_fill"] == r.N_F and C["n_f"] != r.N_F                 # the registered constant is the fill's
+    assert C["V_thr"] == pytest.approx(C["n_f"] * 0.25 * 0.2 * 1e-3, rel=1e-15)
+    assert C["thr_mm_registered"] == pytest.approx(1.21577, abs=1e-5)  # the registered V_thr in represented depth
+
+
+@pytest.mark.skipif(not os.path.exists(os.path.join(K_FO, "coupled.npz")), reason="W4b-2c's K_fo archive is not on this machine")
+def test_the_represented_coefficient_against_the_archived_run():
+    r = _r()
+    C = r.rep_coefficient()
+    K = json.load(open(r.K_JSON))
+    assert abs(C["V_max_total"] - K["coupled"]["V_max_total_m3"]) <= 1e-15
+    assert C["check"]["pass_"]
+
+
+def test_the_directional_split_comes_before_the_temporal_sum():
+    """§12.6: +1 then -1 on one face is 1 out and 1 in, not 0 and 0 (the reader at 49b842a summed first)."""
+    r = _r()
+    place = np.zeros((3, 2, 4))
+    place[0, 0, 3], place[1, 0, 3], place[2, 0, 3] = 1.0, -1.0, 0.5
+    place[0, 1, 0] = 2.0
+    pos, neg = r.directional_place(place, 2)
+    assert pos[0, 3] == 1.0 and neg[0, 3] == -1.0 and pos[1, 0] == 2.0 and neg[1, 0] == 0.0
+    s = place[:2].sum(axis=0)
+    assert np.maximum(s, 0.0)[0, 3] == 0.0 and np.minimum(s, 0.0)[0, 3] == 0.0          # the old order loses the reversal
+    pos3, neg3 = r.directional_place(place, 3)
+    assert pos3[0, 3] == 1.5 and neg3[0, 3] == -1.0
+    b = r.layer_bins(pos)
+    assert b.shape == (2, 6) and b[0, r.BINS.index("L43")] == 0.0 and b[0, r.BINS.index("L46")] == 1.0
+    assert b[1, r.BINS.index("L43")] == 2.0 and b[:, r.BINS.index("bottom")].sum() == 0.0 and b[:, r.BINS.index("L47")].sum() == 0.0
+    # within a chunk: the booked march's directional books (wet_in into the soil, wet_out and the dry part out of it)
+    w_in = np.array([[1.0, 0.0], [0.5, 0.0]])
+    w_out = np.array([[1.0, 0.0], [0.0, 0.0]])
+    G = np.array([[0.0, 0.25], [0.0, 0.0]])
+    out_, in_ = r.directional_books(w_in, w_out, G, 2)
+    assert list(out_) == [1.5, 0.0] and list(in_) == [-1.0, -0.25]
+    out1, in1 = r.directional_books(w_in, w_out, G, 1)
+    assert list(out1) == [1.0, 0.0] and list(in1) == [-1.0, -0.25]
+
+
+@pytest.mark.skipif(not os.path.exists(os.path.join(K_FO, "coupled.npz")), reason="W4b-2c's K_fo archive is not on this machine")
+def test_the_directional_reader_on_the_archive():
+    """K_fo is one-directional: the fixed reader reproduces the registered bins; the books close on the net exchange."""
+    r = _r()
+    X = r.rep_at()
+    ej = os.path.join(r.OUT, "W4b2r_E.json")
+    E = json.load(open(ej)) if os.path.exists(ej) else None
+    for e in r.ENDPOINTS:
+        a = X["at"][e]
+        if E is not None:
+            reg = E["represented"]["at"][str(e)]
+            assert a["a_pos_bins"] == pytest.approx(reg["a_pos_bins"], abs=1e-18)
+            assert a["a_neg_bins"] == pytest.approx(reg["a_neg_bins"], abs=1e-18)
+        assert abs(sum(a["a_pos_sub"]) + sum(a["a_neg_sub"]) - a["A"]) <= 1e-12 * max(abs(a["A"]), 1e-12)
+        assert sum(a["a_neg_sub"]) == 0.0 and sum(a["a_neg_bins"]) == 0.0
+
+
+def test_the_pressure_zero_crossing_depth():
+    """§12.4: on a hydrostatic column the crossing equals the registered bottom extrapolation; an unsaturated bottom falls back
+    to it; a column saturated to the top is capped at D."""
+    r = _r()
+    dz = np.full(5, 0.0625)
+    zc = np.cumsum(dz) - 0.5 * dz
+    p = 0.2 - zc
+    assert r.zero_crossing_depth(p, zc, 0.3125) == pytest.approx(0.2, abs=1e-15)
+    assert r.free_depth(p[0], dz[0], 0.3125) == pytest.approx(0.2, abs=1e-15)
+    p2 = np.array([-0.01, -0.05, -0.1, -0.15, -0.2])
+    assert r.zero_crossing_depth(p2, zc, 0.3125) == float(r.free_depth(p2[0], dz[0], 0.3125))
+    p3 = 0.5 - zc
+    assert r.zero_crossing_depth(p3, zc, 0.3125) == 0.3125
+    p4 = np.array([0.1, 0.03, -0.02, -0.08, -0.14])                     # non-hydrostatic: the crossing between layers 1 and 2
+    assert r.zero_crossing_depth(p4, zc, 0.3125) == pytest.approx(zc[1] + 0.03 / 0.05 * 0.0625, abs=1e-15)
+    sp = r.head_spread(np.stack([p, p4], axis=1)[:, :, None], zc)
+    assert sp.shape == (2, 1) and sp[0, 0] == pytest.approx(0.0, abs=1e-15) and sp[1, 0] > 0.0
+
+
+def test_the_delivery_prefix_lead():
+    """§12.5: the soil's cumulative uptake under a wall profile against the network's uniform delivery."""
+    r = _r()
+    L = r.prefix_lead(q=np.array([2.0, 1.0, 0.0]), sc=1.0, h=np.ones(3), inflow=1.0)
+    assert L["lead"] == pytest.approx([1.0, 1.0, 0.0]) and L["max"] == 1.0 and L["at"] == 1.0 and L["end"] == 0.0
+
+
+def test_the_domain_budget_residual():
+    r = _r()
+    b = r.domain_budget(dict(soil=1.0, network=0.25, pond=0.125), outflow=0.5, rain=2.0)
+    assert b["accounted"] == 1.875 and b["resid"] == 0.125
