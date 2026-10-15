@@ -168,13 +168,14 @@ def log_rows(log_path):
 
 
 def step_sequence(initial, max_step, min_step, stop, rows, growth=1.3, max_halvings=12):
-    """The native steps as ParFlow took them (select_time_step.c Growth: dt = initial, then dt * growth clamped to [min, max];
+    """The native steps as ParFlow took them (solver_richards.c sets dt = InitialStep before the loop and selects again at every
+    converged step, so the first step is already grown -- §10 deviation 3; select_time_step.c Growth: dt * growth clamped to [min, max];
     solver_richards.c: a failed solve sets t -= dt, dt *= 0.5; the stop truncation dt = stop - t; t += dt), in double precision.
     The number of failures before each accepted step is the one whose dt prints as the table does (%e). ok = every step's time and
     dt print as the table's; otherwise the table's own (7-digit) values are returned with ok False."""
-    t, dt, ts, dts, fails, bad = 0.0, 0.0, [], [], [], []
+    t, dt, ts, dts, fails, bad = 0.0, float(initial), [], [], [], []
     for s, (ts_str, dt_str) in enumerate(rows):
-        base = initial if dt == 0.0 else min(max(dt * growth, min_step), max_step)
+        base = min(max(dt * growth, min_step), max_step)
         hit = None
         for m in range(max_halvings + 1):
             tt, d = t, base

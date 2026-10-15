@@ -892,7 +892,10 @@ def rep_baseline(C, rb, log=print, kdir=None, endpoints=None):
     it = rep_intake(parts["P"], X["a"][:iB], link[:iB], rain[:, None])
     nb = network_balance(X["V"], X["s"], X["a"], B)
     crow = json.loads(str(z["rows"]))
-    side = rep_side(t, X["V"], C)
+    if np.any(np.abs(t - T_B) <= r.EPS_T):
+        side = rep_side(t, X["V"], C)
+    else:                                                              # W4b-2q §10 deviation 2: a run short of t_b has no events
+        side = dict(depth_mm=rep_depth(X["V"], C["n_f"]) * 1e3, thr=None, bracket=None)
     spill = np.asarray(z["spill"], float)
     checks = dict(pending_keys=sorted(keys), spill_max=float(np.abs(spill).max()), O_max=float(np.abs(B["O"]).max()),
                   R_max=float(max(np.abs(B["R_in"]).max(), np.abs(B["R_out"]).max())),
@@ -916,8 +919,8 @@ def rep_baseline(C, rb, log=print, kdir=None, endpoints=None):
     q = lambda ts: [quantum(t, x) for x in ts]
     ev = side["bracket"]
     return dict(t=t, at=at, bracket=ev, thr=side["thr"], checks=checks,
-                quanta=dict(E1_onset=q(ev["E1"]["onset"]), E2_onset=q(ev["E2"]["onset"]), E1_depletion=q(ev["E1"]["depletion"]),
-                            E2_depletion=q(ev["E2"]["depletion"])),
+                quanta=(None if ev is None else dict(E1_onset=q(ev["E1"]["onset"]), E2_onset=q(ev["E2"]["onset"]), E1_depletion=q(ev["E1"]["depletion"]),
+                                                     E2_depletion=q(ev["E2"]["depletion"]))),
                 chunk_T=it["T"], chunk_L=it["L"], chunk_t=t[:iB + 1])
 
 

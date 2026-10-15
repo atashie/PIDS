@@ -128,11 +128,12 @@ def test_U1_on_an_archived_key_database():
 
 # ---- the exact native step sequence -----------------------------------------------------------------------------------------
 def _parflow_steps(initial, max_step, stop, fails, growth=1.3, min_step=1e-6):
-    """ParFlow's Growth rule with failures (solver_richards.c: t -= dt, dt *= 0.5 on a failure; the stop truncation)."""
-    t, dt, out = 0.0, 0.0, []
+    """ParFlow's Growth rule with failures (solver_richards.c: dt = InitialStep before the loop, a selection at every converged
+    step, so the first step is grown; t -= dt, dt *= 0.5 on a failure; the stop truncation). §10 deviation 3."""
+    t, dt, out = 0.0, initial, []
     s = 0
     while t < stop:
-        dt = initial if dt == 0.0 else min(max(dt * growth, min_step), max_step)
+        dt = min(max(dt * growth, min_step), max_step)
         for a in range(fails.get(s, 0) + 1):
             if t + dt >= stop:
                 dt = stop - t

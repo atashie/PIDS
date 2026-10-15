@@ -560,3 +560,25 @@ code and the archive, and the definitions they force. No gate, tolerance or pred
   - The W4b-2a and W4b-2r tests pass unchanged (66 / 66).
 - **(j) Two literals in the new tests were corrected at the build, before B's reading.** The host clock's values are `ph.rnd`
   outputs (e.g. 0.020832999999999997), not decimal literals. This affected U7's F1 counts and U10's endpoints.
+
+**Deviation 2 (logged 2026-10-15 after B's reading, before any native run).** A code review after B found one crash path, for a
+contingency only. No gate, tolerance, prediction or B result changes.
+- W4b-2a's represented reader computed the events unconditionally. For a C arm that stops short of t_b, that would have raised
+  before the arm's JSON was written, losing the run's reading.
+- `rep_baseline` now computes the events only when the run reaches t_b. Otherwise the bracket and quanta are None, which §5.3
+  already reads as "not read" for such a run.
+- K_fo's path is unchanged: it reaches t_b.
+- Rechecked by re-running the W4b-2q, W4b-2a and W4b-2r tests (development, not a B reading).
+
+**Disclosure (conduct).** After B and before the registered H stage, a smoke test ran H1's replay, meter and gates on two K_fo
+chunks (0 and 20), in the session's scratchpad. After deviation 3 it was re-run on chunks 0, 20 and 62. It is not a registered reading, and nothing from it enters a stage JSON. Its
+outcome is reported in the record.
+
+**Deviation 3 (logged 2026-10-15 after the smoke test, before the registered H stage).** Deviation 1 (e)'s step rule was wrong
+about the first step.
+- `solver_richards.c` (lines 2079–2089) sets dt = InitialStep before the loop, and its first selection inside the loop grows
+  it. So the first native step is InitialStep × 1.3, clamped. I had read the first step as InitialStep itself, and both
+  `step_sequence` and U1's test reference encoded that reading, which is why B passed.
+- The smoke test caught it on real logs: the first step of each chunk was unmatched, so it fell back to the log's 7-digit
+  value. H-I1 and H-I2 still passed, the effect being of order 1e-16 relative.
+- Both the rule and the test reference are corrected. The test was re-run as development; B's reading stands as recorded.
