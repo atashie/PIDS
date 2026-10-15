@@ -474,3 +474,252 @@ def test_the_baseline_end_to_end():
     ct = r._js(a.contract(C, rep, res, items, a.face_checks(a.FACE_MAP)))
     reading, lst = a.contract_reading(ct)
     assert reading in ("complete", "incomplete") and isinstance(lst, list)
+
+
+# ---- Codex review 2026-10-15 (record §10): written before the code -----------------------------------------------------------
+W4B2A = os.path.expanduser("~/parflow-runs/w4b2a")
+INF = float("inf")
+
+
+def test_the_registered_reader_accepts_an_empty_contract_and_rejects_an_empty_answer():
+    a = _a()
+    assert a.contract_reading(dict(terms=[], budgets=[], compared=[])) == ("complete", [])      # review §5: the v1 defect, kept
+    one = dict(terms=[dict(id="r", rep="absent: x", res=dict(rows_differ=[]))], budgets=[], compared=[])
+    assert a.contract_reading(one) == ("incomplete", ["term r (res)"])                           # the registered reading's defect
+
+
+def test_the_schema_reader_requires_the_declared_terms_budgets_and_coverage():
+    a = _a()
+    assert a.READER_VERSION == 2
+    reading, lst = a.contract_reading_v2(dict(terms=[], budgets=[], compared=[]))
+    assert reading == "incomplete"
+    assert {f"term {t}: missing" for t in a.CONTRACT_SCHEMA} <= set(lst)
+    assert {f"budget {cv} ({side}): missing" for cv, side in a.BUDGET_IDS} <= set(lst)
+    assert f"compared: {len(a.expected_compared_ids())} missing" in lst
+    assert "face map checks: missing" in lst
+    ids = a.expected_compared_ids()
+    assert len(ids) == len(a.ENDPOINTS) * 8 * (1 + a.NROW) + 4 * a.NROW + 4 == 1360
+    assert f"T@{a.T_A}#None" in ids and "E2_depletion@None#18" in ids and "E1_onset_median@None#None" in ids
+
+
+def test_the_schema_checks_arrays_and_absences():
+    a = _a()
+    S = ("arr", (8, 19))
+    ok = [[1.0] * 19 for _ in range(8)]
+    assert a._check(ok, S) == []
+    assert a._check([[1.0] * 19 for _ in range(7)], S) and a._check([], S)                          # a missing array / an empty one
+    bad = [list(x) for x in ok]
+    bad[3][5] = INF
+    assert any("non-finite" in x for x in a._check(bad, S))
+    bad[3][5] = None
+    assert any("missing value" in x for x in a._check(bad, S))
+    bad[3][5] = float("nan")
+    assert a._check(bad, S)
+    assert a._check(1.5, ("num",)) == [] and a._check(INF, ("num",)) and a._check(None, ("num",)) and a._check(True, ("num",))
+    assert a._check("absent: why", ("absent",)) == [] and a._check(None, ("absent",)) and a._check("n/a: x", ("absent",))
+    assert a._check(dict(W=ok, x=ok), ("map", dict(W=S))) == [] and a._check(dict(x=ok), ("map", dict(W=S)))
+    rec = [dict(W=1.0, y=0.0)] * 8
+    assert a._check(rec, ("records", 8, ("W", "y"))) == [] and a._check(rec[:7], ("records", 8, ("W", "y")))
+    assert a._check([dict(W=1.0, y=None)] * 8, ("records", 8, ("W", "y")))
+    assert a._check(["x", ["a", "b"]], ("faces", 2)) == [] and a._check(["x", []], ("faces", 2)) and a._check(["", "y"], ("faces", 2))
+
+
+def _events(n=19):
+    E = dict(onset=[0.1] * n, depletion=[0.3] * (n - 1) + [None], state_ta=["ponded"] * n, ponded_tb=[False] * (n - 1) + [True],
+             label=["depleted"] * (n - 1) + ["ponded at t_b"])
+    return dict(E1=dict(E), E2={k: list(v) for k, v in E.items()}, onset_width=[0.0] * n, depletion_width=[0.0] * (n - 1) + [INF])
+
+
+def test_the_schema_allows_explicitly_censored_events_only():
+    a = _a()
+    ev = _events()
+    assert a._check(ev, ("events",)) == []                                                        # row 18 right-censored, its width open
+    for mutate in (lambda e: e["E1"]["depletion"].__setitem__(0, None),                            # 'depleted' without a time
+                   lambda e: e["depletion_width"].__setitem__(0, INF),                             # an open width with both ends
+                   lambda e: e["depletion_width"].__setitem__(18, 0.0),                            # a closed width with an end missing
+                   lambda e: e["E2"]["onset"].__setitem__(4, None),                                # no onset, but ponded at t_a
+                   lambda e: e["E2"]["onset"].__setitem__(4, float("nan")),
+                   lambda e: e["E1"]["label"].__setitem__(2, "wet"),
+                   lambda e: e["E1"].__setitem__("onset", e["E1"]["onset"][:18]),
+                   lambda e: e.pop("onset_width")):
+        x = _events()
+        mutate(x)
+        assert a._check(x, ("events",)), mutate
+    y = _events()
+    y["E1"]["onset"][0], y["E1"]["state_ta"][0], y["E1"]["label"][0], y["E1"]["depletion"][0] = None, "dry", "dry at t_a", None
+    y["onset_width"][0] = y["depletion_width"][0] = INF
+    assert a._check(y, ("events",)) == []                                                         # an event that does not occur, declared
+
+
+def _recon_run():
+    return dict(max_abs_dF_total=0.1, at_t=0.2, max_abs_dF_row=0.01, n_frames=10, n_frames_differ=0, first_differ=None, last_differ=None,
+                E1_same=True, E2_onset_rows_differ=[], E2_depletion_rows_differ=[], E2_columns=[dict(cols_at_E2=2, all4=None)] * 19,
+                E1_is_registered=True, fill_closure_matches_GR3=1e-16)
+
+
+def test_the_schema_allows_an_empty_rows_differ_list_but_not_an_empty_answer_elsewhere():
+    a = _a()
+    R = {k: _recon_run() for k in a.RUN_KEYS}
+    assert a._check(R, ("recon",)) == []                                                          # 'no row differs' is a value
+    for k, v in (("E2_onset_rows_differ", [25]), ("E2_columns", []), ("max_abs_dF_total", INF), ("n_frames", 2.5), ("E1_same", None),
+                 ("E2_columns", [dict(cols_at_E2=7, all4=0.1)] * 19)):
+        x = {q: dict(_recon_run()) for q in a.RUN_KEYS}
+        x["R2"][k] = v
+        assert a._check(x, ("recon",)), k
+    x = {q: dict(_recon_run()) for q in a.RUN_KEYS}
+    x["R1"]["n_frames_differ"] = 3                                                                # differing frames without their span
+    assert a._check(x, ("recon",))
+    x["R1"].update(first_differ=0.1, last_differ=0.3)
+    assert a._check(x, ("recon",)) == []
+    x = {q: dict(_recon_run()) for q in a.RUN_KEYS}
+    del x["R3"]["E1_is_registered"]
+    assert a._check(x, ("recon",))
+    assert a._check({q: dict(_recon_run()) for q in ("R1", "R2")}, ("recon",))
+
+
+def test_the_schema_checks_each_compared_item():
+    a = _a()
+    it = dict(id="P@0.1#3", readability=dict(rep=1.0, res=dict(R1=1.0, R2=1.0, R3=1.1), delta=0.1,
+                                              terms=dict(state=0.0, reconstruction="n/a: metered", bracketing="n/a: endpoint", conservation=0.2),
+                                              category="sensitive on conservation"))
+    assert a._compared_ok(it) == []
+    ev = dict(id="E1_depletion@None#3", readability=dict(rep=None, res=dict(R1=0.3, R2=0.3, R3=0.3), delta=None,
+                                                         terms=dict(state=0.0, reconstruction=0.0, bracketing=INF, conservation="n/a: time"),
+                                                         category="undefined: no finite value on represented"))
+    assert a._compared_ok(ev) == []                                                               # an open bracket on an event, declared
+    for k, v in (("bracketing", INF), ("conservation", None), ("state", float("nan")), ("reconstruction", "metered")):
+        x = dict(it, readability=dict(it["readability"], terms=dict(it["readability"]["terms"], **{k: v})))
+        assert a._compared_ok(x), k
+    x = dict(it, readability=dict(it["readability"], delta=None))                                 # a missing delta, unexplained
+    assert a._compared_ok(x)
+    x = dict(it, readability={q: v for q, v in it["readability"].items() if q != "category"})
+    assert a._compared_ok(x)
+    x = dict(it, readability=dict(it["readability"], terms={q: v for q, v in it["readability"]["terms"].items() if q != "state"}))
+    assert a._compared_ok(x)
+
+
+def test_the_closure_kinds_name_the_identity_and_the_allocations():
+    a = _a()
+    assert set(a.CLOSURE_KINDS) == set(a.BUDGET_IDS)
+    assert a.CLOSURE_KINDS[("fill system", "rep")]["kind"] == "identity"
+    assert a.CLOSURE_KINDS[("soil", "rep")]["kind"] == a.CLOSURE_KINDS[("soil", "res")]["kind"] == "allocation"
+    assert all(a.CLOSURE_KINDS[k]["kind"] == "metered" for k in (("fill system", "res"), ("outlet reach", "res"), ("domain", "rep"), ("domain", "res")))
+
+
+@pytest.mark.skipif(not os.path.exists(os.path.join(W4B2A, "W4b2a_A.json")), reason="W4b-2a's archive is not on this machine")
+def test_the_schema_reader_on_the_real_contract():
+    import copy
+    import json
+    a = _a()
+    ct = json.load(open(os.path.join(W4B2A, "W4b2a_A.json")))["contract"]
+    assert a.contract_reading(ct) == ("incomplete", ["term 2.4 the reconstruction (res)"])          # the registered reading, reproduced
+    assert a.contract_reading_v2(ct) == ("complete", [])
+    term = lambda c, tid: next(t for t in c["terms"] if t["id"] == tid)
+    x = copy.deepcopy(ct)
+    term(x, "2.2 (b) physical fill water per row")["rep"][3][5] = INF
+    r_, lst = a.contract_reading_v2(x)
+    assert r_ == "incomplete" and any(m.startswith("term 2.2 (b) physical fill water per row (rep)") for m in lst)
+    x = copy.deepcopy(ct)
+    x["compared"].pop(17)
+    assert a.contract_reading_v2(x) == ("incomplete", ["compared: 1 missing"])
+    x = copy.deepcopy(ct)
+    term(x, "2.4 the reconstruction")["res"]["R3"]["E2_columns"] = []
+    assert a.contract_reading_v2(x)[0] == "incomplete"
+    x = copy.deepcopy(ct)
+    x["budgets"] = [b for b in x["budgets"] if (b["cv"], b["side"]) != ("soil", "rep")]
+    assert a.contract_reading_v2(x) == ("incomplete", ["budget soil (rep): missing"])
+    x = copy.deepcopy(ct)
+    ev = term(x, "2.4 events and brackets")["rep"]
+    j = ev["E1"]["label"].index("depleted")
+    ev["E1"]["depletion"][j] = None
+    assert a.contract_reading_v2(x)[0] == "incomplete"
+
+
+def test_the_intake_remainder_absorbs_an_unmetered_inventory_gain():
+    """Review §2: a 1 L host-inventory gain with nothing metered reads as 1 L of intake, and the fill identity still closes."""
+    a = _a()
+    P = np.array([[0.0], [1e-3]])
+    out = a.rep_intake(P, np.zeros((1, 1)), np.zeros((1, 1)), np.zeros((1, 1)))
+    assert out["T"][0, 0] == pytest.approx(1e-3, abs=1e-18) and out["L"][0, 0] == pytest.approx(1e-3, abs=1e-18)
+    b = dict(outflow=0.0, parts=dict(pond=0.0, soil=0.0), rain=0.0, resid=-1e-3)
+    cv = a.rep_cvs(b, fill_P=1e-3, pond_fill=0.0, Q=0.0, A=0.0, T=float(out["T_cum"][-1].sum()), rain_top=0.0, net_resid=0.0)
+    assert cv["fill_system"]["identity"] == 0.0 and cv["fill_system"]["resid"] == 0.0
+    assert cv["soil"]["resid"] == pytest.approx(-1e-3, abs=1e-18)                                  # the allocation puts it in the soil
+
+
+def test_the_intake_difference_decomposes_into_storage_exit_and_gross_out():
+    a = _a()
+    rep = dict(P=[0.010, 0.020], Q=0.005, out_books=[0.004, 0.003], in_books=[0.0, -0.001])
+    rep["T"] = [0.025, 0.041 - 0.025]                                                              # T = sum P + A + Q = 0.041
+    c = 1e-4
+    res = dict(W=[0.012, 0.015], y=[0.001, 0.007], a_pos=[0.006, 0.004], cvs=dict(fill_system=dict(resid=c)))
+    res["T"] = [0.02, 0.012 + 0.015 + 0.010 + 0.007 - c - 0.02]                                     # T = W + out + y_last - c
+    d = a.t_decomposition(rep, res)
+    assert d["rep_P_plus_Q"] == pytest.approx(0.035) and d["res_W_plus_y_last"] == pytest.approx(0.034)
+    assert d["gross_out_diff"] == pytest.approx(-0.003) and d["rep_gross_in"] == pytest.approx(-0.001) and d["res_closure"] == c
+    assert d["T_diff"] == pytest.approx(0.041 - (0.044 - c), abs=1e-15)
+    assert abs(d["identity"]) <= 1e-15
+
+
+def test_the_semantic_flags():
+    a = _a()
+    for q in ("P",):
+        assert a.semantics(q, None)["comparability"].startswith("declared inventories")
+    for q in ("T", "L"):
+        assert a.semantics(q, 3)["comparability"].startswith("provisional")
+    for q in ("A_net", "gross_out", "gross_in"):
+        assert a.semantics(q, None)["comparability"].startswith("not like-for-like")
+    for q in ("depth_mm", "depth_mean_mm", "V_F"):
+        assert a.semantics(q, None)["comparability"].startswith("each side's own functional")
+    for q in ("E1_onset", "E2_depletion", "E1_onset_median"):
+        assert a.semantics(q, None)["comparability"].startswith("declared numerical observables")
+    assert "host part" in a.semantics("P", 4)["qualification"] and "screening allocation" in a.semantics("P", None)["qualification"]
+    assert "sampling" in a.semantics("E1_onset", 2)["qualification"]
+    assert all(a.semantics(q, j)["qualification"].startswith("unqualified") for q in ("P", "T", "E1_onset") for j in (None, 0))
+    with pytest.raises(KeyError):
+        a.semantics("Z", None)
+
+
+def test_the_face_interfaces_deduplicate_the_up_and_down_classes():
+    a = _a()
+    fi = a.face_interfaces(a.FACE_MAP)
+    classes = [c for x in fi for c in x["classes"]]
+    assert sorted(classes) == sorted(f["id"] for f in a.FACE_MAP)                                 # every class once
+    assert len(fi) == 11
+    two = sorted(x["interface"] for x in fi if x["geometric_owners"] == 2)
+    assert len(two) == 5
+    band = next(x for x in fi if set(x["classes"]) == {"up_band", "down_band"})
+    l47 = next(x for x in fi if set(x["classes"]) == {"up_L47", "down_L47"})
+    assert band["geometric_owners"] == l47["geometric_owners"] == 2 and band["rows"] == "j | j+1, j = 0-17"
+    toe = next(x for x in fi if x["classes"] == ["down_L47_row18"])
+    assert toe["geometric_owners"] == 2
+    assert next(x for x in fi if x["classes"] == ["down_band_row18"])["geometric_owners"] == 1
+
+
+def test_the_onset_ordering_allows_each_sides_sampling_interval():
+    a = _a()
+    g = a.order_gap([0.10, 0.12, None, 0.11], 0.0035, [0.13, 0.121, 0.2, 0.1105], 0.0007)
+    assert g["gap"][0] == pytest.approx(0.13 - 0.0007 - 0.10) and g["gap"][1] == pytest.approx(0.121 - 0.0007 - 0.12)
+    assert g["gap"][2] is None and g["gap"][3] == pytest.approx(0.1105 - 0.0007 - 0.11)
+    assert g["ordered"] == [0, 1] and g["not_ordered"] == [3] and g["not_observed"] == [2]
+    assert g["min_gap"] == pytest.approx(0.1105 - 0.0007 - 0.11)
+
+
+def test_the_depletion_ordering_reads_right_censoring():
+    a = _a()
+    rep = [0.33, None, None, 0.30, None, 0.31]
+    lab_rep = ["depleted", "ponded at t_b", "ponded at t_b", "depleted", "dry at t_a", "depleted"]
+    res = [0.29, 0.30, None, 0.305, 0.2, 0.3098]
+    lab_res = ["depleted", "depleted", "ponded at t_b", "depleted", "depleted", "depleted"]
+    o = a.depletion_order(rep, lab_rep, [0.02, None, None, 0.02, None, 0.0005], res, lab_res, 0.0007)
+    assert o == ["rep later", "rep later (rep right-censored at t_b)", "both right-censored", "rep earlier", "no event on rep",
+                 "overlapping intervals"]
+
+
+def test_the_layer47_share_of_the_contact_area():
+    a = _a()
+    D, w = 0.3125, 0.25
+    assert a.wet_share_L47(1.0) == pytest.approx(2 * 0.0625 / (2 * D + w), rel=1e-15)
+    assert a.wet_share_L47(0.85) == 0.0 and a.wet_share_L47(0.0) == 0.0
+    wet = (2 * 0.28 + w) / (2 * D + w)
+    assert a.wet_share_L47(wet) == pytest.approx(2 * 0.03 / (2 * 0.28 + w), rel=1e-12)

@@ -26,6 +26,8 @@ it.
   defect: an empty set ("no row differs") was counted as undefined. Post hoc, the reading is "complete".
 - P1–P4, P6–P8 and P11 hit; P5 (in direction), P9 and P10 miss.
 - Next: Arik's call (record §7).
+- **Codex review integrated 2026-10-15** (record §10; the note at the end of this file). No gate, reading or prediction
+  changed. The schema reading (v2) is "complete". Next: the reference qualification (record §10.7), Arik's call.
 
 **Label.** W4b-2a ("the accounting repair"). **FO only. Archive only.**
 - No native solve and no coupled run.
@@ -480,3 +482,33 @@ as registered; the placement's per-chunk closure is reported beside it.
   The up- and downstream faces are listed by layer group (43–46, 47), like the side walls. P9's outcome is the same if
   they are not split, because the layer-47 part of a split face would still have its two owners.
 - **P8:** scored on its per-row criterion. "+5 % in total" is a fact the review gave (R1) and is reported for R3 beside it.
+
+**Review integration (2026-10-15, after landing).** Codex's review
+(`validation/sanity/W4b-2a_critical_review__2026-10-15.md`, untracked) is integrated in the record's §10.
+- **No gate, reading or prediction changed.** `W4b2a_review.json` re-scores the predictions from the stage JSONs, and they
+  equal `W4b2a_gates.json`. The registered reading is reproduced ("incomplete" on term 2.4), and P10 stays a miss.
+
+Notes against this prereg:
+- **§2.3's "total intake" T_j is not the same transfer on the two sides** (record §10.1).
+  - The represented T_j is a balance-inferred remainder: it carries the unmetered host transfers, signed, between rows and
+    across 18 | 19.
+  - The resolved s + |a⁻| is a metered gross intake.
+  - The T and L comparisons are provisional. P3's hit stands.
+- **§2.6's conservation term is a screening allocation, not a bound** (record §10.2).
+  - On totals it is the domain residual. Per row it omits the represented host's part of the row closure, which is unknown.
+  - The represented fill system's "budget with its residual" (§3.4) is an identity on T plus the network books' residual.
+    It is not a closure of the composite fill.
+  - A comparability flag and a qualification status now stand beside every registered category. Qualified: 0 of 1360.
+- **§2.5's face map lists face classes, not interfaces** (record §10.3). An up class and a down class are the same
+  interface: 11 interfaces, 5 with two geometric owners.
+  - Its "two owners" is geometric capacity. In the archived states both owners are active only on the layer-47 sides, in 11
+    of 80 chunks.
+  - Its candidate constraint "each face one owner" is withdrawn as a construction instruction.
+- **§3.4's reading is now versioned** (record §10.5).
+  - The registered reader stays. Version 2 (`contract_reading_v2`, a schema of expected terms, budgets, coverage and
+    field-specific value rules, tests first) reads "complete" on the real contract and "incomplete" on an empty one.
+  - "Complete" means the declared evidence is present, not that the physics is validated or the uncertainty qualified.
+- **§4's "complete" branch** (the reference qualification) is the next step, carrying record §10.7's additions:
+  - host boundary metering;
+  - success criteria declared before the runs;
+  - the δ/3 screen kept out of acceptance.

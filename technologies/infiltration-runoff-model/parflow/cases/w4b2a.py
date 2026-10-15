@@ -8,6 +8,7 @@ budgets on drawn control volumes; the contact's face map; the readability terms 
     B        tests/test_w4b2a.py, the network and cases suites                                   -> W4b2a_B.json
     A        A-I1 - A-I4 on the archives, then the baseline on K_fo and R1 - R3                  -> W4b2a_A.json
     summary  the contract reading and the predictions                                            -> W4b2a_gates.json
+    review   Codex's review of 2026-10-15 (record §10): its values recomputed, read only            -> W4b2a_review.json
 
 Read only: W4b-2r's archive (~/parflow-runs/w4b2r: R1 - R3 and W4b2r_{R,E,review}.json) and W4b-2c's K_fo; no native run, no
 input written. A JSON once written is not rewritten, and a stage refuses to run over one. Stops (prereg §1): B fails -> stop;
@@ -474,6 +475,386 @@ def contract_reading(Ac):
     return ("complete", []) if not miss else ("incomplete", miss)
 
 
+# ---- Codex review 2026-10-15 (record §10): the schema reader, the closure kinds, the semantic flags (pure) -----------------------
+# The registered reader above stays as it was (W4b2a_gates.json's reading). Version 2 reads the declared evidence by field: every
+# expected term, budget and compared item present, each value in its declared shape and finite, and None / +inf only where the
+# field declares an event that does not occur, a right-censored one, or an open bracket. "complete" means the declared evidence
+# is present, explicit unknowns included -- not that its physics is validated or its uncertainty qualified.
+READER_VERSION = 2
+NE = len(ENDPOINTS)
+_SER, _ABS = ("arr", (NE, NROW)), ("absent",)
+CONTRACT_SCHEMA = {
+    "2.2 coefficient": (("num",), ("num",)),
+    "2.2 (a) depth per row": (_SER, _SER),
+    "2.2 (a) depth at the zero crossing": (_ABS, _SER),
+    "2.2 (b) physical fill water per row": (_SER, _SER),
+    "2.2 (b) its parts": (("map", {q: _SER for q in ("V", "top", "pond", "pending", "sealed")}), ("map", dict(W=_SER, strip_pond=_SER))),
+    "2.2 (c) stored free water": (_SER, _SER),
+    "2.2 outlet reach (row 19)": (_ABS, ("records", NE, ("W", "F", "s", "a", "a_pos", "a_neg", "y_in", "y_out", "closure"))),
+    "2.3 net exchange": (_SER, _SER),
+    "2.3 gross out": (_SER, _SER),
+    "2.3 gross in": (_SER, _SER),
+    "2.3 exchange by layer": (("map", dict(out=("arr", (NE, NROW, len(r.REP_BAND))), in_=("arr", (NE, NROW, len(r.REP_BAND))))),
+                              ("map", dict(out=("arr", (NE, len(r.BINS))), in_=("arr", (NE, len(r.BINS)))))),
+    "2.3 the network's delivery I": (_SER, _ABS),
+    "2.3 external outflow / downstream transfer": (("arr", (NE,)), ("arr", (NE,))),
+    "2.3 total intake": (_SER, _SER),
+    "2.3 lateral intake": (_SER, _SER),
+    "2.3 top intake": (_ABS, _SER),
+    "2.3 along-fill transfers": (_SER, _SER),
+    "2.3 host residual": (("arr", (NE,)), _ABS),
+    "2.4 events and brackets": (("events",), ("events",)),
+    "2.4 the reconstruction": (_ABS, ("recon",)),
+    "2.5 face map": (("faces", len(FACE_MAP)), ("faces", len(FACE_MAP))),
+}
+BUDGET_IDS = (("fill system", "rep"), ("fill system", "res"), ("outlet reach", "res"), ("soil", "rep"), ("soil", "res"),
+              ("domain", "rep"), ("domain", "res"))
+# review §2: what each budget's residual is. 'metered': independent meters on every term; 'identity': a term defined by the
+# balance, so the residual cannot test it; 'allocation': a remainder assigned to this volume, not located in it.
+CLOSURE_KINDS = {
+    ("fill system", "rep"): dict(kind="identity", note="T is defined by the fill system's balance (dP - (T - A - Q) = 0); the network "
+                                 "books' own residual is metered (<= 2.6e-11 L), the composite fill's host part is not"),
+    ("fill system", "res"): dict(kind="metered", note="dW - (in - out) on the resolved fill's metered faces"),
+    ("outlet reach", "res"): dict(kind="metered", note="the toe reach's metered faces"),
+    ("soil", "rep"): dict(kind="allocation", note="the domain residual assigned to the soil because the fill's is an identity; not located"),
+    ("soil", "res"): dict(kind="allocation", note="the domain residual less the metered fill and reach closures; not located"),
+    ("domain", "rep"): dict(kind="metered", note="the host ledger with Ss: rain, outflow and storage"),
+    ("domain", "res"): dict(kind="metered", note="ParFlow's domain balance: rain, outflow and storage"),
+}
+TOTAL_IDS = ("depth_mean_mm", "P", "V_F", "A_net", "gross_out", "gross_in", "T", "L")
+ROW_IDS = ("depth_mm", "P", "V_F", "A_net", "gross_out", "gross_in", "T", "L")
+EVENT_IDS = ("E1_onset", "E2_onset", "E1_depletion", "E2_depletion")
+SUMMARY_IDS = ("E1_onset_first", "E1_onset_median", "E2_onset_first", "E2_onset_median")
+EV_LABELS = ("dry at t_a", "depleted", "ponded at t_b")
+RECON_KEYS = ("max_abs_dF_total", "at_t", "max_abs_dF_row", "n_frames", "n_frames_differ", "first_differ", "last_differ", "E1_same",
+              "E2_onset_rows_differ", "E2_depletion_rows_differ", "E2_columns", "E1_is_registered", "fill_closure_matches_GR3")
+
+
+def expected_compared_ids():
+    """The ids `contract` gives the compared items (prereg §2.6, §3.3): totals and rows at every endpoint, events per row, the
+    onsets' first and median rows."""
+    ids = {f"{q}@{e}#None" for e in ENDPOINTS for q in TOTAL_IDS}
+    ids |= {f"{q}@{e}#{j}" for e in ENDPOINTS for q in ROW_IDS for j in range(NROW)}
+    ids |= {f"{q}@None#{j}" for q in EVENT_IDS for j in range(NROW)}
+    return ids | {f"{q}@None#None" for q in SUMMARY_IDS}
+
+
+def _fin(x):
+    return _num(x) and math.isfinite(float(x))
+
+
+def _arr_check(v, shape, path=""):
+    if not isinstance(v, (list, tuple)):
+        return [f"{path or '.'}: missing value" if v is None else f"{path or '.'}: not an array"]
+    if len(v) != shape[0]:
+        return [f"{path or '.'}: shape (length {len(v)}, not {shape[0]})"]
+    out = []
+    for i, x in enumerate(v):
+        if len(shape) > 1:
+            out += _arr_check(x, shape[1:], f"{path}[{i}]")
+        elif x is None:
+            out.append(f"{path}[{i}]: missing value")
+        elif not _fin(x):
+            out.append(f"{path}[{i}]: non-finite")
+    return out
+
+
+def _events_check(v):
+    out = []
+    if not isinstance(v, dict) or not {"E1", "E2", "onset_width", "depletion_width"} <= set(v):
+        return ["events: missing fields"]
+    for E in ("E1", "E2"):
+        e = v[E]
+        if not isinstance(e, dict) or not all(isinstance(e.get(k), list) and len(e[k]) == NROW for k in ("onset", "depletion", "state_ta", "ponded_tb", "label")):
+            out.append(f"{E}: missing or short fields")
+            continue
+        for j in range(NROW):
+            on, dep, st, pb, lab = (e[k][j] for k in ("onset", "depletion", "state_ta", "ponded_tb", "label"))
+            if lab not in EV_LABELS or st not in ("ponded", "dry") or not isinstance(pb, bool):
+                out.append(f"{E} row {j}: label / state / ponded_tb not declared")
+                continue
+            if on is not None and not _fin(on):
+                out.append(f"{E} row {j}: onset non-finite")
+            if dep is not None and not _fin(dep):
+                out.append(f"{E} row {j}: depletion non-finite")
+            if (lab == "dry at t_a") != (st == "dry"):
+                out.append(f"{E} row {j}: label and state at t_a disagree")
+            if on is None and st != "dry":
+                out.append(f"{E} row {j}: no onset, but ponded at t_a")
+            if (dep is None) != (lab != "depleted"):
+                out.append(f"{E} row {j}: depletion missing without its censoring" if dep is None else f"{E} row {j}: a depletion time on a row not depleted")
+            if lab == "ponded at t_b" and not pb:
+                out.append(f"{E} row {j}: right-censored but not ponded at t_b")
+    for wkey, kind in (("onset_width", "onset"), ("depletion_width", "depletion")):
+        w = v[wkey]
+        if not isinstance(w, list) or len(w) != NROW:
+            out.append(f"{wkey}: missing or short")
+            continue
+        if out:
+            continue
+        for j in range(NROW):
+            open_ = v["E1"][kind][j] is None or v["E2"][kind][j] is None
+            x = w[j]
+            if not _num(x):
+                out.append(f"{wkey} row {j}: missing value")
+            elif open_ != (math.isinf(float(x)) and float(x) > 0):
+                out.append(f"{wkey} row {j}: open bracket {'not declared' if open_ else 'with both ends'}")
+    return out
+
+
+def _recon_check(v):
+    out = []
+    if not isinstance(v, dict) or set(v) != set(RUN_KEYS):
+        return ["recon: not one entry per run"]
+    for k, x in v.items():
+        if not isinstance(x, dict) or not set(RECON_KEYS) <= set(x):
+            out.append(f"{k}: missing fields")
+            continue
+        for q in ("max_abs_dF_total", "at_t", "max_abs_dF_row", "fill_closure_matches_GR3"):
+            if not _fin(x[q]):
+                out.append(f"{k}/{q}: missing or non-finite")
+        for q in ("n_frames", "n_frames_differ"):
+            if not (isinstance(x[q], int) and not isinstance(x[q], bool) and x[q] >= 0):
+                out.append(f"{k}/{q}: not a count")
+        for q in ("E1_same", "E1_is_registered"):
+            if not isinstance(x[q], bool):
+                out.append(f"{k}/{q}: not a truth value")
+        span = (x["first_differ"], x["last_differ"])
+        if isinstance(x["n_frames_differ"], int) and x["n_frames_differ"] > 0:
+            if not all(_fin(s) for s in span):
+                out.append(f"{k}: frames differ without their span")
+        elif any(s is not None for s in span):
+            out.append(f"{k}: a span without differing frames")
+        for q in ("E2_onset_rows_differ", "E2_depletion_rows_differ"):          # the empty set is a value ('no row differs')
+            if not (isinstance(x[q], list) and all(isinstance(j, int) and 0 <= j < NROW for j in x[q])):
+                out.append(f"{k}/{q}: not a set of rows")
+        c = x["E2_columns"]
+        if not (isinstance(c, list) and len(c) == NROW):
+            out.append(f"{k}/E2_columns: not one per row")
+            continue
+        for j, y in enumerate(c):
+            n = y.get("cols_at_E2") if isinstance(y, dict) else "x"
+            a4 = y.get("all4") if isinstance(y, dict) else "x"
+            if not (n is None or (isinstance(n, int) and 0 <= n <= 4)) or not (a4 is None or _fin(a4)):   # None: E2 / all four not reached by t_a
+                out.append(f"{k}/E2_columns row {j}: not declared")
+    return out
+
+
+def _check(v, spec):
+    """Review §5: the reasons value v fails its declared spec (an empty list when it conforms)."""
+    kind = spec[0]
+    if kind == "num":
+        return [] if _fin(v) else ["missing or non-finite"]
+    if kind == "absent":
+        return [] if isinstance(v, str) and v.startswith("absent") else ["not a declared absence"]
+    if kind == "arr":
+        return _arr_check(v, spec[1])
+    if kind == "map":
+        if not isinstance(v, dict):
+            return ["not a map"]
+        out = [f"{k}: missing" for k in spec[1] if k not in v]
+        return out + [f"{k}{m}" for k, s in spec[1].items() if k in v for m in _check(v[k], s)]
+    if kind == "records":
+        n, keys = spec[1], spec[2]
+        if not (isinstance(v, list) and len(v) == n and all(isinstance(x, dict) for x in v)):
+            return ["records: missing or short"]
+        return [f"[{i}]/{k}: missing or non-finite" for i, x in enumerate(v) for k in keys if not _fin(x.get(k))]
+    if kind == "faces":
+        if not (isinstance(v, list) and len(v) == spec[1]):
+            return ["faces: missing or short"]
+        ok = lambda x: (isinstance(x, str) and x != "") or (isinstance(x, list) and x and all(isinstance(y, str) and y for y in x))
+        return [f"[{i}]: no owner or closure named" for i, x in enumerate(v) if not ok(x)]
+    if kind == "events":
+        return _events_check(v)
+    if kind == "recon":
+        return _recon_check(v)
+    raise ValueError(f"unknown spec {spec!r}")
+
+
+def _compared_ok(it):
+    """Review §5: one compared item -- the four readability terms (a finite number or 'n/a: <reason>'; +inf only as an event's
+    open bracket), a category, and a finite delta unless the category declares it undefined."""
+    x = it.get("readability")
+    if not isinstance(x, dict) or not {"terms", "category", "delta"} <= set(x):
+        return ["readability: missing fields"]
+    out = []
+    terms = x["terms"]
+    event = it.get("id", "").split("@")[0] in EVENT_IDS + SUMMARY_IDS
+    for q in TERMS:
+        v = terms.get(q) if isinstance(terms, dict) else None
+        if isinstance(v, str):
+            if not v.startswith("n/a:"):
+                out.append(f"{q}: not 'n/a: <reason>'")
+        elif not _num(v):
+            out.append(f"{q}: missing")
+        elif not math.isfinite(float(v)) and not (q == "bracketing" and event and float(v) > 0):
+            out.append(f"{q}: non-finite")
+    cat = x["category"]
+    if not (isinstance(cat, str) and (cat == "readable" or cat.startswith("sensitive on ") or cat.startswith("undefined: "))):
+        out.append("category: not declared")
+    elif not cat.startswith("undefined") and not _fin(x["delta"]):
+        out.append("delta: missing without 'undefined'")
+    return out
+
+
+def contract_reading_v2(Ac):
+    """Review §5: the schema reading (READER_VERSION 2) -- 'complete' when every term in CONTRACT_SCHEMA is present and conforms
+    on both sides, every budget in BUDGET_IDS carries NE finite residuals, the compared items are exactly expected_compared_ids()
+    and each conforms, and the face map's checks are present; else 'incomplete' with the reasons."""
+    miss = []
+    terms = {t.get("id"): t for t in Ac.get("terms", []) if isinstance(t, dict)}
+    for tid, specs in CONTRACT_SCHEMA.items():
+        t = terms.get(tid)
+        if t is None:
+            miss.append(f"term {tid}: missing")
+            continue
+        for side, spec in zip(("rep", "res"), specs):
+            why = _check(t.get(side), spec)
+            if why:
+                miss.append(f"term {tid} ({side}): {'; '.join(why[:3])}{' ...' if len(why) > 3 else ''}")
+    miss += [f"term {tid}: not in the schema" for tid in terms if tid not in CONTRACT_SCHEMA]
+    bud = {(b.get("cv"), b.get("side")): b for b in Ac.get("budgets", []) if isinstance(b, dict)}
+    for key in BUDGET_IDS:
+        if key not in bud:
+            miss.append(f"budget {key[0]} ({key[1]}): missing")
+        elif _arr_check(bud[key].get("resid"), (NE,)):
+            miss.append(f"budget {key[0]} ({key[1]}): residuals not {NE} finite values")
+    miss += [f"budget {k[0]} ({k[1]}): not in the schema" for k in bud if k not in BUDGET_IDS]
+    comp = {q.get("id"): q for q in Ac.get("compared", []) if isinstance(q, dict)}
+    exp = expected_compared_ids()
+    if exp - set(comp):
+        miss.append(f"compared: {len(exp - set(comp))} missing")
+    if set(comp) - exp:
+        miss.append(f"compared: {len(set(comp) - exp)} not expected")
+    bad = [k for k in sorted(set(comp) & exp) if _compared_ok(comp[k])]
+    if bad:
+        miss.append(f"compared: {len(bad)} not conforming (first {bad[0]})")
+    fmc = Ac.get("face_map_checks")
+    if not (isinstance(fmc, dict) and isinstance(fmc.get("pass_"), bool)):
+        miss.append("face map checks: missing")
+    return ("complete", []) if not miss else ("incomplete", miss)
+
+
+# review §1, §2: what each compared quantity compares, and the status of its error qualification (reported beside the registered
+# category, which is kept as the historical output)
+_COMPARABILITY = dict(
+    P="declared inventories: the represented fill system's physical incremental water against the resolved fill's",
+    depth="each side's own functional: the represented stored level against the resolved reconstruction",
+    T="provisional: a balance-inferred intake remainder (represented) against metered gross intake (resolved); the boundary partitions "
+      "and sign conventions differ",
+    A="not like-for-like: different boundary bookings (the represented contact against the resolved fill's faces; record §3.8)",
+    event="declared numerical observables: each side's own depth thresholds, sampled at its own interval")
+_QUALIFICATION = dict(
+    total="unqualified: the represented composite-fill closure is unmeasured (host part); the domain residual is a screening "
+          "allocation, not an error bound; R3 is not qualified",
+    row="unqualified: the represented host part of the row closure is unknown (the conservation term carries only the network's "
+        "residual and the resolved row closure); R3 is not qualified",
+    event="unqualified: sampling intervals and threshold sensitivity reported (W4b2a_review.json onset); no spatial / discretization "
+          "bound at the thresholds; R3 is not qualified")
+_SEM_OF = dict(P="P", depth_mm="depth", depth_mean_mm="depth", V_F="depth", T="T", L="T", A_net="A", gross_out="A", gross_in="A",
+               **{q: "event" for q in EVENT_IDS + SUMMARY_IDS})
+
+
+def semantics(qid, row):
+    """Review §2: (comparability, qualification) of one compared quantity; KeyError for an id the contract does not declare."""
+    k = _SEM_OF[qid]
+    level = "event" if k == "event" else ("total" if row is None else "row")
+    return dict(comparability=_COMPARABILITY[k], qualification=_QUALIFICATION[level])
+
+
+def t_decomposition(rep_e, res_e):
+    """Review §1: T_rep - T_res at one endpoint as (sum P + Q) - (sum W + y_last) + (gross out rep - gross out res) + gross in rep
+    + the resolved fill closure (dW - (in - out)). A bookkeeping decomposition, not a matched outlet or intake comparison."""
+    s1 = float(np.sum(rep_e["P"])) + float(rep_e["Q"])
+    s2 = float(np.sum(res_e["W"])) + float(np.asarray(res_e["y"], float)[-1])
+    go = float(np.sum(rep_e["out_books"])) - float(np.sum(res_e["a_pos"]))
+    gi = float(np.sum(rep_e["in_books"]))
+    c = float(res_e["cvs"]["fill_system"]["resid"])
+    dT = float(np.sum(rep_e["T"])) - float(np.sum(res_e["T"]))
+    return dict(rep_P_plus_Q=s1, res_W_plus_y_last=s2, diff_of_sums=s1 - s2, gross_out_diff=go, rep_gross_in=gi, res_closure=c, T_diff=dT,
+                identity=dT - (s1 - s2 + go + gi + c))
+
+
+# review §3: the face map's thirteen classes as physical interfaces (an up class and a down class describe the same interface)
+_INTERFACES = (
+    ("x- side, layers 43-46", ("side_xm_band",), "0-18"), ("x+ side, layers 43-46", ("side_xp_band",), "0-18"),
+    ("x- side, layer 47", ("side_xm_L47",), "0-18"), ("x+ side, layer 47", ("side_xp_L47",), "0-18"),
+    ("bottom", ("bottom",), "0-18"), ("top (land surface)", ("top",), "0-18"), ("y = 0 at row 0", ("up_row0",), "0"),
+    ("internal along-trench faces, layers 43-46", ("up_band", "down_band"), "j | j+1, j = 0-17"),
+    ("internal along-trench faces, layer 47", ("up_L47", "down_L47"), "j | j+1, j = 0-17"),
+    ("toe face 18 | 19, layers 43-46", ("down_band_row18",), "18 | 19"), ("toe face 18 | 19, layer 47", ("down_L47_row18",), "18 | 19"))
+
+
+def face_interfaces(fm):
+    """Review §3: the deduplicated interfaces, each with its face classes, its represented owners (the union over the classes) and
+    their number -- a geometric-capacity overlap where two; activity and transfers are read separately (W4b2a_review.json)."""
+    by = {f["id"]: f for f in fm}
+    out = []
+    for name, cls, rows in _INTERFACES:
+        owners = []
+        for c in cls:
+            for o in by[c]["rep_owners"]:
+                key = o.replace("j-1 -> j", "j -> j+1").replace("j-1 | j", "j | j+1")
+                if key not in owners:
+                    owners.append(key)
+        out.append(dict(interface=name, classes=list(cls), rows=rows, rep_owners=owners, geometric_owners=len(owners),
+                        res_owner=by[cls[0]]["res_owner"]))
+    return out
+
+
+def order_gap(t_rep, dq_rep, t_res, dq_res):
+    """Review §4: per row, the earliest the resolved crossing can be (its sampled time less its interval) less the latest the
+    represented one can be (its sampled time); > 0: the represented crossing is first whatever the sampling. dq_*: a number or
+    a per-row list. Rows without an event on either side are reported, not ordered."""
+    q = lambda d, j: d[j] if isinstance(d, (list, tuple, np.ndarray)) else d
+    gap, ordered, not_ordered, unobs = [], [], [], []
+    for j, (a_, b_) in enumerate(zip(t_rep, t_res)):
+        if a_ is None or b_ is None:
+            gap.append(None)
+            unobs.append(j)
+            continue
+        g = float(b_) - float(q(dq_res, j)) - float(a_)
+        gap.append(g)
+        (ordered if g > 0 else not_ordered).append(j)
+    fin = [g for g in gap if g is not None]
+    return dict(gap=gap, ordered=ordered, not_ordered=not_ordered, not_observed=unobs, min_gap=(min(fin) if fin else None))
+
+
+def depletion_order(t_rep, lab_rep, dq_rep, t_res, lab_res, dq_res):
+    """Review §4: per row, the depletion order with each side's sampling interval and right-censoring at t_b ('ponded at t_b')."""
+    q = lambda d, j: d[j] if isinstance(d, (list, tuple, np.ndarray)) else d
+    out = []
+    for j in range(len(t_rep)):
+        lr, ls = lab_rep[j], lab_res[j]
+        if lr == "dry at t_a" or ls == "dry at t_a":
+            out.append("no event on rep" if lr == "dry at t_a" else "no event on res")
+        elif lr == "ponded at t_b" and ls == "ponded at t_b":
+            out.append("both right-censored")
+        elif lr == "ponded at t_b":
+            out.append("rep later (rep right-censored at t_b)")
+        elif ls == "ponded at t_b":
+            out.append("rep earlier (res right-censored at t_b)")
+        else:
+            a_, b_ = float(t_rep[j]), float(t_res[j])
+            if a_ - float(q(dq_rep, j)) >= b_:
+                out.append("rep later")
+            elif b_ - float(q(dq_res, j)) >= a_:
+                out.append("rep earlier")
+            else:
+                out.append("overlapping intervals")
+    return out
+
+
+def wet_share_L47(wet, D=r.SEG_D, w=r.SEG_W, band_top=4 * _DZ):
+    """Review §3: the share of the lumped contact's wet area on the layer-47 sides, from its wet fraction of 2D + w (the lumped
+    law has one flux density over its wet area): the side height above band_top, both sides, over the wet perimeter."""
+    per = float(wet) * (2 * D + w)
+    if per <= 0.0:
+        return 0.0
+    hw = (per - w) / 2.0
+    return max(hw - band_top, 0.0) * 2.0 / per
+
+
 # ---- the represented side (K_fo, read only) ------------------------------------------------------------------------------------
 def sump_map():
     """The constructed chain's segment -> sump cell (the pending's row): segment j must be (j, REP_COL)."""
@@ -727,7 +1108,7 @@ def contract(C, rep, res, items, fm_checks):
 
 
 # ---- the stages --------------------------------------------------------------------------------------------------------------
-STAGE_JSON = dict(B="W4b2a_B", A="W4b2a_A", summary="W4b2a_gates")
+STAGE_JSON = dict(B="W4b2a_B", A="W4b2a_A", summary="W4b2a_gates", review="W4b2a_review")
 
 
 def stage_B(out, log=print):
@@ -888,7 +1269,207 @@ def stage_summary(out, log=print):
     log(json.dumps(dict(reading=reading, on=lst, predictions={k: v["hit"] for k, v in g["predictions"].items()}), indent=1))
 
 
-STAGES = {"B": stage_B, "A": stage_A, "summary": stage_summary}
+# ---- Codex review 2026-10-15 (record §10): the read-only review stage ----------------------------------------------------------
+REVIEW = "validation/sanity/W4b-2a_critical_review__2026-10-15.md"
+ONSET_THR_MM = (1.0, 2.0, 5.0, 10.0, 20.0, 31.25)                  # review §4: the threshold sensitivity (each side's own depth)
+
+
+def _paths(v, p=""):
+    """(empty containers, None / non-finite leaves) of a JSON-ready tree, by path."""
+    emp, nf = [], []
+    if isinstance(v, dict):
+        if not v:
+            emp.append(p)
+        for k, x in v.items():
+            e, n = _paths(x, f"{p}/{k}")
+            emp, nf = emp + e, nf + n
+    elif isinstance(v, list):
+        if not v:
+            emp.append(p)
+        for i, x in enumerate(v):
+            e, n = _paths(x, f"{p}[{i}]")
+            emp, nf = emp + e, nf + n
+    elif v is None or (isinstance(v, float) and not math.isfinite(v)):
+        nf.append((p, repr(v)))
+    return emp, nf
+
+
+def review_reader(A, G):
+    """Review §5: the registered reading reproduced; the schema reading; the empty containers and None / non-finite leaves of the
+    terms' values; the registered reader's defect on an empty contract."""
+    ct = A["contract"]
+    v1, v2 = contract_reading(ct), contract_reading_v2(ct)
+    emp, nf = [], {}
+    for t_ in ct["terms"]:
+        for side in ("rep", "res"):
+            e, n = _paths(t_[side])
+            emp += [f"{t_['id']} ({side}){x}" for x in e]
+            for path, val in n:
+                key = f"{t_['id']} ({side}): {val}"
+                nf[key] = nf.get(key, 0) + 1
+    empty = dict(terms=[], budgets=[], compared=[])
+    return dict(version=READER_VERSION, v1=list(v1), v1_equals_gates=bool(list(v1) == [G["reading"], G["on"]]), v2=list(v2),
+                empty_containers=emp, none_or_nonfinite_leaves=nf, v1_on_an_empty_contract=list(contract_reading(empty)),
+                v2_on_an_empty_contract=[contract_reading_v2(empty)[0], len(contract_reading_v2(empty)[1])])
+
+
+def review_intake(A):
+    """Review §1: T_rep - T_res decomposed at every endpoint against each run (t_decomposition)."""
+    rp = A["represented"]
+    return {k: {e: t_decomposition(rp["at"][e], A["resolved"][k]["at"][e]) for e in rp["at"]} for k in RUN_KEYS}
+
+
+def review_semantics(A):
+    """Review §2: every compared item's registered category (kept) beside its comparability and qualification, and the counts."""
+    items, counts = [], {}
+    for it in A["compared"]:
+        s = semantics(it["id"], it["row"])
+        cat = it["readability"]["category"]
+        items.append(dict(id=it["id"], e=it["e"], row=it["row"], registered_category=cat, **s))
+        lvl = "event" if it["id"] in EVENT_IDS + SUMMARY_IDS else ("total" if it["row"] is None else "row")
+        key = f"{it['id']} | {lvl} | {cat.split(':')[0] if cat.startswith('undefined') else cat}"
+        counts[key] = counts.get(key, 0) + 1
+    by_comp = {}
+    for x in items:
+        k = x["comparability"].split(":")[0]
+        by_comp[k] = by_comp.get(k, 0) + 1
+    readable_rows = sum(1 for x in items if x["row"] is not None and x["e"] is not None and x["registered_category"] == "readable")
+    return dict(items=items, counts=counts, by_comparability=by_comp, readable_per_row=readable_rows,
+                per_row_items=sum(1 for x in items if x["row"] is not None and x["e"] is not None),
+                qualified=sum(1 for x in items if not x["qualification"].startswith("unqualified")))
+
+
+def review_closures(A):
+    """Review §2: each budget's kind (CLOSURE_KINDS) with its residuals at the endpoints [m^3]."""
+    ct = A["contract"]
+    return [dict(cv=b["cv"], side=b["side"], **CLOSURE_KINDS[(b["cv"], b["side"])], resid=b["resid"]) for b in ct["budgets"]]
+
+
+def review_faces(kdir=r.SRC_K):
+    """Review §3: the deduplicated interfaces and the activity the K_fo archive shows -- the network's wetted section against
+    layer 47 (V_seg at every chunk boundary), the lumped contact's wet area on the layer-47 sides (seg_wet_frac; wet_share_L47) and
+    its dry part, the sealed strip's and the M26 top cells' states (checkpoints). No host face transfer is metered here."""
+    z = fl._npz(os.path.join(kdir, "coupled.npz"))
+    t = np.asarray(z["times"], float)
+    dt = np.diff(t)
+    iA, iB = r._ix(t, T_A), r._ix(t, T_B)
+    C = r.rep_coefficient()
+    d = rep_depth(np.asarray(z["V_seg"], float), C["n_f"])
+    band_top = 4 * _DZ
+    at = lambda D_, i0, i1: (lambda ij: dict(depth_m=float(D_[i0:i1][ij]), t=float(t[i0:i1][ij[0]]), row=int(ij[1])))(
+        np.unravel_index(int(np.argmax(D_[i0:i1])), D_[i0:i1].shape))
+    net = dict(layer47_base_m=band_top, max_to_t_b=at(d, 0, iB + 1), max_after_t_b=(at(d, iB + 1, t.size) if iB + 1 < t.size else None),
+               boundaries_at_or_above_layer47=int((d >= band_top).sum()), rule="Segment.wetted_area: w min(d, D) (links and the outfall)")
+    wf = np.asarray(z["seg_wet_frac"], float)[1:]                                   # chunk k's wet fraction (entry 0 the initial)
+    sw = np.asarray(z["seg_wet"], float)[1:] * dt[:, None]
+    sd = np.asarray(z["seg_dry"], float)[1:] * dt[:, None]
+    share = np.vectorize(wet_share_L47)(wf)
+    on = share[:iB] > 0
+    hw = (wf * (2 * r.SEG_D + r.SEG_W) - r.SEG_W) / 2
+    contact = dict(dry_part_max_abs_m3=float(np.abs(sd).max()), chunks_to_t_b=int(iB), chunks_with_L47_share=int(on.any(axis=1).sum()),
+                   rows_with_L47_share=sorted(int(j) for j in set(np.argwhere(on)[:, 1])),
+                   first_last_chunk_start=([float(t[np.flatnonzero(on.any(axis=1))[0]]), float(t[np.flatnonzero(on.any(axis=1))[-1]])] if on.any() else None),
+                   share_values=sorted(set(round(float(x), 12) for x in share[:iB][on])),
+                   max_side_height_below_full_m=float(hw[:iB][(wf[:iB] > 0) & (wf[:iB] < 1.0)].max()),
+                   wet_total_m3={e: float(sw[:i].sum()) for e, i in (("t_a", iA), ("t_b", iB))},
+                   L47_by_area_m3={e: float((sw[:i] * share[:i]).sum()) for e, i in (("t_a", iA), ("t_b", iB))},
+                   rule="Coupler.contacts: wet = 1 when the band has no dry thickness (W4b-1c deviation 6); the wet exchange scales "
+                        "with wet (one flux density over the wet area)")
+    cfg = w2.v4_cfg("loam", "rc_fo")
+    m = cfg.sealed_mask()
+    vg = ph.vg_of(cfg)
+    from pids_network.exchange.vg import VanGenuchten
+    vgm = VanGenuchten(theta_r=vg.theta_r, theta_s=vg.theta_s, alpha=vg.alpha, n=vg.n, Ks=vg.Ks, L=vg.L, h_s=vg.h_s)
+    states, kr_max, dp_max = {}, 0.0, 0.0
+    for i in range(iB + 1):
+        st = r.rep_state(kdir, i, z)
+        p, s = st["press"], st["satur"]
+        ps = p[43:47, :NROW, r.REP_COL]
+        kr_max = max(kr_max, float(np.max(vgm.K(np.minimum(ps, 0.0)) / vg.Ks)))
+        dp_max = max(dp_max, float(np.abs(np.diff(ps, axis=1)).max()))
+        if any(abs(t[i] - e) <= r.EPS_T for e in (0.0,) + tuple(ENDPOINTS)):
+            rng = lambda x: [float(np.min(x)), float(np.max(x))]
+            states[f"{t[i]:.6f}"] = dict(sealed_p=rng(p[m]), sealed_S=rng(s[m]), top_p=rng(p[r.REP_TOP, :NROW, r.REP_COL]),
+                                         top_S=rng(s[r.REP_TOP, :NROW, r.REP_COL]),
+                                         side_soil_L47_p=rng(np.concatenate([p[r.REP_TOP, :NROW, r.REP_COL - 1], p[r.REP_TOP, :NROW, r.REP_COL + 1]])),
+                                         toe_soil_L47_p=float(p[r.REP_TOP, NROW, r.REP_COL]), toe_soil_L47_S=float(s[r.REP_TOP, NROW, r.REP_COL]))
+    A_face = cfg.dx * _DZ
+    est = vg.Ks * kr_max * (dp_max / cfg.dy + 1.0) * A_face * T_B
+    sealed = dict(liner_mult=float(cfg.liner_mult), cells=int(m.sum()), kr_max_to_t_b=kr_max, dp_max_adjacent_rows_m=dp_max,
+                  estimate_per_face_layer_m3=est, estimate_all_72_faces_m3=est * 4 * (NROW - 1),
+                  rule="an order-of-magnitude estimate: Ks kr_max (|dp|_max / dy + 1) dx dz t_b from the chunk-boundary states; not a metered transfer")
+    return dict(interfaces=face_interfaces(FACE_MAP), network=net, contact=contact, sealed=sealed, states=states)
+
+
+def review_onset(A, Rj, log=print):
+    """Review §4: the onset order with each side's sampling interval (rep E2 against res E1, and every threshold pair of
+    ONSET_THR_MM on each side's own depth), and the depletion order with right-censoring, against each run."""
+    rp = A["represented"]
+    X = r.rep_load()
+    C = r.rep_coefficient()
+    t_rep, V = X["t"], X["V"]
+    ev_rep = {mm: r.events(t_rep, V, thr_volume(mm, C["n_f"]), T_A, T_B) for mm in ONSET_THR_MM}
+    q_rep = {mm: [quantum(t_rep, x) for x in ev_rep[mm]["onset"]] for mm in ONSET_THR_MM}
+    out = dict(thresholds_mm=list(ONSET_THR_MM), rep_onsets={str(mm): ev_rep[mm]["onset"] for mm in ONSET_THR_MM},
+               rep_quanta={str(mm): q_rep[mm] for mm in ONSET_THR_MM}, runs={})
+    reg_ok = bool(ev_rep[THR_MM[0]]["onset"] == rp["bracket"]["E1"]["onset"] and ev_rep[THR_MM[1]]["onset"] == rp["bracket"]["E2"]["onset"])
+    for k in RUN_KEYS:
+        g = Rj["runs"][k]
+        run = r.ResRun(g["run_dir"], g["tag"])
+        S, Rc = res_frames(run, log=lambda *_: None)
+        t = S["t"]
+        F = row_F(Rc["d_reg"], r.N_F, run.dx, run.dy)[:, :NROW]
+        ev = {mm: r.events(t, F, thr_volume(mm, r.N_F), T_A, T_B) for mm in ONSET_THR_MM}
+        q = {mm: [quantum(t, x) if x is not None else None for x in ev[mm]["onset"]] for mm in ONSET_THR_MM}
+        res = A["resolved"][k]
+        reg = bool(ev[THR_MM[0]]["onset"] == res["bracket"]["reg"]["E1"]["onset"] and ev[THR_MM[1]]["onset"] == res["bracket"]["reg"]["E2"]["onset"])
+        reg_ok = reg_ok and reg
+        g12 = order_gap(rp["bracket"]["E2"]["onset"], None, res["bracket"]["reg"]["E1"]["onset"], res["quanta"]["E1_onset"])
+        mat = {f"{a_}|{b_}": (lambda o: dict(min_gap=o["min_gap"], ordered=len(o["ordered"]), not_ordered=o["not_ordered"]))(
+                   order_gap(ev_rep[a_]["onset"], None, ev[b_]["onset"], q[b_])) for a_ in ONSET_THR_MM for b_ in ONSET_THR_MM}
+        dep = {}
+        for E in ("E1", "E2"):
+            br_r, br_s = rp["bracket"][E], res["bracket"]["reg"][E]
+            dep[E] = depletion_order(br_r["depletion"], br_r["label"], rp["quanta"][f"{E}_depletion"], br_s["depletion"], br_s["label"],
+                                     res["quanta"][f"{E}_depletion"])
+        out["runs"][k] = dict(frame_dt=res["frame_dt"], rep_E2_vs_res_E1=g12, threshold_pairs=mat, depletion=dep,
+                              depletion_counts={E: {c: dep[E].count(c) for c in sorted(set(dep[E]))} for E in dep})
+        log(f"  review onset {k}: rep E2 vs res E1 min gap {g12['min_gap']:.6f} d, ordered {len(g12['ordered'])} / {NROW}; "
+            f"worst pair {min(v['min_gap'] for v in mat.values()):.6f} d")
+    out["registered_events_reproduce"] = reg_ok
+    out["rep_quanta_registered"] = dict(E1_onset=rp["quanta"]["E1_onset"], E2_onset=rp["quanta"]["E2_onset"])
+    return out
+
+
+def stage_review(out, log=print):
+    """Codex's review of 2026-10-15 (record §10): the reviewed values recomputed from the archives -> W4b2a_review.json. Read only:
+    no native run, no archive rewritten; no registered gate, reading or prediction changes (the summary is re-scored)."""
+    r._refuse(out, STAGE_JSON["review"])
+    B, A, G = (r._need(out, STAGE_JSON[k], f"{k} has not run") for k in ("B", "A", "summary"))
+    Rj = r._need(SRC, "W4b2r_R", "W4b-2r's archive")
+    t0 = time.perf_counter()
+    rec = dict(review=REVIEW, prereg=PREREG, reader=review_reader(A, G))
+    log(f"  review: v1 {rec['reader']['v1']} (= gates {rec['reader']['v1_equals_gates']}); v2 {rec['reader']['v2']}; "
+        f"{len(rec['reader']['empty_containers'])} empty containers; v1 on an empty contract {rec['reader']['v1_on_an_empty_contract']}")
+    rec["intake"] = review_intake(A)
+    d = rec["intake"][PRIMARY][str(T_A)]
+    log(f"  review: T at t_a: sums {d['diff_of_sums'] * 1e3:.3f} L, gross out {d['gross_out_diff'] * 1e3:.3f}, closure {d['res_closure'] * 1e3:.3f}, "
+        f"T diff {d['T_diff'] * 1e3:.3f} (identity {d['identity']:.1e} m3)")
+    rec["semantics"] = review_semantics(A)
+    rec["closures"] = review_closures(A)
+    rec["faces"] = review_faces()
+    f = rec["faces"]
+    log(f"  review: network max depth to t_b {f['network']['max_to_t_b']}; contact L47 share in {f['contact']['chunks_with_L47_share']} / "
+        f"{f['contact']['chunks_to_t_b']} chunks, {f['contact']['L47_by_area_m3']['t_a'] * 1e3:.3f} L at t_a; sealed kr max {f['sealed']['kr_max_to_t_b']:.2e}")
+    rec["onset"] = review_onset(A, Rj, log)
+    P = r._js(score_predictions(B, A))
+    rec["unchanged"] = dict(predictions_reproduce=bool(P == G["predictions"]), reading=G["reading"], on=G["on"])
+    rec["wall_s"] = time.perf_counter() - t0
+    fl._save_json(out, STAGE_JSON["review"], r._js(rec))
+    log(f"  review: predictions reproduce {rec['unchanged']['predictions_reproduce']}; {rec['wall_s']:.1f} s")
+
+
+STAGES = {"B": stage_B, "A": stage_A, "summary": stage_summary, "review": stage_review}
 
 
 def main():
