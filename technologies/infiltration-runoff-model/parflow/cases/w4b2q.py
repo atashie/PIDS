@@ -13,6 +13,7 @@ success criteria declared before any run.
     M        H1's construction on C1's and C2's accepted chunks; M-I1, M-I2                           -> W4b2q_M.json (+ M_<arm>_meter.npz)
     E        the readings: the qualification, the metered decomposition, the common partition, the baseline -> W4b2q_E.json
     summary  the predictions                                                                         -> W4b2q_gates.json
+    review   record §10 (Codex's review): the archive-only supplement, no native run                 -> W4b2q_review.json
 
 Read only: W4b-2c's K_fo, W4b-2r's R1 - R3, W4b-2a's archive. Every run directory is fresh; a JSON once written is not rewritten,
 and a stage refuses to run over one. Stops (prereg §1): B fails -> nothing native; R-I1 fails -> the resolved qualification is
@@ -652,8 +653,151 @@ def reached_endpoints(times, endpoints=ENDPOINTS):
     return [e for e in endpoints if np.any(np.abs(t - e) <= r.EPS_T)]
 
 
+# ---- the review supplement (record §10; Codex's review 2026-10-15; pure) -----------------------------------------------------
+REP_CANDIDATE = "x 1 fails the sensitivity screen; x 0.01 is the candidate, not qualified"
+_DEP_STATE = {"depleted": "observed", "ponded at t_b": "right-censored", "dry at t_a": "dry at rain-off"}
+
+
+def event_state(kind, t, label, read=True):
+    """Review §3: one run's state for one event. A depletion from its bracket label (w4b2r.events): 'depleted' -> 'observed',
+    'ponded at t_b' -> 'right-censored' (above the threshold at the run's last boundary), 'dry at t_a' -> 'dry at rain-off'; an
+    onset is 'observed' or 'right-censored' (none by t_a). 'not read' without the run's bracket. A time that contradicts the label
+    raises."""
+    if not read:
+        return "not read"
+    if kind == "onset":
+        return "observed" if t is not None else "right-censored"
+    st = _DEP_STATE[label]
+    if (st == "observed") != (t is not None):
+        raise ValueError(f"a depletion time {t!r} with the label {label!r}")
+    return st
+
+
+def censored_reading(rep_state, t_rep, res_state, t_res, tau_, t_end):
+    """Review §3: one event compared with censoring. Both observed: the signed difference rep - res, within / outside tau. One side
+    right-censored at t_end and the other observed at t: the censored event is later than t_end, so the difference exceeds t_end - t
+    strictly -- 'outside tau (lower bound)' when that bound >= tau, else 'unresolved at this horizon'. Both censored: 'jointly
+    censored' (no finite time; not an agreement). A side dry at rain-off has no event."""
+    out = lambda kind, reading, diff=None, bound=None: dict(kind=kind, diff=diff, bound=bound, reading=reading)
+    if "not read" in (rep_state, res_state):
+        return out("not read", "not read")
+    if "dry at rain-off" in (rep_state, res_state):
+        who = "either" if rep_state == res_state else ("rep" if rep_state == "dry at rain-off" else "res")
+        return out(f"no event on {who}", f"no event on {who}")
+    if rep_state == res_state == "right-censored":
+        return out("jointly censored", "jointly censored")
+    if rep_state == res_state == "observed":
+        d = float(t_rep) - float(t_res)
+        return out("both observed", "no tau" if tau_ is None else ("within tau" if abs(d) <= tau_ else "outside tau"), diff=d)
+    kind, b = (("rep right-censored", float(t_end) - float(t_res)) if rep_state == "right-censored"
+               else ("res right-censored", float(t_end) - float(t_rep)))
+    rd = "no tau" if tau_ is None else ("outside tau (lower bound)" if b >= tau_ else "unresolved at this horizon")
+    return out(kind, rd, bound=b)
+
+
+def rep_status(outcome, rep_states=None):
+    """Review §2 - §3: the prospective reading of a registered represented outcome (the outcome itself is kept beside it). 'qualified
+    at x 0.01 only' -> REP_CANDIDATE: |C1 - K_fo| tests the replay of the accepted schedule and C2's closure its conservation,
+    neither C2's accuracy. An event right-censored (or dry) on every represented run had event_error(None, None) = 0 read as
+    agreement; it has no finite time."""
+    if rep_states and all(x == "right-censored" for x in rep_states):
+        return "right-censored on every represented run"
+    if rep_states and all(x == "dry at rain-off" for x in rep_states):
+        return "no event on any represented run"
+    return REP_CANDIDATE if outcome == "qualified at x 0.01 only" else outcome
+
+
+def event_state_table(items, labels):
+    """Review §3 on E's event items: each run's state (R4, K_fo, C1, C2; labels = their 'reg' / contract brackets), the comparison
+    with censoring of the represented side the baseline uses (K_fo; C2 where the registered outcome is 'x 0.01 only') against R4,
+    the registered categories and baseline reading (baseline_reading's) kept beside it (None where the baseline skipped the item)."""
+    runs = ("R4", "K_fo", "C1", "C2")
+    base = {(b["id"], b["row"]): b["reading"] for b in baseline_reading(items) if b["e"] is None}       # the registered reader
+    out = []
+    for it in items:
+        if it["e"] is not None:
+            continue
+        ev, kind = it["id"].split("_")[0], ("onset" if "onset" in it["id"] else "depletion")
+        st = {}
+        for k in runs:
+            br = labels.get(k)
+            lab = None if (br is None or it["row"] is None or kind == "onset") else br[ev]["label"][it["row"]]
+            st[k] = event_state(kind, it[k], lab, read=br is not None)
+        side = "C2" if it["rep"] == "qualified at x 0.01 only" else "K_fo"
+        out.append(dict(id=it["id"], row=it["row"], kind=kind, tau=it["tau"], states=st, times={k: it[k] for k in runs}, rep_side=side,
+                        reading=censored_reading(st[side], it[side], st["R4"], it["R4"], it["tau"], T_B),
+                        registered=dict(res=it["res"], rep=it["rep"]), rep_status=rep_status(it["rep"], tuple(st[k] for k in ("K_fo", "C1", "C2"))),
+                        registered_baseline=base.get((it["id"], it["row"]))))
+    return out
+
+
+def wet_branch(u_sum, s_sum):
+    """Review §1: the branch of Coupler.contacts()' wet fraction: 'U = 0' (no dry band thickness: wet = 1 by W4b-1c deviation 6's
+    override), 'S = 0' (wet = 0), else 'physical' (free surface + fringe over 2D + w; below 6/7 while the band has dry thickness)."""
+    if u_sum <= 0.0:
+        return "U = 0"
+    if s_sum <= 0.0:
+        return "S = 0"
+    return "physical"
+
+
+def attempt_series(records, k, attempt, j):
+    """Review §1: one interface attempt's iterates on segment j, in order: the midpoint volume, the wet fraction and its branch, the
+    wet and dry contacts, E (after the availability correction) and whether the correction acted on j, the limiting component."""
+    rs = sorted((x for x in records if x["k"] == k and x["attempt"] == attempt), key=lambda x: x["it"])
+    out = []
+    for x in rs:
+        ep = x.get("E_proposal")
+        out.append(dict(it=x["it"], V_m3=float(x["V_mid_in"][j]), wet=float(x["wet_frac"][j]), u=float(x["u_sum"][j]), s=float(x["s_sum"][j]),
+                        branch=wet_branch(float(x["u_sum"][j]), float(x["s_sum"][j])), contact=x["contact"][j], contact_dry=x["contact_dry"][j],
+                        E_m3_d=float(x["E"][j]), correction_seg=bool(ep is not None and float(ep[j]) != float(x["E"][j])),
+                        limiting=x["limiting"], limiting_raw_m=float(x["limiting_raw_m"]), resid_max=float(x["resid_max"]), retained=bool(x["retained"])))
+    return out
+
+
+def branch_transitions(series):
+    """Review §1: the consecutive iterates whose branch differs, with the change in midpoint volume, wet fraction, E and dry contact."""
+    return [dict(from_it=a_["it"], to_it=b_["it"], branch_from=a_["branch"], branch_to=b_["branch"], dV_m3=b_["V_m3"] - a_["V_m3"],
+                 wet_from=a_["wet"], wet_to=b_["wet"], dE_m3_d=b_["E_m3_d"] - a_["E_m3_d"], dry_from=a_["contact_dry"], dry_to=b_["contact_dry"])
+            for a_, b_ in zip(series, series[1:]) if a_["branch"] != b_["branch"]]
+
+
+def stalled_attempts(records, max_iter):
+    """Review §1: every interface attempt that ended at its iteration limit unconverged (last it = max_iter - 1, scaled residual > 1),
+    with its final limiting component (far:<segment>:<band layer index>) and that segment's branch switches after the initial far
+    adjustment (between iterates from it 2 on)."""
+    att = {}
+    for x in records:
+        att.setdefault((x["k"], x["attempt"]), []).append(x)
+    out = []
+    for (k, at), rs in sorted(att.items()):
+        last = max(rs, key=lambda x: x["it"])
+        if last["it"] != max_iter - 1 or float(last["resid_max"]) <= 1.0:
+            continue
+        parts = last["limiting"].split(":")
+        j = int(parts[1])
+        ser = attempt_series(records, k, at, j)
+        sw = [t for t in branch_transitions(ser) if t["from_it"] >= 2]
+        out.append(dict(k=k, attempt=at, limiting=last["limiting"], seg=j, layer_index=(int(parts[2]) if len(parts) > 2 else None),
+                        retained=bool(last["retained"]), final_resid_scaled=float(last["resid_max"]), switches_after_it2=len(sw)))
+    return out
+
+
+def path_differences(rep, res):
+    """Review §5: rep - res of the common partition's totals by class, and their sums: the land surface (i) plus the subsurface gross
+    in ((ii) - (iv)) close on T_c; the gross out of (ii) - (iv) on X_c. Arithmetic, not a calibration objective."""
+    d = lambda c, q: float(rep["total"][c][q]) - float(res["total"][c][q])
+    o = dict(land=d("i", "net"), ii_in=d("ii", "gross_in"), iii_in=d("iii", "gross_in"), iv_in=d("iv", "gross_in"),
+             ii_out=d("ii", "gross_out"), iii_out=d("iii", "gross_out"), iv_out=d("iv", "gross_out"),
+             T_c=float(rep["T_c"]) - float(res["T_c"]), X_c=float(rep["X_c"]) - float(res["X_c"]))
+    o["subsurface_in"] = o["ii_in"] + o["iii_in"] + o["iv_in"]
+    o["closure_T"] = o["land"] + o["subsurface_in"] - o["T_c"]
+    o["closure_X"] = o["ii_out"] + o["iii_out"] + o["iv_out"] - o["X_c"]
+    return o
+
+
 # ---- the stages -------------------------------------------------------------------------------------------------------------------
-STAGE_JSON = dict(B="W4b2q_B", R="W4b2q_R", H="W4b2q_H", C1="W4b2q_C1", C2="W4b2q_C2", M="W4b2q_M", E="W4b2q_E", summary="W4b2q_gates")
+STAGE_JSON = dict(B="W4b2q_B", R="W4b2q_R", H="W4b2q_H", C1="W4b2q_C1", C2="W4b2q_C2", M="W4b2q_M", E="W4b2q_E", summary="W4b2q_gates", review="W4b2q_review")
 
 
 def _refuse(out, name):
@@ -1480,7 +1624,110 @@ def stage_summary(out, log=print):
     log(f"  summary: hits {rec['hits']}; misses {rec['misses']}; not scorable {rec['not_scorable']}")
 
 
-STAGES = {"B": stage_B, "R": stage_R, "H": stage_H, "C1": stage_C1, "C2": stage_C2, "M": stage_M, "E": stage_E, "summary": stage_summary}
+def stage_review(out, log=print):
+    """Record §10 (Codex's review, 2026-10-15): the archive-only supplement. Reads the stage JSONs, W4b-2a's archive, K_fo's and
+    C1's / C2's iterate archives; no native run; no stage JSON is rewritten. The registered categories, baseline and predictions
+    reproduce; then the stalled interface attempts and their wet-branch transitions (§1), the 'x 0.01 only' items' prospective status
+    (§2), the event states with censoring (§3), the forced schedule's halved chunks (§4), the path differences and the represented
+    side's metered / allocated split (§5)."""
+    _refuse(out, STAGE_JSON["review"])
+    t0 = time.perf_counter()
+    J = {k: r._need(out, STAGE_JSON[k], f"{k} has not run") for k in ("B", "R", "H", "C1", "C2", "M", "E", "summary")}
+    A = r._need(SRC_A, "W4b2a_A", "W4b-2a's archive")
+    E, items = J["E"], J["E"]["items"]
+    rt = lambda x: json.loads(json.dumps(r._js(x)))
+    # the registered readings reproduce
+    cats = dict(res=dict(Counter(it["res"] for it in items)), rep=dict(Counter(it["rep"] for it in items)))
+    P, _ = score_predictions(*(J[k] for k in ("B", "R", "H", "C1", "C2", "M", "E")))
+    registered = dict(categories=cats, categories_equal=bool(cats == E["categories"]), baseline_equal=bool(rt(baseline_reading(items)) == E["baseline"]),
+                      baseline_counts=dict(Counter(b["reading"] for b in E["baseline"])), predictions_equal=bool(P == J["summary"]["predictions"]))
+    log(f"  registered: categories {registered['categories_equal']}, baseline {registered['baseline_equal']} {registered['baseline_counts']}, "
+        f"predictions {registered['predictions_equal']}")
+    # §1: the stalled attempts and the wet-branch transitions
+    its = dict(K_fo=os.path.join(SRC_K, "iterates.json"), C1=os.path.join(out, "C1", "iterates.json"), C2=os.path.join(out, "C2", "iterates.json"))
+    s1 = {}
+    for nm, p in its.items():
+        d = json.load(open(p))
+        recs = d["records"]
+        st = stalled_attempts(recs, d["feedback"]["max_iter"])
+        for x in st:
+            x["within_t_b"] = bool(x["k"] < N_K)
+            x["series"] = attempt_series(recs, x["k"], x["attempt"], x["seg"])
+            x["transitions"] = branch_transitions(x["series"])
+            x["correction_on_seg"] = bool(any(y["correction_seg"] for y in x["series"]))
+        sw = Counter()
+        att = {}
+        for x in recs:
+            att.setdefault((x["k"], x["attempt"]), []).append(x)
+        for (k, at), rs in att.items():
+            rs = sorted(rs, key=lambda x: x["it"])
+            for a_, b_ in zip(rs, rs[1:]):
+                sw[k] += sum(1 for j in range(NROW) if (a_["u_sum"][j] <= 0.0) != (b_["u_sum"][j] <= 0.0))
+        ret = [x for x in recs if x["retained"]]
+        wets = [float(w_) for x in ret for w_ in x["wet_frac"][:NROW]]
+        s1[nm] = dict(max_iter=d["feedback"]["max_iter"], stalled=st, switches_by_chunk={str(k): v for k, v in sorted(sw.items()) if v},
+                      retained_wet_between_6_7_and_1=int(sum(1 for w_ in wets if 6.0 / 7.0 + 1e-12 < w_ < 1.0)),
+                      retained_wet_eq_1=int(sum(1 for w_ in wets if w_ == 1.0)), retained_pairs=len(wets))
+        log(f"  §1 {nm}: stalled {[(x['k'], x['attempt'], x['limiting'], x['switches_after_it2']) for x in st]}; switching chunks "
+            f"{sorted(int(k) for k in s1[nm]['switches_by_chunk'])}; retained wet in (6/7, 1): {s1[nm]['retained_wet_between_6_7_and_1']}")
+    bk = rep_books(SRC_K)
+    sh = np.asarray(bk["share"], float)
+    on = np.isclose(sh, 1.0 / 7.0)
+    alloc = {}
+    for e in ENDPOINTS:
+        i = r._ix(bk["t"], e)
+        ii_out = bk["contact"]["ii_out"][:i]
+        alloc[str(e)] = dict(ii_out=float(ii_out.sum()), ii_out_on_override=float(ii_out[on[:i]].sum()), ii_in=float(bk["contact"]["ii_in"][:i].sum()))
+    s1["K_fo_allocation"] = dict(share_values=sorted({round(float(v), 12) for v in sh.ravel()}), override_pairs=int(on.sum()), by_endpoint=alloc)
+    # §2: the 'x 0.01 only' items
+    x001 = [it for it in items if it["rep"] == "qualified at x 0.01 only"]
+    comp = Counter(f"{it['id']} | {it['level']} | {it['e']}" for it in x001)
+    s2 = dict(n=len(x001), composition=dict(comp), status=dict(Counter(rep_status(it["rep"]) for it in x001)),
+              A_net_rows=sorted(it["row"] for it in x001 if it["id"] == "A_net"),
+              ratio_tol_max=max(it["d_tol"] / it["tau"] for it in x001), counterexample=rep_outcome(100.0, 0.0, 0.0, 0.0, 0.003),
+              counterexample_status=rep_status(rep_outcome(100.0, 0.0, 0.0, 0.0, 0.003)))
+    log(f"  §2: {s2['n']} 'x 0.01 only' -> {s2['status']}; counterexample {s2['counterexample']!r}")
+    # §3: the event states with censoring
+    labels = dict(R4=J["R"]["R4"]["bracket"]["reg"], K_fo=A["represented"]["bracket"], C1=J["C1"]["contract"]["bracket"], C2=J["C2"]["contract"]["bracket"])
+    tab = event_state_table(items, labels)
+    cen = [x for x in tab if x["reading"]["kind"] == "rep right-censored"]
+    beyond = [x for x in cen if x["reading"]["reading"] == "outside tau (lower bound)"]
+    s3 = dict(table=tab, kinds=dict(Counter(x["reading"]["kind"] for x in tab)), readings=dict(Counter(x["reading"]["reading"] for x in tab)),
+              rep_censored=len(cen), rep_censored_in_baseline=sum(1 for x in cen if x["registered_baseline"] is not None),
+              beyond=len(beyond), unresolved=len(cen) - len(beyond), min_excess=(min(x["reading"]["bound"] - x["tau"] for x in beyond) if beyond else None),
+              beyond_rows={q: sorted(x["row"] for x in beyond if x["id"] == q) for q in ("E1_depletion", "E2_depletion")},
+              unresolved_rows={q: sorted(x["row"] for x in cen if x not in beyond and x["id"] == q) for q in ("E1_depletion", "E2_depletion")},
+              joint=[(x["id"], x["row"]) for x in tab if x["reading"]["kind"] == "jointly censored"],
+              status=dict(Counter(x["rep_status"] for x in tab)))
+    log(f"  §3: {s3['kinds']}; rep censored {s3['rep_censored']} ({s3['rep_censored_in_baseline']} in the baseline), beyond {s3['beyond']}, "
+        f"unresolved {s3['unresolved']}, min excess {s3['min_excess']}; joint {s3['joint']}")
+    # §4: the forced schedule
+    sch = np.asarray(J["C1"]["schedule"], float)
+    s4 = dict(schedule_equal=J["C1"]["schedule_equal"], C1_halvings=J["C1"]["halvings"], halved_chunks=[int(k) for k in np.flatnonzero(np.isclose(sch, 0.001736))],
+              lengths=sorted({float(x) for x in sch}))
+    # §5: the path differences; the represented side's metered host faces and allocated contact
+    cp = E["common_partition"]
+    s5 = {}
+    for nm in ("K_fo", "C2"):
+        s5[nm] = {}
+        for e in ENDPOINTS:
+            se = str(e)
+            rp, rs = cp[nm].get(se), cp["R4"]["right"].get(se)
+            if rp is None or rs is None:
+                continue
+            m = E["decomposition"][nm]["by_endpoint"][se]["metered"]
+            split = {q: dict(host=float(np.sum(m["classes"][q])), contact=float(np.sum(m["contact"][q]))) for q in ("ii_in", "ii_out", "iii_in", "iii_out")}
+            s5[nm][se] = dict(diff=path_differences(rp, rs["partition"]), rep_split=split)
+    ta = s5["K_fo"][str(T_A)]["diff"]
+    log(f"  §5 t_a: land {ta['land'] / LITRE:+.2f}, subsurface in {ta['subsurface_in'] / LITRE:+.2f}, T_c {ta['T_c'] / LITRE:+.2f}; "
+        f"out ii {ta['ii_out'] / LITRE:+.2f} iii {ta['iii_out'] / LITRE:+.2f} iv {ta['iv_out'] / LITRE:+.2f}, X_c {ta['X_c'] / LITRE:+.2f}")
+    rec = dict(prereg=PREREG, review="validation/sanity/W4b-2q_critical_review__2026-10-15.md", reads=sorted(list(its.values()) + [SRC_A]),
+               registered=registered, s1=s1, s2=s2, s3=s3, s4=s4, s5=s5, wall_s=time.perf_counter() - t0)
+    _save(out, "review", rec)
+    log(f"  review: {rec['wall_s']:.1f} s")
+
+
+STAGES = {"B": stage_B, "R": stage_R, "H": stage_H, "C1": stage_C1, "C2": stage_C2, "M": stage_M, "E": stage_E, "summary": stage_summary, "review": stage_review}
 
 
 def main():

@@ -556,3 +556,158 @@ def test_U11_the_resolved_budget_reader_given_r3_reproduces_w4b2a_s_r3_budget():
     g = Rj["runs"]["R3"]
     got = r._js(r.res_budget(g["run_dir"], g["tag"], E["resolved"]["R3"]))
     assert got == RV["budget"]["resolved"]["R3"]
+
+
+# ---- Review (Codex, 2026-10-15; record §10): the supplement's readers -- written before the code -----------------------------
+W4B2Q = os.path.expanduser("~/parflow-runs/w4b2q")
+
+
+def test_review_event_states_from_the_bracket_labels():
+    q = _q()
+    assert q.event_state("depletion", 0.31, "depleted") == "observed"
+    assert q.event_state("depletion", None, "ponded at t_b") == "right-censored"
+    assert q.event_state("depletion", None, "dry at t_a") == "dry at rain-off"
+    assert q.event_state("depletion", None, None, read=False) == "not read"
+    assert q.event_state("onset", 0.12, None) == "observed" and q.event_state("onset", None, None) == "right-censored"
+    with pytest.raises(ValueError):
+        q.event_state("depletion", None, "depleted")                  # a depletion label without its time
+    with pytest.raises(ValueError):
+        q.event_state("depletion", 0.36, "ponded at t_b")             # a time on a censored row
+    with pytest.raises(KeyError):
+        q.event_state("depletion", None, "missing")
+
+
+def test_review_censored_and_observed_combinations():
+    q = _q()
+    t_b = 0.374982
+    both = q.censored_reading("observed", 0.33, "observed", 0.31, 0.03, t_b)
+    assert both["kind"] == "both observed" and both["diff"] == pytest.approx(0.02) and both["reading"] == "within tau" and both["bound"] is None
+    assert q.censored_reading("observed", 0.27, "observed", 0.31, 0.03, t_b)["reading"] == "outside tau"
+    # the represented side above the threshold at t_b, R4 depleted: the delay exceeds t_b - t_R4 (E2 row 18; E1 row 12)
+    e2 = q.censored_reading("right-censored", None, "observed", 0.3321007416666667, 0.0290447, t_b)
+    assert e2["kind"] == "rep right-censored" and e2["diff"] is None and e2["bound"] == pytest.approx(0.0428813, abs=1e-7)
+    assert e2["reading"] == "outside tau (lower bound)"
+    e1 = q.censored_reading("right-censored", None, "observed", 0.3461630166666667, 0.0304509, t_b)
+    assert e1["bound"] == pytest.approx(0.028819, abs=1e-6) and e1["reading"] == "unresolved at this horizon"
+    assert q.censored_reading("right-censored", None, "observed", 0.25, 0.125, 0.375)["reading"] == "outside tau (lower bound)"   # bound = tau:
+    #     the censored event is after t_end, so the difference exceeds the bound strictly
+    rc = q.censored_reading("observed", 0.30, "right-censored", None, 0.03, t_b)
+    assert rc["kind"] == "res right-censored" and rc["bound"] == pytest.approx(t_b - 0.30) and rc["reading"] == "outside tau (lower bound)"
+    j = q.censored_reading("right-censored", None, "right-censored", None, None, t_b)
+    assert j["kind"] == "jointly censored" and j["diff"] is None and j["reading"] == "jointly censored"    # not an agreement
+    assert q.censored_reading("dry at rain-off", None, "observed", 0.3, 0.03, t_b)["reading"] == "no event on rep"
+    assert q.censored_reading("observed", 0.3, "dry at rain-off", None, 0.03, t_b)["reading"] == "no event on res"
+    assert q.censored_reading("dry at rain-off", None, "dry at rain-off", None, None, t_b)["reading"] == "no event on either"
+    assert q.censored_reading("not read", None, "observed", 0.3, 0.03, t_b)["reading"] == "not read"
+
+
+def test_review_a_tighter_candidate_is_not_qualified():
+    q = _q()
+    reg = q.rep_outcome(100.0, 0.0, 0.0, 0.0, 0.003)                 # the review's counterexample: as registered
+    assert reg == "qualified at x 0.01 only"
+    st = q.rep_status(reg)
+    assert st == q.REP_CANDIDATE and not st.startswith("qualified")
+    assert q.rep_status("qualified at x 1") == "qualified at x 1" and q.rep_status("not qualified") == "not qualified"
+    assert q.rep_status("not read") == "not read"
+    # event_error(None, None) = 0 made a depletion censored on K_fo, C1 and C2 'qualified at x 1'
+    cens = ("right-censored",) * 3
+    assert q.rep_outcome(q.event_error(None, None), q.event_error(None, None), 0.0, 0.0, 0.03) == "qualified at x 1"
+    assert q.rep_status("qualified at x 1", cens) == "right-censored on every represented run"
+    assert q.rep_status("no resolved event", cens) == "right-censored on every represented run"
+    assert q.rep_status("qualified at x 1", ("dry at rain-off",) * 3) == "no event on any represented run"
+    assert q.rep_status("qualified at x 1", ("observed",) * 3) == "qualified at x 1"
+
+
+def _rec(it, u, wet, V, E, dry, lim="far:0:0", res=2.0, k=5, attempt=0, retained=False, Ep=None):
+    return dict(k=k, attempt=attempt, it=it, V_mid_in=[V, 1.0], wet_frac=[wet, 0.5], u_sum=[u, 0.1], s_sum=[0.25, 0.1], contact=["head", "head"],
+                contact_dry=[dry, "seepage"], E=[E, 0.0], E_proposal=[E if Ep is None else Ep, 0.0], correction_applied=Ep is not None,
+                limiting=lim, limiting_raw_m=1e-4 * res, resid_max=res, retained=retained)
+
+
+def test_review_the_wet_branch_and_its_transitions():
+    q, a, r = _q(), _a(), _r()
+    assert q.wet_branch(0.0, 0.25) == "U = 0" and q.wet_branch(1e-6, 0.25) == "physical" and q.wet_branch(0.2, 0.0) == "S = 0"
+    # the physical fraction just below the band top and the override above it (W4b-1c deviation 6); the allocated layer-47 share
+    assert (2 * 4 * a._DZ + r.SEG_W) / (2 * r.SEG_D + r.SEG_W) == pytest.approx(6 / 7)
+    assert a.wet_share_L47(6 / 7) == 0.0 and a.wet_share_L47(1.0) == pytest.approx(1 / 7)
+    recs = [_rec(0, 1e-3, 0.80, 2.86e-3, 0.050, "seepage", lim="far:1:3", res=200.0),
+            _rec(1, 6e-6, 0.857128, 2.8663055e-3, 0.055223, "seepage"),
+            _rec(2, 0.0, 1.0, 2.8666757e-3, 0.064441, "noflow"),
+            _rec(3, 0.0, 1.0, 2.8665978e-3, 0.064438, "noflow", retained=True, res=1.3),
+            _rec(0, 0.0, 1.0, 9.9e-3, 0.0, "noflow", k=6)]                       # another chunk: not in the series
+    s = q.attempt_series(recs, 5, 0, 0)
+    assert [x["it"] for x in s] == [0, 1, 2, 3] and [x["branch"] for x in s] == ["physical", "physical", "U = 0", "U = 0"]
+    assert s[2]["correction_seg"] is False
+    tr = q.branch_transitions(s)
+    assert len(tr) == 1
+    t = tr[0]
+    assert (t["from_it"], t["to_it"], t["branch_from"], t["branch_to"], t["dry_from"], t["dry_to"]) == (1, 2, "physical", "U = 0", "seepage", "noflow")
+    assert t["dV_m3"] == pytest.approx(3.702e-7) and t["dE_m3_d"] == pytest.approx(0.009218)
+    assert (t["wet_from"], t["wet_to"]) == (0.857128, 1.0)
+    recs[2]["E"][0] = 0.06                                                 # the availability correction acting on segment 0
+    recs[2]["E_proposal"][0] = 0.064441
+    assert q.attempt_series(recs, 5, 0, 0)[2]["correction_seg"] is True
+
+
+def test_review_stalled_attempts():
+    q = _q()
+    flip = [_rec(i, (0.0 if i % 2 else 5e-6), (1.0 if i % 2 else 0.857129), 2.8664e-3 + (1e-7 if i % 2 else 0.0), (0.0645 if i % 2 else 0.0552),
+                 ("noflow" if i % 2 else "seepage"), lim=("far:1:3" if i < 2 else "far:0:0"), res=(300.0 if i < 2 else 2.0), retained=(i == 7))
+            for i in range(8)]
+    conv = [_rec(i, 1e-3, 0.8, 2.0e-3, 0.05, "seepage", k=6, res=(0.5 if i == 3 else 5.0), retained=(i == 3)) for i in range(4)]
+    out = q.stalled_attempts(flip + conv, max_iter=8)
+    assert [(x["k"], x["attempt"]) for x in out] == [(5, 0)]
+    x = out[0]
+    assert x["limiting"] == "far:0:0" and x["seg"] == 0 and x["layer_index"] == 0 and x["retained"] is True
+    assert x["switches_after_it2"] == 5 and x["final_resid_scaled"] == pytest.approx(2.0)
+
+
+def test_review_the_path_differences_close_on_t_c_and_x_c():
+    q = _q()
+    tot = lambda i, ii, iii, iv: dict(i=dict(net=i), ii=dict(gross_in=ii[0], gross_out=ii[1]), iii=dict(gross_in=iii[0], gross_out=iii[1]),
+                                      iv=dict(gross_in=iv[0], gross_out=iv[1]))
+    rep = dict(total=tot(0.334, (6e-5, 6e-3), (2e-5, 0.137), (3e-7, 0.097)), T_c=0.334 + 6e-5 + 2e-5 + 3e-7, X_c=6e-3 + 0.137 + 0.097)
+    res = dict(total=tot(0.240, (0.0668, 4e-5), (0.0151, 0.1685), (0.0, 0.056)), T_c=0.240 + 0.0668 + 0.0151, X_c=4e-5 + 0.1685 + 0.056)
+    d = q.path_differences(rep, res)
+    assert d["land"] == pytest.approx(0.094) and d["subsurface_in"] == pytest.approx(6e-5 + 2e-5 + 3e-7 - 0.0668 - 0.0151)
+    assert d["land"] + d["subsurface_in"] == pytest.approx(d["T_c"]) and d["T_c"] == pytest.approx(rep["T_c"] - res["T_c"])
+    assert d["ii_out"] + d["iii_out"] + d["iv_out"] == pytest.approx(d["X_c"]) and d["X_c"] == pytest.approx(rep["X_c"] - res["X_c"])
+    assert d["closure_T"] == pytest.approx(0.0, abs=1e-15) and d["closure_X"] == pytest.approx(0.0, abs=1e-15)
+
+
+@pytest.mark.skipif(not os.path.exists(os.path.join(W4B2Q, "C2", "iterates.json")), reason="W4b-2q archive absent")
+def test_review_the_three_flagged_c2_attempts_on_the_archive():
+    q = _q()
+    d = json.load(open(os.path.join(W4B2Q, "C2", "iterates.json")))
+    st = q.stalled_attempts(d["records"], max_iter=d["feedback"]["max_iter"])
+    assert [(x["k"], x["limiting"]) for x in st] == [(64, "far:9:0"), (66, "far:14:0"), (71, "far:8:0")]
+    want = {64: (5, 6, 0.3701e-6, 0.857128, 9.218e-3, 0.2618e-3), 66: (6, 7, 0.0900e-6, 0.857140, 9.008e-3, 0.6357e-3),
+            71: (5, 6, 0.2026e-6, 0.857129, 8.505e-3, 0.3617e-3)}
+    for x in st:
+        i0, i1, dV, w0, dE, res = want[x["k"]]
+        s = q.attempt_series(d["records"], x["k"], 0, x["seg"])
+        t = [y for y in q.branch_transitions(s) if (y["from_it"], y["to_it"]) == (i0, i1)][0]
+        assert t["dV_m3"] == pytest.approx(dV, abs=1e-10) and t["wet_from"] == pytest.approx(w0, abs=1e-6) and t["wet_to"] == 1.0
+        assert t["dE_m3_d"] == pytest.approx(dE, abs=1e-6) and (t["dry_from"], t["dry_to"]) == ("seepage", "noflow")
+        assert not any(y["correction_seg"] for y in s)
+        assert s[-1]["limiting_raw_m"] == pytest.approx(res, abs=1e-7)
+
+
+@pytest.mark.skipif(not os.path.exists(os.path.join(W4B2Q, "W4b2q_E.json")), reason="W4b-2q archive absent")
+def test_review_the_censored_depletions_on_the_archive():
+    q = _q()
+    E = json.load(open(os.path.join(W4B2Q, "W4b2q_E.json")))
+    R = json.load(open(os.path.join(W4B2Q, "W4b2q_R.json")))
+    A = json.load(open(os.path.join(W4B2A, "W4b2a_A.json")))
+    C1, C2 = (json.load(open(os.path.join(W4B2Q, f"W4b2q_{k}.json"))) for k in ("C1", "C2"))
+    labels = dict(R4=R["R4"]["bracket"]["reg"], K_fo=A["represented"]["bracket"], C1=C1["contract"]["bracket"], C2=C2["contract"]["bracket"])
+    tab = q.event_state_table(E["items"], labels)
+    cen = [x for x in tab if x["reading"]["kind"] == "rep right-censored"]
+    assert len(cen) == 22 and all(x["registered_baseline"] is None for x in cen)
+    beyond = [x for x in cen if x["reading"]["reading"] == "outside tau (lower bound)"]
+    assert len(beyond) == 16 and min(x["reading"]["bound"] - x["tau"] for x in beyond) == pytest.approx(0.0025694, abs=1e-7)
+    assert sorted((x["id"], x["row"]) for x in beyond) == sorted([("E1_depletion", j) for j in range(3, 12)] + [("E2_depletion", j) for j in range(12, 19)])
+    joint = [x for x in tab if x["reading"]["kind"] == "jointly censored"]
+    assert [(x["id"], x["row"]) for x in joint] == [("E1_depletion", 18)]
+    assert all(x["rep_status"] == "right-censored on every represented run" for x in cen + joint)
+    assert sum(1 for x in tab if x["registered_baseline"] is not None) == sum(1 for b in E["baseline"] if b["e"] is None)

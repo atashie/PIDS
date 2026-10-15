@@ -32,6 +32,8 @@ were logged before the readings they affect. **Landed 2026-10-15** (`validation/
   bottom intake, the represented 0.09 L.
 - **Predictions.** 14 hit; P11 (3 flagged chunks) and P13 (ΣV at 0.167 d) miss.
 - **Next:** Arik's call (record §8).
+- **Codex review integrated 2026-10-15** (record §10; the note at the end of this file). No gate, reading or prediction
+  changed. Next: a bounded contact-transition diagnostic (record §10.7), Arik's call.
 
 **Label.** W4b-2q ("the reference qualification"). **FO only, [0, t_b].**
 - One resolved native run (R4). Host-only replays of archived chunks. Two coupled runs on a prescribed schedule. Replays
@@ -596,3 +598,25 @@ about the first step.
 - The smoke test caught it on real logs: the first step of each chunk was unmatched, so it fell back to the log's 7-digit
   value. H-I1 and H-I2 still passed, the effect being of order 1e-16 relative.
 - Both the rule and the test reference are corrected. The test was re-run as development; B's reading stands as recorded.
+
+**Review integration (2026-10-15, after landing).** Codex's review
+(`validation/sanity/W4b-2q_critical_review__2026-10-15.md`, untracked) is integrated in the record's §10.
+- **No gate, reading or prediction changed.** `W4b2q_review.json` recounts the categories from E's items, reproduces the
+  baseline (398 within τ, 1,299 outside) and re-scores the predictions from the stage JSONs. All equal the archive.
+
+Notes against this prereg:
+- **§4.2's second represented outcome, "qualified at × 0.01 only", does not qualify × 0.01** (record §10.2).
+  - |C1 − K_fo| tests the replay of the accepted schedule, and C2's closure tests its conservation. Neither bounds C2's
+    own error.
+  - Its prospective reading is "× 1 fails the sensitivity screen; × 0.01 is the candidate, not qualified".
+  - The registered outcomes stand.
+- **§4.2's event rule reads an event absent on every represented run as agreement** (event_error(None, None) = 0). §4.3's
+  baseline skips an item with no represented time (record §10.3).
+  - 22 depletions, right-censored on every represented run, were omitted this way. 16 of them have delay lower bounds
+    beyond τ.
+  - The registered counts stand.
+- **§2.3's "C1 − K_fo is the forced schedule's effect" is replay invariance** (record §10.4). C1 runs K_fo's accepted,
+  already-halved schedule. Coupling-step convergence is untested.
+- **§3.3's allocation takes only the values 0 and 1/7** (record §10.1). `Coupler.contacts()` sets wet = 1 when the band has
+  no dry thickness. C2's three flags and K_fo's two halvings all sit at that threshold.
+- **§3.4's partition is a diagnostic of functional classes,** not a calibration target (record §10.5).
