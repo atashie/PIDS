@@ -409,6 +409,27 @@ def _ck(kdir, n):
     return np.load(os.path.join(kdir, "checkpoints", f"c{n:04d}.npz"), allow_pickle=True)["ck"].item()
 
 
+def _ck_end(kdir, i, ret):
+    """W4b-2q (prereg §10 deviation 1 (d)): boundary i's pending from the archive without its checkpoint -- the retained record of
+    chunk i - 1's `capture_diag_m3` (the read-back's arithmetic on the retained iterate's host state: equal to the checkpoint's
+    removed_prev on all 105 K_fo boundaries) and the host's subsurf_out from the previous checkpoint (ParFlowHost never
+    increments it)."""
+    prev = _ck(kdir, i)
+    return dict(removed_prev={int(k): float(v) for k, v in ret[i - 1]["capture_diag_m3"].items()},
+                host=dict(subsurf_out=float(prev["host"]["subsurf_out"])), synthetic="capture_diag_m3 of the last retained record")
+
+
+def _ck_at(kdir, i, ret=None):
+    """The chunk-start record of boundary i (checkpoint c<i+1>). A run that ends at its last boundary has no checkpoint there:
+    _ck_end reads it (W4b-2q). Every boundary that has a checkpoint reads it, as before."""
+    if os.path.exists(os.path.join(kdir, "checkpoints", f"c{i + 1:04d}.npz")):
+        return _ck(kdir, i + 1)
+    ret = ret if ret is not None else c._retained_by_chunk(n2._records(kdir)["records"])
+    if i < 1 or (i - 1) not in ret or i in ret:
+        raise FileNotFoundError(f"no checkpoint c{i + 1:04d} in {kdir} and boundary {i} is not the run's last")
+    return _ck_end(kdir, i, ret)
+
+
 def rep_state(kdir, i, z=None):
     """The host state (press, satur, pond) at times[i]: the checkpoint at the start of chunk i (§7 deviation 1 (b)), or
     coupled.npz's final state after the last chunk."""
@@ -816,12 +837,8 @@ def review_free_water(E, C, kdir=SRC_K):
                 depletion_same=bool(ev_reg["depletion"][:NROW] == ev_1["depletion"][:NROW]))
 
 
-def review_budget(Rj, E, kdir=SRC_K, endpoints=ENDPOINTS):
-    """§12.3: both constructions' domain budgets at every endpoint on explicitly drawn control volumes. Represented: the soil
-    (v4_soil_mask), the network V, the M26 top cells, the sealed cells, the pond, the pending (captured, not yet delivered:
-    the next chunk's removed_prev), outflow = Q_outlet + edge runoff. Resolved: the soil outside the fill, the fill rows 0-18,
-    the toe fill (row 19), the pond, outflow = ParFlow's overlandsum (every boundary cell). Storage includes Ss."""
-    import w4b1g as g1
+def rep_budget(kdir=SRC_K, endpoints=ENDPOINTS):
+    """review_budget's represented part (W4b-2q: a reader given the run directory; the default reads K_fo as before)."""
     X = rep_load(kdir)
     t, z = X["t"], X["z"]
     cfg = w2.v4_cfg("loam", "rc_fo")
@@ -841,27 +858,40 @@ def review_budget(Rj, E, kdir=SRC_K, endpoints=ENDPOINTS):
     for e in endpoints:
         i = _ix(t, e)
         st = rep_state(kdir, i, z)
-        pend = float(sum(_ck(kdir, i + 1)["removed_prev"].values()))
+        pend = float(sum(_ck_at(kdir, i, X["ret"])["removed_prev"].values()))
         parts = dict(soil=S(st, soil) - base["soil"], network=float(X["V"][i].sum()), top_cells=S(st, top) - base["top"],
                      sealed=S(st, sealed) - base["sealed"], pond=float(st["pond"].sum() * cfg.area) - pond0, pending=pend)
         Q, Ro = float(X["Q"][:i].sum()), float(X["Roff"][:i].sum())
         rep[str(e)] = dict(domain_budget(parts, Q + Ro, _rain_to(e)), Q_outlet=Q, edge_runoff=Ro, I=float(X["s"][:i].sum()),
                            fill_system=parts["network"] + parts["top_cells"] + parts["pending"])
-    res = {}
-    for key in RUNS:
-        g = Rj["runs"][key]
-        run = ResRun(g["run_dir"], g["tag"])
-        tag = g["tag"]
-        edges, O = g1.overland_intervals(g["run_dir"], [(f"{tag}_storm", 0.0, run.dump["storm"]), (f"{tag}_rec", run.offset["rec"], run.dump["rec"])])
-        cum = np.concatenate([[0.0], np.cumsum(O.sum(axis=(1, 2)))])
-        rr = {}
-        for e in endpoints:
-            stt = E["resolved"][key]["state"][str(e)]
-            rgt = E["resolved"][key]["rules"]["right"][str(e)]
-            parts = dict(soil=stt["dS_soil"], fill_rows0_18=stt["W_sum"], toe_row19=stt["W_all"] - stt["W_sum"], pond=stt["pond_strip"] + stt["pond_else"])
-            rr[str(e)] = dict(domain_budget(parts, float(cum[_ix(edges, e, 1e-6)]), _rain_to(e)), top_intake=rgt["s"],
-                              side_inflow=float(sum(rgt["a_neg_bins"])), gross_out=float(sum(rgt["a_pos_bins"])), row19=rgt["row19"])
-        res[key] = rr
+    return rep
+
+
+def res_budget(run_dir, tag, Eq, endpoints=ENDPOINTS):
+    """review_budget's resolved part for one run (W4b-2q: a reader given the run directory); Eq = the run's E quantities
+    (W4b2r_E.json's resolved[key], or _res_quantities of its frames)."""
+    import w4b1g as g1
+    run = ResRun(run_dir, tag)
+    edges, O = g1.overland_intervals(run_dir, [(f"{tag}_storm", 0.0, run.dump["storm"]), (f"{tag}_rec", run.offset["rec"], run.dump["rec"])])
+    cum = np.concatenate([[0.0], np.cumsum(O.sum(axis=(1, 2)))])
+    rr = {}
+    for e in endpoints:
+        stt = Eq["state"][str(e)]
+        rgt = Eq["rules"]["right"][str(e)]
+        parts = dict(soil=stt["dS_soil"], fill_rows0_18=stt["W_sum"], toe_row19=stt["W_all"] - stt["W_sum"], pond=stt["pond_strip"] + stt["pond_else"])
+        rr[str(e)] = dict(domain_budget(parts, float(cum[_ix(edges, e, 1e-6)]), _rain_to(e)), top_intake=rgt["s"],
+                          side_inflow=float(sum(rgt["a_neg_bins"])), gross_out=float(sum(rgt["a_pos_bins"])), row19=rgt["row19"])
+    return rr
+
+
+def review_budget(Rj, E, kdir=SRC_K, endpoints=ENDPOINTS):
+    """§12.3: both constructions' domain budgets at every endpoint on explicitly drawn control volumes. Represented: the soil
+    (v4_soil_mask), the network V, the M26 top cells, the sealed cells, the pond, the pending (captured, not yet delivered:
+    the next chunk's removed_prev), outflow = Q_outlet + edge runoff. Resolved: the soil outside the fill, the fill rows 0-18,
+    the toe fill (row 19), the pond, outflow = ParFlow's overlandsum (every boundary cell). Storage includes Ss. (W4b-2q: the
+    two parts are rep_budget and res_budget, unchanged.)"""
+    rep = rep_budget(kdir, endpoints)
+    res = {key: res_budget(Rj["runs"][key]["run_dir"], Rj["runs"][key]["tag"], E["resolved"][key], endpoints) for key in RUNS}
     ta, tb = str(T_A), str(T_B)
     d = {}
     for e in (ta, tb):

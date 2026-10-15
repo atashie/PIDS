@@ -863,23 +863,28 @@ def sump_map():
     return {int(sid): [tuple(int(x) for x in cl) for cl in cells] for sid, cells in seg_sump.items()}
 
 
-def rep_baseline(C, rb, log=print):
+def rep_baseline(C, rb, log=print, kdir=None, endpoints=None):
     """§2.2 - §2.4 on K_fo: per boundary to t_b the row inventories; per chunk the intake T and L; at each endpoint the rows'
-    inventories, transfers, gross terms, the control volumes; the events and brackets on V with the constructed n_f."""
-    X = r.rep_load()
+    inventories, transfers, gross terms, the control volumes; the events and brackets on V with the constructed n_f.
+    W4b-2q: `kdir` = another run directory of the same construction (default K_fo, unchanged); rb['represented'] must be
+    that run's (w4b2r.rep_budget(kdir)); `endpoints` = the endpoints a run that stopped early reached (default all eight; the
+    events and brackets of a run that did not reach t_b are not read by W4b-2q)."""
+    kdir = r.SRC_K if kdir is None else kdir
+    eps = ENDPOINTS if endpoints is None else tuple(endpoints)
+    X = r.rep_load(kdir)
     t, z = X["t"], X["z"]
     n = t.size - 1
     B = books_of(X["ret"], n)
     cfg = w2.v4_cfg("loam", "rc_fo")
     geom = rep_geom_of(dict(shape=np.asarray(z["press"]).shape, dx=cfg.dx, dy=cfg.dy, thick=cfg.thick_k(), por=ph.vg_of(cfg).theta_s,
                             ss=ph.SS, col=r.REP_COL, sealed=cfg.sealed_mask()))
-    iB = r._ix(t, T_B)
-    st0 = r.rep_state(r.SRC_K, 0, z)
+    iB = r._ix(t, max(eps))
+    st0 = r.rep_state(kdir, 0, z)
     rows, subs, keys = [], [], set()
     for i in range(iB + 1):
-        ck = r._ck(r.SRC_K, i + 1)
+        ck = r._ck_at(kdir, i, X["ret"])
         keys |= set(int(k) for k in ck["removed_prev"])
-        rows.append(rep_rows(r.rep_state(r.SRC_K, i, z), st0, geom, X["V"][i], ck["removed_prev"]))
+        rows.append(rep_rows(r.rep_state(kdir, i, z), st0, geom, X["V"][i], ck["removed_prev"]))
         subs.append(float(ck["host"]["subsurf_out"]))
     parts = {q: np.array([x[q] for x in rows]) for q in ("V", "top", "pond", "pending", "sealed", "P")}
     rain = np.array([r._rain_to(t[k + 1]) - r._rain_to(t[k]) for k in range(iB)]) * (CELL_AREA / r.BOX_AREA)
@@ -893,7 +898,7 @@ def rep_baseline(C, rb, log=print):
                   R_max=float(max(np.abs(B["R_in"]).max(), np.abs(B["R_out"]).max())),
                   per_row_T_complete=bool(np.abs(spill[:iB + 1]).max() == 0.0))
     at = {}
-    for e in ENDPOINTS:
+    for e in eps:
         i = r._ix(t, e)
         g = rep_gross(X["place"], B, i)
         rain_top = r._rain_to(e) * CELL_AREA / r.BOX_AREA
@@ -917,11 +922,12 @@ def rep_baseline(C, rb, log=print):
 
 
 # ---- the resolved side (R1 - R3, read only) ---------------------------------------------------------------------------------------
-def res_frames(run, log=print):
-    """Every frame of the run read once: w4b2r.frame_meter (stacked as w4b2r.res_series stacks it) and recon_meter."""
+def res_frames(run, log=print, extra=None):
+    """Every frame of the run read once: w4b2r.frame_meter (stacked as w4b2r.res_series stacks it) and recon_meter. W4b-2q:
+    `extra(frame, meter, geom)` is called on every frame too, its dicts stacked into S['extra'] (default None: unchanged)."""
     idx = run.index()
     g = run.geom()
-    frames, rec, missing = [], [], []
+    frames, rec, missing, ext = [], [], [], []
     t0 = time.perf_counter()
     for n, (ph_, i, _t) in enumerate(idx):
         f = run.frame(ph_, i)
@@ -930,9 +936,13 @@ def res_frames(run, log=print):
             missing.append([ph_, i])
         frames.append(m)
         rec.append(recon_meter(f["press"], f["satur"], f["vely"], f["velz"], g))
+        if extra is not None:
+            ext.append(extra(f, m, g))
         if n and n % 400 == 0:
             log(f"    {run.name}: {n} / {len(idx)} frames ({time.perf_counter() - t0:.0f} s)")
     S = dict(t=np.array([x[2] for x in idx]), idx=idx, M=r._stack(frames), vel_missing=missing)
+    if extra is not None:
+        S["extra"] = {k: np.array([x[k] for x in ext]) for k in ext[0]}
     return S, {k: np.array([x[k] for x in rec]) for k in rec[0]}
 
 

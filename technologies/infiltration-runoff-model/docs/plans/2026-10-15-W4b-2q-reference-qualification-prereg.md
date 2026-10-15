@@ -496,4 +496,67 @@ Each reads "within τ" or "outside τ". It informs the construction package's de
 
 ## 10. Deviations
 
-(none yet)
+**Deviation 1 (logged 2026-10-15 at the build, before B's reading and before any native run).** Facts the build read from the
+code and the archive, and the definitions they force. No gate, tolerance or prediction changes.
+
+- **(a) Class (i) on the represented side holds every surface edge of the top cells.** That is the x-edges 5 | 6 and 6 | 7,
+  the y-edges j | j+1 (18 | 19 included), and the domain's y = 0 edge (`overlandsum`).
+  - The registered resolved (i), s + Δpond_row, contains the strip's surface y-transfers implicitly. The resolved deck prints
+    no surface-edge flux (`feature_trench_tiltedv.py` sets no `PrintQx/QyOverland`), so they cannot be split out there.
+  - The only common definition is each row's whole land surface. So the represented (iv) and (v) carry no surface edge.
+  - The represented surface y-edges are reported by sign beside (i). The 18 | 19 surface edge is reported separately
+    (`s_down`).
+- **(b) The metered T_rep identity carries two named terms that §3.1's formula left implicit.**
+  - Per row, (v)'s host faces. They cancel in the total.
+  - In every case, the network's booked capture plus the EvapTrans sink ParFlow applied in R. This is 0 when the capture is
+    R's only source and ParFlow applied it as requested: the coupler books capture = drain × dt × area at the sump cell, the
+    deviation field applies that as the top cell's sink, and `run_chunk` checks booked against requested to 1e-8 relative.
+    It is measured, not assumed.
+- **(c) P3 and P13 name A (the net exchange).** §4.1's τ table does not list A, and A keeps W4b-2a's "not comparable" flag
+  (§3.4).
+  - Its error test for these two predictions uses the matched-transfer τ: total max(0.10·|res|, 2 L); per row
+    max(0.10·|res_j|, 0.1 L).
+  - Its comparison stays "not comparable", and it gets no baseline reading.
+- **(d) The pending at a run's last boundary.**
+  - The C arms end at t_b, and a run has no chunk-start checkpoint at its last boundary. That is where W4b-2a's represented
+    reader takes the pending (the `removed_prev` of checkpoint c⟨i+1⟩).
+  - There, `w4b2r._ck_at` now takes the pending from the last retained record's `capture_diag_m3`. That equals the next
+    checkpoint's `removed_prev` on all 105 K_fo boundaries (max |Δ| = 0, read at the build; U11).
+  - Every boundary that has a checkpoint still reads it. Given K_fo's directory, the reader reproduces `W4b2a_A.json`'s
+    represented values exactly (U11).
+- **(e) The native step's dt.**
+  - The meter integrates each step's end flux × its dt. The log prints step times and dt to 7 significant digits, and no
+    output carries them at full precision.
+  - So `step_sequence` rebuilds the steps in double precision from the run's own keys and ParFlow's rules:
+    - `select_time_step.c` Growth: dt × 1.3, clamped to [MinStep, MaxStep];
+    - `solver_richards.c`: a failed solve sets t −= dt and dt ×= 0.5;
+    - the stop truncation dt = stop − t.
+  - Each rebuilt step must print as the log's row does (`%e`).
+  - Where the chunk has an EvapTrans source, the rebuilt dt is also checked against ParFlow's own `evaptranssum`
+    (dt × source × the nominal cell volume).
+  - A chunk whose steps cannot be rebuilt is reported, and integrated with the log's values.
+- **(f) The represented host's y-upper patch books no subsurface flux.** It is a SeepageFace with value 0, which on a side
+  face carries u = h × 0 (`nl_function_eval.c`, SeepageFaceBC).
+  - The FO spike record already found the lateral SeepageFace inert (2026-07-07).
+  - The meter's subsurface boundary outflow is expected to be 0. It is metered, not assumed (H-I2 includes it).
+- **(g) Stages and conduct.**
+  - C1 and C2 are separate stages (`--stage C1`, `--stage C2`), each with its own JSON, so C1's stop rule is read before C2
+    runs. A C arm whose host stalls (an exception, not a stop rule) leaves no `coupled.npz`, and is "not read".
+  - Each replay runs `$PARFLOW_DIR/bin/run <name> 1` in its own fresh directory, under the archived run's name, with its
+    staged inputs.
+  - R4's soft cap is W4b-2r's R cap (45 min).
+- **(h) The predictions' measures, where §6 left them implicit.**
+  - P4's "2 R3 frames" is twice R3's frame interval (`W4b2a_A.json`, 0.000694 d).
+  - P9 sums the per-chunk magnitudes of R's total storage change and R's total pond change (each summed over the rows before
+    its magnitude is taken).
+  - P11's "within its cap" means no stop rule ended the run.
+  - P14's run-on is (i)'s net less the rain on the top cells.
+  - P15 reads the cumulative net of class (ii)'s host faces.
+  - P16's "M + E" is the two stages' wall times added.
+- **(i) Reader changes, with defaults unchanged.**
+  - `w4b2r.rep_budget` and `res_budget` are `review_budget`'s two parts, each given a run directory.
+  - `w4b2a.rep_baseline` gained `kdir=` and `endpoints=`.
+  - `w4b2a.res_frames` gained an optional per-frame hook (`extra=`).
+  - The W4b-2a and W4b-2r tests pass unchanged (66 / 66).
+- **(j) Two literals in the new tests were corrected at the build, before B's reading.** The host clock's values are `ph.rnd`
+  outputs (e.g. 0.020832999999999997), not decimal literals. This affected U7's F1 counts and U10's endpoints.
