@@ -18,7 +18,14 @@ accounting repair. This should precede the proposed production contact change." 
 (`42e6250`), and this registration is the next step of its §12.9 sequence. Nothing is built or run until Arik has reviewed
 it.
 
-**Status:** FINAL when committed. Deviations go in §7 before the affected gate or reading is evaluated.
+**Status:** FINAL when committed. Deviations go in §7 before the affected gate or reading is evaluated. §7 deviation 1
+(2026-10-15, before B's reading and before A). **Landed 2026-10-15**
+(`validation/sanity/W4b-2a_comparison_accounting__2026-10-15.md`):
+- B passed as registered, and A-I1–A-I4 pass.
+- The contract reading as registered is **"incomplete"**, on "term 2.4 the reconstruction (res)". That is my reader's
+  defect: an empty set ("no row differs") was counted as undefined. Post hoc, the reading is "complete".
+- P1–P4, P6–P8 and P11 hit; P5 (in direction), P9 and P10 miss.
+- Next: Arik's call (record §7).
 
 **Label.** W4b-2a ("the accounting repair"). **FO only. Archive only.**
 - No native solve and no coupled run.
