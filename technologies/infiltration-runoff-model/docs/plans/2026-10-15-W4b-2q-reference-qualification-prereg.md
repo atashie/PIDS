@@ -17,7 +17,21 @@
 **Approved by Arik 2026-10-15:** "Please proceed", on the integration's report, which asked whether to register the
 reference qualification next. Nothing is built or run until Arik has reviewed this registration.
 
-**Status:** FINAL when committed. Deviations go in §10 before the affected gate or reading is evaluated.
+**Status:** FINAL when committed. Deviations go in §10 before the affected gate or reading is evaluated. §10 deviations 1–3
+were logged before the readings they affect. **Landed 2026-10-15** (`validation/sanity/W4b-2q_reference_qualification__2026-10-15.md`):
+- **Gates.** B passed as registered, though with deviation 3's wrong first-step rule in both code and test. R-I1 passes.
+  H-I1 is bit-identical on 80 / 80, H-I2 passes on 80 / 80, M-I1 / M-I2 pass, and C-I1 is exact (C1 = K_fo on all 80
+  chunks).
+- **R4 qualifies on every observable** (|R4 − R3| ≤ 0.198 τ).
+- **The represented host's −16.07 L residual is its tolerance** (×0.01: −0.081 L), and it sits in the wetting soil (c_R
+  0.064 L).
+- **The represented side is "qualified at ×1"** except the free water and depth at 0.167 d and the downstream exit from
+  0.208 d, which are "×0.01 only".
+- **The metered T_rep is all land surface** (rain 118.74 + run-on 215.10 L at t_a).
+- **The common partition.** Totals agree within τ, but the paths do not: the resolved side has 82 L of subsurface side and
+  bottom intake, the represented 0.09 L.
+- **Predictions.** 14 hit; P11 (3 flagged chunks) and P13 (ΣV at 0.167 d) miss.
+- **Next:** Arik's call (record §8).
 
 **Label.** W4b-2q ("the reference qualification"). **FO only, [0, t_b].**
 - One resolved native run (R4). Host-only replays of archived chunks. Two coupled runs on a prescribed schedule. Replays
