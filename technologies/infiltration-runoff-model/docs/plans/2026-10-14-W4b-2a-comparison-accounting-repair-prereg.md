@@ -384,4 +384,92 @@ At the eight endpoints, R3 primary with R1 and R2 beside, per row and in total:
 
 ## 7. Deviations
 
-(none)
+### Deviation 1 (2026-10-15, before B's reading and before A): readings of open text, and construction facts the registration did not state
+
+Logged while writing the tests and the code, before any stage ran. No gate, tolerance or prediction changes.
+
+**(a) Construction facts read from the code** (`parflow_host.HostConfig._mask_faces`, `coupler.Coupler`, `w4b_ladder.chain`).
+They decide the face map (§2.5) and the per-row transfers (§2.3). The registration's F5 did not state them.
+- The seal is liner_mult = 1e-6 on every face between a sealed and an unsealed cell. **Faces between two sealed cells stay
+  open** (FBy = 1): the sealed band cells (43–46, j, 6) form a strip along the trench, closed to the outside.
+- The M26 top cells (47, j, 6) are open on all four lateral faces: to the kernel cells (47, j, 5) and (47, j, 7), to the
+  next top cell along the trench, and at row 18 to the toe row's soil cell (47, 19, 6). The face below them (46 | 47) is
+  sealed.
+- The contact's exchange enters the band layers 43–46 of the kernel cells (j, 5) and (j, 7), **half each**. Column 6 is
+  sealed there. The far field is the ring cells (j, 4) and (j, 8).
+- The wet and dry perimeter together are 2D + w, with D = 0.3125 m = layers 43–47. The placement weights s_k and u_k cover
+  the band layers 43–46 only.
+- The spill and the overflow return go to (19, 6), outside the fill system. Both are zero in K_fo (checked in A, below).
+
+**(b) Per-row represented transfers.**
+- T_j's link term is the network books' L_out − L_in + R_out − R_in + Q_out + O for segment j. O is the overflow, which
+  returns to (19, 6).
+- The spill is archived as a host total per chunk, so it cannot be split by row. A asserts it is zero; if it is not, the
+  per-row T is marked incomplete and the total stands.
+- **The host's own transfers along the trench are not metered.** These are between top cells, along the sealed strip, and
+  across the pond between rows; the host's flux fields were not archived. L_j therefore includes them. Over rows 0–18 they
+  cancel, except at the row 18 | 19 face, which is in the total L.
+- The represented total intake is T as registered, with the net A. T + |a⁻_rep| (including the contact's gross in) is
+  reported beside it. The two are equal when nothing reverses (F4).
+
+**(c) Events.**
+- Every threshold is a volume on the side's own coefficient: thr = n · w · L · d_thr.
+  - Represented: n_f,rep on V.
+  - Resolved: N_F on F, under each reconstruction.
+  - So the resolved E1 under the bottom extrapolation is exactly the registered functional and threshold.
+- **E2 at the row** is the row's mean depth ≥ 31.25 mm, as registered (§2.2 (a)). "The bottom cell centre saturated,
+  p_b ≥ 0" is exact per column. At the row level, A reports beside it how many columns have p_b ≥ 0 at the E2 time, and the
+  first time all four do.
+- An onset bracket is t(E2) − t(E1). A depletion bracket is t(E1) − t(E2). A bracket missing either end is open, and its
+  width is +inf.
+- **"The median row" (P4, P5):** the median over rows 0–18 of the per-row width, an open bracket taken as +inf. This is
+  W4b-2r's `trench_onsets` convention; with 19 rows it is the 10th.
+- **"Frames where they differ" (§2.4):** frames on which any fill column of rows 0–18 has d_cross ≠ d_reg. ΔF is reported
+  per frame, as its maximum over the rows and as the total over rows 0–18. P6 reads the total.
+
+**(d) Readability (§2.6).**
+- The representative difference is δ = |x_rep − x_R3|.
+- **State:** max(|R2 − R1|, |R3 − R1|) and |R3 − R2|, both reported. The category uses the larger.
+- **Reconstruction:** |x_reg − x_cross| on R3, for the depth, F and the event times. It is "n/a" for the metered
+  quantities (W, A, the gross terms, s, T, L).
+- **Bracketing:** for event times, the larger of the two sides' bracket widths and the quantization (the chunk length at
+  the represented event, the frame interval at the resolved one). It is "n/a" for endpoint states: endpoints fall exactly
+  on frames and chunk boundaries.
+- **Conservation:**
+  - for totals, max(|represented domain residual|, |R3 domain residual|, |R3 fill closure residual|) at the endpoint;
+  - per row, max(|R3 row closure residual|, |the network books' residual for segment j|). The represented host residual
+    cannot be split by row and is reported with the totals;
+  - for depths, the volumes divided by n · w · L · (rows), with each side's coefficient, taking the larger;
+  - for event times, "n/a": a volume residual has no time equivalent. The endpoint residuals are reported beside.
+- **Category:** "readable" when no numeric term exceeds δ/3, otherwise "sensitive on ⟨terms⟩". It is "undefined" when a
+  side has no value, for example a row that never depletes.
+- A term marked "n/a: ⟨reason⟩" counts as carried for §3.4.
+
+**(e) Top intake and lateral intake (§2.3).**
+- The represented top intake cannot be separated from L. It is marked **absent on the represented side**, with that
+  reason, and reported as T and L.
+- The lateral intake is compared as L_rep = T − rain on the top cell against the resolved s − rain on the strip + |a⁻|.
+  The resolved overland part (net) and the gross subsurface part are added together because the represented L cannot be
+  split.
+
+**(f) Resolved additions, reported only.**
+- **The strip's pond per row.** It is in the fill system's CV (§2.1). P_res = W_j as registered (§2.2 (b)). The pond's
+  overland exchange with the soil surface is not in the frames, so its own balance is not closed.
+- **The outlet reach's closure** (row 19): ΔW₁₉ = s₁₉ − a₁₉ + y₁₈ − y₁₉. Here y₁₉ is the toe's downstream face, which is
+  the domain's y = 4 m face, a SeepageFace in the deck.
+- **The domain's subsurface boundary faces** (y = 0, y = 4 m and z = 0, every cell). They are reported beside the domain
+  budget, whose registered outflow is `overlandsum` only.
+- **On the represented side:** the host's own per-chunk residual summed to each endpoint, and its `subsurf_out`.
+
+**(g) A-I1's scope.** Every field of `W4b2r_E.json` is compared at 1e-12 m³, for both rules where archived:
+- the represented `at`;
+- the resolved `rules`, `state`, `closure`, `GR2`, `GR3` and `G_at_rep_onset`.
+
+`events` and `onsets` are compared exactly. So is `W4b2r_review.json`'s `budget`, at 1e-12. A-I4 is gated on the books,
+as registered; the placement's per-chunk closure is reported beside it.
+
+**(h) Scoring.**
+- **P9 "exactly":** the face map's found sets (two owners, misplaced, external, absent) must equal the predicted ones.
+  The up- and downstream faces are listed by layer group (43–46, 47), like the side walls. P9's outcome is the same if
+  they are not split, because the layer-47 part of a split face would still have its two owners.
+- **P8:** scored on its per-row criterion. "+5 % in total" is a fact the review gave (R1) and is reported for R3 beside it.
