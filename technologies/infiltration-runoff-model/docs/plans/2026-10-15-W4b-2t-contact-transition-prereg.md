@@ -525,3 +525,15 @@ segment j. My registration error.**
     - the number of other segments at U = 0 at x_ref.
 - **Unchanged:** X0 clauses 2 and 3 (segment j at +δ), S1–S3, the evaluations and their order, and X itself. X's replays
   apply "area" to every segment, as M36 is registered.
+
+**Erratum to deviation 2's list (2026-10-16, after S; no rule changed).** The list above gives each attempt's **full** U = 0
+set at x_ref, which includes segment j where j itself is at U = 0. The other segments at U = 0 (`W4b2t_S.json`,
+`X0.other_U0_at_x_ref`) are:
+
+| attempt | other segments at U = 0 |
+|---|---|
+| K62 | 10–12 |
+| K68 | 7–14 |
+| C64 | 10–12 |
+| C66 | 9–13 |
+| C71 | 9–13 |
