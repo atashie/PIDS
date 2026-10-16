@@ -7,6 +7,10 @@ logged at B before any native run). **Code:** a88dd4d (M36, M37, `parflow/cases/
 `W4b2t_gates.json`; run directories `R_*`, `S_*` (+ `probe_records.json`), `X_*`). Read only: `~/parflow-runs/w4b2c/K_fo/`,
 `~/parflow-runs/w4b2q/C2/`. Every number below is read from those files; the tables were generated from them by script.
 
+**Review.** Codex's review (2026-10-16) is integrated in §8, with an archive-only supplement (`W4b2t_review.json`).
+Corrections are marked in place ("Review 2026-10-16"), and the original wording is kept. No gate, reading or prediction
+changed.
+
 ## 0. Result
 
 **Overall reading (§3.4): "supports a continuity correction"**:
@@ -27,6 +31,9 @@ logged at B before any native run). **Code:** a88dd4d (M36, M37, `parflow/cases/
   - C64 converges at it 10.
 - **The comparator.** M36 "area" keeps the dry model closed and the wet fraction physical. Its map is continuous across
   V_thr,j: E jumps by 7e-9 m³/d and the far pressure by ≤ 1e-9 m. All five attempts converge in 3–4 evaluations.
+  - *Review 2026-10-16:* continuous at these states only, where no dry wall carried any exchange. Where the dry soil at the
+    wall is wetter than h_ae,f, the closure at U = 0 switches Ed off, and the total E jumps (§8.1). "Physical" means the
+    existing geometric formula, with the exchange placed in the band layers (§8.4).
 
 **What it does not establish (prereg §4):**
 - that "area" is physically right;
@@ -37,6 +44,8 @@ logged at B before any native run). **Code:** a88dd4d (M36, M37, `parflow/cases/
 **Two things the reader must weigh (§6):**
 - **Deviation 2 decided readability.** As registered, X0 and S4 would have made every attempt "not readable (construction)"
   or "area not continuous", because "area" also changes the 3–8 other segments sitting at U = 0.
+  - *Review 2026-10-16:* accepted as a correction to the measurement definition. The result reads "as amended before native
+    runs" (§8.2).
 - **The safeguard was never exercised at these states.** The rule without the override ("off") released nothing.
 
 ## 1. What ran
@@ -125,6 +134,7 @@ logged at B before any native run). **Code:** a88dd4d (M36, M37, `parflow/cases/
     tolerance, at V_thr + δ1. The fill step there (−0.59 mL) sends the trial back below V_thr.
 - **S4 reads "area continuous" on all five** (deviation 2's form). J_E^A is 6.9–7.4e-9 m³/d, about 8e-7 of J_E. J_Ψ^A is
   5.0–9.1e-10 m, 2.5–4.6e-6 tol_p.
+  - *Review 2026-10-16:* this is continuity at inactive dry walls. Ed is exactly 0 on every segment and point of S (§8.1).
 - **The registered form** |Ψ_j^A(+δ1) − Ψ_j(−δ1)| is 0.82–1.44e-4 m, which is 0.41–0.72 tol_p and above the 0.1 tol_p
   threshold. It is almost entirely Ψ_j^A(−δ1) − Ψ_j(−δ1): the other segments' rule change at fixed V_j (§6).
 
@@ -149,6 +159,8 @@ logged at B before any native run). **Code:** a88dd4d (M36, M37, `parflow/cases/
 - **The implied sub-model storage L·[wet·S_w + (1 − wet)·S_d]** jumps at the registered switch by −0.125, +0.114, −0.037,
   +0.002 and +0.333 L. This is a re-weighting of the two models' unbooked storage (F1), not water moving through any ledger.
   Under "area" it is ≤ 7e-11 m³.
+  - *Review 2026-10-16:* that is the jump at the switch only. A continuous wet fraction still re-weights the unbooked storage
+    from chunk to chunk (§8.3). Neither is a loss from the host or the network balance.
 
 ## 4. X — the comparator replays (`W4b2t_X_<attempt>.json`)
 
@@ -166,6 +178,9 @@ logged at B before any native run). **Code:** a88dd4d (M36, M37, `parflow/cases/
   (C64: the fourth, at 0.997), meets the tolerance.
 - **The end state.** The limiting segment ends at U = 0 with a physical wet fraction of 0.8577–0.8579, 3.7–5.3 mL above
   V_thr. The registered rule never retains that state.
+  - *Review 2026-10-16:* X changes every segment at U = 0, lowers the exchange there (wet 0.858 against 1) and moves the
+    solution above V_thr. It shows that the changed map converges, not that the registered solution was computed more
+    accurately (§8.2).
 - **The dry closures.** Every closed dry model on every iterate has Ed = Ed_proposal = 0 exactly and is labelled `noflow`:
   6–27 segment-iterates per attempt, no failures.
 
@@ -206,6 +221,9 @@ X0 is read over all five attempts, as §1 requires; it passes on each.
 - The registered loop, given 24 iterations:
   - stays in limit cycles across the threshold on four attempts;
   - needs 11 evaluations on the fifth.
+- *Review 2026-10-16:* narrowed. The wet-area discontinuity at U = 0 is an evidenced cause. Removing it throughout the tested
+  map resolves these five replay failures. X is global, so it does not isolate the limiting segment as the only cause, and a
+  tolerance-satisfying iterate is not proof of an exact fixed point (§8.2).
 
 **Not established** (prereg §4, unchanged):
 - that "area" is physically right: the dry layer-47 portion's no-contact and the band placement of the wet portion's
@@ -226,12 +244,17 @@ X0 is read over all five attempts, as §1 requires; it passes on each.
   - It does not enter the host or the network solve. It enters only the coupler ledger's `far_field` diagnostic, so the
     loop's map is continuous without it.
   - A candidate should state it as a remaining switch, or make it continuous.
+  - *Review 2026-10-16:* the dry exchange Ed can switch the same way, and Ed does enter the host and the network solves. Its
+    weight L·(1 − wet) tends to 1/7 on FO, not 0. Here Ed was 0 on both sides, but on an active dry wall the closure switches
+    it off (§8.1).
 - **"area" changes every segment at U = 0, not only the stuck one** (3–8 of them at x_ref here). A window test therefore
   changes the trajectory wherever the fringe reaches the top cell. This is the registered §4 design ("the registered
   observables against C2's as a sensitivity, not a validation").
 - **The re-weighting.** The registered rule's switch re-weights the unbooked sub-model storage by up to 0.33 L per switch at
   these states; "area" removes it. Under the books item of §4, the candidate's record should show the implied storage
   across the run's transitions.
+  - *Review 2026-10-16:* "area" removes the jump at U = 0 only. The chunk-to-chunk re-weighting term remains under a
+    continuous wet fraction, and `dS_sub` does not carry it (§8.3).
 
 ## 6. Deviations, and their effect on the readings
 
@@ -258,6 +281,8 @@ X0 is read over all five attempts, as §1 requires; it passes on each.
 - It was committed (a88dd4d) before B's result and before any native run.
 - It added no evaluation and changed no threshold. What it changed is which comparison measures continuity across V_thr,j.
 - A reviewer should judge whether the restatement is the registration's intent.
+  - *Review 2026-10-16:* the review accepts the restatement as a correction to the measurement definition, committed before any
+    native reading and with no tolerance relaxed (§8.2).
 
 ### 6.1 Erratum to deviation 2's list (2026-10-16, after S; no rule changed)
 
@@ -282,4 +307,266 @@ The substance (3–8 other segments) is unchanged.
    t_b, with identical host tolerance (×0.01), schedule (K_fo's), feedback and construction.
    - It starts from M36 "area", renamed as a candidate, with §4's requirements plus §5.3's.
    - Record §10.7 step 3 (the numerical gap) would then run on whichever construction is chosen.
+   - *Review 2026-10-16:* replaced by §8.7, the review's practical sequence.
 3. **Nothing here changes the registered contact, any registered run, or W4b-2q's readings.**
+
+## 8. Codex review integration (2026-10-16)
+
+**The review.** `validation/sanity/W4b-2t_critical_review__2026-10-16.md`, written at `bf67c83`. Like every review file, it
+is untracked.
+- **What it checked independently:**
+  - it reran `test_w4b2t.py`, `test_w4b2q.py` and `test_w4b2e.py` (87 passed);
+  - it recomputed the overall summary, and the five attempts' S0–S4 and X0 readings from `S_*/probe_records.json`;
+  - it rechecked gate I on all five: the 40 decks and `press.00001` files, the iterate fields and the checkpoint hashes;
+  - it ran the existing `sweep` fixture, and the reader on an early-convergence input.
+
+  No native run, archive write, implementation change or commit.
+- **Its assessment:**
+  - Accept "supports a continuity correction" within the five tested attempts.
+  - The next isolated window sensitivity is justified. It tests a wet-area correction with an explicit dry-contact closure
+    rule. It does not promote "area" as a continuous or physically validated contact law.
+  - New: "area" can still jump in total exchange where the dry model is wet enough to release water. The five native
+    states cannot show this, because no dry wall in them carried any exchange.
+  - The package does not qualify the represented model numerically, explain the 81.88 L subsurface intake gap, or show
+    agreement with the resolved fill.
+
+**How it was integrated.**
+- **A read-only review stage.** `w4b2t.py --stage review` wrote `~/parflow-runs/w4b2t/W4b2t_review.json` and
+  `stage_review.log` in 0.2 s.
+  - It reads the stage JSONs, the R and X iterate archives, the five `probe_records.json` files, and the K_fo and C2
+    iterate archives.
+  - No native solver ran, and no stage JSON was rewritten.
+- **New pure readers, tests first:** `combined_reading_v2` with `READER_VERSION = 2` (§8.5), and `dry_wall_activity` with
+  `probe_dry_activity` (§8.1). The registered `combined_reading` and `overall_reading` are unchanged.
+- **Tests:** `test_w4b2t.py` went from 19 to 21. The 2 new reader tests were written before the code, and both failed
+  before it.
+  - The mock test `test_M36_area_E_is_continuous_across_V_thr_where_registered_jumps` is renamed
+    `test_M36_area_Ew_is_continuous_and_the_dry_closure_switches_Ed` (§8.1). Its assertions now pin the review's
+    counterexample. It passed before and after the change, because it pins existing behaviour.
+  - Targeted run: `test_w4b2t.py` + `test_w4b2q.py` + `test_w4b2e.py`, **89 passed**.
+  - The network and cases suites were not rerun. The change adds functions and a stage to `w4b2t.py`, renames one test,
+    and changes no shared code.
+  - B's count in §1 (19) is historical, and so is the old test name in prereg §7 deviation 2.
+- **Nothing registered changed** (`W4b2t_review.json`, `registered`):
+  - `summary_of`, recomputed from the stage JSONs, equals `W4b2t_gates.json`: the overall reading, the five combined labels
+    and the nine predictions.
+  - `combined_reading_v2` reads the same five labels and the same overall reading.
+
+**Disposition.** Every value the review cites reproduces. No finding is rejected.
+
+| review | finding | reproduced | disposition |
+|---|---|---|---|
+| §1 | "area" removes the wet-area jump only. At an active dry wall the closure at U = 0 switches Ed off, so the total E jumps. The dry weight L(1 − wet) tends to 1/7 on FO, not 0. The native S4 tested inactive dry walls only | yes: the mock values to every digit (jump 3.72165e-4 m³/d, 1,548 times the variation). Every archived dry exchange is exactly 0 (§8.1) | accepted. Test renamed and pinned. S4 narrowed (§8.1) |
+| §2 | Deviation 2 corrects the measurement definition. X is global: it changes 3–8 other segments and moves the solution. "The cause" is too strong | yes: the other segments at U = 0 (§6.1). X ends 3.7–5.3 mL above V_thr (§4) | accepted. "As amended before native runs". §5.2 narrowed (§8.2) |
+| §3 | A continuous wet fraction still re-weights the unbooked sub-model storage: R_k = L(w_k − w_(k−1))(Sw_(k−1) − Sd_(k−1)). The jumps are not balance losses | yes: `dS_sub` uses the current wet at both ends (coupler.py:967, :984) | accepted. §5.3 narrowed. Carried into the next registration (§8.3) |
+| §4 | The wet exchange goes into band layers 43–46. `wet_share_L47` is an allocation. "Physical" is the geometric formula | yes: `band` = [43, 44, 45, 46] in every archive read. `_host_step` places Ew by s_k over the band | accepted. Term defined. Carried (§8.4) |
+| §5 | The reader gives "slow" to an R that converges at it ≤ 7 | yes: R1 "converges at it 3" with X1 "converges at it 4" reads "the transition (slow)" | accepted. `combined_reading_v2`. No effect on this landing (§8.5) |
+| sequence | One isolated candidate package; one paired window to t_b against C2; operational and accounting acceptance apart from physical improvement; full histories; then the numerical gap | — | accepted. Replaces §7 item 2 (§8.7) |
+
+### 8.1 "Area" removes the wet-area jump, not every jump (review §1)
+
+**The finding.** Under "area" the wet exchange Ew is continuous across V_thr. The dry exchange Ed is not, wherever the dry
+wall carries exchange.
+- At U > 0, the dry model has a seepage wall. Its weight is L·(1 − wet) (`_advance_submodels`, coupler.py:982).
+- On FO, 1 − wet tends to 1/7 as U → 0+, not to 0. The 1/7 is the two layer-47 side faces (§8.4).
+- At U = 0, `_dry_closed` makes the wall no-flow, so Ed = 0.
+- So E = Ew + Ed jumps by |Ed(U → 0+)| wherever the dry soil at the wall is wetter than h_ae,f. Ed enters the network and
+  host solves, unlike F_dry (§5.3).
+
+**The mock counterexample** (the `sweep` fixture, segment 0, with the dry model wetter than h_ae,f at the wall; pinned by the
+renamed test):
+
+| quantity | V_thr − 1e-10 | V_thr + 1e-10, "area" |
+|---|---|---|
+| wet | 0.9193548303 | 0.9193548471 |
+| Ew (m³/d) | 0.7187136468 | 0.7187136735 |
+| Ed (m³/d) | −0.0003721383 | 0 |
+| E (m³/d) | 0.7183415085 | 0.7187136735 |
+| dry wall | seepage | noflow |
+
+- The total jump is 3.72165e-4 m³/d (0.372 L/d). That is 1,548 times the summed variation at the adjacent offsets
+  (2.40e-7 m³/d).
+- The jump in Ew is 2.7e-8 m³/d, inside its own variation.
+- Under "off", the total E stays continuous (2.7e-8 m³/d), because the seepage wall keeps releasing. That release is what
+  W4b-1c deviation 6 guarded against. At an active dry wall, continuity of E and the closure therefore conflict.
+- The mock geometry differs from FO, so the size does not predict the window's error.
+
+**Where the dry walls were active in this package's archive** (`W4b2t_review.json`, `dry_wall_activity`): nowhere.
+
+| records | segment-iterates (S: segment-points) | seepage dry wall | Ed or Ed_proposal ≠ 0 |
+|---|---|---|---|
+| R, five replays | 2,033 | 1,446 | 0 |
+| X, five replays | 304 | 221 | 0 |
+| S, five probe sets (registered, "area" and "off") | 3,800 | 2,899 | 0 |
+| K_fo, the whole archive (379 records, 106 chunks, to t = 0.457 d) | 7,201 | 6,290 | 0 |
+| C2, the whole archive (289 records, 80 chunks, to t_b) | 5,491 | 5,073 | 0 |
+
+- Every dry exchange in these records is exactly 0. The dry soil at the wall never reached h_ae,f, on the archived
+  trajectories or at these states.
+- So S4's "area continuous" reads continuity of E at inactive dry walls. It does not show that the total exchange under
+  "area" is continuous.
+- A candidate trajectory differs from K_fo's and C2's. Zero activity on the archived trajectories does not show zero
+  activity on the candidate's.
+
+**Why both switches remain (my reading of the code and geometry; no run).**
+- As U → 0+, the dry part's area tends to the two layer-47 side faces (1/7 of the perimeter).
+- Its host coupling does not follow that area. far_dry samples the band's dry thickness U, which tends to 0, and Ed is
+  placed over the band layers by u_k (`contacts()`, `_host_step`).
+- F_dry and Ed both carry the weight L·(1 − wet), so both switch off at closure.
+- So the candidate's registration must name who owns the layer-47 side faces, for the wet part and for the dry part. This
+  is the review's §4 question (§8.4).
+
+**Disposition.**
+- The native S4 readings stand, read as continuity at the tested inactive-dry-wall states (marked in §0, §3 and §5.3).
+- The test is renamed. Its old name claimed continuity of E. Its assertion already allowed a jump as large as |Ed(−δ1)|.
+  I wrote that allowance and did not report it here (§8.8).
+- The next registration separates wet-area continuity, dry-contact activation, total exchange and host response. It
+  includes active dry walls on both sides of the threshold, and closure and reopening sequences (§8.7).
+- If the candidate keeps a finite Ed switch on purpose, its registration states the area rationale and measures the effect.
+  It does not call the contact law continuous.
+- Not on this evidence: removing the closure to smooth the curve, or a smoothing width fitted to convergence.
+
+### 8.2 Deviation 2, and what X shows (review §2)
+
+**Deviation 2 is accepted** as a correction to the measurement definition. The result is "as amended before native runs".
+- The comparator's continuity is Ψ^A(+δ) against Ψ^A(−δ). The registered form compared it against Ψ(−δ), so it included
+  the other segments' rule change.
+- Equality below V_thr,j concerns segment j's own proposal, not the whole coupled response.
+- The amendment was committed with the build (a88dd4d), before any native reading. It relaxed no tolerance. §6 reports the
+  original clauses' failures.
+
+**X is a global change.**
+- X applies "area" to every segment at U = 0, including the 3–8 other segments at x_ref (§6.1).
+- At U = 0 it lowers the exchange: wet 0.8577–0.8579, against the registered 1.
+- It moves the converged trial volumes 3.7–5.3 mL above V_thr (§4).
+- So X shows that the changed contact map resolves the five replay failures. It does not isolate the limiting segment as
+  the only cause. It does not show that the registered solution was computed more accurately.
+- A segment-only intervention is needed for stronger causal isolation. The review does not require it before the global
+  window sensitivity.
+
+**Fixed points.** A tolerance-satisfying iterate is not proof of an exact fixed point. A 24-iterate failure is not proof
+that no fixed point exists (§5.2 already says the second).
+
+**The review's R and X table** (`W4b2t_review.json`, `table`; equal to §2 and §4):
+
+| attempt | R evaluations | R1 | X evaluations | X last resid_max |
+|---|---|---|---|---|
+| K62 | 24 | not converged in 24 | 3 | 0.1431 |
+| K68 | 24 | not converged in 24 | 3 | 0.1612 |
+| C64 | 11 | converges at it 10 | 4 | 0.0784 |
+| C66 | 24 | not converged in 24 | 3 | 0.1825 |
+| C71 | 24 | not converged in 24 | 3 | 0.3998 |
+
+**§5.2 narrowed:** the wet-area discontinuity at U = 0 is an evidenced cause. Removing it throughout the tested map resolves
+these five replay failures.
+
+### 8.3 The storage re-weighting has no storage contract (review §3)
+
+- **The diagnostic.** `dS_sub` weights both ends of each sub-model's advance by the current chunk's wet (coupler.py:967 and
+  :984).
+- **The inventory.** For one segment, I_k = L·[w_k·Sw_k + (1 − w_k)·Sd_k], with Sw and Sd the storages per unit length.
+- **The missing term.** Relative to the inventory with the previous chunk's weight, R_k = L·(w_k − w_(k−1))·(Sw_(k−1) −
+  Sd_(k−1)).
+- R_k is nonzero under a continuous wet-area law too. "Area" removes only the finite jump at U = 0 (§3: ≤ 7e-11 m³ there).
+- Per-model closure and M28's `C_sub` do not show that the weighted inventory evolves conservatively.
+- The registered switch's −0.125 to +0.333 L (§3) are re-weightings of unbooked storage. They are not losses from the host
+  or the network balance, and they are not added to it.
+- **Carried into the next registration (§8.7):**
+  - archive the accepted weights and both models' storages at each chunk's start and end;
+  - report the direct inventory change, the weighted advance and R_k, signed and absolute, cumulative over the window;
+  - keep R_k outside the physical balance, unless a separate model gives it physical ownership. Adding it risks counting
+    host soil storage twice;
+  - record the closed duration and the dry pressure profile at each closure and reopening. A closed model redistributes its
+    water internally while it conserves its storage (the mock test shows this), so a reopening has memory;
+  - the loop records do not carry the probe's `detail`, so a window test needs accepted-state diagnostics beyond
+    `dry_closures()`.
+
+### 8.4 The top-layer allocation is a construction assumption (review §4)
+
+- **Where the wet exchange goes.** `_host_step` places Ew over the band layers by s_k. The band is layers 43–46 in every
+  archive read here (`W4b2t_review.json`, `band`).
+- **The wet fraction includes layer 47.** Between the band threshold and full wetting, wet runs from 6/7 to 1. The part
+  above 6/7 is on the layer-47 side faces. Under "area", the rest of the layer-47 sides is dry and closed.
+- **`wet_share_L47`** (w4b2a.py:848) is a geometric allocation of the lumped flux. It does not make layer 47 receive the
+  source.
+- **The term.** In this record, "physical wet fraction" means the fraction from the existing geometric formula
+  (`physical_wet`, `contacts()`). It is not a validated exchange placement.
+- **Carried into the next registration (§8.7):**
+  - the candidate's name and contract carry these choices;
+  - record the wet, dry and inactive areas, the pressure sampling location and the receiving layers separately;
+  - recompute W4b-2q's functional boundary partition with the candidate's weights, with the direct host-face meters beside
+    the allocated contact terms;
+  - a changed upper-versus-band allocation is not evidence that the top-layer pressure and contact mismatch is fixed;
+  - the placement stays unchanged for the isolated sensitivity. It is a separate construction hypothesis afterwards.
+
+### 8.5 The reader's early-convergence defect (review §5)
+
+- **The defect.** `combined_reading` gives "the transition (slow)" to any converged R. §3.4 reserves that label for an R
+  that converges at it 8–23. R1 "converges at it 3" with X1 "converges at it 4" reads "the transition (slow)".
+- **No effect on this landing.** The only converged R is C64, at it 10.
+- **The fix, beside the registered reader:** `combined_reading_v2` (`READER_VERSION = 2`).
+  - An R that converges at it ≤ 7 reads "unlabelled (R converges within the registered budget)". The overall reading is
+    then "partial".
+  - A convergence at it ≥ 24 reads "not readable (run)".
+  - Every other label is the registered one. The test compares 22 cases and the range boundaries.
+- **On the archive,** v2 reads the same five labels and "supports a continuity correction" (`W4b2t_review.json`).
+- A later package that reuses this reader uses v2.
+
+### 8.6 Claims narrowed in place (marked "Review 2026-10-16", the original wording kept)
+
+- §0: the comparator's continuity and "physical"; deviation 2.
+- §3: S4; the implied storage under "area".
+- §4: the end state.
+- §5.2: "established".
+- §5.3: F_dry and the possible Ed switch; the re-weighting.
+- §6: deviation 2's review question.
+- §7: item 2.
+
+### 8.7 Next (the review's practical sequence; replaces §7 item 2; Arik's call)
+
+1. **Register one isolated candidate package.** No broad search over relaxation, capture, storage and outlet changes.
+   - Keep the geometric wet-area weighting and the no-flow dry closure as separate, named parts.
+   - State the active dry-wall switch (§8.1), the band placement kept (§8.4), and the reading of unbooked sub-model state
+     (§8.3).
+   - Add local closure and reopening checks on the existing mock machinery, with active dry walls on both sides of the
+     threshold.
+   - If those checks show an unacceptable contact rule, resolve the rule before the native window. Do not amend it after the
+     window's result.
+2. **Run one paired window sensitivity, from the window start to t_b,** against the archived C2.
+   - Identical host tolerance (×0.01), K_fo's forced accepted schedule, the original feedback budget, the forcing and every
+     other construction choice.
+   - The candidate runs the whole trajectory. The five checkpoints are mechanism tests, not a replacement trajectory.
+   - A fresh archive and complete iterate histories.
+3. **Register operational and accounting acceptance apart from physical improvement.**
+   - Completeness, every interface flag, the per-component residuals, the dry closure and storage, the actual source and
+     host meters, the network and host closure, the availability correction and `C_sub`.
+   - Cover every candidate transition, and report any dry-exchange jump that remains.
+   - A flag needs a bounded diagnostic declared beforehand, or the result reads incomplete. Agreement with the resolved
+     model does not excuse a flag.
+4. **Report the full sensitivity, with no favourable endpoint chosen.**
+   - Row and time histories of storage, surface intake, subsurface gain and loss, downstream exit, pending water, onset and
+     depletion state.
+   - Keep W4b-2q's censored-event distinctions and delay bounds.
+   - A changed path allocation or a closer final volume is not alone evidence of better physics.
+   - Set the tolerances before running. The candidate's observables need not equal C2's, because the contact law changes on
+     purpose.
+5. **Then close the numerical qualification gap on the chosen construction** (W4b-2q record §10.7 step 3).
+   - The bounded host-tolerance check and a schedule sensitivity, including the early inventory and the later exit.
+   - A converged loop and small books do not bound the time-discretization or the host-solver error.
+   - R4 stays the working reference. Then one construction change, chosen from aligned pressure, material and flux histories
+     (step 4). The ladder and W5 stay downstream of that decision.
+
+**No more replay budget on the five attempts** is needed for this sequence. If the window is clean and the path mismatch
+persists, that separates numerical robustness from physical adequacy. It is not a reason against the area correction.
+
+### 8.8 My errors (named by the review)
+
+1. **S4's continuity, generalised** (§0, §3, §5.3). The native states had inactive dry walls, so S4 tested the continuity
+   of Ew only. My own mock test's bound allowed a jump of |Ed(−δ1)|, and I did not carry that into the record (§8.1).
+2. **"The non-convergence is the registered override's area jump"** (§5.2). X changes every segment at U = 0 and moves the
+   solution. The evidence supports "an evidenced cause" (§8.2).
+3. **"'Area' removes it"** for the re-weighting (§5.3). It removes the jump at U = 0 only (§8.3).
+4. **"Physical wet fraction"**, used without saying that it is the geometric formula, with the exchange placed in the band
+   (§8.4).
+5. **The reader's iteration ranges** (§8.5). §3.4 gives "slow" only to an R that converges at it 8–23, and my reader did
+   not enforce that. No effect on this landing.

@@ -16,6 +16,10 @@ stuck chunks with a fixed iteration budget; state beforehand what result would j
 storage guarantee.
 
 **Status:** FINAL when committed. Deviations go in §7 before the affected gate or reading is evaluated.
+- **Landed 2026-10-16** (`validation/sanity/W4b-2t_contact_transition__2026-10-16.md`, bf67c83): "supports a continuity
+  correction"; P7 and P9 miss.
+- **Codex review integrated 2026-10-16** (record §8; the note at the end of this file). No gate, reading or prediction
+  changed. Next: one isolated candidate package (record §8.7), Arik's call.
 
 **Label.** W4b-2t ("the contact transition"). It changes no registered physics and no registered algorithm. The one contact
 variant here (M36 "area", §2.1) is a **diagnostic comparator, not a candidate**: it runs only inside this package's sweep and
@@ -537,3 +541,21 @@ set at x_ref, which includes segment j where j itself is at U = 0. The other seg
 | C64 | 10–12 |
 | C66 | 9–13 |
 | C71 | 9–13 |
+
+**Review integration (2026-10-16, after landing).** Codex's review
+(`validation/sanity/W4b-2t_critical_review__2026-10-16.md`, untracked) is integrated in the record's §8.
+- **No gate, reading or prediction changed.** `W4b2t_review.json` recomputes the summary from the stage JSONs. The overall
+  reading, the five combined labels and the nine predictions equal `W4b2t_gates.json`.
+
+Notes against this prereg:
+- **Deviation 2 is accepted** as a correction to the measurement definition. The result reads "as amended before native
+  runs" (record §8.2).
+- **§3.3's S4 tested continuity at inactive dry walls only.** Every dry exchange in R, S, X, K_fo and C2 is exactly 0
+  (record §8.1). Where a dry wall carries exchange, M36 "area" switches Ed off at U = 0, and the total E jumps. The mock
+  shows 3.72e-4 m³/d.
+- **§3.4's "the transition (slow)" is for R at it 8–23.** The reader `w4b2t.combined_reading` did not enforce the range.
+  `combined_reading_v2` does (record §8.5). The landing is unchanged: its only converged R is C64, at it 10.
+- **The mock test named in deviation 2** is renamed `test_M36_area_Ew_is_continuous_and_the_dry_closure_switches_Ed`
+  (record §8.1).
+- **"Physical wet fraction"** in this prereg means the existing geometric formula. The wet exchange is placed in band
+  layers 43–46 (record §8.4).

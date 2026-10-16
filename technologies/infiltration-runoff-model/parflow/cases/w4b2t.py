@@ -8,6 +8,7 @@ at x 0.01).
     S        the probe (M31 + M37) at each attempt's chunk start: M0, S0, the local and coupled sweeps across V_thr -> W4b2t_S.json
     X        each attempt replayed as R with M36 'area' (the comparator)                         -> W4b2t_X_<attempt>.json
     summary  the combined and overall readings (§3.4, §7 deviation 1), the predictions (§3.5)    -> W4b2t_gates.json
+    review   record §8 (Codex's review): the archive-only supplement, no native run                 -> W4b2t_review.json
 
 Read only: W4b-2c's K_fo and W4b-2q's C2 (checkpoints, iterates.json, native files). Every run directory is fresh (an existing
 one is moved aside); a JSON once written is not rewritten. Stops (prereg §1): B fails -> nothing native; gate I fails on an
@@ -59,7 +60,8 @@ M0_LOCAL, M0_COUPLED = e.M0_LOCAL, e.M0_COUPLED                    # §3.2: W4b-
 GATE_I_FIELDS = tuple(f for f in n2.R0_FIELDS if f not in ("retained", "omega_out"))   # §3.1: omega_out on 0-6 apart
 NOT_CONV = f"not converged in {MAX_ITER}"
 SEG_FIELDS = ("E_proposal", "Ew_proposal", "Ed_proposal", "F_proposal", "wet_frac", "contact", "contact_dry", "s_sum", "u_sum")   # §7 dev 2
-STAGE_JSON = dict(B="W4b2t_B", S="W4b2t_S", summary="W4b2t_gates")
+STAGE_JSON = dict(B="W4b2t_B", S="W4b2t_S", summary="W4b2t_gates", review="W4b2t_review")
+REVIEW = "validation/sanity/W4b-2t_critical_review__2026-10-16.md"
 
 
 # ---- the pure pieces (prereg §2.3, §3; tested in network/tests/test_w4b2t.py) ------------------------------------------------
@@ -237,6 +239,78 @@ def combined_reading(x):
     if xi >= ARCH_ITERS:
         return "partly the transition"
     return "the transition" if ri is None else "the transition (slow)"
+
+
+READER_VERSION = 2                                                 # record §8.5: combined_reading_v2 beside the registered reader
+EARLY_R = "unlabelled (R converges within the registered budget)"
+
+
+def combined_reading_v2(x):
+    """Record §8.5 (the W4b-2t review's finding 5): `combined_reading` with §3.4's iteration ranges enforced. An R that converges
+    at it <= 7 is no failure the comparator can cure: it reads EARLY_R (neither 'the transition' nor 'not the transition', so the
+    overall reading is 'partial'). A convergence at it >= MAX_ITER is not a run of MAX_ITER iterates: 'not readable (run)'. Every
+    other label is the registered reader's; the five landed attempts read the same under both (W4b2t_review.json)."""
+    lab = combined_reading(x)
+    if lab.startswith("not readable") or lab == "not the transition":
+        return lab
+    ri, xi = _conv_it(x["R1"]), _conv_it(x["X1"])
+    if (ri is not None and ri >= MAX_ITER) or (xi is not None and xi >= MAX_ITER):
+        return "not readable (run)"
+    if ri is not None and ri < ARCH_ITERS:
+        return EARLY_R
+    return lab
+
+
+def dry_wall_activity(recs):
+    """Record §8.1: over iterate records (Ed, Ed_proposal, contact_dry per segment), the segment-iterates with a dry model, how many
+    had a seepage or a no-flow dry wall, and how many carried any dry exchange (Ed or Ed_proposal != 0)."""
+    n = seep = nof = act = act_s = 0
+    mx = mxp = 0.0
+    for x in recs:
+        for k, cd in enumerate(x["contact_dry"]):
+            if cd is None:
+                continue
+            n += 1
+            seep += cd == "seepage"
+            nof += cd == "noflow"
+            ed, edp = float(x["Ed"][k] or 0.0), float(x["Ed_proposal"][k] or 0.0)
+            mx, mxp = max(mx, abs(ed)), max(mxp, abs(edp))
+            if ed != 0.0 or edp != 0.0:
+                act += 1
+                act_s += cd == "seepage"
+    return dict(segment_iterates=n, seepage=seep, noflow=nof, active=act, active_seepage=act_s, max_abs_Ed=mx, max_abs_Ed_proposal=mxp)
+
+
+def probe_dry_activity(obj):
+    """Record §8.1: the same over every probe record's `detail` (M37) found anywhere in `obj` (W4b-2t's probe_records.json), with the
+    counts by the evaluation's rule."""
+    out = dict(segment_points=0, seepage=0, noflow=0, active=0, active_seepage=0, max_abs_Ed=0.0, by_override={})
+
+    def walk(o):
+        if isinstance(o, dict):
+            d = o.get("detail")
+            if isinstance(d, dict) and isinstance(d.get("seg"), list):
+                b = out["by_override"].setdefault(d.get("override"), dict(segment_points=0, active=0))
+                for g in d["seg"]:
+                    if g is None or g.get("dry_wall") is None:
+                        continue
+                    ed = float(g["Ed"] or 0.0)
+                    out["segment_points"] += 1
+                    b["segment_points"] += 1
+                    out["seepage"] += g["dry_wall"] == "seepage"
+                    out["noflow"] += g["dry_wall"] == "noflow"
+                    out["max_abs_Ed"] = max(out["max_abs_Ed"], abs(ed))
+                    if ed != 0.0:
+                        out["active"] += 1
+                        b["active"] += 1
+                        out["active_seepage"] += g["dry_wall"] == "seepage"
+            for v in o.values():
+                walk(v)
+        elif isinstance(o, list):
+            for v in o:
+                walk(v)
+    walk(obj)
+    return out
 
 
 def overall_reading(labels):
@@ -717,7 +791,57 @@ def stage_B(out, log=print):
         raise SystemExit("B failed: nothing native runs (prereg §1)")
 
 
-STAGES = {"B": stage_B, "R": stage_R, "S": stage_S, "X": stage_X, "summary": stage_summary}
+# ---- review (record §8) ---------------------------------------------------------------------------------------------------------------
+def stage_review(out, log=print):
+    """Record §8 (Codex's review, 2026-10-16): the archive-only supplement. Reads the stage JSONs, the replays' and the probes'
+    records, and K_fo's and C2's iterate archives; no native run; no stage JSON is rewritten. The registered readings and the
+    predictions reproduce; the v2 reader reads the same five labels (§8.5); the review's R / X table (§8.2); the dry walls' activity
+    on every archived state (§8.1); the band layers that receive the exchange (§8.4)."""
+    _refuse(out, STAGE_JSON["review"])
+    t0 = time.perf_counter()
+    rt = lambda x: json.loads(json.dumps(q.r._js(x)))
+    G = fl._load_json(out, STAGE_JSON["summary"])
+    if G is None:
+        raise SystemExit("the summary has not run")
+    g = rt(summary_of(out))
+    labels = {k: v["combined"] for k, v in G["attempts"].items()}
+    v2 = {k: combined_reading_v2(v) for k, v in G["attempts"].items()}
+    registered = dict(overall_equal=bool(g["overall"] == G["overall"]), combined_equal=bool({k: v["combined"] for k, v in g["attempts"].items()} == labels),
+                      predictions_equal=bool(g["predictions"] == G["predictions"]), overall=G["overall"], combined=labels,
+                      v2=v2, v2_equal=bool(v2 == labels), v2_overall=overall_reading(v2.values()), reader_version=READER_VERSION)
+    log(f"  registered: overall {registered['overall_equal']}, combined {registered['combined_equal']}, predictions "
+        f"{registered['predictions_equal']}; v2 equal {registered['v2_equal']} ({registered['v2_overall']})")
+    table, act, vt = {}, {}, _v_thr_of(out)
+    for name in ATTEMPTS:
+        row = {}
+        for st in ("R", "X"):
+            J = fl._load_json(out, f"W4b2t_{st}_{name}")
+            r1 = J[f"{st}1"]
+            row[st] = dict(reading=r1["reading"], evaluations=r1["costs"]["evaluations"], last_resid_max=r1["resid_max"][-1],
+                           last_V_minus_V_thr=r1["last"]["V_mid_j"] - vt[name], last_wet_j=r1["last"]["wet_j"])
+            recs, _st = _replay_records(os.path.join(out, f"{st}_{name}"))
+            act[f"{st}_{name}"] = dry_wall_activity(recs)
+        act[f"S_{name}"] = probe_dry_activity(json.load(open(os.path.join(out, f"S_{name}", "probe_records.json"))))
+        table[name] = row
+    band = {}
+    for nm, d in SRC.items():
+        J = _iterates(d)
+        act[f"source_{nm}"] = dict(dry_wall_activity(J["records"]), records=len(J["records"]), chunks=len({int(x["k"]) for x in J["records"]}),
+                                   t_max=max(float(x["t"]) for x in J["records"]))
+        band[nm] = J["band"]
+    band["R_K62"] = n2._records(os.path.join(out, "R_K62"))["band"]
+    all_zero = bool(all(v["active"] == 0 for v in act.values()))
+    log(f"  dry walls: any active {not all_zero}; " + "; ".join(f"{k} {v.get('segment_iterates', v.get('segment_points'))}/{v['seepage']}/{v['active']}"
+                                                         for k, v in act.items()))
+    rec = dict(prereg=PREREG, review=REVIEW, reads=sorted([os.path.join(out, f) for f in os.listdir(out) if f.endswith(".json")] +
+                                                          [os.path.join(d, "iterates.json") for d in SRC.values()]),
+               registered=registered, table=table, dry_wall_activity=act, dry_walls_all_inactive=all_zero, band=band,
+               wall_s=time.perf_counter() - t0)
+    _save(out, "review", rec)
+    log(f"  review: {rec['wall_s']:.1f} s")
+
+
+STAGES = {"B": stage_B, "R": stage_R, "S": stage_S, "X": stage_X, "summary": stage_summary, "review": stage_review}
 
 
 def main():

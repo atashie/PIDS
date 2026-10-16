@@ -215,14 +215,26 @@ def test_M36_area_at_U_positive_equals_registered_bit_for_bit():
         assert all(da[kk].tobytes() == db[kk].tobytes() for kk in da) and pa == pb
 
 
-def test_M36_area_E_is_continuous_across_V_thr_where_registered_jumps(sweep):
+def test_M36_area_Ew_is_continuous_and_the_dry_closure_switches_Ed(sweep):
+    """Named test_M36_area_E_is_continuous_across_V_thr_where_registered_jumps until the W4b-2t review (record §8.1): 'area'
+    removes the wet-area jump only. Here the dry model is wetter than h_ae,f at its wall, so its seepage wall releases water at
+    U > 0, and the closure at U = 0 switches that Ed off: the total E jumps by |Ed(-delta)| (the review's counterexample). The
+    native states had Ed = 0 on every dry wall, so their S4 reads continuity at inactive dry walls only."""
     P = sweep["pts"]
     E = lambda key: P[key]["E_proposal"][0]
+    Ew = lambda key: P[key]["Ew_proposal"][0]
     Ed = lambda key: P[key]["Ed_proposal"][0]
     var = abs(E("area +1e-09") - E("area +1e-10")) + abs(E("registered -1e-09") - E("registered -1e-10"))
+    var_w = abs(Ew("area +1e-09") - Ew("area +1e-10")) + abs(Ew("area -1e-09") - Ew("area -1e-10"))
     jump_area = abs(E("area +1e-10") - E("registered -1e-10"))
+    jump_w = abs(Ew("area +1e-10") - Ew("area -1e-10"))
     jump_reg = abs(E("registered +1e-10") - E("registered -1e-10"))
-    assert jump_area <= abs(Ed("registered -1e-10")) + var, (jump_area, Ed("registered -1e-10"), var)
+    assert jump_w <= var_w, (jump_w, var_w)                                            # the wet exchange is continuous
+    assert P["area -1e-10"]["detail"]["seg"][0]["dry_wall"] == "seepage" and Ed("area -1e-10") < 0.0   # an active dry wall
+    assert abs(jump_area - abs(Ed("area -1e-10"))) <= jump_w + var, (jump_area, Ed("area -1e-10"), var)   # the jump is Ed's
+    assert jump_area > 1000.0 * var, (jump_area, var)                                  # finite: the total E is not continuous
+    assert abs(Ed("area -1e-10") + 3.721382977323e-4) <= 1e-15 and abs(jump_area - 3.7216497093e-4) <= 1e-14   # record §8.1
+    assert abs(E("off +1e-10") - E("area -1e-10")) <= jump_w + var                     # 'off' keeps E continuous by releasing
     assert jump_reg > 10.0 * jump_area and jump_reg > 10.0 * var                     # the registered rule's jump (not vacuous)
     for o in ("+1e-10", "+1e-09"):                                                     # the closed dry model at +delta
         d = P[f"area {o}"]["detail"]["seg"][0]
@@ -479,6 +491,52 @@ def test_the_combined_and_overall_readings():
     assert ov(["the transition", "partly the transition"]) == "partial"
     assert ov(["the transition", "not readable (identity)"]) == "partial"
     assert ov(["not readable (identity)", "not the transition"]) == "cause unresolved"
+
+
+def test_combined_reading_v2_enforces_the_registered_iteration_ranges():
+    """Record §8.5 (the W4b-2t review's finding 5): the registered reader reads an R that converges within the registered budget
+    (it <= 7) as 'the transition (slow)', which §3.4 reserves for it 8-23. v2 labels it, and changes no other label."""
+    t = _t()
+    early = _att(R1="converges at it 3", X1="converges at it 4")
+    assert t.combined_reading(early) == "the transition (slow)"                                  # the registered reader's defect
+    U = "unlabelled (R converges within the registered budget)"
+    v2 = t.combined_reading_v2
+    assert v2(early) == U and v2(_att(R1="converges at it 7")) == U and v2(_att(R1="converges at it 0")) == U
+    assert v2(_att(R1="converges at it 7", X1="converges at it 12")) == U
+    assert v2(_att(R1="converges at it 8")) == "the transition (slow)" and v2(_att(R1="converges at it 23")) == "the transition (slow)"
+    assert v2(_att(R1="converges at it 10", X1="converges at it 3")) == "the transition (slow)"   # C64 as landed
+    assert v2(_att(R1="converges at it 24")) == "not readable (run)" and v2(_att(X1="converges at it 24")) == "not readable (run)"
+    assert v2(_att(X1="converges at it 7")) == "the transition" and v2(_att(X1="converges at it 8")) == "partly the transition"
+    assert v2(_att(X1="converges at it 23")) == "partly the transition"
+    cases = [dict(), dict(R1="converges at it 12"), dict(X1="converges at it 15"), dict(R1="converges at it 12", X1="converges at it 8"),
+             dict(X1="not converged in 24"), dict(S1="continuous at U = 0"), dict(S1="not separable"), dict(S3="far continuous"),
+             dict(S3="not separable"), dict(S4="area not continuous"), dict(I=False), dict(M0=False), dict(S0=False), dict(X0=False),
+             dict(I=False, X0=False), dict(R_last8=1), dict(R_last8=1, X1="converges at it 9"), dict(X1="not readable (run)"),
+             dict(R1="not readable (run)"), dict(S1="continuous at U = 0", X1="not readable (run)"), dict(R1="converges at it 3", I=False),
+             dict(R1="converges at it 3", S4="area not continuous")]
+    for kw in cases:                                                       # the registered labels, unchanged
+        assert v2(_att(**kw)) == t.combined_reading(_att(**kw)), kw
+    assert t.overall_reading(["the transition"] * 4 + [U]) == "partial"
+    assert t.READER_VERSION == 2
+
+
+def test_dry_wall_activity_on_iterate_and_probe_records():
+    """Record §8.1: how many dry walls the archive's states put in seepage, and how many carried any dry exchange."""
+    t = _t()
+    rec = lambda ed, edp, cd: dict(Ed=ed, Ed_proposal=edp, contact_dry=cd)
+    recs = [rec([0.0, 0.0, 0.0], [0.0, 0.0, 0.0], ["seepage", "noflow", None]),
+            rec([0.0, -2e-4, 0.0], [-3e-4, 0.0, 0.0], ["seepage", "seepage", None])]
+    a = t.dry_wall_activity(recs)
+    assert a == dict(segment_iterates=4, seepage=3, noflow=1, active=2, active_seepage=2, max_abs_Ed=2e-4, max_abs_Ed_proposal=3e-4)
+    assert t.dry_wall_activity(recs[:1])["active"] == 0 and t.dry_wall_activity([])["segment_iterates"] == 0
+    seg = lambda ed, w: dict(Ed=ed, dry_wall=w)
+    probe = dict(info={}, local=dict(a=dict(detail=dict(override="area", seg=[seg(0.0, "seepage"), seg(0.0, "noflow")])),
+                                     b=[dict(detail=dict(override="off", seg=[seg(-1e-5, "seepage")]))]),
+                 coupled=dict(c=dict(detail=dict(override="registered", seg=[seg(0.0, "noflow")]))))
+    p = t.probe_dry_activity(probe)
+    assert p == dict(segment_points=4, seepage=2, noflow=2, active=1, active_seepage=1, max_abs_Ed=1e-5,
+                     by_override=dict(area=dict(segment_points=2, active=0), off=dict(segment_points=1, active=1),
+                                      registered=dict(segment_points=1, active=0)))
 
 
 def test_the_predictions_are_scored_from_the_readings():
