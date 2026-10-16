@@ -463,4 +463,65 @@ reading is generalised to the other.
 
 ## 7. Deviations
 
-(none)
+**Deviation 1 (2026-10-16, at B, before any native run or reading): the combined reading's coverage, and the switch count.**
+§3.4 leaves two cases without a label, and §3.1 does not define its counts exactly. The reader (`w4b2t.combined_reading`,
+`switch_counts`) is fixed here, before anything is read:
+- **(a) R stalls without switching.** Every condition of "the transition" holds except the switching clause: R1 reads "not
+  converged in 24", but the limiting segment switches across U = 0 fewer than twice in R's last 8 iterates. The attempt reads
+  **"unlabelled (R stalled without switching)"**, whatever X1 reads. It is neither "the transition" nor "not the
+  transition", so the overall reading is "partial".
+- **(b) A run fails.** An R or X run that raises, aborts, or ends with fewer than 24 iterates without converging gives R1 or
+  X1 **"not readable (run)"**. The attempt then reads "not readable (run)", unless an earlier step below decides it.
+- **The order of the steps:**
+  1. I → "not readable (identity)";
+  2. M0 or S0 → "not readable (probe identity)";
+  3. X0 → "not readable (construction)";
+  4. S1, S3 or S4 → "not the transition";
+  5. X1 "not converged in 24" → "not the transition";
+  6. R1 or X1 "not readable (run)";
+  7. then the labels of §3.4 and (a).
+- **The counts.**
+  - A switch across U = 0 is a pair of consecutive iterates whose limiting-segment branch (the W4b-2q review's
+    `wet_branch`: "U = 0" | "S = 0" | "physical") changes into or out of "U = 0". A change between "S = 0" and "physical" is
+    not one.
+  - "From it 2" counts the pairs (i, i + 1) with i ≥ 2, as record §10.1 counted them.
+  - "R's last 8 iterates" are iterates 16–23, which make 7 pairs.
+
+**Deviation 2 (2026-10-16, at B, before any native run or reading): X0's first clause and S4's far term, restricted to
+segment j. My registration error.**
+- **The defect.** M36 is a coupler-wide setting, so in S "area" changes every segment at U = 0, not segment j alone. At
+  x_ref (the archived iterate 7) segment j is not the only one at U = 0. The others are, read from `iterates.json` (`u_sum`)
+  as inputs, not readings:
+  - K62: segments 10–13;
+  - K68: 7–14;
+  - C64: 9–12;
+  - C66: 9–14;
+  - C71: 8–13.
+
+  So, as registered:
+  - X0 clause 1 (the whole "area" record at −δ equals the registered one) fails by construction, and X would read "not
+    readable (construction)" on every attempt for a reason that is no defect of M36;
+  - S4's J_Ψ^A = |Ψ^A(+δ1) − Ψ(−δ1)| mixes the other segments' rule change, at fixed V_j, into the continuity across V_thr,j.
+
+  The mock test caught it (`test_M36_area_E_is_continuous_across_V_thr_where_registered_jumps`: every mock segment sits at
+  U = 0).
+- **The restatement:**
+  - **X0 clause 1:** at every −δ point, segment j's own quantities under "area" equal the registered ones bit for bit:
+    - its `detail` entry (the rule label apart);
+    - E_proposal, Ew_proposal, Ed_proposal and F_proposal;
+    - wet_frac, contact, contact_dry, s_sum and u_sum.
+
+    A segment's proposal depends only on its own trial volume and far pressures. The network-coupled fields (V_mid_out,
+    the accepted E, the residual) differ by design.
+  - **S4:**
+    - J_E^A = |E_j^A(+δ1) − E_j^A(−δ1)|. It equals the registered form when the restated clause 1 holds, since then
+      E_j^A(−δ1) = E_j(−δ1).
+    - J_Ψ^A = |Ψ_j^A(+δ1) − Ψ_j^A(−δ1)|, the "area" map across V_thr,j, from the coupled "area" ±δ1 evaluations that §2.3
+      already registers.
+    - The thresholds (0.01·J_E, 0.1·tol_p) are unchanged.
+  - **Reported, gating nothing:**
+    - the registered form |Ψ_j^A(+δ1) − Ψ_j(−δ1)|;
+    - Ψ_j^A(−δ1) − Ψ_j(−δ1), the effect of the other segments' rule at fixed V_j;
+    - the number of other segments at U = 0 at x_ref.
+- **Unchanged:** X0 clauses 2 and 3 (segment j at +δ), S1–S3, the evaluations and their order, and X itself. X's replays
+  apply "area" to every segment, as M36 is registered.

@@ -207,7 +207,7 @@ class Coupler:
                  h_ae_f=H_AE_SAND, exchange_correction=False, mapping="band", submodel_dt_frac=1.0 / 64,
                  elevation=False, picard=None, feedback=None, archive_iterates=False, prescribed=None, capacity_law="registered",
                  supply=None, min_chunk_frac=None, footprint_sealed=False, contact="lumped", drywells=None, sump_rain_frac=None,
-                 spill_chain=False, water_limited=False, correction_wall="mean", wet_gain_diag=False):
+                 spill_chain=False, water_limited=False, correction_wall="mean", wet_gain_diag=False, contact_override="registered"):
         """spill_to / d_s (plan §3.4 rev. 3.1): the SIDECAR spills -- at each chunk boundary the pond above the rim
         d_s in a sump cell (after the drain) is moved to spill_to[cell] as a positive top flux over the next chunk
         and removed from the sump by an equal negative flux (a kinematic pit never overtops by itself). dt_h_fn(t)
@@ -246,7 +246,16 @@ class Coupler:
         W4b-2c M34 (prereg 2026-10-13 §2.1-2.3): correction_wall = "mean" (the availability correction's uniform wall, bit for bit)
         | "capped" (the uniform wall capped at the contact march's own step flux, its soil -> fill steps kept; the existing path where
         nothing is capped). It needs exchange_correction=True, contact 'lumped' and a sub-model. M35: wet_gain_diag = with WL, the
-        wet part's counterfactual soil -> fill volume of every empty-branch channel (`wl.wet_gain_cf`; a diagnostic on a copy)."""
+        wet part's counterfactual soil -> fill volume of every empty-branch channel (`wl.wet_gain_cf`; a diagnostic on a copy).
+        W4b-2t M36 (prereg 2026-10-15 §2.1): contact_override = the lumped contact's rule where the band has no dry thickness (U <= 0):
+        "registered" (W4b-1c deviation 6: wet = 1, bit for bit) | "area" (a diagnostic comparator: the dry model closed -- a no-flow
+        wall and far, as the override closes it -- and the wet fraction physical). "off" (deviation 6's defect: the wet fraction
+        physical and the dry model's seepage wall kept) is the probe's only (`_probe`, M37)."""
+        if contact_override not in ("registered", "area"):
+            raise ValueError(f"contact_override must be registered|area, not {contact_override!r} ('off' is the probe's only)")
+        if contact_override == "area" and (mapping != "layers" or contact != "lumped"):
+            raise ValueError("contact_override='area' needs mapping='layers' and contact='lumped'")
+        self.contact_override = contact_override
         if correction_wall not in ("mean", "capped"):
             raise ValueError(f"correction_wall must be mean|capped, not {correction_wall!r}")
         if correction_wall == "capped":
@@ -852,7 +861,8 @@ class Coupler:
             # contact (wet = 1: otherwise the dry sub-model ran on a no-flow far boundary and shed its own initial water
             # into the fill), no submerged thickness means no submerged contact
             if U <= 0.0:
-                wet = 1.0
+                if self.contact_override == "registered":             # W4b-2t M36: "area" / "off" keep the physical fraction
+                    wet = 1.0
             elif S <= 0.0:
                 wet = 0.0
             far_wet = float((s * (psi + self._off_wet)).sum() / S) if S > 0 else float("nan")
@@ -863,6 +873,17 @@ class Coupler:
                 bc = ("noflow", None)
             out[k] = (bc, wet, far_wet, far_dry, s, u)
         return out
+
+    def _dry_closed(self, ct):
+        """W4b-2t M36: the lumped dry model is closed (a no-flow wall) where the band has no dry thickness, unless the probe's
+        'off' rule runs. Under 'registered' U <= 0 implies wet = 1, so the wall is the registered one bit for bit."""
+        return self.contact_override != "off" and ct[5] is not None and float(ct[5].sum()) <= 0.0
+
+    def _dry_walls(self, ct):
+        """W4b-2t M36: the dry model's wall and far as applied -- ('noflow' if closed or wet >= 1 - 1e-12, else 'seepage';
+        'dirichlet' where far_dry is finite, else 'noflow')."""
+        wall = "noflow" if (self._dry_closed(ct) or float(ct[1]) >= 1.0 - 1e-12) else "seepage"
+        return wall, ("dirichlet" if np.isfinite(ct[3]) else "noflow")
 
     def chunk_length(self, t, t_end, q_hat, q_prev):
         """The ONE chunk length of this step (module docstring, item 0)."""
@@ -953,7 +974,7 @@ class Coupler:
                 md = self.dry[s.sid]
                 I0d, F0d = md.I_wall, md.I_far
                 S0d = md.storage
-                dry_bc = ("seepage", self.h_ae_f) if wet < 1.0 - 1e-12 else ("noflow", None)
+                dry_bc = ("noflow", None) if self._dry_walls(contacts[k])[0] == "noflow" else ("seepage", self.h_ae_f)   # W4b-2t M36
                 far_d = ("dirichlet", far_dry) if np.isfinite(far_dry) else ("noflow", None)
                 if self.water_limited:
                     md.monitor = WallMonitor(md.soil, md.A_wall, md.d_w)
@@ -1163,6 +1184,7 @@ class Coupler:
                 on_fail(err)
             raise
         prop = dict(E=E.copy(), Ew=Ew.copy(), Ed=Ed.copy(), F=F.copy())          # the PRE-correction proposal (archive schema 2)
+        part_F_prop = np.array(self._diag["part_F"], float).copy() if "part_F" in self._diag else None   # W4b-2t M37 (probe detail)
         E, Ew, Ed, F, gap_chunk, gap_after, accepted, proposed = self._correct(dt, V_mid, cts, E, Ew, Ed, F, states, res)
         V_end = res.V[-1]
         hs = None
@@ -1177,7 +1199,8 @@ class Coupler:
         if host_step:
             rvec = np.concatenate([rvec] + [(Psi_out[sid] - Psi[sid]) / tol_p for sid in Psi])
         return dict(cts=cts, E=E, Ew=Ew, Ed=Ed, F=F, states=states, wets=wets, res=res, proposal=prop, gap_chunk=gap_chunk,
-                    gap_after=gap_after, accepted=accepted, proposed=proposed, hs=hs, Psi_out=Psi_out, V_mid_out=V_mid_out, rvec=rvec, tol_p=tol_p)
+                    gap_after=gap_after, accepted=accepted, proposed=proposed, hs=hs, Psi_out=Psi_out, V_mid_out=V_mid_out, rvec=rvec, tol_p=tol_p,
+                    part_F_prop=part_F_prop)
 
     def _aitken(self, om, r_prev, rvec):
         """The Aitken weight with the loop's clamp (W4b-2e M30: feedback['clamp']; absent: aitken_omega's own, bit-identical)."""
@@ -1193,13 +1216,30 @@ class Coupler:
         booked: no iterate archived or emitted, no chunk committed, no series row, no ledger; the sub-models and the host are
         left at the chunk start -- after a failed evaluation too (review 2026-10-12 §4: the host is restored, its run files
         stay on disk, and the evaluation's own exception is raised, a failed restore attached as a note). `probe.index` counts
-        the evaluations that reached the iterate, failed ones included. Returns fn's value."""
+        the evaluations that reached the iterate, failed ones included. Returns fn's value.
+        W4b-2t M37 (prereg 2026-10-15 §2.2): evaluate(..., override=None) runs that one evaluation under contact_override = override
+        ('registered' | 'area' | 'off'; None = the coupler's own, bit-identical to W4b-2e's evaluate) and restores the coupler's own
+        setting after it, after a failed evaluation too; each probe record gains `detail` (`_probe_detail`; loop records have
+        none), and info gains U_of(k, V) = the band's dry thickness of segment k at volume V by `layer_weights` (a pure read)."""
         net = self.net
         n_far = sum(np.asarray(v).size for v in Psi0.values())
         names = self._resid_names(Psi0, net.n + n_far)
         count = [0]
 
-        def evaluate(V_mid, Psi, host=True):
+        def evaluate(V_mid, Psi, host=True, override=None):
+            if override not in (None, "registered", "area", "off"):
+                raise ValueError(f"probe override must be None|registered|area|off, not {override!r}")
+            if override in ("area", "off") and (self.mapping != "layers" or self.contact != "lumped"):
+                raise ValueError(f"probe override {override!r} needs mapping='layers' and contact='lumped'")
+            own = self.contact_override                                   # W4b-2t M37: restored after this evaluation
+            rule = own if override is None else override
+            try:
+                self.contact_override = rule
+                return _evaluate(V_mid, Psi, host, rule)
+            finally:
+                self.contact_override = own
+
+        def _evaluate(V_mid, Psi, host, rule):
             if host and snap is None:
                 raise ValueError("a host evaluation needs feedback host=True (the chunk-start host snapshot)")
             Vm = np.array(V_mid, float).copy()
@@ -1207,6 +1247,8 @@ class Coupler:
                 raise ValueError(f"V_mid has shape {Vm.shape}, not ({net.n},)")
             Ps = {sid: np.array(Psi[sid] if sid in Psi else Psi[str(sid)], float).copy() for sid in Psi0}
             self._restore_submodels(states0)
+            store0 = {kk: (float(self.subs[sg.sid].storage), (float(self.dry[sg.sid].storage) if sg.sid in self.dry else None))
+                      for kk, sg in enumerate(net.segments) if sg.sid in self.subs and sg.sid not in self.drywells and self.contact == "lumped"}
             index = count[0]
             count[0] += 1
             try:
@@ -1214,6 +1256,7 @@ class Coupler:
                 rec = self._iterate_record(self._resid_names(Ps, x["rvec"].size), k, 0, 0, t, dt, inflow, Vm, Ps, x["V_mid_out"],
                                            x["Psi_out"], x["rvec"], x["tol_p"], None, x["E"], x["Ew"], x["Ed"], x["F"], x["accepted"],
                                            x["gap_chunk"], x["wets"], x["cts"], x["res"], x["hs"], cells_all, proposal=x["proposal"])
+                rec["detail"] = self._probe_detail(x, store0, dt, rule)
             except BaseException as err:
                 if host:                         # review 2026-10-12 §4: a failed evaluation leaves the host at the chunk start too
                     try:
@@ -1226,12 +1269,44 @@ class Coupler:
                 self.host.restore(snap, reason="probe")
             return rec
 
+        def U_of(kk, Vv):
+            keep = (getattr(self, "_off_wet", None), getattr(self, "_off_dry", None))
+            try:
+                return float(self.layer_weights(net.segments[int(kk)], float(Vv))[1].sum())
+            finally:
+                self._off_wet, self._off_dry = keep
+
         info = dict(k=int(k), t=float(t), dt=float(dt), rain=float(r), V=np.array(V, float).copy(), inflow=np.array(inflow, float).copy(),
                     Psi0={sid: np.array(v, float).copy() for sid, v in Psi0.items()}, names=list(names), names_local=list(names[:net.n]))
+        if self.mapping == "layers":                                      # W4b-2t M37
+            info["U_of"] = U_of
         try:
             return fn(evaluate, info)
         finally:
             self._restore_submodels(states0)
+
+    def _probe_detail(self, x, store0, dt, rule):
+        """W4b-2t M37 (prereg 2026-10-15 §2.2): per segment with a lumped contact (None elsewhere) -- the wet contact's kind and head;
+        wet, S, U, far_wet, far_dry; the dry model's wall and far as applied (`_dry_walls`); the wet and dry models' storage per unit
+        axial length at the chunk start (S_w0, S_d0) and after the evaluation (S_w1, S_d1: after the availability correction); L;
+        the PRE-correction Ew, Ed and the far rates of the wet and dry models (F_wet, F_dry, m^3/d); and the rule used."""
+        f = lambda v: (float(v) if v is not None and np.isfinite(v) else None)
+        cts, prop, pF = x["cts"], x["proposal"], x["part_F_prop"]
+        seg = [None] * self.net.n
+        for kk, sg in enumerate(self.net.segments):
+            if kk not in cts or kk not in store0 or cts[kk][5] is None:
+                continue
+            bc, wet, fw, fd, sk, uk = cts[kk]
+            dry = self.dry.get(sg.sid)
+            o = self.part_slices[kk].start
+            wall, far = self._dry_walls(cts[kk])
+            seg[kk] = dict(kind=bc[0], head=f(bc[1]), wet=float(wet), S=float(sk.sum()), U=float(uk.sum()), far_wet=f(fw), far_dry=f(fd),
+                           dry_wall=(wall if dry is not None else None), dry_far=(far if dry is not None else None),
+                           S_w0=store0[kk][0], S_w1=float(self.subs[sg.sid].storage), S_d0=store0[kk][1],
+                           S_d1=(float(dry.storage) if dry is not None else None), L=float(sg.L),
+                           Ew=float(prop["Ew"][kk]), Ed=float(prop["Ed"][kk]), F_wet=float(pF[o] / dt),
+                           F_dry=(float(pF[o + 1] / dt) if dry is not None else None))
+        return dict(override=rule, seg=seg)
 
     def _correct(self, dt, V, cts, E, Ew, Ed, F, states, res):
         """The availability correction (W4b-1): where the network could not give up what the sub-model proposed, the
@@ -1575,7 +1650,8 @@ class Coupler:
                    correction_applied=(None if proposal is None else bool(np.any(np.asarray(proposal["E"]) != np.asarray(E)))),
                    wet_frac=[float(x) for x in wets], s_sum=[float(x) for x in self._diag["s_sum"]], u_sum=[float(x) for x in self._diag["u_sum"]],
                    contact=[(cts[kk][0][0] if kk in cts else None) for kk in range(net.n)],
-                   contact_dry=[(("seepage" if wets[kk] < 1.0 - 1e-12 else "noflow") if (kk in cts and net.segments[kk].sid in self.dry) else None) for kk in range(net.n)],
+                   contact_dry=[(("noflow" if (self._dry_closed(cts[kk]) or wets[kk] >= 1.0 - 1e-12) else "seepage")        # W4b-2t M36
+                                 if (kk in cts and net.segments[kk].sid in self.dry) else None) for kk in range(net.n)],
                    network_full=bool(np.any(res.V[-1] >= net.V_max() * (1 - 1e-9))),
                    full_seg=[bool(x) for x in (np.asarray(res.V[-1]) >= net.V_max() * (1 - 1e-9))],
                    host=(None if hs is None else dict(rejected=int(hs["rejected"]), scale_index=int(hs["scale_index"]),

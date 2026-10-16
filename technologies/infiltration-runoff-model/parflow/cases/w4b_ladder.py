@@ -1088,7 +1088,7 @@ def read_iterates_jsonl(path):
 def coupler_for(cfg, kind, S_drain, host, far="ring", r_out=R_OUT, refine=1.0, entry_gate=True, mapping="band", submodel_dt_frac=1.0 / 64,
                 elevation=False, profile="continuous", picard=None, drain_down=None, feedback=None, archive_iterates=False, prescribed=None,
                 capacity_law="registered", min_chunk_frac=None, contact="lumped", rain_schedule=None, extra_switches=(), chain_kw=None,
-                water_limited=False, correction_wall="mean", wet_gain_diag=False):
+                water_limited=False, correction_wall="mean", wet_gain_diag=False, contact_override="registered"):
     """The coupled run's Coupler on `host` (run_coupled's construction; W4b-1e M21 builds its fixed-history coupler here with
     `prescribed`, so the two cannot drift apart). Returns (coupler, net, chain info, rain, drain_down?). W4b-2 B1:
     `rain_schedule` ((t0, t1, rate), ...) replaces the single storm (None: `rain_of`, switch [STORM], bit-identical);
@@ -1115,7 +1115,8 @@ def coupler_for(cfg, kind, S_drain, host, far="ring", r_out=R_OUT, refine=1.0, e
                 contact=contact,                                          # W4b-1g K1 ('lumped' = the recorded runs)
                 drywells=info.get("drywells"),                            # W4b-2 M5 (None = no drywell)
                 water_limited=water_limited,                              # W4b-2w M32 (False = the registered contact)
-                correction_wall=correction_wall, wet_gain_diag=wet_gain_diag)   # W4b-2c M34 / M35 ("mean" / False = before them)
+                correction_wall=correction_wall, wet_gain_diag=wet_gain_diag,   # W4b-2c M34 / M35 ("mean" / False = before them)
+                contact_override=contact_override)                        # W4b-2t M36 ("registered" = the recorded runs)
     return c, net, info, rain, dd
 
 
@@ -1124,7 +1125,7 @@ def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, ent
                 archive_iterates=False, checkpoints=False, start=None, src_dir=None, schedule=None, t_end=None, host_tol_factor=1.0,
                 ic=None, capacity_law="registered", min_chunk_frac=None, contact="lumped", rain_schedule=None, extra_switches=(),
                 top_cells=None, chain_kw=None, incremental=False, stop_flagged=None, wall_cap_s=None, stop_t=None, log_header=None, probe=None,
-                water_limited=False, probe_attempt=0, correction_wall="mean", wet_gain_diag=False):
+                water_limited=False, probe_attempt=0, correction_wall="mean", wet_gain_diag=False, contact_override="registered"):
     """One coupled run (prereg §2): the pond-only drain with the ladder, the adaptive chunk on the extrapolated
     inflow with the 5 % margin, snapped to the rain switch, one clock; the chain with the two-part wall and the
     exchange correction; the far-field option `far` (ring | kernel | ring_uniform | ring_1m). `refine` scales the
@@ -1143,7 +1144,7 @@ def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, ent
     W4b-2e M31: `probe` = fn(evaluate, info) is handed to Coupler.run (the map probe at the first chunk's attempt 0); the run
     books nothing and run_coupled returns (dict(probe=fn's value, wall_s), None, host) with no archive written.
     W4b-2w: `water_limited` (M32) is handed to the Coupler; `probe_attempt` to Coupler.run (the probe at that attempt).
-    W4b-2c: `correction_wall` (M34) and `wet_gain_diag` (M35) are handed to the Coupler."""
+    W4b-2c: `correction_wall` (M34) and `wet_gain_diag` (M35) are handed to the Coupler. W4b-2t: `contact_override` (M36)."""
     if probe is not None and (incremental or checkpoints or top_cells is not None):
         raise ValueError("probe= books nothing: no incremental stream, checkpoints or top-cell series")
     if incremental and not archive_iterates:
@@ -1156,7 +1157,7 @@ def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, ent
                                          drain_down=drain_down, feedback=feedback, archive_iterates=archive_iterates, capacity_law=capacity_law,
                                          min_chunk_frac=min_chunk_frac, contact=contact, rain_schedule=rain_schedule,
                                          extra_switches=extra_switches, chain_kw=chain_kw, water_limited=water_limited,
-                                         correction_wall=correction_wall, wet_gain_diag=wet_gain_diag)
+                                         correction_wall=correction_wall, wet_gain_diag=wet_gain_diag, contact_override=contact_override)
     t_end = (T_DD if dd else T_END) if t_end is None else float(t_end)
     storm_end = STORM if rain_schedule is None else schedule_end(rain_schedule)
     on_start = None
