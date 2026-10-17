@@ -564,4 +564,48 @@ persists, that separates numerical robustness from physical adequacy (W4b-2t rec
 
 ## 7. Deviations
 
-None yet. B's mock parameters q, n_on and n_off (§2.4) are logged here before L runs.
+**Deviation 1 (2026-10-17, at B, before L runs): the mock's parameters (§2.4).**
+- **The values:** q = 0.6 m³/d per segment, n_on = 8, n_off = 10. That is 18 chunks of T.DT = 1/288 d, from V0 = 0.75 V_max.
+- **How they were set.** Each trial ran the "registered"/inactive mock (§2.4) and was read only through each segment's retained
+  u_sum pattern. Nothing else of these runs was looked at, apart from the wall time (3.2–4.8 s per chunk). The trials:
+  - q 0.1, n_on 8, 12 chunks: no segment closed;
+  - q 0.3, n_on 8, 14 chunks: segments 0–17 closed on chunk 7 only (1 chunk), and segment 18 never closed;
+  - q 0.6, n_on 8, 14 chunks: every segment was open on chunks 0–1, closed on 2–10 and open on 11–13 (3 chunks);
+  - q 0.6, n_on 8, 18 chunks (the values taken): every segment was open on chunks 0–1, closed on 2–10 (9 chunks) and open on
+    11–17 (7 chunks).
+- **Why n_off is 10, not 6.** It gives margin on the reopening. Under "area", the closed wet area is below 1, so the fill can
+  drain more slowly and reopen later.
+- **The sweep (L1) runs on the L mock.** That is FEEDBACK_1D at on_limit "flag", not `_mk`'s `dict(host=True)`, whose default is
+  on_limit "halve".
+  - The probe evaluates at attempt 0, where on_limit does not act. So its points are those of W4b-2t's construction.
+  - L reports the reproduction of W4b-2t record §8.1's Ed(V_thr − 1e-10) = −3.721382977323e-4 m³/d on the wet/dry prep. This
+    is a check, not a gate.
+
+**Deviation 2 (2026-10-17, at B, before L and W): the build's reading of the registered text.** No gate, tolerance or
+threshold changes.
+- **(a) W-C's "the coupled header" (§2.3)** means the run's configuration keys in `run_coupled`'s out:
+  - mapping, submodel_dt_frac, refine, elevation, host_tol_factor, capacity_law, min_chunk_frac, contact, seal_footprint,
+    profile, picard, drain_down and t_end;
+  - not its results (the wall time, the volumes);
+  - `run_coupled`'s out has no contact_override key. W's record carries it as its own field, which is excluded from the
+    comparison.
+- **(b) W-I1.**
+  - Clause 2 compares every per-boundary series of C2's `coupled.npz` in rows 0–62, the lane series along their time axis
+    included. It also compares the host's ledger rows of chunks 0–61.
+  - Clause 4 also covers any dump-retry deck of c0062a0 (c0062a0d<n>). It requires the same set of evaluations on both sides.
+- **(c) M38's reader** is the FO coupler as `coupler_for` builds it, with K's options and C2's feedback set to host=False. It sits
+  on W4b-1f's `FieldHost`, a pressure reader with no snapshot or restore. Nothing is advanced: the reader only restores states,
+  reads `.storage` and evaluates `layer_weights`.
+- **(d) L0's active clause** is read per active run:
+  - segment 0's first qualifying cycle has Ed < 0 on the chunk before its closure and on its reopening chunk. A qualifying cycle
+    is a closure, then ≥ 3 closed chunks, a reopening and ≥ 3 open chunks;
+  - and ≥ 1 segment meets the same condition.
+- **(e) When a dry wall counts as active.** For a stall (§3.1) and for F (§2.5), it is active when Ed or Ed_proposal ≠ 0 at any
+  of the limiting segment's iterates off U = 0 in that attempt. This is W4b-2t's `dry_wall_activity` criterion.
+- **(f) A6.** The nb terms and the host domain residual come from W4b-2a's reader books, which need no meter. So they are read
+  whether or not A5 passes. Only the c_R terms wait for A5.
+- **(g) P13.** The subsurface intake is the OBS items ii_in + iii_in in total: the common partition's gross in, W4b-2q's (ii) +
+  (iii) gross in.
+- **(h) F's effect** is read on the increments after t_kf, because before t_kf the continuation is W itself.
+- **(i) A check added at B.** E's readers run on C2's archive and reproduce F2 and F4. M38's identity is not computed there: it is
+  L5's.
