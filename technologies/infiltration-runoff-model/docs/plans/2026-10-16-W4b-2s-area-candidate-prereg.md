@@ -19,6 +19,9 @@ Step 5 (the numerical qualification gap) is not in this package.
 - then run one full storm window against C2, with the same host tolerance (×0.01) and K_fo's chunk schedule.
 
 **Status:** FINAL when committed. Deviations go in §7 before the affected gate or reading is evaluated.
+- **Landed 2026-10-17** (`validation/sanity/W4b-2s_area_candidate__2026-10-17.md`). L reads "proceed": the contract holds,
+  the mock does not resolve a stall, and L5 passes. W reaches t_b with no flag (C2: 64, 66, 71), and W-C and W-I1 pass. The
+  acceptance reads "accepted". P1–P15 all hit. No dry wall was active on W, so the stated switch is untested on native states.
 
 **Label.** W4b-2s ("the area candidate").
 - The candidate is M36 "area" (`Coupler(contact_override="area")`, a88dd4d), unchanged. In W4b-2t it was a diagnostic
