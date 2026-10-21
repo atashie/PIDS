@@ -22,6 +22,8 @@ Step 5 (the numerical qualification gap) is not in this package.
 - **Landed 2026-10-17** (`validation/sanity/W4b-2s_area_candidate__2026-10-17.md`). L reads "proceed": the contract holds,
   the mock does not resolve a stall, and L5 passes. W reaches t_b with no flag (C2: 64, 66, 71), and W-C and W-I1 pass. The
   acceptance reads "accepted". P1–P15 all hit. No dry wall was active on W, so the stated switch is untested on native states.
+- **Codex review integrated 2026-10-18** (record §11). The result and every gate stand. The switch's wall part (Ed) was 0
+  throughout W. Its far part (F_dry) acted on the open side of all 30 closures and 30 reopenings (§2.1 (d) note).
 
 **Label.** W4b-2s ("the area candidate").
 - The candidate is M36 "area" (`Coupler(contact_override="area")`, a88dd4d), unchanged. In W4b-2t it was a diagnostic
@@ -189,6 +191,9 @@ fraction** (W4b-2t record §8.4).
 **(d) The stated switch.** At V_thr, (c) changes to (b).
 - Ed changes from Ed(U → 0+) to 0, and F_dry from F_dry(U → 0+) to 0.
 - The switch is exactly 0 where the dry wall is inactive, that is, where the wall soil is drier than h_ae,f.
+  - *Review note 2026-10-18 (no rule changed):* this holds for Ed only. F_dry switches at an inactive wall too: −0.0345 to
+    −0.0084 m³/d on the open side of every native closure and reopening of W, and 2.93e-3 m³/d on the inactive mock (record
+    §3.2, §11.1). F_dry advances the dry model only, and no host cell receives it. P7 and A10 registered Ed, and stand.
 - Where the wall is active, the total exchange jumps by |Ed(U → 0+)|. The W4b-2t mock shows 3.72e-4 m³/d (W4b-2t record
   §8.1).
 - **So the candidate's contact law is not continuous,** and this package does not call it continuous.

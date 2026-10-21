@@ -641,3 +641,104 @@ def test_the_E_readers_reproduce_C2s_registered_facts():
     assert all(x["pass_"] for x in a6) and all(abs(x["nb_total"]) <= 2.5e-14 for x in a6)
     m28, parts = s.m28_of(z)
     assert m28["passes"] and abs(m28["E"] - 1.8e-12) < 1e-13 and parts["max_abs_diff_m3"] <= 1.6e-18 + 1e-19
+
+
+# ---- 7. the review (validation/sanity/W4b-2s_critical_review__2026-10-18.md): archive-only readers, written before the code ----
+def test_review_the_switch_parts_report_the_wall_and_the_far_apart():
+    """Review §2: the dry wall (Ed) and the dry far boundary (F_dry) are separate parts of the closure; a zero wall does not make
+    the far zero."""
+    s = _s()
+    inp = _syn_inp()
+    sp = s.switch_parts(inp, s.ledger(inp), k_first=2)
+    dt = np.diff(T_SYN)
+    w, f = sp["wall"], sp["far"]
+    assert w["closures"] == dict(n=1, nonzero=1, min=-1e-4, max=-1e-4, max_abs=1e-4)
+    assert w["reopenings"] == dict(n=1, nonzero=1, min=-2e-4, max=-2e-4, max_abs=2e-4)
+    assert f["closures"]["nonzero"] == 1 and f["closures"]["max"] == 3e-5 and f["reopenings"]["min"] == 4e-5
+    assert abs(w["integrated_m3"] - float((inp["Ed"] * dt[:, None]).sum())) <= 1e-20
+    assert abs(f["integrated_m3"] - float(inp["F_dry_vol"].sum())) <= 1e-20
+    assert abs(f["integrated_before_m3"] - float(inp["F_dry_vol"][:2].sum())) <= 1e-20
+    assert w["integrated_closed_m3"] == 0.0 and f["integrated_closed_m3"] == 0.0 and w["active_closed"] == 0 and f["active_closed"] == 0
+    assert w["active_open"] == 3 and f["active_open"] == 9
+    z = copy.deepcopy(inp)                                                 # an inactive wall: the far still exchanges
+    z["Ed"][:] = 0.0
+    z["Q_dry"][:] = 0.0
+    sz = s.switch_parts(z, s.ledger(z), k_first=2)
+    assert sz["wall"]["closures"]["nonzero"] == 0 and sz["wall"]["reopenings"]["nonzero"] == 0 and sz["wall"]["integrated_m3"] == 0.0
+    assert sz["far"]["closures"]["nonzero"] == 1 and sz["far"]["reopenings"]["nonzero"] == 1 and sz["far"]["integrated_m3"] > 0.0
+    b = copy.deepcopy(inp)                                                 # a closed model's far exchanging is counted, not hidden
+    b["F_dry_vol"][2, 0] = 1e-9
+    sb = s.switch_parts(b, s.ledger(b), k_first=2)
+    assert sb["far"]["active_closed"] == 1 and sb["far"]["integrated_closed_m3"] == 1e-9
+
+
+def test_review_the_reweighting_profile():
+    """Review §3: the signed cumulative R_k before the intervention, at the marks and at the end; |R| summed; the sign changes."""
+    s = _s()
+    t = np.array([0.0, 0.1, 0.2, 0.3, 0.4, 0.5])
+    R = [[1.0e-3, 0.0], [2.0e-3, 1.0e-3], [-1.0e-3, 0.0], [-4.0e-3, -1.0e-3], [1.0e-3, 0.0]]
+    rp = s.reweighting_profile(dict(R=R), t, k_first=2, marks=(0.3, 0.5))
+    cum = [0.0, 1e-3, 4e-3, 3e-3, -2e-3, -1e-3]
+    assert abs(rp["before_first"] - 4e-3) <= 1e-18 and rp["k_first"] == 2
+    assert abs(rp["at"]["0.3"] - 3e-3) <= 1e-18 and abs(rp["at"]["0.5"] - cum[5]) <= 1e-18 and abs(rp["total"] - cum[5]) <= 1e-18
+    assert abs(rp["abs_total"] - 11e-3) <= 1e-18
+    assert abs(rp["max"] - 4e-3) <= 1e-18 and rp["argmax_boundary"] == 2 and abs(rp["min"] + 2e-3) <= 1e-18 and rp["argmin_boundary"] == 4
+    assert rp["sign_changes"] == 1
+    assert s.reweighting_profile(dict(R=R), t, k_first=9, marks=(0.25,))["before_first"] is None
+    assert s.reweighting_profile(dict(R=R), t, k_first=2, marks=(0.25,))["at"]["0.25"] is None
+
+
+def test_review_the_reopening_memory():
+    """Review §3: per closed interval, the duration, the storage, the wall and far cells' psi, the open-side far pressure and
+    rates; the profiles apart."""
+    s = _s()
+    inp = _syn_inp()
+    rows, prof = s.reopening_memory(inp, s.ledger(inp))
+    assert len(rows) == 1
+    x = rows[0]
+    assert (x["seg"], x["start"], x["end"], x["chunks"]) == (0, 1, 4, 3) and abs(x["days"] - 0.03) <= 1e-15
+    assert x["psi_wall_close"] == -0.1 and x["psi_wall_open"] == -0.15 and abs(x["dpsi_wall"] + 0.05) <= 1e-15
+    assert x["psi_far_cell_close"] == -0.3 and x["psi_far_cell_open"] == -0.25 and abs(x["dpsi_max"] - 0.05) <= 1e-15
+    assert x["psi_far_dry_before"] == -0.6 and x["psi_far_dry_reopen"] == -0.6
+    assert x["Ed_before"] == -1e-4 and x["F_dry_before"] == 3e-5 and x["Ed_reopen"] == -2e-4 and x["F_dry_reopen"] == 4e-5
+    assert x["S_d_close"] == x["S_d_open"] == 0.105 and x["L_dS"] == 0.0
+    assert sorted(prof) == ["s0_k1_close", "s0_k4_open"] and list(prof["s0_k4_open"]) == [-0.15, -0.2, -0.25]
+    inp["U"][:, 1] = [0.0, 0.0, 0.2, 0.2, 0.0, 0.0]                         # from the start and open-ended: not read
+    rows2, _ = s.reopening_memory(inp, s.ledger(inp))
+    assert [(x["seg"], x["start"]) for x in rows2] == [(0, 1)]
+
+
+def test_review_the_residual_split():
+    s = _s()
+    ch = [dict(k=0, resid_max=0.5), dict(k=1, resid_max=0.94), dict(k=2, resid_max=0.3), dict(k=3, resid_max=0.7)]
+    assert s.resid_split(ch, k_first=2) == dict(max=0.94, at=1, max_from=0.7, at_from=3, k_first=2)
+
+
+def test_review_reproduces_the_reviewed_archive_values():
+    """Review §2 and §3 from W's and C2's archives (read only)."""
+    s = _s()
+    if not os.path.exists(os.path.join(s.OUT, "W", "coupled.npz")):
+        pytest.skip("W's archive is absent")
+    out = {}
+    for nm, wd, rule in (("W", os.path.join(s.OUT, "W"), "area"), ("C2", s.SRC_C2, "registered")):
+        inp, _J, _z = s.archive_inputs(wd, s.fo_reader(rule))
+        led = s.ledger(inp)
+        out[nm] = (s.switch_parts(inp, led, k_first=s.C2_FIRST_U0[0]), s.reweighting_profile(led, inp["t"], s.C2_FIRST_U0[0], marks=s.ENDPOINTS),
+                   s.reopening_memory(inp, led)[0])
+    spW, rpW, rmW = out["W"]
+    spC, rpC, _ = out["C2"]
+    for sp in (spW, spC):
+        assert sp["wall"]["integrated_m3"] == 0.0 and sp["wall"]["closures"]["nonzero"] == 0 and sp["wall"]["reopenings"]["nonzero"] == 0
+        assert sp["far"]["closures"] == dict(sp["far"]["closures"], n=30, nonzero=30) and sp["far"]["reopenings"]["nonzero"] == 30
+        assert sp["far"]["active_closed"] == 0
+    assert abs(spW["far"]["closures"]["min"] + 0.034532) < 5e-7 and abs(spW["far"]["closures"]["max"] + 0.012483) < 5e-7
+    assert abs(spW["far"]["reopenings"]["max"] + 0.008384) < 5e-7
+    assert abs(spW["far"]["integrated_m3"] + 91.367e-3) < 5e-7 and abs(spC["far"]["integrated_m3"] + 91.537e-3) < 5e-7
+    assert spW["far"]["integrated_before_m3"] == spC["far"]["integrated_before_m3"]
+    e4 = str(s.ENDPOINTS[3])                                               # 0.208320 d, the review's 'before the intervention first matters'
+    assert abs(rpW["at"][e4] - 15.016e-3) < 5e-7 and rpW["at"][e4] == rpC["at"][e4]
+    assert rpW["before_first"] == rpC["before_first"] and abs(rpW["before_first"] - 14.783e-3) < 5e-7      # the start of chunk 62
+    assert abs(rpW["at"][str(s.T_A)] - 14.161e-3) < 5e-7 and abs(rpC["at"][str(s.T_A)] - 12.558e-3) < 5e-7
+    assert abs(rpW["total"] + 21.002e-3) < 5e-7 and abs(rpC["total"] + 27.685e-3) < 5e-7
+    assert abs(rpW["abs_total"] - 55.311e-3) < 5e-7 and abs(rpC["abs_total"] - 64.464e-3) < 5e-7
+    assert len(rmW) == 30 and abs(max(x["dpsi_max"] for x in rmW) - 148.746) < 5e-4

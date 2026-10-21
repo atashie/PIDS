@@ -11,6 +11,7 @@ bounded diagnostic (F, only if W flags); H1's meter on W (M); the acceptance and
     M        H1's construction on W's accepted chunks; M-I1, M-I2 (§2.6)                              -> W4b2s_M.json (+ M_W_meter.npz)
     E        the acceptance A1-A10 (§3.4) and the sensitivity W - C2 (§3.5)                           -> W4b2s_E.json (+ W4b2s_E_histories.npz)
     summary  the predictions P1-P15 (§3.6)                                                           -> W4b2s_gates.json
+    review   Codex's review (2026-10-18), archive only: the wall and far switches apart, R_k, reopening memory -> W4b2s_review.json
 
 M38 (§2.2) is the package's one new construction: a read-only ledger over a run's checkpoints, coupled.npz and iterates. No
 coupler, host or ladder code changes. Read only: W4b-2q's C2 and its JSONs; K_fo's coupled.npz (the forced schedule). Every run
@@ -1503,6 +1504,128 @@ def stage_E(out, log=print):
         f"C2 reproduces ({len(mism)} mismatches); {rec['wall_s']:.0f} s")
 
 
+
+# ==== the review (validation/sanity/W4b-2s_critical_review__2026-10-18.md): archive-only readers -- pure ========================
+def _side(xs, key):
+    v = [float(x[key]) for x in xs]
+    return dict(n=len(v), nonzero=sum(1 for x in v if x != 0.0), min=(min(v) if v else None), max=(max(v) if v else None),
+                max_abs=(max(abs(x) for x in v) if v else None))
+
+
+def switch_parts(inp, led, k_first):
+    """Review §2: the closure's two dry parts apart. The WALL (Ed) enters the host and network solves (`_host_step`); the FAR
+    boundary (F_dry) advances the dry sub-model only and is placed in no host cell. Per closure and reopening, the open side's
+    rate (M38's transitions); over the run, the integrated volumes [m^3] (all, before chunk k_first, on closed segment-chunks)
+    and the active segment-chunks, open and closed."""
+    closed = np.asarray(led["closed"], bool)
+    n = closed.shape[0]
+    dt = np.diff(np.asarray(inp["t"], float))[:n]
+    tr = led["transitions"]
+
+    def part(key, vol):
+        vol = np.asarray(vol, float)[:n]
+        nz = vol != 0.0
+        return dict(closures=_side(tr["closures"], key), reopenings=_side(tr["reopenings"], key), integrated_m3=float(vol.sum()),
+                    integrated_before_m3=float(vol[:k_first].sum()), integrated_closed_m3=float(vol[closed].sum()),
+                    active_open=int((nz & ~closed).sum()), active_closed=int((nz & closed).sum()))
+    return dict(wall=part("Ed_open", np.asarray(inp["Ed"], float)[:n] * dt[:, None]), far=part("F_dry_open", inp["F_dry_vol"]), k_first=int(k_first))
+
+
+def reweighting_profile(led, t, k_first, marks=()):
+    """Review §3: M38's unbooked re-weighting summed over the segments, cumulative at the chunk boundaries: at the start of chunk
+    k_first (before the intervention first matters), at the marks, at the end; |R| summed; the extremes; the sign changes."""
+    R = np.asarray(led["R"], float)
+    cum = np.concatenate([[0.0], np.cumsum(R.sum(axis=1))])
+    t = np.asarray(t, float)
+    at = {}
+    for m_ in marks:
+        hit = np.flatnonzero(np.abs(t[:cum.size] - m_) <= r.EPS_T)
+        at[str(m_)] = float(cum[int(hit[0])]) if hit.size else None
+    sg = np.sign(cum[cum != 0.0])
+    return dict(k_first=int(k_first), before_first=(float(cum[k_first]) if k_first < cum.size else None), at=at, total=float(cum[-1]),
+                abs_total=float(np.abs(R).sum()), max=float(cum.max()), argmax_boundary=int(np.argmax(cum)), min=float(cum.min()),
+                argmin_boundary=int(np.argmin(cum)), sign_changes=int((sg[1:] != sg[:-1]).sum()), cum=cum.tolist())
+
+
+def reopening_memory(inp, led):
+    """Review §3: per closed interval that has a closure and a reopening, both checkpointed: its duration, the dry storage, the
+    wall cell's and the far cell's psi at the closure and the reopening, max |dpsi|; the open side's far pressure (psi_far_dry) and
+    rates (Ed, F_dry) on the chunk before the closure and on the reopening chunk. The profiles are returned apart (for an npz)."""
+    psi_d, pfd = np.asarray(inp["psi_d"], float), np.asarray(inp["psi_far_dry"], float)
+    Ed, Fd = np.asarray(inp["Ed"], float), np.asarray(inp["F_dry"], float)
+    rows, prof = [], {}
+    for x in led["transitions"]["intervals"]:
+        if x["from_start"] or x["open_end"] or x["S_d_open"] is None:
+            continue
+        j, s0, e0 = x["seg"], x["start"], x["end"]
+        pc, po = psi_d[s0][j], psi_d[e0][j]
+        rows.append(dict(seg=j, start=s0, end=e0, chunks=x["chunks"], days=x["days"], S_d_close=x["S_d_close"], S_d_open=x["S_d_open"], L_dS=x["L_dS"],
+                         psi_wall_close=float(pc[0]), psi_wall_open=float(po[0]), dpsi_wall=float(po[0] - pc[0]), psi_far_cell_close=float(pc[-1]),
+                         psi_far_cell_open=float(po[-1]), dpsi_max=x["dpsi_max"], psi_far_dry_before=float(pfd[s0 - 1][j]),
+                         psi_far_dry_reopen=float(pfd[e0][j]), Ed_before=float(Ed[s0 - 1][j]), F_dry_before=float(Fd[s0 - 1][j]),
+                         Ed_reopen=float(Ed[e0][j]), F_dry_reopen=float(Fd[e0][j])))
+        prof[f"s{j}_k{s0}_close"], prof[f"s{j}_k{e0}_open"] = pc.copy(), po.copy()
+    return rows, prof
+
+
+def resid_split(chunks, k_first):
+    """Review §4: the largest accepted scaled interface residual over the run and from chunk k_first on (within the contract; not
+    an estimate of the solution error)."""
+    a = max(chunks, key=lambda x: x["resid_max"])
+    b = max((x for x in chunks if x["k"] >= k_first), key=lambda x: x["resid_max"])
+    return dict(max=a["resid_max"], at=a["k"], max_from=b["resid_max"], at_from=b["k"], k_first=int(k_first))
+
+
+def _rng(rows, key):
+    v = [x[key] for x in rows if x[key] is not None]
+    return [min(v), max(v)] if v else None
+
+
+def stage_review(out, log=print):
+    """The review's archive-only supplement: W's and C2's M38 inputs re-read from their checkpoints, coupled.npz and iterates; no
+    native run, no stage JSON rewritten. -> W4b2s_review.json (+ W4b2s_review_profiles.npz)."""
+    key = "W4b2s_review"
+    _refuse(out, key)
+    ppath = os.path.join(out, "W4b2s_review_profiles.npz")
+    if os.path.exists(ppath):
+        raise SystemExit(f"{ppath} exists (immutable)")
+    t0 = time.perf_counter()
+    E, G, W, B = (_need(out, STAGE_JSON[k]) for k in ("E", "summary", "W", "B"))
+    Ls = _L_all(out)
+    k1 = C2_FIRST_U0[0]
+    runs, prof = {}, {}
+    for nm, wd, rule in (("W", os.path.join(out, "W"), RULE), ("C2", SRC_C2, "registered")):
+        inp, _J, z = archive_inputs(wd, fo_reader(rule))
+        led = ledger(inp)
+        rows, pr = reopening_memory(inp, led)
+        prof.update({f"{nm}_{k}": v for k, v in pr.items()})
+        Vt = np.asarray(z["V_seg"], float)[:, :NROW].sum(axis=1)
+        runs[nm] = dict(switch=switch_parts(inp, led, k1), reweighting=reweighting_profile(led, inp["t"], k1, marks=ENDPOINTS),
+                        memory=dict(intervals=rows, n=len(rows), chunks=_rng(rows, "chunks"), days=_rng(rows, "days"), dpsi_max=_rng(rows, "dpsi_max"),
+                                    dpsi_wall=_rng(rows, "dpsi_wall"), psi_wall_close=_rng(rows, "psi_wall_close"), psi_wall_open=_rng(rows, "psi_wall_open"),
+                                    psi_far_dry_reopen=_rng(rows, "psi_far_dry_reopen"), F_dry_reopen=_rng(rows, "F_dry_reopen"),
+                                    max_L_dS=max((x["L_dS"] for x in rows), default=None)),
+                        identity=led["identity"], V_total=Vt.tolist())
+    VW, VC = np.asarray(runs["W"]["V_total"]), np.asarray(runs["C2"]["V_total"])
+    dV = np.abs(VW - VC)
+    fill = dict(max_abs_m3=float(dV.max()), at_boundary=int(np.argmax(dV)))
+    resid = resid_split(E["A"]["A3"]["chunks"], k1)
+    P = score_predictions(B, Ls[0] if Ls else None, Ls[-1] if Ls else None, W, E)
+    registered = dict(acceptance=acceptance_reading(E["A"], wi1=True), acceptance_landed=E["acceptance"],
+                      hits=sorted((k for k, v in P.items() if v["hit"]), key=lambda k: int(k[1:])), hits_landed=G["hits"], misses_landed=G["misses"])
+    registered["unchanged"] = bool(registered["acceptance"] == registered["acceptance_landed"] and registered["hits"] == registered["hits_landed"])
+    for nm in runs:
+        runs[nm].pop("V_total")
+    np.savez_compressed(ppath, **prof)
+    rec = dict(review="validation/sanity/W4b-2s_critical_review__2026-10-18.md", prereg=PREREG, runs=runs, fill=fill, resid=resid,
+               registered=registered, profiles=ppath, wall_s=time.perf_counter() - t0)
+    _save(out, key, rec)
+    sw = {nm: runs[nm]["switch"] for nm in runs}
+    log(f"  review: wall integrated W {sw['W']['wall']['integrated_m3']:.3g}, C2 {sw['C2']['wall']['integrated_m3']:.3g} m3; far W "
+        f"{sw['W']['far']['integrated_m3'] * 1e3:.3f} L, C2 {sw['C2']['far']['integrated_m3'] * 1e3:.3f} L; registered unchanged "
+        f"{registered['unchanged']}; {rec['wall_s']:.1f} s")
+
+
 # ---- summary ---------------------------------------------------------------------------------------------------------------------
 def stage_summary(out, log=print):
     _refuse(out, STAGE_JSON["summary"])
@@ -1516,7 +1639,8 @@ def stage_summary(out, log=print):
     log(f"  summary: L {rec['L']}; acceptance {rec['acceptance']}; hits {rec['hits']}; misses {rec['misses']}")
 
 
-STAGES = {"B": stage_B, "L": stage_L, "W": stage_W, "F": stage_F, "M": stage_M, "E": stage_E, "summary": stage_summary}
+STAGES = {"B": stage_B, "L": stage_L, "W": stage_W, "F": stage_F, "M": stage_M, "E": stage_E, "summary": stage_summary,
+          "review": stage_review}
 
 
 def main():
