@@ -1125,7 +1125,8 @@ def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, ent
                 archive_iterates=False, checkpoints=False, start=None, src_dir=None, schedule=None, t_end=None, host_tol_factor=1.0,
                 ic=None, capacity_law="registered", min_chunk_frac=None, contact="lumped", rain_schedule=None, extra_switches=(),
                 top_cells=None, chain_kw=None, incremental=False, stop_flagged=None, wall_cap_s=None, stop_t=None, log_header=None, probe=None,
-                water_limited=False, probe_attempt=0, correction_wall="mean", wet_gain_diag=False, contact_override="registered"):
+                water_limited=False, probe_attempt=0, correction_wall="mean", wet_gain_diag=False, contact_override="registered",
+                final_checkpoint=False):
     """One coupled run (prereg §2): the pond-only drain with the ladder, the adaptive chunk on the extrapolated
     inflow with the 5 % margin, snapped to the rain switch, one clock; the chain with the two-part wall and the
     exchange correction; the far-field option `far` (ring | kernel | ring_uniform | ring_1m). `refine` scales the
@@ -1144,7 +1145,11 @@ def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, ent
     W4b-2e M31: `probe` = fn(evaluate, info) is handed to Coupler.run (the map probe at the first chunk's attempt 0); the run
     books nothing and run_coupled returns (dict(probe=fn's value, wall_s), None, host) with no archive written.
     W4b-2w: `water_limited` (M32) is handed to the Coupler; `probe_attempt` to Coupler.run (the probe at that attempt).
-    W4b-2c: `correction_wall` (M34) and `wet_gain_diag` (M35) are handed to the Coupler. W4b-2t: `contact_override` (M36)."""
+    W4b-2c: `correction_wall` (M34) and `wet_gain_diag` (M35) are handed to the Coupler. W4b-2t: `contact_override` (M36).
+    W4b-2v M39: `final_checkpoint` writes one more checkpoint, c<n+1>.npz, with the end state (a stopped run's at its stop); it
+    needs `checkpoints` and no `top_cells` (prereg 2026-10-21 §8 deviation 1 (h)); default False, bit-identical."""
+    if final_checkpoint and (not checkpoints or top_cells is not None):
+        raise ValueError("final_checkpoint needs checkpoints=True and no top_cells")
     if probe is not None and (incremental or checkpoints or top_cells is not None):
         raise ValueError("probe= books nothing: no incremental stream, checkpoints or top-cell series")
     if incremental and not archive_iterates:
@@ -1191,7 +1196,8 @@ def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, ent
                     src_dir=src_dir, schedule=schedule, probe=probe, probe_attempt=probe_attempt)
         return dict(probe=got, wall_s=time.perf_counter() - t0), None, host
     res = run_logged(c, ilog, t_end=t_end, rain=rain, V0=(net.V_max() * float(drain_down) if (dd and start is None) else None),
-                     start=start, src_dir=src_dir, schedule=schedule, on_chunk_start=on_start, stop_when=stop_when)
+                     start=start, src_dir=src_dir, schedule=schedule, on_chunk_start=on_start, stop_when=stop_when,
+                     final_checkpoint=final_checkpoint)
     wall = time.perf_counter() - t0
     L, H = res.ledger, host.ledger()
     ln = lanes(cfg, kind)

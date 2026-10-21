@@ -1691,7 +1691,7 @@ class Coupler:
         self._emit(dict(event="chunk_commit", k=int(k), t=float(t0), dt=float(dt), t_end=float(t1), flagged=bool(flagged)))
 
     def run(self, t_end, rain, V0=None, start=None, src_dir=None, schedule=None, on_chunk_start=None, stop_when=None, probe=None,
-            probe_attempt=0):
+            probe_attempt=0, final_checkpoint=False):
         """V0: the segments' stored volumes at t = 0 (W4b-1c T2': a drain-down from a filled chain); default empty.
         W4b-1d-diag M18: `start` = a checkpoint() to resume from (the host restored through restore_from(snap, src_dir)
         when it has one, else restore(snap)); `schedule` = the chunk lengths forced (must tile [t_start, t_end] on the
@@ -1701,7 +1701,10 @@ class Coupler:
         W4b-2e M31: `probe` = fn(evaluate, info) is called at the first chunk's attempt 0, once the loop has set it up, and the run
         returns fn's value with nothing booked (`_probe`); it needs feedback= (typically on a run from a checkpoint).
         W4b-2w (prereg 2026-10-13 §8-5): `probe_attempt` = the first chunk's attempt at which the probe is called (the earlier
-        attempts run as the loop runs them; default 0, bit-identical); not reached -> ValueError."""
+        attempts run as the loop runs them; default 0, bit-identical); not reached -> ValueError.
+        W4b-2v M39 (prereg 2026-10-21 §2.1): `final_checkpoint` = True with `on_chunk_start` calls it once more after the last
+        chunk run, `on_chunk_start(n, ck)` with n the chunks run and ck the end state (a stopped run's at its stop); default
+        False, bit-identical."""
         self.stopped = None
         t_run0 = time.perf_counter()
         if probe is not None and (self.feedback is None or self.prescribed is not None):
@@ -1972,6 +1975,8 @@ class Coupler:
                 if why:
                     self.stopped = dict(reason=str(why), t=float(t), chunk=int(k_chunk), flagged=int(fb_flagged))
                     break
+        if final_checkpoint and on_chunk_start is not None:      # W4b-2v M39: the end state, as the next chunk's start would be
+            on_chunk_start(len(times) - 1, self.checkpoint(t, V, removed_prev, q_hat, q_prev, overflow_rate, exch_rate))
         pending = float(sum(removed_prev.values()))
         led = dict(rain=rain_cum, dS_host=host.storage() - S_host0, dS_pond=host.pond_volume() - P0,
                    dS_network=float(V.sum()) - V0_sum, V_end=float(V.sum()), V0=V0_sum, runoff_out=host.runoff_out - runoff0, subsurf_out=host.subsurf_out - subsurf0,

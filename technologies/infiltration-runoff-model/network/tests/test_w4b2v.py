@@ -241,7 +241,7 @@ def test_U6_the_identity_passes_on_W_plus_its_terminal_checkpoint_and_fails_on_a
     for i, (f, val) in enumerate((("V_mid_in", [0.1, float(np.nextafter(0.2, 1.0))]), ("retained", True), ("Ed", [0.0, -0.0]))):
         dn = mk(f"rec{i}")
         J = json.load(open(os.path.join(dn, "iterates.json")))
-        J["records"][3][f] = val
+        J["records"][2][f] = val                                             # k = 1, it = 0 (not retained)
         json.dump(J, open(os.path.join(dn, "iterates.json"), "w"))
         assert not v.full_identity(dn, dr)["records"]["pass_"], f
     dn = mk("hdr")
@@ -392,7 +392,7 @@ def test_U8_the_event_reader_states_budget_and_bracket():
     assert x["category"] == "within budget" and x["b"] == tau / 3.0
     assert x["arms"]["T"]["e"] == pytest.approx(tau / 3.0) and x["arms"]["I"]["e"] == 0.0
     assert x["arms"]["S1"]["bracket"] == "within W's detection bracket"
-    x = v.event_item("onset", (tW, None), dict(T=(tW + tau / 3.0 + 1e-9, None), I=(tW, None), S1=(tW - 0.004, None)), tau, rd, dt_base=0.003472)
+    x = v.event_item("onset", (tW, None), dict(T=(tW + tau / 3.0 + 1e-9, None), I=(tW, None), S1=(tW - 0.0036, None)), tau, rd, dt_base=0.003472)
     assert x["category"] == "sensitive (T)" and x["arms"]["S1"]["bracket"] == "outside W's detection bracket"
     assert x["arms"]["T"]["bracket"] is None                                # the label is S1's and S2's only
     x = v.event_item("onset", (tW, None), dict(T=(tW, None), I=(None, None), S1=(tW + 0.001, None)), tau, rd, dt_base=0.003472)
