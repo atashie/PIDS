@@ -405,3 +405,8 @@ exists, so no outcome can have chosen it.
   1e-7 at rung 2 for the baseline; 1e-9 and 1e-8 for T).
 - **(j) The arms' chunk counts are their own.** M and E read each arm's chunks from its own series. W4b-2s's
   rep_obs_at caps the count at 80, so it is not used on S1 or S2.
+- **(k) A native infeasibility leaves no series.** A host stall raises inside Coupler.run before run_coupled writes
+  coupled.npz. The arm's checkpoints, iterate stream and native files survive, but no reader works without the series.
+  So an infeasible arm reads "not read (⟨arm⟩: stop)" at every endpoint, including those it reached; §1's per-endpoint
+  reading applies to flag and cap stops only. No partial reader is built here (§6: no coupler change except M39). If an
+  arm stalls, the record names the chunk, and the bounded diagnostic of §5 "incomplete" is a new registration.
