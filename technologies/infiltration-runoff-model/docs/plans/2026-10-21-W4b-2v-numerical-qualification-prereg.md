@@ -350,4 +350,58 @@ dry walls.
 
 ## 8. Deviations
 
-None yet.
+**1. The readers' conventions, fixed before B (2026-10-21, before any test, code or run).** Arik's "build w4b-2v as
+registered". The registered text leaves these open or, read literally, inconsistent. Each is fixed here before any value
+exists, so no outcome can have chosen it.
+
+- **(a) "accepted" in §3.4's read rule.** Read literally as W4b-2s's acceptance reading, a stopped arm fails A1 and a
+  flagged arm fails A2. Then §1's "the endpoints it did not reach read 'not read'" and §3.4's per-cause labels (flag,
+  stop, cap) could never apply. So an arm's value at endpoint e is read when all of these hold:
+  - A4, A7 and A8 pass on the arm;
+  - A5 and A6 pass at every endpoint the arm reached;
+  - A9 passes on every chunk the arm ran, the terminal chunk included (M39);
+  - the arm reached e;
+  - no chunk ending at or before e was flagged;
+  - for T, no accepted host run ending at or before e used rung 2.
+
+  The cause of "not read" is the first that applies, in the order "not accepted", "flag", "rung", then the reason the
+  arm ended before e: "flag" for stop_flagged, "cap" for the wall cap, "stop" for an infeasibility. Each arm also reports
+  its acceptance reading in W4b-2s's order: A1–A10 with §3.3's two changes, A1 on the arm's own schedule and chunk count,
+  and A2 passing only with 0 flags. P3–P5 are scored on that reading ("accepted"). A1's native-failure clause is part of
+  that reading. It is not a read condition: a recovered KINSOL failure or a rung-0/1/3 retry keeps the accepted run's
+  tolerance, and rung 2, which does not, is the T condition above. The native failures are reported per arm, with their
+  chunks.
+- **(b) The baseline's values are read from W′'s archive** (W bit for bit when §3.2 passes, plus c0081), with W's meter
+  (§2.3). So the baseline and the arms go through one reader path at the last boundary, where a terminal checkpoint
+  replaces coupled.npz's end state and the last record's capture_diag_m3. Reported: W′'s values against W4b2s_E.json's
+  W values on every OBS item.
+- **(c) An item's category when several labels apply.** It is the first of: "not comparable", "sensitive (⟨sources⟩)",
+  "not within budget on closure", "not read (⟨arms⟩)", "within budget". Every label that applies is reported with it: the
+  sources above b, a closure above τ/3, and the arms not read.
+- **(d) Events have no endpoint.** An arm's event values are read when the arm is read at t_b: the bracket needs the whole
+  window (W4b-2q record §10, deviation 2). Each arm plays censored_reading's "rep" role and the baseline the "res" role.
+  An event item's category follows (c):
+  - "sensitive (⟨source⟩)" when a read arm's |Δt| > τ/3;
+  - "sensitive (⟨source⟩: state)" when a read arm's state differs from the baseline's;
+  - "jointly censored" or "no event on either" when every read arm shares the baseline's censored or dry state;
+  - "within budget" when every arm is read, both observed, within τ/3.
+- **(e) S2's trigger and reading use comparable OBS items** (§3.5: "comparable item"). Event items with e_S > τ/3 are
+  reported beside the trigger and trigger nothing.
+- **(f) Predictions:**
+  - P6 and P7 range over every OBS item with a τ where the arm is read;
+  - P10 ranges over the onset items (per row, first and median) where S1 and the baseline are both observed;
+  - P12 needs at least one closure and one reopening on each arm (not vacuous);
+  - "accepted" in P12 and P13 is (a)'s condition, on every arm run (W′ included);
+  - P13 is read at every endpoint each arm reached, with its meter;
+  - P11 reads "not applicable" (neither hit nor miss) when S2 does not run.
+- **(g) Wall caps are run conduct, not numerical settings.** U5 compares each arm's run_coupled keywords with the
+  baseline's, apart from log, log_header, final_checkpoint, wall_cap_s and the arm's one change.
+- **(h) M39 in run_coupled.** final_checkpoint=True needs checkpoints=True and no top_cells, else a ValueError. The extra
+  hook call then writes only c<n+1>.npz.
+- **(i) The rung reader (U11).** It reads the rung of every accepted host run from coupled.npz's `attempts` (one per
+  booked chunk: the host deletes a discarded iterate's attempt on restore) and the run name from the ledger rows. It
+  checks each run's `.pfidb` Solver.Nonlinear.ResidualTol, and its ledger row's tol_used, against the tolerance
+  `ladder_settings` gives that rung at the arm's host_tol_factor (with HostConfig.tol 1e-6: 1e-8 at rungs 0, 1 and 3 and
+  1e-7 at rung 2 for the baseline; 1e-9 and 1e-8 for T).
+- **(j) The arms' chunk counts are their own.** M and E read each arm's chunks from its own series. W4b-2s's
+  rep_obs_at caps the count at 80, so it is not used on S1 or S2.
