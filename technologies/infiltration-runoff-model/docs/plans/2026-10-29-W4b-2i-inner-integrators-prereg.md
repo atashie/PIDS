@@ -368,7 +368,12 @@ this window.
 
 ## 8. Deviations
 
-None yet.
+**8-1. B launched on battery** (logged 2026-10-29, before B). `pmset -g batt` before the launch: "Now drawing from 'Battery
+Power'", 56 %, discharging. Arik's instruction: "please proceed now; I'll plug in the computer shortly". §9-7 requires AC or a
+deviation logged first. This deviation covers B only. B runs under `caffeinate -i` (the `-s` assertion holds only on AC), with
+`--battery-deviation 8-1`, and its JSON records the power at its start and its end. Every later launch reads the power again;
+if it is still on battery, a further deviation is logged before that launch. B gates on the tests alone, so the power source
+changes no reading; a run that the battery stops is recorded as stopped, not re-read.
 
 ## 9. Amendments before the build (the Codex prereg review, 2026-10-29)
 
