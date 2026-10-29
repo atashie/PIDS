@@ -575,3 +575,101 @@ def test_U11_the_rung_reader(tmp_path):
     import w4b2s as s
     gW = v.rungs(os.path.join(s.OUT, "W"), 0.01)                             # W4b-2s's W: 80 chunks at rung 0, ResidualTol 1e-8
     assert gW["pass_"] and gW["counts"] == {"0": 80} and gW["rung2_chunks"] == [] and {x["deck_tol"] for x in gW["chunks"]} == {1e-8}
+
+
+# ==== Codex review 2026-10-29: the reader repair (U12) and the archive supplement's readers (U13-U15). Written before the code. ====
+# ---- U12. the package reading sees an unread arm behind a sensitivity (review §5) --------------------------------------------
+def test_U12_an_unread_arm_behind_a_sensitivity_makes_the_package_incomplete():
+    v = _v()
+    it = v.categorize({"T": dict(e=None, why="flag"), "I": dict(e=0.0, why=None), "S1": dict(e=1.0, why=None)}, c_=0.0, tau=0.9,
+                      comparable=True, b=0.1)
+    assert it["category"] == "sensitive (S1)" and it["not_read"] == {"T": "flag"}          # deviation 1 (c): the label kept
+    it.update(id="P", level="total", row=None, e="0.083328", named=False, comparable=True)
+    pr = v.package_reading([it], [], identity=True)                          # Codex's counterexample
+    assert pr["reading"] == "incomplete (T)" and pr["n_not_read"] == 1 and pr["not_read_arms"] == ["T"]
+    assert len(pr["exceptions"]) == 1 and pr["exceptions"][0]["category"] == "sensitive (S1)"      # the sensitivity stays listed
+    cl = v.categorize({"T": dict(e=0.0, why=None), "I": dict(e=None, why="cap"), "S1": dict(e=0.0, why=None)}, c_=1.0, tau=0.9,
+                      comparable=True, b=0.1)
+    assert cl["category"] == "not within budget on closure"
+    cl.update(id="ii_in", level="total", row=None, e="0.083328", named=False, comparable=True)
+    assert v.package_reading([cl], [], identity=True)["reading"] == "incomplete (I)"
+    tau = 3.0 * 2.0 ** -8
+    ev = v.event_item("onset", (0.125, None), dict(T=(0.125, None), I=(0.5, None), S1=(0.125, None)), tau, dict(T="flag", I=None, S1=None))
+    assert ev["category"] == "sensitive (I)" and ev["not_read"] == {"T": "flag"}
+    pr = v.package_reading([], [dict(ev, id="E1_onset", row=0)], identity=True)
+    assert pr["reading"] == "incomplete (T)" and len(pr["exceptions"]) == 1
+    ok = v.categorize({"T": dict(e=0.0, why=None), "I": dict(e=0.0, why=None), "S1": dict(e=1.0, why=None)}, c_=0.0, tau=0.9,
+                      comparable=True, b=0.1)
+    ok.update(id="P", level="total", row=None, e="0.083328", named=False, comparable=True)
+    assert v.package_reading([ok], [], identity=True)["reading"] == "within budget except 1 items"   # unchanged when every arm is read
+    nc = v.categorize({"T": dict(e=None, why="flag"), "I": dict(e=0.0, why=None), "S1": dict(e=0.0, why=None)}, c_=0.0, tau=0.9,
+                      comparable=False, b=0.1)
+    nc.update(id="A_net", level="total", row=None, e="0.083328", named=False, comparable=False)
+    assert v.package_reading([ok, nc], [], identity=True)["reading"] == "within budget except 1 items"   # non-comparable: out of the pool
+
+
+# ---- U13. the paired detection brackets (review §4) --------------------------------------------------------------------------
+def test_U13_the_paired_bracket_bounds_the_signed_difference_and_reads_it_against_the_budget():
+    v = _v()
+    h = 2.0 ** -8                                                            # exact grid
+    x = v.paired_bracket(t_arm=10 * h, dt_arm=h, t_base=12 * h, dt_base=2 * h, b=0.5 * h)
+    assert x["lo"] == pytest.approx(9 * h - 12 * h) and x["hi"] == pytest.approx(10 * h - 10 * h)
+    assert x["reading"] == "unresolved"                                      # (-3h, 0) overlaps [-b, b]
+    x = v.paired_bracket(t_arm=4 * h, dt_arm=h, t_base=12 * h, dt_base=2 * h, b=0.5 * h)
+    assert x["hi"] == pytest.approx(-6 * h) and x["reading"] == "resolved beyond budget"
+    x = v.paired_bracket(t_arm=16 * h, dt_arm=h, t_base=12 * h, dt_base=2 * h, b=0.5 * h)
+    assert x["lo"] == pytest.approx(3 * h) and x["reading"] == "resolved beyond budget"
+    x = v.paired_bracket(t_arm=12 * h, dt_arm=0.25 * h, t_base=12 * h, dt_base=0.25 * h, b=0.5 * h)
+    assert (x["lo"], x["hi"]) == (pytest.approx(-0.25 * h), pytest.approx(0.25 * h)) and x["reading"] == "within the bracket-based budget"
+    x = v.paired_bracket(t_arm=12 * h, dt_arm=0.5 * h, t_base=12 * h, dt_base=0.5 * h, b=0.5 * h)
+    assert x["reading"] == "within the bracket-based budget"                 # the open ends: |d| < b
+    x = v.paired_bracket(t_arm=12 * h, dt_arm=h, t_base=12 * h, dt_base=2 * h, b=0.5 * h)
+    assert x["reading"] == "unresolved"                                      # equal detection times, wider brackets: not proof
+    assert v.paired_bracket(t_arm=None, dt_arm=h, t_base=12 * h, dt_base=h, b=h)["reading"] is None
+    assert v.paired_bracket(t_arm=12 * h, dt_arm=h, t_base=12 * h, dt_base=h, b=None)["reading"] == "no budget"
+
+
+# ---- U14. the all-item S2 comparison (review §2) -----------------------------------------------------------------------------
+def test_U14_the_all_item_comparison_signs_the_three_differences_and_counts_without_rescoring():
+    v = _v()
+    se = "0.166656"
+    rows = lambda a: np.asarray(a, float)
+
+    def item(qid, level, row, cat, tau=0.9):
+        return dict(id=qid, level=level, row=row, e=se, tau=tau, b=(None if tau is None else tau / 9.0), comparable=True, category=cat, named=False)
+    oW = {se: dict(P=rows([1.0, 2.0]), V_F=rows([0.0, 0.0]))}
+    o1 = {se: dict(P=rows([1.05, 2.5]), V_F=rows([0.06, 0.0]))}
+    o2 = {se: dict(P=rows([1.12, 2.6]), V_F=rows([0.09, -0.2]))}
+    items = [item("P", "row", 0, "within budget"), item("P", "row", 1, "sensitive (S1)"), item("V_F", "row", 0, "within budget"),
+             item("V_F", "row", 1, "within budget"), item("V_F", "total", None, "within budget", tau=None),
+             dict(item("P", "total", None, "not comparable"), comparable=False)]
+    out = v.s2_all(items, oW, o1, o2)
+    X = {(x["id"], x["row"]): x for x in out["items"]}
+    assert len(out["items"]) == 4                                            # comparable with a tau only
+    p0 = X[("P", 0)]
+    assert (p0["d1"], p0["d21"], p0["d2"]) == (pytest.approx(0.05), pytest.approx(0.07), pytest.approx(0.12))
+    assert p0["over_W2"] and not p0["over_21"] and not p0["reversal"] and p0["category"] == "within budget"
+    assert X[("P", 1)]["reversal"] is False and X[("P", 1)]["over_W2"]
+    assert X[("V_F", 1)]["over_21"] and X[("V_F", 1)]["over_W2"] and X[("V_F", 1)]["d1"] == 0.0
+    c = out["counts"]
+    assert c["passing_over_W2"] == 3 and c["passing_over_21"] == 1 and c["sensitive_reversals"] == 0
+    assert c["passing_over_W2_by_id"] == {"P": 1, "V_F": 2}
+    o2r = {se: dict(P=rows([1.12, 2.4]), V_F=rows([0.09, -0.2]))}
+    assert v.s2_all(items, oW, o1, o2r)["counts"]["sensitive_reversals"] == 1    # S1 -> S2 turns back toward W
+    assert [x["category"] for x in out["items"]] == ["within budget", "sensitive (S1)", "within budget", "within budget"]   # no re-scoring
+
+
+# ---- U15. the accepted native steps (review §3) ------------------------------------------------------------------------------
+def test_U15_the_accepted_steps_are_read_from_the_ledger_rows_not_the_evaluations():
+    v = _v()
+    rows = [dict(dt=0.004, native=dict(steps=3, t=[0.001, 0.0023, 0.004], nni=[2, 2, 1])),
+            dict(dt=0.002, native=dict(steps=2, t=[0.0013, 0.002], nni=[2, 2]))]
+    a = v.accepted_steps(rows)
+    assert a["chunks"] == 2 and a["steps"] == 5 and a["nni"] == 9
+    assert a["steps_per_chunk"] == dict(min=2, median=2.5, max=3)
+    assert a["h_min"] == pytest.approx(0.0007) and a["h_max"] == pytest.approx(0.0017)
+    assert a["first_over_dt"]["median"] == pytest.approx((0.25 + 0.65) / 2) and a["one_step_chunks"] == 0
+    import w4b2s as s
+    _z, rW = v.q._ledger_rows(os.path.join(s.OUT, "W"))                     # W4b-2s's W: the accepted runs only
+    aW = v.accepted_steps(rW)
+    assert aW["chunks"] == 80 and aW["steps"] == 366
