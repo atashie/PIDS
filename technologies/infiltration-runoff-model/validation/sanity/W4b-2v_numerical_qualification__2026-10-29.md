@@ -198,7 +198,7 @@ it leaves, is not. In S1 the water moves through the fill system earlier.
 per chunk, so a shorter chunk moves them earlier. W4b-1e measured such a lag (about 26 % of the drift it studied). This is a
 hypothesis. No arm here tests it.
 - *Review 2026-10-29:* the schedule sets three things at once: the coupling interval (when the exchanges, the availability correction and the
-  pending delivery update), the sub-models' step cap (`PlanarStack.advance`: dt_cap = the chunk × submodel_dt_frac), and the
+  pending delivery update), the sub-models' step cap (`RadialRichards.advance_to`: dt_cap = the chunk × submodel_dt_frac), and the
   host's step controls (each chunk is one ParFlow run with MaxStep = the chunk, its first step grown from the carried step).
   So S1 shows a sensitivity to **the schedule and its dependent time-integration settings**, not a delivery lag or a
   coupling-only error (§15.2).
@@ -416,8 +416,7 @@ reproduced every registered value:
 - the trigger, the package reading and the prediction scores;
 - W′'s full identity.
 
-I reproduced each of its diagnostics, and I reject no finding. One citation changes: the sub-models' step cap is in
-`PlanarStack.advance` (§15.2).
+I reproduced each of its diagnostics and code citations, and I reject no finding.
 
 **What this integration adds:**
 - `package_reading` repaired (§15.4), with tests U12–U15 written first (8e551aa) and the code after (b86b78d);
@@ -433,7 +432,7 @@ No gate, category, package reading or prediction changed. The repaired reader gi
 | §1 | the battery deviation is conduct, not a numerical defect; no rerun for the power source | — | accepted; deviation 2 stays explicit |
 | §2 | S2 read only on the 616; on every item 23 passing OBS items and 16 passing events exceed for W–S2 | yes (23: 9 V_F, 7 depth, 6 (ii) out, 1 X_c; 16 + 1 state) | supplement (§15.1); "qualified" → "passes the registered three-comparison screen" |
 | §2 | "converged" intake and "not a numerical effect" path gap too strong | — | narrowed in place (§7, §12) |
-| §3 | the schedule sets the coupling interval, the sub-model cap and the host's step controls | yes (the cap in `planar_stack.py`) | §15.2; §7 and §12 narrowed |
+| §3 | the schedule sets the coupling interval, the sub-model cap and the host's step controls | yes (`radial.py:262`) | §15.2; §7 and §12 narrowed |
 | §3 | the 1,248 / 2,046 / 3,606 native steps are costs; the accepted runs took 366 / 665 / 1,193 | yes | §4, §12 marked; supplement |
 | §3 | S2's host residual growth; M-I2 is replay agreement, not host balance; "as tight" too broad | yes (−301.3 mL vs −79.9 mL) | §12 narrowed; a fine-schedule host check before S2 is used (§15.5) |
 | §4 | read events with both runs' brackets | yes | supplement (§15.3): no timed difference resolved beyond budget |
@@ -475,9 +474,10 @@ on every comparable OBS item and every event with the existing `obs_at` and `eve
 
 From the code:
 - **The coupling interval:** the exchanges, the availability correction and the pending delivery update once per chunk.
-- **The sub-models' step cap:** `PlanarStack.advance` sets `dt_cap = h_total * dt_max_frac`, with h_total the chunk and
-  dt_max_frac = submodel_dt_frac (1/64) (`network/pids_network/exchange/planar_stack.py:246`). W's sub-models are
-  PlanarStack (`coupler.py:516`, `:654`). The review cites `radial.advance_to` (`radial.py:262`), which has the same rule.
+- **The sub-models' step cap:** W's lumped contact keeps a wet and a dry `RadialRichards` model per segment
+  (`coupler.py:448–464`), advanced at `:955–981`. `RadialRichards.advance_to` sets `dt_cap = (t_target − t) * dt_max_frac`,
+  the chunk times submodel_dt_frac (1/64) (`network/pids_network/exchange/radial.py:262`). PlanarStack has the same rule
+  (`planar_stack.py:246`), but it serves only the K1/K2 contacts and the drywells.
 - **The host's step controls:** each chunk is one ParFlow run with stop = MaxStep = the chunk. Its InitialStep is
   min(the carried step, the chunk), and the steps grow by 1.3 (`parflow_host.py:923–942`).
 
@@ -590,5 +590,8 @@ same-window numerical diagnosis. The ladder and W5 stay downstream. The candidat
   steps are 366, 665 and 1,193.
 - **`package_reading`**: it missed an unread arm behind a sensitivity (§15.4).
 - **The S2 detection-bracket labels** that §3.4 promised were not produced: E read events for T, I and S1 only.
+- **In this integration, a wrong code citation.** c64b62d said that W's sub-models are PlanarStack, and "corrected" the
+  review's `radial.advance_to`. W's lumped contact uses RadialRichards, so the review's citation was right. Fixed in the next
+  commit, before anything read it.
 - **In this integration, two errors in my new tests,** both fixed before the code was committed. U12's items lacked
   `comparable`. U14 had an arithmetic slip in one datum.
