@@ -410,3 +410,20 @@ exists, so no outcome can have chosen it.
   So an infeasible arm reads "not read (⟨arm⟩: stop)" at every endpoint, including those it reached; §1's per-endpoint
   reading applies to flag and cap stops only. No partial reader is built here (§6: no coupler change except M39). If an
   arm stalls, the record names the chunk, and the bounded diagnostic of §5 "incomplete" is a new registration.
+
+**2. Stages run on battery power (logged 2026-10-29, while S2 runs, before S2's M, E or any reading).** §4's conduct puts
+long stages on AC power. Three long stages ran on battery, each under `caffeinate -s -i`:
+- **B (2026-10-21, 43 min) and W′ (2026-10-21, 11 min).** My error: I launched both on battery (`pmset -g batt` read
+  "Battery Power" before, during and after each), and I logged no deviation then. Only T, I and S1 had the AC gate: their
+  launcher waited for "AC Power" before it started them (2026-10-22). Whether AC stayed connected through their 12–17 min
+  is not on record (the pmset log on this Mac starts at 2026-10-22 13:37).
+- **S2 (2026-10-29).** The trigger fired, and the Mac was on battery (99 %). I started a waiter that held S2 until AC power,
+  and I told Arik so. Arik's next message was "proceed". I read it as an instruction to run S2 without the wait. S2 started
+  at 13:24:51 (`stage_S2.log`), and S2's M follows in the same launcher.
+- **The M stages** (about 1 min each) are not long stages. T's, I's and S1's ran on battery on 2026-10-29.
+
+**The effect on the readings: none expected, and none is claimed from it.** The power source enters no deck, input or
+setting. On battery, `-s` has no effect, but `-i` still holds off idle sleep. A sleep pauses the processes, and
+perf_counter excludes the sleep (memory: environment facts, 2026-10-03), so a pause changes elapsed time only, not the soft
+wall cap or a value. The evidence on the battery-run stages is their own gates: B passed (P1), and W′ is bit-identical to W
+on every record, series, checkpoint and native file (§3.2, P2). No gate, reading or prediction changes.
