@@ -739,12 +739,18 @@ def specific_storage_change(cfg, press0, satur0, press1, satur1):
 class ParFlowHost:
     """The W3 host contract on ParFlow (see the module docstring). One chunk = one ParFlow run."""
 
-    def __init__(self, cfg, work_dir, psi_i=-150.0, dt0=None, keep=True, ic=None, tol_factor=1.0):
+    def __init__(self, cfg, work_dir, psi_i=-150.0, dt0=None, keep=True, ic=None, tol_factor=1.0, max_step_frac=None):
         """ic = ('const', psi) [default: psi_i] | ('hydrostatic', z_wt) (W4b M1: the references' water table).
         tol_factor (W4b-1d-tol M19): a labelled diagnostic -- every ladder rung's Solver.Nonlinear.ResidualTol times
-        this factor; the default 1.0 writes the registered values bit-identically."""
+        this factor; the default 1.0 writes the registered values bit-identically.
+        max_step_frac (W4b-2i M41', prereg 2026-10-29 §9-2): a labelled diagnostic -- on a chunk dt the native step is capped at
+        h = rnd(dt * f) on every rung and dump retry (MaxStep = h), the starting step clamped to h once, before the ladder;
+        0 < f <= 1. None (the default) is MaxStep = dt with no clamp, bit for bit."""
+        if max_step_frac is not None and not (isinstance(max_step_frac, (int, float)) and 0.0 < float(max_step_frac) <= 1.0):
+            raise ValueError(f"max_step_frac must be None or in (0, 1], not {max_step_frac!r}")
         self.cfg = cfg
         self.tol_factor = float(tol_factor)
+        self.max_step_frac = None if max_step_frac is None else float(max_step_frac)
         self.nx, self.ny, self.dx, self.dy, self.area = cfg.nx, cfg.ny, cfg.dx, cfg.dy, cfg.area
         self.work_dir = work_dir
         os.makedirs(work_dir, exist_ok=True)
@@ -922,6 +928,10 @@ class ParFlowHost:
             write_pfb(os.path.join(wd, ev), field, dx=cfg.dx, dy=cfg.dy, dz=cfg.H / cfg.nz)
         dt0 = self.dt0 if self.dt0 is not None else dt / 5.0
         dt0 = min(dt0, dt)
+        h_max = dt
+        if self.max_step_frac is not None:                # W4b-2i M41': the cap, and the start clamped once
+            h_max = rnd(dt * self.max_step_frac)
+            dt0 = min(dt0, h_max)
         S_before, P_before = self.storage(), self.pond_volume()
         Q_before = self.sump_soil()
         p0, s0 = self.press, self._satur_now()
@@ -936,7 +946,7 @@ class ParFlowHost:
             for m in range(DUMP_RETRIES + 1):
                 # the same rung with the first step x 0.8 per retry when ParFlow dumped before its last step (deviation 8)
                 name = (f"c{self.k:04d}a{a}" if self.rej == 0 else f"c{self.k:04d}r{self.rej}a{a}") + (f"d{m}" if m else "")
-                r = build_host_run(name, cfg, wd, ic=self.ic, stop=dt, dump=dt, dt0=max(rnd(d0 * 0.8 ** m), BASE), max_step=dt,
+                r = build_host_run(name, cfg, wd, ic=self.ic, stop=dt, dump=dt, dt0=max(rnd(d0 * 0.8 ** m), BASE), max_step=h_max,
                                    top=("const", -base), evap_pfb=ev, tol=tol, maxfail=mf,
                                    slopes="pfb" if cfg.uses_pfb_fields else "const", manning="pfb" if self.sump else "const",
                                    fbz_pfb=self.fbz, fbx_pfb=self.fbx, fby_pfb=self.fby, perm_pfb=self.perm_pfb, por_pfb=self.por_pfb)

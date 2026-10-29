@@ -19,6 +19,72 @@ import numpy as np
 from scipy.linalg import solve_banded
 
 
+# ---- W4b-2i M40 (prereg 2026-10-29 §9-3): the sub-models' step record (a diagnostic; the march is unchanged) -------------------
+M40_ROLES = ("contact", "flux", "replay", "prepass", "diagnostic")
+M40_FIELDS = ("role", "n_acc", "n_fail", "n_trunc", "n_cap", "n_cap_att", "h_min", "h_max", "h_sum", "dt_in", "dt_out", "cap", "n_sub")
+
+
+class StepLog:
+    """M40: every attempted step of a model's marches, in order, with its restores between them. `advance_to` and `replay` open
+    one march each (`begin`) and append (h, ok, newton iterations, truncated, cap bound) per attempted step; `restore` marks
+    ["restore", reason]. `role` names the next march (the coupler sets it; else the march's kind). `copies` holds the marches
+    of diagnostic copies of the model, which are never booked. Nothing here is read by the march or kept in `state()`."""
+
+    def __init__(self):
+        self.events, self.role, self.copies = [], None, []
+
+    def begin(self, kind, dt_in, cap):
+        mar = dict(role=self.role or kind, dt_in=float(dt_in), cap=float(cap), steps=[], dt_out=None)
+        self.role = None
+        self.events.append(["march", mar])
+        return mar
+
+    def mark(self, reason="restore"):
+        self.events.append(["restore", reason])
+
+    def relabel_last(self, role):
+        """The last march's role (WL's prepass is known as one only when its restore follows)."""
+        for ev in reversed(self.events):
+            if ev[0] == "march":
+                ev[1]["role"] = role
+                return
+
+    def set_last_restore(self, reason):
+        for ev in reversed(self.events):
+            if ev[0] == "restore":
+                ev[1] = reason
+                return
+
+
+def march_fields(marches, cap_src=None):
+    """M40_FIELDS for consecutive marches of one model (one, normally): the counts summed, h over the accepted steps, dt_in and
+    cap from the first, dt_out and the role from the last. A replay's cap is `cap_src` (its source march's), and its n_cap and
+    n_cap_att are NaN (its steps are prescribed); its n_sub is its failures (each halves a prescribed step)."""
+    x = np.full(len(M40_FIELDS), np.nan)
+    if not marches:
+        return x
+    F = {f: i for i, f in enumerate(M40_FIELDS)}
+    st = [s for m in marches for s in m["steps"]]
+    acc = [s for s in st if s[1]]
+    last = marches[-1]
+    replay = last["role"] == "replay"
+    x[F["role"]] = M40_ROLES.index(last["role"])
+    x[F["n_acc"]] = len(acc)
+    x[F["n_fail"]] = len(st) - len(acc)
+    x[F["n_trunc"]] = sum(1 for s in acc if s[3])
+    if not replay:
+        x[F["n_cap"]] = sum(1 for s in acc if s[4] and not s[3])
+        x[F["n_cap_att"]] = sum(1 for s in st if s[4] and not s[3])
+    if acc:
+        h = [s[0] for s in acc]
+        x[F["h_min"]], x[F["h_max"]], x[F["h_sum"]] = min(h), max(h), float(np.sum(h))
+    x[F["dt_in"]] = marches[0]["dt_in"]
+    x[F["dt_out"]] = np.nan if last["dt_out"] is None else last["dt_out"]
+    x[F["cap"]] = (np.nan if cap_src is None else float(cap_src)) if replay else marches[0]["cap"]
+    x[F["n_sub"]] = x[F["n_fail"]] if replay else 0.0
+    return x
+
+
 def _sign(x):
     return "negative" if x < 0.0 else ("zero" if x == 0.0 else "positive")
 
@@ -108,6 +174,7 @@ class RadialRichards:
         self.history = []                                                # the last 400 (t, h, ok, it) of the march (post-mortems)
         self.monitor = None                                              # W4b-2w M33: a WallMonitor on the accepted steps, or None
         self.recorder = None                                             # W4b-2c M34: a list of the accepted steps' (h, Q[0]), or None
+        self.steplog = None                                              # W4b-2i M40: a StepLog of every attempted step, or None
 
     # ---- state ----
     def set_initial(self, psi_i):
@@ -122,6 +189,8 @@ class RadialRichards:
                     n_steps=self.n_steps, n_fail=self.n_fail, max_ledger_error=self.max_ledger_error)
 
     def restore(self, st):
+        if self.steplog is not None:                                     # W4b-2i M40: a diagnostic; the state is unchanged
+            self.steplog.mark()
         self.psi = st["psi"].copy()
         self.t, self.I_wall, self.I_far, self.dt = st["t"], st["I_wall"], st["I_far"], st["dt"]
         self.n_steps, self.n_fail, self.max_ledger_error = st["n_steps"], st["n_fail"], st["max_ledger_error"]
@@ -261,11 +330,15 @@ class RadialRichards:
         collapsed a dry-wall model whose far boundary had dropped 0.3 m between two recession chunks.)"""
         dt_cap = (t_target - self.t) * dt_max_frac
         eps = 1e-12 * max(1.0, abs(t_target))
+        lg = None if self.steplog is None else self.steplog.begin("contact", self.dt, dt_cap)   # W4b-2i M40
         while self.t < t_target - eps:
             h_nat = min(self.dt, dt_cap)
             h = min(h_nat, t_target - self.t)
             truncated = h < h_nat
+            capb = bool(self.dt > dt_cap)
             ok, it = self.step(h, wall, far)
+            if lg is not None:
+                lg["steps"].append((float(h), bool(ok), int(it), bool(truncated), capb))
             self.history.append((self.t, h, ok, it))
             if len(self.history) > 400:
                 del self.history[:-400]
@@ -288,6 +361,8 @@ class RadialRichards:
                                      history=list(self.history))
                     raise err
         self.t = t_target                                                # land exactly (the loop stops within eps)
+        if lg is not None:
+            lg["dt_out"] = float(self.dt)
         return self
 
     def replay(self, h, walls, far, t_target, carry):
@@ -296,11 +371,14 @@ class RadialRichards:
         halved, under the same wall, until it succeeds; then land on t_target with the carried step `carry` (the march being
         replayed left it). Returns the number of subdivisions."""
         n_sub = 0
+        lg = None if self.steplog is None else self.steplog.begin("replay", self.dt, np.nan)   # W4b-2i M40
         for hh, wall in zip(h, walls):
             todo = [float(hh)]
             while todo:
                 x = todo.pop()
                 ok, it = self.step(x, wall, far)
+                if lg is not None:
+                    lg["steps"].append((float(x), bool(ok), int(it), False, None))
                 self.history.append((self.t, x, ok, it))
                 if len(self.history) > 400:
                     del self.history[:-400]
@@ -313,4 +391,6 @@ class RadialRichards:
                 todo += [0.5 * x, 0.5 * x]
         self.t = float(t_target)
         self.dt = float(carry)
+        if lg is not None:
+            lg["dt_out"] = float(self.dt)
         return n_sub

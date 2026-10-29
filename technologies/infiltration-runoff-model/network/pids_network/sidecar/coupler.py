@@ -52,7 +52,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from ..solver import NetworkSolver, segment_books
-from ..exchange.radial import RadialRichards, WallMonitor
+from ..exchange.radial import RadialRichards, WallMonitor, StepLog, M40_FIELDS, M40_ROLES, march_fields
 from ..exchange.planar_stack import PlanarStack, HEAD as K_HEAD, SEEPAGE as K_SEEP, FLUX as K_FLUX
 from ..exchange.gate import H_AE_SAND
 from .interface_stability import aitken_omega
@@ -179,6 +179,7 @@ class CouplerResult:
 
 
 DEFAULT_DRAIN_POLICY = dict(p_trip=-10.0, scales=(1.0, 0.5, 0.0))
+M40_OTHER = tuple(f"{r}_{x}" for r in M40_ROLES for x in ("n_acc", "n_fail"))   # W4b-2i M40: the marches not booked, by role
 
 
 def stop_rule(consecutive=3, wall_cap_s=None, t_stop=None):
@@ -207,7 +208,8 @@ class Coupler:
                  h_ae_f=H_AE_SAND, exchange_correction=False, mapping="band", submodel_dt_frac=1.0 / 64,
                  elevation=False, picard=None, feedback=None, archive_iterates=False, prescribed=None, capacity_law="registered",
                  supply=None, min_chunk_frac=None, footprint_sealed=False, contact="lumped", drywells=None, sump_rain_frac=None,
-                 spill_chain=False, water_limited=False, correction_wall="mean", wet_gain_diag=False, contact_override="registered"):
+                 spill_chain=False, water_limited=False, correction_wall="mean", wet_gain_diag=False, contact_override="registered",
+                 substep_record=False):
         """spill_to / d_s (plan §3.4 rev. 3.1): the SIDECAR spills -- at each chunk boundary the pond above the rim
         d_s in a sump cell (after the drain) is moved to spill_to[cell] as a positive top flux over the next chunk
         and removed from the sump by an equal negative flux (a kinematic pit never overtops by itself). dt_h_fn(t)
@@ -250,12 +252,18 @@ class Coupler:
         W4b-2t M36 (prereg 2026-10-15 §2.1): contact_override = the lumped contact's rule where the band has no dry thickness (U <= 0):
         "registered" (W4b-1c deviation 6: wet = 1, bit for bit) | "area" (a diagnostic comparator: the dry model closed -- a no-flow
         wall and far, as the override closes it -- and the wet fraction physical). "off" (deviation 6's defect: the wet fraction
-        physical and the dry model's seepage wall kept) is the probe's only (`_probe`, M37)."""
+        physical and the dry model's seepage wall kept) is the probe's only (`_probe`, M37).
+        W4b-2i M40 (prereg 2026-10-29 §9-3): substep_record = every channel sub-model (RadialRichards, wet and dry) logs its
+        attempted steps (radial.StepLog), and each booked chunk keeps, per segment and model, the booked march (the marches since
+        the model's last restore), the proposal (the march before a correction's restore) and the other marches' totals by role
+        (`m40_arrays`). A diagnostic: no march, state or control decision reads it; off (the default) logs nothing, bit for bit."""
         if contact_override not in ("registered", "area"):
             raise ValueError(f"contact_override must be registered|area, not {contact_override!r} ('off' is the probe's only)")
         if contact_override == "area" and (mapping != "layers" or contact != "lumped"):
             raise ValueError("contact_override='area' needs mapping='layers' and contact='lumped'")
         self.contact_override = contact_override
+        self.substep_record = bool(substep_record)
+        self._m40 = dict(booked=[], proposal=[], other=[])
         if correction_wall not in ("mean", "capped"):
             raise ValueError(f"correction_wall must be mean|capped, not {correction_wall!r}")
         if correction_wall == "capped":
@@ -952,6 +960,8 @@ class Coupler:
                 self._m34_sub[k] = m.replay(rp["h"], rp["walls"], far, m.t + dt, rp["carry"])
             elif wet_only_flux is not None and k in wet_only_flux:
                 q0 = wet_only_flux[k] / (s.L * wet) if wet > 0 else 0.0     # face rate per unit axial length
+                if getattr(m, "steplog", None) is not None:                 # W4b-2i M40
+                    m.steplog.role = "flux"
                 m.advance_to(m.t + dt, wall=("flux", q0), far=far, dt_max_frac=frac)
             else:
                 rec_on = self.correction_wall == "capped"
@@ -1069,6 +1079,9 @@ class Coupler:
         t4 = [k for k in cand if net.segments[k].sid in self.dry and Ed[k] < 0.0]
         if t4:
             for k in t4:
+                for mm in (self.subs[net.segments[k].sid], self.dry[net.segments[k].sid]):   # W4b-2i M40: the march was the prepass
+                    if mm.steplog is not None:
+                        mm.steplog.relabel_last("prepass")
                 self.subs[net.segments[k].sid].restore(states[k][0])
                 self.dry[net.segments[k].sid].restore(states[k][1])
             wl |= set(t4)
@@ -1327,6 +1340,9 @@ class Coupler:
                     self.subs[self.net.segments[k].sid].restore(states[k][0])
                     if states[k][1] is not None:
                         self.dry[self.net.segments[k].sid].restore(states[k][1])
+                    for mm in (self.subs[self.net.segments[k].sid], self.dry.get(self.net.segments[k].sid)):   # W4b-2i M40
+                        if mm is not None and getattr(mm, "steplog", None) is not None:
+                            mm.steplog.set_last_restore("correction")
                     fix[int(k)] = float(accepted[k] - Ed[k])            # the wet wall carries the accepted net
                     if capped:                                          # W4b-2c M34: the path and, for a replay, its wall
                         rec, rp = self._m34_spec(int(k), dt, fix[int(k)], cts)
@@ -1425,14 +1441,24 @@ class Coupler:
         p0 = float(bc[1])
         if float(np.max(st0["psi"])) <= p0 and (not np.isfinite(far_wet) or far_wet <= p0):
             return dict(advanced=False, gross_out=0.0, net_into_soil=0.0, p0=p0)
-        m = copy.deepcopy(self.subs[seg.sid])
+        orig = self.subs[seg.sid]
+        lg, orig.steplog = orig.steplog, None                     # W4b-2i M40: the copy logs apart, never booked
+        try:
+            m = copy.deepcopy(orig)
+        finally:
+            orig.steplog = lg
         m.restore(st0)
+        m.steplog = None if lg is None else StepLog()
+        if m.steplog is not None:
+            m.steplog.role = "diagnostic"
         m.recorder = None
         m.monitor = WallMonitor(m.soil, m.A_wall, m.d_w)
         I0 = m.I_wall
         m.advance_to(m.t + dt, wall=bc, far=(("dirichlet", far_wet) if np.isfinite(far_wet) else ("noflow", None)),
                      dt_max_frac=self.submodel_dt_frac)
         self.cf_advances += 1
+        if lg is not None:
+            lg.copies.extend(ev[1] for ev in m.steplog.events if ev[0] == "march")
         sc = seg.L * wet
         return dict(advanced=True, gross_out=float(m.monitor.gross_out[0] * sc), net_into_soil=float((m.I_wall - I0) * m.A_wall * sc), p0=p0)
 
@@ -1571,6 +1597,66 @@ class Coupler:
             captured[c] = max(v, 0.0)
         spill_chunk = float(sum(spill[c] for c in cells_all)) * dt * area
         return captured, captured_tot, spill_chunk
+
+    # ---- W4b-2i M40 (prereg 2026-10-29 §9-3): the sub-models' step record ------------------------------------------------------------
+    def _m40_models(self):
+        """(segment index, 0 wet | 1 dry, model) for every channel RadialRichards model."""
+        for j, s in enumerate(self.net.segments):
+            for mi, m in ((0, self.subs.get(s.sid)), (1, self.dry.get(s.sid))):
+                if isinstance(m, RadialRichards) and s.sid not in self.drywells:
+                    yield j, mi, m
+
+    def _m40_attach(self):
+        for _j, _mi, m in self._m40_models():
+            m.steplog = StepLog()
+
+    def _m40_detach(self):
+        for _j, _mi, m in self._m40_models():
+            m.steplog = None
+
+    def _m40_commit(self):
+        """The booked chunk: per model, the marches since its last restore (booked), the march before that restore when a correction
+        made it (the proposal), and every other march and diagnostic copy as totals by role."""
+        n, nf = self.net.n, len(M40_FIELDS)
+        booked, prop = np.full((n, 2, nf), np.nan), np.full((n, 2, nf), np.nan)
+        other = np.zeros(len(M40_OTHER))
+        O = {f: i for i, f in enumerate(M40_OTHER)}
+
+        def tally(mar):
+            other[O[f"{mar['role']}_n_acc"]] += sum(1 for s in mar["steps"] if s[1])
+            other[O[f"{mar['role']}_n_fail"]] += sum(1 for s in mar["steps"] if not s[1])
+        for j, mi, m in self._m40_models():
+            ev = m.steplog.events
+            last = max((i for i, e in enumerate(ev) if e[0] == "restore"), default=-1)
+            bk = [e[1] for e in ev[last + 1:] if e[0] == "march"]
+            pr = None
+            if last >= 0 and ev[last][1] == "correction":
+                before = [e[1] for e in ev[:last] if e[0] == "march"]
+                pr = before[-1] if before else None
+            booked[j, mi] = march_fields(bk, cap_src=(pr["cap"] if pr is not None else None))
+            if pr is not None:
+                prop[j, mi] = march_fields([pr])
+            for e in ev[:last + 1]:
+                if e[0] == "march" and e[1] is not pr:
+                    tally(e[1])
+            for mar in m.steplog.copies:
+                tally(mar)
+            m.steplog = StepLog()                                   # the next chunk starts empty (also after a stop)
+        self._m40["booked"].append(booked)
+        self._m40["proposal"].append(prop)
+        self._m40["other"].append(other)
+
+    def m40_arrays(self):
+        """M40's four archive arrays (prereg §9-3), or None when the record is off."""
+        if not self.substep_record:
+            return None
+        n, nf = self.net.n, len(M40_FIELDS)
+        shape = (0, n, 2, nf)
+        b = np.array(self._m40["booked"], float).reshape(-1, n, 2, nf) if self._m40["booked"] else np.zeros(shape)
+        p = np.array(self._m40["proposal"], float).reshape(-1, n, 2, nf) if self._m40["proposal"] else np.zeros(shape)
+        o = np.array(self._m40["other"], float).reshape(-1, len(M40_OTHER)) if self._m40["other"] else np.zeros((0, len(M40_OTHER)))
+        names = [f"march:{f}" for f in M40_FIELDS] + [f"other:{f}" for f in M40_OTHER]
+        return dict(m40_booked=b, m40_proposal=p, m40_other=o, m40_names=np.array(names, dtype=object))
 
     def _restore_submodels(self, states):
         for k, st in states.items():
@@ -1790,6 +1876,8 @@ class Coupler:
             k_chunk = len(times) - 1                             # this chunk's index in the run (X0: the absolute index)
             if on_chunk_start is not None:
                 on_chunk_start(k_chunk, self.checkpoint(t, V, removed_prev, q_hat, q_prev, overflow_rate, exch_rate))
+            if self.substep_record:                               # W4b-2i M40: fresh step logs for the chunk
+                self._m40_attach()
             if sched is None:
                 dt = self.chunk_length(t, t_end, q_hat, q_prev)
             else:
@@ -1968,6 +2056,8 @@ class Coupler:
             pics.append(n_pic); picc.append(pic_change); picf.append(pic_shift)
             fbi.append(n_fb); fbr.append(fb_resid); fbf.append(fb_flag); fbh.append(halvings); fbo.append(om); fbs.append(fb_shift); fbn.append(n_rest)
             runoff_prev = host.runoff_out
+            if self.substep_record:                               # W4b-2i M40: the booked chunk's record
+                self._m40_commit()
             if self.archive_iterates:
                 self._chunk_commit(k_chunk, times[-2], dt, t, fb_flag)
             if stop_when is not None:                             # W4b-2n M29 (b)
@@ -1975,6 +2065,8 @@ class Coupler:
                 if why:
                     self.stopped = dict(reason=str(why), t=float(t), chunk=int(k_chunk), flagged=int(fb_flagged))
                     break
+        if self.substep_record:
+            self._m40_detach()
         if final_checkpoint and on_chunk_start is not None:      # W4b-2v M39: the end state, as the next chunk's start would be
             on_chunk_start(len(times) - 1, self.checkpoint(t, V, removed_prev, q_hat, q_prev, overflow_rate, exch_rate))
         pending = float(sum(removed_prev.values()))

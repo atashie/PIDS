@@ -312,20 +312,22 @@ def test_U11_M42_none_is_the_coupler_default_and_forty_halves_the_network_step(t
         orig(self, *a, **kw)
     monkeypatch.setattr(cmod.Coupler, "__init__", init)
     import w4b2 as w2
-    psi, cfg, S_eff, kw = w2.v4_kw("loam", "dry", "fo", "L1")
+    import w4b2c
+    kind = w4b2c._win("fo")["kind"]                                        # "rc_fo" (the chain kind, not the window name)
+    psi, cfg, S_eff, kw = w2.v4_kw("loam", "dry", kind, "L1")
     from pids_network.sidecar import parflow_host as ph
     host = ph.ParFlowHost(cfg, str(tmp_path / "h"))
-    c0 = w.coupler_for(cfg, "fo", S_eff, host, **{k: v for k, v in kw.items() if k in ("mapping", "submodel_dt_frac", "far", "r_out")})[0]
-    c1 = w.coupler_for(cfg, "fo", S_eff, host, substeps=None, **{k: v for k, v in kw.items() if k in ("mapping", "submodel_dt_frac", "far", "r_out")})[0]
-    c2 = w.coupler_for(cfg, "fo", S_eff, host, substeps=40, **{k: v for k, v in kw.items() if k in ("mapping", "submodel_dt_frac", "far", "r_out")})[0]
+    c0 = w.coupler_for(cfg, kind, S_eff, host, **{k: v for k, v in kw.items() if k in ("mapping", "submodel_dt_frac", "far", "r_out")})[0]
+    c1 = w.coupler_for(cfg, kind, S_eff, host, substeps=None, **{k: v for k, v in kw.items() if k in ("mapping", "submodel_dt_frac", "far", "r_out")})[0]
+    c2 = w.coupler_for(cfg, kind, S_eff, host, substeps=40, **{k: v for k, v in kw.items() if k in ("mapping", "submodel_dt_frac", "far", "r_out")})[0]
     assert "substeps" not in got[0] and "substeps" not in got[1] and got[2]["substeps"] == 40
     assert c0.substeps == c1.substeps == 20 and c2.substeps == 40
     for bad in (0, -1, 2.5, True, "40"):
         with pytest.raises(ValueError, match="network_substeps|substeps"):
-            w.coupler_for(cfg, "fo", S_eff, host, substeps=bad)
+            w.coupler_for(cfg, kind, S_eff, host, substeps=bad)
     for bad in (0, 2.5):
         with pytest.raises(ValueError, match="network_substeps"):
-            w.run_coupled(cfg, "fo", S_eff, str(tmp_path / "r"), network_substeps=bad)
+            w.run_coupled(cfg, kind, S_eff, str(tmp_path / "r"), network_substeps=bad)
 
 
 # ---- U4. the arms' arguments ---------------------------------------------------------------------------------------------------------------
@@ -652,7 +654,11 @@ def test_U12_the_WL_prepass_is_other_and_the_booked_march_follows_it():
     r = _retained(c)[0]
     assert all(r["wl"]["branch"][k] == "wl" and r["wl"]["eligibility"]["Ed_prepass"][k] < 0.0 for k in range(N_SEG))
     assert z["m40_other"][0, O["prepass_n_acc"]] > 0
-    assert np.all(z["m40_booked"][0, :, :, F["role"]] == 0)
+    # the network accepts nothing (T5: accepted 0 < the proposal), so every wet model is corrected under a flux wall: its booked
+    # march is "flux", the WL contact march its proposal; the dry model re-advances under its own wall
+    assert all(x > 0 for x in r["E_proposal"]) and all(x == 0.0 for x in r["accepted"])
+    assert np.all(z["m40_booked"][0, :, 0, F["role"]] == 1) and np.all(z["m40_proposal"][0, :, 0, F["role"]] == 0)
+    assert np.all(z["m40_booked"][0, :, 1, F["role"]] == 0)
 
 
 def test_U12_corrections_replays_and_a_replay_subdivision_with_their_proposals():
