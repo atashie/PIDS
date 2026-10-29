@@ -67,7 +67,7 @@ TOL_METERED = s.TOL_METERED
 NAMED_E = str(ENDPOINTS[2])                                        # §3.4: V_F and depth at 0.167 d
 IV_FROM = ENDPOINTS[3]                                             # §3.4: (iv) out from 0.208 d
 P13_MAX = 1.0 * LITRE
-STAGE_JSON = dict(B="W4b2v_B", Wp="W4b2v_Wp", T="W4b2v_T", I="W4b2v_I", S1="W4b2v_S1", S2="W4b2v_S2", E="W4b2v_E", summary="W4b2v_gates")
+STAGE_JSON = dict(B="W4b2v_B", Wp="W4b2v_Wp", T="W4b2v_T", I="W4b2v_I", S1="W4b2v_S1", S2="W4b2v_S2", E="W4b2v_E", summary="W4b2v_gates", review="W4b2v_review")
 
 
 def _m_key(arm):
@@ -438,12 +438,14 @@ def s2_reading(e_S, s1, s2):
 
 
 def package_reading(items, events, identity):
-    """§3.6: 'not readable (identity)'; 'incomplete (<arms>)' when an item reads 'not read'; 'within budget except <n> items' when
+    """§3.6: 'not readable (identity)'; 'incomplete (<arms>)' when an item reads 'not read', or keeps an unread arm behind its
+    sensitivity or closure label (Codex review 2026-10-29 §5; the exceptions stay listed); 'within budget except <n> items' when
     items read 'sensitive' or 'not within budget on closure'; else 'within budget'. Comparable OBS items and every event item."""
     if not identity:
         return dict(reading="not readable (identity)", exceptions=[], named_exceptions=[], n_not_read=0, not_read_arms=[])
     pool = [x for x in items if x.get("comparable")] + list(events)
-    nr = [x for x in pool if x["category"].startswith("not read")]
+    # Review 2026-10-29 (§5): an unread arm kept behind a sensitivity or a closure label (deviation 1 (c)) is incomplete too
+    nr = [x for x in pool if x["category"].startswith("not read") or (x.get("not_read") or {})]
     exc = [x for x in pool if x["category"].startswith("sensitive") or x["category"] == "not within budget on closure"]
     exl = [dict(id=x.get("id"), level=x.get("level"), row=x.get("row"), e=x.get("e"), category=x["category"], named=bool(x.get("named")),
                 sources=x.get("sources")) for x in exc]
@@ -455,6 +457,68 @@ def package_reading(items, events, identity):
     else:
         rd = "within budget"
     return dict(reading=rd, exceptions=exl, named_exceptions=[x for x in exl if x["named"]], n_not_read=len(nr), not_read_arms=arms)
+
+
+# ==== Codex review 2026-10-29: the archive supplement's readers (pure; post hoc, gating nothing) ===================================
+def paired_bracket(t_arm, dt_arm, t_base, dt_base, b):
+    """Review §4: the arm's detection bracket (t_arm - dt_arm, t_arm] and the baseline's (t_base - dt_base, t_base] bound the
+    signed difference of the two crossings to (lo, hi) = (t_arm - dt_arm - t_base, t_arm - t_base + dt_base), for the crossing
+    those brackets hold. 'resolved beyond budget' when (lo, hi) lies outside [-b, b], 'within the bracket-based budget' when it
+    lies inside, else 'unresolved'."""
+    if t_arm is None or t_base is None or dt_arm is None or dt_base is None:
+        return dict(lo=None, hi=None, reading=None)
+    lo, hi = float(t_arm) - float(dt_arm) - float(t_base), float(t_arm) - float(t_base) + float(dt_base)
+    if b is None:
+        rd = "no budget"
+    elif lo >= b - r.EPS_T or hi <= -b + r.EPS_T:
+        rd = "resolved beyond budget"
+    elif lo >= -b - r.EPS_T and hi <= b + r.EPS_T:
+        rd = "within the bracket-based budget"
+    else:
+        rd = "unresolved"
+    return dict(lo=lo, hi=hi, reading=rd)
+
+
+def s2_all(items, oW, o1, o2):
+    """Review §2: every comparable OBS item with a tau, W / S1 / S2 and the signed d1 = S1 - W, d21 = S2 - S1, d2 = S2 - W against
+    the item's own b. The registered category is carried, never changed."""
+    out = []
+    for x in items:
+        if not x.get("comparable") or x.get("tau") is None:
+            continue
+        se = x["e"]
+        w, a, c = (q._val(o[se], x["id"], x["level"], x["row"]) for o in (oW, o1, o2))
+        d1, d21, d2 = a - w, c - a, c - w
+        b, tau = x["b"], x["tau"]
+        out.append(dict(id=x["id"], level=x["level"], row=x["row"], e=se, tau=tau, b=b, category=x["category"], named=bool(x.get("named")),
+                        W=w, S1=a, S2=c, d1=d1, d21=d21, d2=d2, r1=abs(d1) / tau, r21=abs(d21) / tau, r2=abs(d2) / tau,
+                        over_W2=bool(abs(d2) > b), over_21=bool(abs(d21) > b), reversal=bool(d1 * d21 < 0.0)))
+    passing = [y for y in out if y["category"] == "within budget"]
+    sens = [y for y in out if y["category"].startswith("sensitive")]
+    pw2 = [y for y in passing if y["over_W2"]]
+    counts = dict(items=len(out), passing=len(passing), passing_over_W2=len(pw2), passing_over_W2_by_id=dict(Counter(y["id"] for y in pw2)),
+                  passing_over_21=sum(1 for y in passing if y["over_21"]), sensitive=len(sens),
+                  sensitive_over_21=sum(1 for y in sens if y["over_21"]), sensitive_reversals=sum(1 for y in sens if y["reversal"]))
+    return dict(items=out, counts=counts)
+
+
+def accepted_steps(rows):
+    """Review §3: the native steps of the accepted host runs (the ledger rows; one per booked chunk), from the step times the log
+    prints (6-7 digits) -- not the evaluation counts, which include the discarded interface iterates."""
+    per, hs, first, last, nni, one = [], [], [], [], 0, 0
+    for x in rows:
+        nat, dt = x["native"], float(x["dt"])
+        h = np.diff(np.concatenate([[0.0], np.asarray(nat["t"], float)]))
+        per.append(int(nat["steps"]))
+        hs.extend(h.tolist())
+        first.append(float(h[0]) / dt)
+        last.append(float(h[-1]) / dt)
+        nni += int(np.sum(nat["nni"])) if "nni" in nat else int(nat.get("nni_total", 0))
+        one += int(h.size == 1)
+    st = lambda a: dict(min=float(np.min(a)), median=float(np.median(a)), max=float(np.max(a)))
+    return dict(chunks=len(rows), steps=int(sum(per)), nni=nni, steps_per_chunk=dict(min=int(min(per)), median=float(np.median(per)), max=int(max(per))),
+                h_min=float(min(hs)), h_median=float(np.median(hs)), h_max=float(max(hs)), first_over_dt=st(first), last_over_dt=st(last),
+                one_step_chunks=one)
 
 
 # ==== §3.7 the predictions (pure) =========================================================================================================
@@ -940,8 +1004,66 @@ def stage_summary(out, log=print):
     log(f"  summary: {rec['package']}; hits {rec['hits']}; misses {rec['misses']}; not applicable {rec['not_applicable']}")
 
 
+# ---- the review supplement (Codex review 2026-10-29; archive only, post hoc, gating nothing) --------------------------------------
+REVIEW = "validation/sanity/W4b-2v_critical_review__2026-10-29.md"
+
+
+def stage_review(out, log=print):
+    """The review's archive-only supplement: the repaired package reading on the landed items and events (§5); S2 on every
+    comparable OBS item, signed (§2); S2's events with the detection-bracket labels §3.4 promised, and the S1 -> S2 category
+    transitions; the paired detection brackets for S1 and S2 (§4); the accepted native steps and the host residual per arm (§3).
+    No landed JSON is read differently or rewritten; nothing here changes a category, the package reading or a prediction."""
+    _refuse(out, STAGE_JSON["review"])
+    t0 = time.perf_counter()
+    E, G = _need(out, STAGE_JSON["E"]), _need(out, STAGE_JSON["summary"])
+    pk = package_reading(E["items"], E["events"], identity=True)
+    Eq = json.load(open(os.path.join(s.SRC_Q, "W4b2q_E.json")))
+    taus, Cn = s._tau_index(Eq), r.rep_coefficient()
+    R, _obs, _reads = _readings(out, ARMS, taus, Cn)
+    sa = s2_all(E["items"], R["Wp"]["obs"], R["S1"]["obs"], R["S2"]["obs"])
+    intake = {}
+    for qid, level in (("T_c", "total"), ("i_net", "total")):
+        xs = [x for x in sa["items"] if x["id"] == qid and x["level"] == level]
+        ab, rl = max(xs, key=lambda x: abs(x["d2"])), max(xs, key=lambda x: x["r2"])
+        intake[qid] = dict(max_abs=dict(e=ab["e"], d2=ab["d2"], r2=ab["r2"]), max_ratio=dict(e=rl["e"], d2=rl["d2"], r2=rl["r2"]))
+    sb = str(T_B)
+    br = {"W": R["Wp"]["bracket"], "S2": R["S2"]["bracket"]}
+    ev2 = events_of(br, Eq, {"S2": R["S2"]["reads"].get(sb)}, R["Wp"]["times"], arms=("S2",))
+    assert [(x["id"], x.get("row")) for x in ev2] == [(x["id"], x.get("row")) for x in E["events"]]
+    trans = Counter(f"{x1['category']} -> {x2['category']}" for x1, x2 in zip(E["events"], ev2))
+    paired = []
+    for x1, x2 in zip(E["events"], ev2):
+        for arm, x in (("S1", x1), ("S2", x2)):
+            a = x["arms"].get(arm) or {}
+            rd = a.get("reading") or {}
+            if rd.get("kind") != "both observed":
+                continue
+            tb = float(x["base"]["t"])
+            ta = tb + float(rd["diff"])
+            pb = paired_bracket(ta, dt_before(R[arm]["times"], ta), tb, dt_before(R["Wp"]["times"], tb), x.get("b"))
+            paired.append(dict(id=x["id"], row=x.get("row"), arm=arm, category=x["category"], t_base=tb, t_arm=ta, diff=float(rd["diff"]),
+                               b=x.get("b"), bracket=a.get("bracket"), **pb))
+    pc = {arm: dict(Counter(f"{y['category']} | {y['reading']}" for y in paired if y["arm"] == arm)) for arm in ("S1", "S2")}
+    states = [dict(id=x2["id"], row=x2.get("row"), S1=x1["category"], S2=x2["category"], reading=(x2["arms"]["S2"].get("reading") or {}))
+              for x1, x2 in zip(E["events"], ev2) if x2["arms"]["S2"].get("state_differs")]
+    steps = {k: accepted_steps(q._ledger_rows(os.path.join(out, k))[1]) for k in ARMS}
+    resid = {k: _need(out, STAGE_JSON[k]).get("resid_ss_to") for k in ARMS}
+    costs = {k: _need(out, STAGE_JSON[k]).get("costs") for k in ARMS}
+    rec = dict(prereg=PREREG, review=REVIEW, post_hoc=True, note="archive only; gating nothing; no category, package reading or prediction changed",
+               package=dict(landed=E["package"]["reading"], repaired=pk["reading"], equal=bool(pk["reading"] == E["package"]["reading"]),
+                            n_not_read=pk["n_not_read"]),
+               predictions=dict(hits=G["hits"], misses=G["misses"]), s2_all=sa, intake_W2=intake, events_S2=ev2,
+               event_transitions=dict(trans), event_states_S2=states, paired=paired, paired_counts=pc, accepted_steps=steps,
+               costs=costs, host_resid=resid, wall_s=time.perf_counter() - t0)
+    _save(out, STAGE_JSON["review"], rec)
+    c = sa["counts"]
+    log(f"  review: package {pk['reading']} (landed {E['package']['reading']}); S2 all items: {c['passing_over_W2']} passing items over b "
+        f"for W-S2 {c['passing_over_W2_by_id']}, {c['passing_over_21']} with S2-S1 over b, {c['sensitive_reversals']} reversals; events "
+        f"{dict(trans)}; paired {pc}; steps " + ", ".join(f"{k} {v['steps']}" for k, v in steps.items()) + f"; {rec['wall_s']:.0f} s")
+
+
 STAGES = {"B": stage_B, "Wp": stage_Wp, "T": lambda o, log=print: stage_arm(o, "T", log), "I": lambda o, log=print: stage_arm(o, "I", log),
-          "S1": lambda o, log=print: stage_arm(o, "S1", log), "S2": stage_S2, "E": stage_E, "summary": stage_summary}
+          "S1": lambda o, log=print: stage_arm(o, "S1", log), "S2": stage_S2, "E": stage_E, "summary": stage_summary, "review": stage_review}
 
 
 def main():

@@ -639,7 +639,7 @@ def test_U14_the_all_item_comparison_signs_the_three_differences_and_counts_with
         return dict(id=qid, level=level, row=row, e=se, tau=tau, b=(None if tau is None else tau / 9.0), comparable=True, category=cat, named=False)
     oW = {se: dict(P=rows([1.0, 2.0]), V_F=rows([0.0, 0.0]))}
     o1 = {se: dict(P=rows([1.05, 2.5]), V_F=rows([0.06, 0.0]))}
-    o2 = {se: dict(P=rows([1.12, 2.6]), V_F=rows([0.09, -0.2]))}
+    o2 = {se: dict(P=rows([1.12, 2.6]), V_F=rows([0.11, -0.2]))}
     items = [item("P", "row", 0, "within budget"), item("P", "row", 1, "sensitive (S1)"), item("V_F", "row", 0, "within budget"),
              item("V_F", "row", 1, "within budget"), item("V_F", "total", None, "within budget", tau=None),
              dict(item("P", "total", None, "not comparable"), comparable=False)]
@@ -654,7 +654,7 @@ def test_U14_the_all_item_comparison_signs_the_three_differences_and_counts_with
     c = out["counts"]
     assert c["passing_over_W2"] == 3 and c["passing_over_21"] == 1 and c["sensitive_reversals"] == 0
     assert c["passing_over_W2_by_id"] == {"P": 1, "V_F": 2}
-    o2r = {se: dict(P=rows([1.12, 2.4]), V_F=rows([0.09, -0.2]))}
+    o2r = {se: dict(P=rows([1.12, 2.4]), V_F=rows([0.11, -0.2]))}
     assert v.s2_all(items, oW, o1, o2r)["counts"]["sensitive_reversals"] == 1    # S1 -> S2 turns back toward W
     assert [x["category"] for x in out["items"]] == ["within budget", "sensitive (S1)", "within budget", "within budget"]   # no re-scoring
 
