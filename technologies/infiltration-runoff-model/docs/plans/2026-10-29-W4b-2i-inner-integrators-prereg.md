@@ -375,6 +375,12 @@ deviation logged first. This deviation covers B only. B runs under `caffeinate -
 if it is still on battery, a further deviation is logged before that launch. B gates on the tests alone, so the power source
 changes no reading; a run that the battery stops is recorded as stopped, not re-read.
 
+**8-2. W″ launched on battery** (logged 2026-10-29, after B passed, before W″). `pmset -g batt`: "Battery Power", 36 %,
+discharging. The instruction is 8-1's ("please proceed now; I'll plug in the computer shortly"); AC was not connected when B
+ended. This deviation covers W″ only, one run of about 11 min, under `caffeinate -i` with `--battery-deviation 8-2`. W″ gates
+on a bit-for-bit identity with W′, which the power source cannot change. R, N, Q and H2 (30–60 min, concurrently) are not
+launched on battery under 8-1 or 8-2; they wait for AC or for Arik's word.
+
 ## 9. Amendments before the build (the Codex prereg review, 2026-10-29)
 
 Codex reviewed this registration at `ee4c4e4` (`validation/sanity/W4b-2i_prereg_critical_review__2026-10-29.md`,
