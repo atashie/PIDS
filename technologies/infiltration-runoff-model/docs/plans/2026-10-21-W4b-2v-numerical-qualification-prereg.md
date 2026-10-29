@@ -11,6 +11,9 @@ call: build as registered, or a Codex prereg review first.
 
 **Status:** FINAL when committed. Deviations go in §8 before the affected gate or reading is evaluated.
 
+**Landed 2026-10-29:** `validation/sanity/W4b-2v_numerical_qualification__2026-10-29.md`. The package reads "within budget
+except 644 items", and S1 is the only source. P1–P9 and P11–P13 hit, and P10 misses. Nothing above this note changed.
+
 **Label.** W4b-2v ("the numerical qualification").
 - **The run being qualified** is W4b-2s's W: contact_override "area", host tolerance ×0.01, the interface loop at tol_p 2e-4 m
   with max_iter 8, K_fo's forced schedule, from t = 0 to t_b. It is called **the baseline** below.
