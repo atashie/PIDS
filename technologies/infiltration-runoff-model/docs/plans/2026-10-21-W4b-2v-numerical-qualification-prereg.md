@@ -14,6 +14,14 @@ call: build as registered, or a Codex prereg review first.
 **Landed 2026-10-29:** `validation/sanity/W4b-2v_numerical_qualification__2026-10-29.md`. The package reads "within budget
 except 644 items", and S1 is the only source. P1–P9 and P11–P13 hit, and P10 misses. Nothing above this note changed.
 
+**Codex review integrated 2026-10-29** (record §15). The reading and the scores stand. Three things change:
+- the passing items are read as "passing the registered three-comparison screen", not as qualified;
+- `package_reading` is repaired (an unread arm behind a sensitivity now reads "incomplete");
+- an archive-only supplement (`W4b2v_review.json`) reads S2 on every item and event.
+
+S1 and S2 refine the schedule with its dependent time-integration settings: the coupling interval, the sub-models' step cap
+and the host's step controls.
+
 **Label.** W4b-2v ("the numerical qualification").
 - **The run being qualified** is W4b-2s's W: contact_override "area", host tolerance ×0.01, the interface loop at tol_p 2e-4 m
   with max_iter 8, K_fo's forced schedule, from t = 0 to t_b. It is called **the baseline** below.

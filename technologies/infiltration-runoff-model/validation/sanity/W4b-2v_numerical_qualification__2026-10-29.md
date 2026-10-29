@@ -17,6 +17,11 @@ Read only: `~/parflow-runs/w4b2s/` (`W/`, `W4b2s_W.json`, `W4b2s_M.json`, `M_W_m
 `~/parflow-runs/w4b2q/` (`W4b2q_E.json` for τ; K_fo's `coupled.npz` for the schedule). Every number below is read from those
 files.
 
+**Review.** Codex's review (2026-10-29, `W4b-2v_critical_review__2026-10-29.md`, untracked) is integrated in §15, with an
+archive-only supplement (`W4b2v_review.json`, `--stage review`) and one reader repair (`package_reading`, tests U12–U15
+first). Corrections are marked in place ("Review 2026-10-29"), and the original wording is kept. No gate, category, package
+reading or prediction changed.
+
 ## 0. Result
 
 **The package reading (§3.6): "within budget except 644 items".** The exceptions are 616 of the 1,640 comparable OBS items
@@ -36,6 +41,8 @@ within budget on closure".
 - **S2 (split again): triggered by 616 items; all 616 read "decreasing".** The ratio |S2 − S1| / |S1 − W| has a median of
   0.504 (range 0.000–0.823). Through the storm, the ratios of the totals P, (iii) out, X_c and (iv) out are 0.49–0.54. First
   order in the chunk length gives 0.5 (post hoc, §9).
+  - *Review 2026-10-29:* S2 was read on these 616 items only (§3.5). Read on every item (post hoc, §15.1), 23 items that pass the W–S1 screen
+    exceed τ/9 for W–S2, and 16 passing event items exceed τ/3. 504 of the 616 still have |S2 − S1| > τ/9.
 - **Every arm reads "accepted".** Each reached t_b with no flag, rung 0 on every host run, and no native failure.
 - **Predictions: P1–P9 and P11–P13 hit; P10 misses.**
 
@@ -49,6 +56,9 @@ within budget on closure".
   decrease with refinement. At K_fo's schedule, the storm-time storage and exits are not numerically qualified.
 - **Qualified at the baseline's settings:** 1,024 of the 1,640 comparable OBS items and 31 of the 80 event items. These
   include the intake T_c, (i) net, (ii) in and net, (iii) in, (iv) in, and every E2 onset.
+  - *Review 2026-10-29:* these items **pass the registered three-comparison screen**. That is not a general qualification: against S2, 23 of
+    the 1,024 and 16 of the 31 exceed the same budgets, including 8 E2 onset rows and the E2 median (§15.1). They are not an
+    eligibility list for later construction tests.
 
 ## 1. What ran
 
@@ -105,6 +115,9 @@ M38 on W′ covers chunks 0–79 (81 checkpoints): max 1.14e-17 m³. W′'s cost
 - **The host residual grows on S2:** −76.1 mL at 0.083 d and −301.3 mL at t_b. The baseline has −25.3 and −79.9 mL, and
   S1 has −44.0 and −83.5 mL. This package does not explain the growth. A6 passes on S2. T measured the host tolerance's
   effect at 80 chunks only.
+- *Review 2026-10-29:* the native steps in the table are cost counts: they include the discarded interface evaluations. The accepted host
+  runs took 366 (W′, T, I), 665 (S1) and 1,193 (S2) native steps, with median step lengths 7.0e-4, 4.1e-4 and 2.2e-4 d
+  (§15.2).
 
 **M** (H1's meter on the arm's accepted chunks, §2.3). M-I1 and M-I2 pass on every arm that ran:
 
@@ -144,6 +157,8 @@ item past 0.014 τ.
 
 **What this does not show.** Each arm is one step past the baseline on its own setting. It does not show that ×0.001 or
 tol_p 2e-5 m is converged (§7). It shows that the decision quantities do not move when each setting is tightened tenfold.
+- *Review 2026-10-29:* on K_fo's schedule. The finding does not transfer by itself to a finer schedule (S2's host residual grows, §4) or to a
+  changed physical construction (§15.2).
 
 ## 7. S1: the chunk length moves the storage and the exits, not the intake
 
@@ -175,10 +190,18 @@ T_c (≤ 0.045 τ). No closure term exceeds τ/3, on any item.
 
 So the total water the fill system takes is converged in the chunk length, to within budget. Where the water is, and when
 it leaves, is not. In S1 the water moves through the fill system earlier.
+- *Review 2026-10-29:* "converged" is too strong: the intake **passes the declared sensitivity screen**. Against S2 it moves by at most
+  1.75 L on T_c (0.054 τ; the largest ratio is 0.072 τ, 1.55 L at 0.208 d) and 1.51 L on (i) net (the largest ratio
+  0.089 τ).
 
 **This package does not say why.** One candidate is the coupling's per-chunk lag: the exchanges and the delivery are booked
 per chunk, so a shorter chunk moves them earlier. W4b-1e measured such a lag (about 26 % of the drift it studied). This is a
 hypothesis. No arm here tests it.
+- *Review 2026-10-29:* the schedule sets three things at once: the coupling interval (when the exchanges, the availability correction and the
+  pending delivery update), the sub-models' step cap (`PlanarStack.advance`: dt_cap = the chunk × submodel_dt_frac), and the
+  host's step controls (each chunk is one ParFlow run with MaxStep = the chunk, its first step grown from the carried step).
+  So S1 shows a sensitivity to **the schedule and its dependent time-integration settings**, not a delivery lag or a
+  coupling-only error (§15.2).
 
 ## 8. The events
 
@@ -207,6 +230,8 @@ The events are W4b-2a's (§2.4): per row, the onset and the depletion of the tre
 - **The E1 onsets.** S1 reaches 1 mm two of W's early chunks earlier (0.0069 d = 10 min) on rows 4–16. That is just over
   b (0.0064–0.0067 d). Every onset is outside W's detection bracket: W had a boundary at S1's time and had not yet reached
   the threshold there. So these are trajectory differences, not detection-grid effects.
+  - *Review 2026-10-29:* the paired brackets (§15.3) bound S1's crossing on these rows to 0.0035–0.0087 d earlier than W's. So S1 is
+    earlier, but whether by more than b is unresolved at the output grid.
 - **The E2 onsets** are within budget on every row (S1 earlier by 0.0035–0.0052 d).
 - **The depletions.** After rain-off, W's chunks are 0.0208 d (30 min) long. That is more than b on every depletion item
   (0.0082–0.0109 d). So a depletion difference of one W chunk cannot read "within budget". 8 of the 11 timed exceptions are
@@ -217,6 +242,9 @@ The events are W4b-2a's (§2.4): per row, the onset and the depletion of the tre
 The τ/3 event budget was registered on F7's argument that one chunk is τ's floor. That holds for the onsets (the early chunk,
 0.0035 d, is τ's floor there). For the depletions, τ's floor is 0.0208 d, one late chunk, and b is a third of it. I did not
 see that at registration (§13, my registration error). The categories stand as registered.
+
+- *Review 2026-10-29:* read with both runs' brackets, no timed event difference is resolved beyond its budget on S1 or S2. All 26 timed S1
+  exceptions and 42 timed S2 exceptions read "unresolved" (§15.3). The categories, and P10's miss, stand.
 
 ## 9. S2
 
@@ -259,6 +287,9 @@ there. After rain-off the ratios are 0.16–0.29, a faster decrease. If first or
 holds through the storm, the baseline's own chunk-length error there is about 2 e_S (prereg §3.5). That is about 7.4 L
 (3.7 τ) on V_F at 0.167 d, and 10.6 L (5.3 τ) on (iv) out at 0.208 d. Three levels give one ratio per item, not a proven
 order. The host residual also grows with the run count on S2 (§4).
+- *Review 2026-10-29:* S2 is a finer candidate, not a reference. Under the same post hoc assumption, S2's own remaining error is of the order
+  of its latest difference: 1.97 L on V_F at 0.167 d and 2.81 L on (iv) out at 0.208 d, 8.9 and 12.6 times b. These are
+  conditional estimates, not bounds.
 
 ## 10. The named items
 
@@ -302,10 +333,17 @@ They are not thirteen independent results. P10's miss stays a miss: S1's E1 onse
   items past τ/9, 45 of them named, and some past τ itself (up to 2.68 τ). It moves where the water is and when it leaves: P,
   V_F, depth, the band exits (iii) early, and the outlet exit (iv) from 0.208 d. It does not move the intake (T_c, (i) net)
   past budget.
+  - *Review 2026-10-29:* "the chunk length" is the schedule with its dependent time-integration settings: the coupling interval, the
+    sub-models' step cap and the host's step controls (§15.2).
 - **Every arm is accepted, with the books as tight as the baseline's.** No flag, no rung 2, no native failure, M38 ≤ 1.4e-17
   m³, the meter's closure ≤ 1.8e-15 m³. The wall Ed is 0 everywhere and F_dry acts at every transition, as on W.
+  - *Review 2026-10-29:* "as tight as the baseline's" is too broad. All arms pass the declared closure gates. M-I2 measures how well a
+    replay's meter agrees with its archived ledger, not the host's physical balance, and S2's host residual is 3.8 times
+    the baseline's at t_b.
 - **The S1 differences decrease under a second halving,** on all 616 items (S2). The decision quantities move toward a
   limit as the chunk shortens. They do not wander.
+  - *Review 2026-10-29:* no item reverses direction between W → S1 and S1 → S2. That supports decreasing differences. It does not show a
+    limiting solution or an order.
 
 **Not established:**
 - **The baseline's own chunk-length error.** Under first order in the step it is about twice e_S (§3.5). That is stated, not
@@ -313,10 +351,13 @@ They are not thirteen independent results. P10's miss stays a miss: S1's E1 onse
   per item, not a proven order.
 - **Why the chunk length matters.** The per-chunk lag of the exchanges and the delivery is one candidate (§7). The host's
   own stepping changes with the chunk too (1,248 native steps on W, 2,046 on S1), so S1 refines both at once.
+  - *Review 2026-10-29:* 1,248 and 2,046 are cost counts with the discarded evaluations. The accepted runs took 366 and 665 native steps.
+    The sub-models' step cap is a third part that S1 refines (§15.2).
 - **Convergence of ×0.001 and tol_p 2e-5.** One step past the baseline on each setting (§7 of the prereg).
 - **Anything at an active dry wall.** No dry wall is active on any arm.
 - **Physical adequacy.** The subsurface intake stays ≤ 0.34 L on every arm. The path gap to R4 (W4b-2s §8) is not a
   numerical effect of any of the three settings.
+  - *Review 2026-10-29:* narrowed to: none of the tested refinements materially closes the path gap. No numerical limit was measured.
 
 ## 13. Deviations, and their effect on the readings
 
@@ -337,6 +378,8 @@ They are not thirteen independent results. P10's miss stays a miss: S1's E1 onse
 - **The predicted wall:** T, I and S1 took 12–17 min, not 30–60 min.
 
 ## 14. Next (each Arik's call)
+
+*Review 2026-10-29:* replaced by §15.5, the review's pathway.
 
 **What the reading feeds (prereg §5, "within budget except ⟨items⟩"):**
 - **The 644 excepted items are unqualified at the baseline's settings.** They are left out of the construction package's
@@ -363,3 +406,189 @@ They are not thirteen independent results. P10's miss stays a miss: S1's E1 onse
 3. **The native active-dry-wall test** (W4b-2s record §11.5). It is still needed before any adoption beyond this window.
 
 Not on any outcome: the ladder, W5, a placement change, or a joint tuning of capture, storage, contact and outlet.
+
+## 15. Codex review integration (2026-10-29)
+
+**The review** (`W4b-2v_critical_review__2026-10-29.md`, at 3140d09, untracked) recommends keeping the registered result,
+"within budget except 644 items", and narrowing what the passing set means before it guides the next experiment. It
+reproduced every registered value:
+- all 1,800 OBS entries, the 80 event entries and the 616 S2 readings;
+- the trigger, the package reading and the prediction scores;
+- W′'s full identity.
+
+I reproduced each of its diagnostics, and I reject no finding. One citation changes: the sub-models' step cap is in
+`PlanarStack.advance` (§15.2).
+
+**What this integration adds:**
+- `package_reading` repaired (§15.4), with tests U12–U15 written first (8e551aa) and the code after (b86b78d);
+- `w4b2v.py --stage review` → `~/parflow-runs/w4b2v/W4b2v_review.json`. It is archive only (2 s), post hoc, and gates nothing;
+- `test_w4b2v.py` (20) and `test_w4b2s.py` (23): 43 passed. The network and cases suites were not rerun: no shared code
+  changed.
+
+No gate, category, package reading or prediction changed. The repaired reader gives the landed reading again.
+
+| review § | finding | reproduced | disposition |
+|---|---|---|---|
+| §1 | M39, the identity, the arms' settings and the registered readings hold | yes | kept |
+| §1 | the battery deviation is conduct, not a numerical defect; no rerun for the power source | — | accepted; deviation 2 stays explicit |
+| §2 | S2 read only on the 616; on every item 23 passing OBS items and 16 passing events exceed for W–S2 | yes (23: 9 V_F, 7 depth, 6 (ii) out, 1 X_c; 16 + 1 state) | supplement (§15.1); "qualified" → "passes the registered three-comparison screen" |
+| §2 | "converged" intake and "not a numerical effect" path gap too strong | — | narrowed in place (§7, §12) |
+| §3 | the schedule sets the coupling interval, the sub-model cap and the host's step controls | yes (the cap in `planar_stack.py`) | §15.2; §7 and §12 narrowed |
+| §3 | the 1,248 / 2,046 / 3,606 native steps are costs; the accepted runs took 366 / 665 / 1,193 | yes | §4, §12 marked; supplement |
+| §3 | S2's host residual growth; M-I2 is replay agreement, not host balance; "as tight" too broad | yes (−301.3 mL vs −79.9 mL) | §12 narrowed; a fine-schedule host check before S2 is used (§15.5) |
+| §4 | read events with both runs' brackets | yes | supplement (§15.3): no timed difference resolved beyond budget |
+| §5 | `package_reading` misses an unread arm behind a sensitivity | yes (the counterexample reads "within budget except 1 items") | repaired, U12; the landed reading unchanged |
+| §6 | a bounded sequence before 30–50 times the chunks; S2 not a reference | — | §15.5 |
+
+### 15.1 S2 on every item (review §2)
+
+**The selection rule.** E reads S2 only on the trigger's 616 items, as §3.5 registered. E's events read T, I and S1 only, so
+the S2 detection-bracket labels that §3.4 promised were not produced. That was my build omission. The supplement reads S2
+on every comparable OBS item and every event with the existing `obs_at` and `events_of`, the same τ and the same budgets.
+
+| W–S2, post hoc | count |
+|---|---|
+| OBS items passing the W–S1 screen that exceed τ/9 for W–S2 | 23 of 1,024 (9 V_F, 7 depth, 6 (ii) out, 1 X_c) |
+| … of them with \|S2 − S1\| > τ/9 | 0 (the largest \|S2 − S1\| among the 1,024 is 0.088 τ) |
+| the largest \|S2 − W\| among the 1,024 | 0.194 τ |
+| the 616 exceptions with \|S2 − S1\| > τ/9 | 504 |
+| the 616 exceptions with a sign reversal between W → S1 and S1 → S2 | 0 |
+| event items passing for S1 that exceed τ/3 for S2 | 16 of 31 |
+| jointly censored events that differ in state on S2 | 1 of 21 |
+
+| example | W | S1 | S2 | b |
+|---|---|---|---|---|
+| V_F, row 2, 0.125 d | 0.04210 L | 0.05275 L | 0.06153 L | 0.01111 L |
+| V_F, total, t_a | 54.399 L | 55.031 L | 55.299 L | 0.6953 L |
+| X_c, total, t_b | 302.06 L | 304.59 L | 305.35 L | 3.247 L |
+| E2 onset, row 3: the shift from W | — | −0.005208 d | −0.007812 d | 0.007268 d |
+
+- **The 16 events:** E1 onset rows 1–3 and 17; E2 onset rows 1, 3, 5, 9–11, 16, 17 and the E2 median; E1 depletion row 2;
+  E2 depletion rows 2 and 7. So "every E2 onset" passes the W–S1 screen, not W–S2.
+- **The state change** is E1 depletion row 4: W and S1 are ponded at t_b, and S2 depletes at t_b. Its timing bound is
+  about 0 (−5e-16 d). So it shows no material delay.
+- **The extra W–S2 exceptions come from accumulated drift.** No successive difference S2 − S1 on a passing item exceeds τ/9.
+- **The intake** moves by at most 1.75 L on T_c (0.054 τ) and 1.51 L on (i) net (0.063 τ). The largest ratios to τ are 0.072
+  and 0.089, at 0.208 d. The subsurface-intake deficit to R4 remains on every arm.
+
+### 15.2 The schedule sets three parts (review §3)
+
+From the code:
+- **The coupling interval:** the exchanges, the availability correction and the pending delivery update once per chunk.
+- **The sub-models' step cap:** `PlanarStack.advance` sets `dt_cap = h_total * dt_max_frac`, with h_total the chunk and
+  dt_max_frac = submodel_dt_frac (1/64) (`network/pids_network/exchange/planar_stack.py:246`). W's sub-models are
+  PlanarStack (`coupler.py:516`, `:654`). The review cites `radial.advance_to` (`radial.py:262`), which has the same rule.
+- **The host's step controls:** each chunk is one ParFlow run with stop = MaxStep = the chunk. Its InitialStep is
+  min(the carried step, the chunk), and the steps grow by 1.3 (`parflow_host.py:923–942`).
+
+So halving the chunk halves the sub-model cap and the host's maximum step, and adds host restarts.
+
+**The accepted host steps** (`accepted_steps`, from the ledger rows' step times, as the log prints them):
+
+| | W′ | T | I | S1 | S2 |
+|---|---|---|---|---|---|
+| accepted runs | 80 | 80 | 80 | 160 | 320 |
+| native steps / Newton iterations | 366 / 1,034 | 366 / 1,211 | 366 / 1,032 | 665 / 1,594 | 1,193 / 2,352 |
+| steps per run: median (max) | 3 (10) | 3 (10) | 3 (10) | 4 (14) | 3 (11) |
+| step length: median (max) [d] | 7.0e-4 (1.4e-2) | 7.0e-4 (1.4e-2) | 7.0e-4 (1.4e-2) | 4.1e-4 (7.0e-3) | 2.2e-4 (3.6e-3) |
+| the first step / the chunk, median | 0.30 | 0.30 | 0.30 | 0.25 | 0.30 |
+
+- T and I took W′'s accepted step history exactly; only their Newton work differs.
+- Each halving roughly halves the host's step length, so S1 and S2 refine the host's integration as well as the coupling.
+- **The sub-models' steps are not archived.** `coupled.npz` holds no sub-model step record, so where the cap binds cannot
+  be read here. The next package has to archive it.
+
+**The host tolerance on a finer schedule.** S2's host residual grows to −301.3 mL at t_b, against −79.9 mL on W′. T tested
+the tolerance on the 80-chunk schedule only. So ×0.01 and tol_p 2e-4 m are adequate for **the tested baseline-schedule
+screen**, and are not carried over to S2 or a changed construction without a check. M-I2 (≤ 1.8e-15 m³) measures a
+replay's agreement with its ledger, not the host's balance.
+
+### 15.3 The paired detection brackets (review §4)
+
+An event detected at t on a run's own grid crossed in (t − Δt, t]. With both runs' brackets, (l_A, u_A] and (l_W, u_W], the
+signed difference of the crossings lies in (l_A − u_W, u_A − l_W), for the crossing those brackets hold (`paired_bracket`).
+Against the event's b, an item reads:
+- "resolved beyond budget" when the interval lies outside [−b, b];
+- "within the bracket-based budget" when it lies inside;
+- "unresolved" otherwise.
+
+| arm | registered category → paired reading | items |
+|---|---|---|
+| S1 | within budget → within the bracket-based budget | 17 |
+| S1 | within budget → unresolved | 14 |
+| S1 | sensitive (S1) → unresolved | 26 |
+| S2 | within budget → within the bracket-based budget | 10 |
+| S2 | within budget → unresolved | 5 |
+| S2 | sensitive (S2) → unresolved | 42 |
+
+- **No timed difference is resolved beyond its budget,** on S1 or S2. The E1 onset on rows 4–16 is S1 0.0035–0.0087 d
+  earlier: the sign is resolved, the size against b (0.0064–0.0067 d) is not. The depletions are wider still: for example,
+  E2 depletion row 3 lies in (−0.0313, 0) d.
+- A zero difference between two detection times is not proof of equal crossings: 14 S1 items that read "within budget"
+  are unresolved.
+- The censored states stay apart, with their bounds (§15.1).
+- **The registered categories and P10's miss stand.** If timing is decision-critical, the next registration needs finer
+  output or event localization with its own verification. Enlarging τ to one coarse chunk is not the fix.
+
+### 15.4 The package-reader defect (review §5)
+
+My reader defect. Deviation 1 (c) puts a sensitivity ahead of a missing arm in an item's category, and keeps the missing arm
+in `not_read`. But `package_reading` looked only at the category. So an item reading "sensitive (S1)" with T unread gave
+"within budget except 1 items" instead of "incomplete (T)". The repair counts an item with a nonempty `not_read` as
+incomplete, and keeps its exception listed. U12 covers OBS and events, a sensitivity and a closure failure, and a
+non-comparable item. Every arm here was read, so the repaired reader gives the landed reading, "within budget except 644
+items" with n_not_read 0 (`W4b2v_review.json`, `package`).
+
+### 15.5 Next (the review's pathway; replaces §14; Arik's call)
+
+1. **The archive supplement and the reader repair:** done here (§15.1–§15.4). The decision-critical quantities stay named:
+   the early storage (P, V_F, depth) and the later exits ((iii), (iv), X_c). They are not dropped because they are
+   currently unqualified.
+2. **A fine-schedule host-tolerance check.** S2's schedule at a prospectively tighter host tolerance, with the physical laws
+   unchanged. Completion, local and domain closure, and the observables' sensitivity are gated separately. The domain
+   residual is not subtracted from an observable or used as a bound on every row.
+3. **The inner integrators at a fixed coupling schedule.** The sub-models' cap alone, and the host's actual step controls
+   alone, each with the other held. MaxStep alone does not fix the host's step history: restarts and carried steps change
+   it too. The sub-model steps are archived first. Short checkpoint probes can diagnose a mechanism, but an accumulated
+   trajectory is needed to bound its downstream effect.
+4. **Then the coupling interval,** compared with inner integration insensitive at the intended budget. The odd host-clock
+   units, the forcing switches and the event sampling are registered first. If a first-order coupling effect dominates, a
+   better coupling algorithm or a targeted finer schedule goes in its own package, with the physical laws fixed.
+
+**Not now:**
+- S2 or an extrapolation as a reference. That needs a demonstrated regime, signed differences, and checks near emptying and
+  other branch changes;
+- any physical construction change (placement, capture timing, contact) on the present attribution;
+- the 30–50-fold refinement as a schedule. It is a cost warning: neither the order nor the wall-time scaling is established.
+
+**After numerical control** is adequate for the named storage and exit decisions: one physical construction hypothesis from
+matched pressure and flux histories. The active-dry-wall test is still needed before broader adoption, but not before this
+same-window numerical diagnosis. The ladder and W5 stay downstream. The candidate stays a candidate.
+
+### 15.6 Claims narrowed in place (marked "Review 2026-10-29", the original wording kept)
+
+- §0: S2 read on the 616 only; "qualified" → "passes the registered three-comparison screen".
+- §4: the native steps are costs; the accepted steps.
+- §6: ×0.01 and tol_p 2e-4 m adequate on K_fo's schedule only.
+- §7: the intake "converged" → "passes the declared sensitivity screen"; the schedule's three parts.
+- §8: the E1 onsets' size against b unresolved; no timed difference resolved beyond budget.
+- §9: S2 a finer candidate, not a reference; its own remaining error.
+- §12: the chunk length → the schedule with its dependent settings; "as tight as the baseline's" → "pass the declared
+  closure gates"; decreasing, not a limit; the accepted steps and the sub-model cap; the path gap.
+- §14: replaced by §15.5.
+
+### 15.7 My errors (named by the review)
+
+- **"Qualified"** for the 1,024 OBS items and 31 events. They passed a screen against S1. S2 shows 23 and 16 of them beyond
+  budget.
+- **"Converged"** for the intake, and "not a numerical effect" for the path gap. No numerical limit was measured.
+- **"The books as tight as the baseline's".** All arms pass the declared gates. S2's host residual is 3.8 times the
+  baseline's.
+- **The mechanism reduced to two parts** (the coupling interval or the host's stepping). I left out the sub-models' step
+  cap, which the schedule also sets.
+- **The native-step counts read as the host's refinement.** They are costs with the discarded evaluations. The accepted
+  steps are 366, 665 and 1,193.
+- **`package_reading`**: it missed an unread arm behind a sensitivity (§15.4).
+- **The S2 detection-bracket labels** that §3.4 promised were not produced: E read events for T, I and S1 only.
+- **In this integration, two errors in my new tests,** both fixed before the code was committed. U12's items lacked
+  `comparable`. U14 had an arithmetic slip in one datum.
