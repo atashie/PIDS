@@ -286,4 +286,16 @@ The coupling interval; a restart-only arm; a fine schedule; the host tolerance; 
 
 ## 8. Deviations
 
-(none)
+**8-1 (logged 2026-10-30 09:13 EDT, before B and before any native run): the launches start on battery.** On Arik's "start on the
+battery now" (2026-10-30), after I reported that the Mac was on battery and offered this deviation. `pmset -g batt` at
+logging: `Now drawing from 'Battery Power' -InternalBattery-0 (id=7209059)	92%; discharging; 14:40 remaining present: true`.
+- **Scope.** The package's launches in §1's order: B, W‴, J and J's meter, then J2 and its meter if the trigger fires.
+  Each runs with `--battery-deviation 8-1`; the launcher does not wait for AC. A stage that starts on AC runs on AC.
+- **The record.** The driver reads `pmset -g batt` before and after every launch and stores both in the stage's JSON.
+  The power at each launch is reported in the record.
+- **The effect on the readings: none expected, and none is claimed from it.** The power source enters no deck, input or
+  setting. `caffeinate -s` has no effect on battery, but `-i` still holds off idle sleep. A sleep pauses the processes, and
+  `perf_counter` excludes it, so a pause changes elapsed time only. The walls become less comparable with W″'s (§4). The
+  gates (B, W‴'s identity against W″) are the evidence on the battery-run stages.
+- **Risk.** The planned work is about 2 h of sequential runs at 92 % charge. A low-battery sleep pauses the runs; it does not
+  change a value.
