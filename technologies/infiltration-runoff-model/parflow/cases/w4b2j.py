@@ -14,6 +14,7 @@ storage record):
     EJ       J against W3: items, closures, located events, the interaction, J2's trigger (§3.2-§3.5)  -> W4b2j_EJ.json
     E        J2 against W3 and 'settled at J' (§3.5), the package reading (§3.6)                       -> W4b2j_E.json
     summary  the predictions (§3.7)                                                                    -> W4b2j_gates.json
+    review   Codex's landed review (2026-10-30): archive only, post hoc, gating nothing                -> W4b2j_review.json
 
 W3's gate is `w3_gate`; the launches, the meters, EJ, E and the predictions read it. W4b-2i's and W4b-2v's readers are reused by
 import and none of them is changed. J's OBS values are read against W''s archive values (W' = W'' = W3 bit for bit on every series;
@@ -74,18 +75,22 @@ def _m_key(arm):
 
 
 # ==== §2.1 M43's checks and the dense series (pure) ====================================================================================
+TOL_STEP = 1e-9                                                    # review §5: the substeps' relative evenness
+
+
 def m43_check(z, substeps):
     """§2.1 on an archive (a mapping with times, V_seg and M43's arrays): per booked chunk the first sample = the booked V at its start
     and the last = at its end, bit for bit; the last time = the chunk end within TOL_T; substeps + 1 samples (+ 2: a truncated last
-    substep, reported)."""
+    substep, reported). Codex's landed review §5: the whole path -- the columns, every sample finite, the times increasing, every step
+    but the last equal to chunk / substeps within TOL_STEP, the last in (0, chunk / substeps]."""
     if not all(k in z for k in M43_KEYS):
         return dict(present=False, pass_=False, chunks=0, n_extra=0, bad=["absent"])
     t, Vb = np.asarray(z["times"], float), np.asarray(z["V_seg"], float)
     mt, mV, off = np.asarray(z["m43_t"], float), np.asarray(z["m43_V"], float), np.asarray(z["m43_off"], np.int64)
     n = int(t.size - 1)
     bad, extra = [], []
-    if off.size != n + 1 or off[0] != 0 or off[-1] != mt.size or mV.shape[0] != mt.size:
-        return dict(present=True, pass_=False, chunks=0, n_extra=0, bad=[f"offsets {off.size} for {n} chunks"])
+    if off.size != n + 1 or off[0] != 0 or off[-1] != mt.size or mV.ndim != 2 or mV.shape[0] != mt.size or mV.shape[1] != Vb.shape[1]:
+        return dict(present=True, pass_=False, chunks=0, n_extra=0, bad=[f"shape: offsets {off.size} for {n} chunks, V {mV.shape}"])
     for k in range(n):
         s0, e0 = int(off[k]), int(off[k + 1])
         m = e0 - s0
@@ -94,12 +99,21 @@ def m43_check(z, substeps):
         elif m != substeps + 1:
             bad.append([k, "samples", m])
             continue
-        if mV[s0].tobytes() != Vb[k].tobytes():
+        tt, VV = mt[s0:e0], mV[s0:e0]
+        if not (np.all(np.isfinite(tt)) and np.all(np.isfinite(VV))):
+            bad.append([k, "nonfinite"])
+            continue
+        if VV[0].tobytes() != Vb[k].tobytes():
             bad.append([k, "first V"])
-        if mV[e0 - 1].tobytes() != Vb[k + 1].tobytes():
+        if VV[-1].tobytes() != Vb[k + 1].tobytes():
             bad.append([k, "last V"])
-        if mt[s0] != t[k] or not abs(mt[e0 - 1] - t[k + 1]) <= TOL_T:
-            bad.append([k, "times", float(mt[s0] - t[k]), float(mt[e0 - 1] - t[k + 1])])
+        if tt[0] != t[k] or not abs(tt[-1] - t[k + 1]) <= TOL_T:
+            bad.append([k, "times", float(tt[0] - t[k]), float(tt[-1] - t[k + 1])])
+        st, h = np.diff(tt), (t[k + 1] - t[k]) / substeps
+        if np.any(st <= 0.0):
+            bad.append([k, "order"])
+        elif np.any(np.abs(st[:-1] - h) > TOL_STEP * h) or st[-1] > h * (1.0 + TOL_STEP):
+            bad.append([k, "steps", float(np.max(np.abs(st[:-1] - h)) / h) if st.size > 1 else None, float(st[-1] / h)])
     return dict(present=True, pass_=bool(n and not bad), chunks=n, n_extra=len(extra), extra=extra[:20], bad=bad[:50], n_bad=len(bad))
 
 
@@ -125,14 +139,38 @@ def dense_of(wd):
     return dict(t=t, V=V, times=np.asarray(z["times"], float), V_seg=np.asarray(z["V_seg"], float))
 
 
+def located_bracket(t, V, thr):
+    """W4b-2a's bracket on a dense series, or None when the series does not reach t_a and t_b (a stopped run; review §5)."""
+    t = np.asarray(t, float)
+    if not (np.any(np.abs(t - a.T_A) <= r.EPS_T) and np.any(np.abs(t - a.T_B) <= r.EPS_T)):
+        return None
+    return a.bracket(t, V, thr)
+
+
+def transitions(t, V, thr, times, names=("E1", "E2"), eps=r.EPS_T):
+    """Review §5: every chunk whose sampled path crosses a threshold more than once -- an excursion inside the chunk, which the
+    first-event check (`excursions`) cannot see after the first event. Reported; gating nothing."""
+    t, V, times = np.asarray(t, float), np.asarray(V, float), np.asarray(times, float)
+    idx = [int(np.flatnonzero(np.abs(t - x) <= eps)[0]) for x in times]
+    out = []
+    for nm, th in zip(names, thr):
+        above = V >= th
+        for k in range(times.size - 1):
+            seg = above[idx[k]:idx[k + 1] + 1]
+            ch = (seg[1:] != seg[:-1]).sum(axis=0)
+            for j_ in np.flatnonzero(ch >= 2):
+                out.append(dict(threshold=nm, row=int(j_), chunk=k, n=int(ch[j_])))
+    return out
+
+
 def thresholds():
     C = r.rep_coefficient()
     return tuple(a.thr_volume(mm, C["n_f"]) for mm in a.THR_MM)
 
 
 def excursions(bd, bc, times, eps=r.EPS_T):
-    """§3.4: the located events the chunk ends do not show: a dense crossing without a chunk-end one, or one before the chunk that
-    holds the chunk-end crossing."""
+    """§3.4: the located FIRST events the chunk ends do not show: a dense first crossing without a chunk-end one, or one before the
+    chunk that holds the chunk-end crossing. A later excursion is `transitions`'s (review §5)."""
     times = np.asarray(times, float)
     out = []
     for ev in ("E1", "E2"):
@@ -158,14 +196,22 @@ def located_pair(t_arm, dt_arm, t_base, dt_base, b, resolution=True):
         return dict(pb, width=None)
     width = float(dt_arm) + float(dt_base)
     rd = pb["reading"]
-    if resolution and b is not None and width > RES_FRAC * b + r.EPS_T and rd != "resolved beyond budget":
+    if resolution and b is not None and width > RES_FRAC * b + r.EPS_T:   # §3.4: no pair wider than b/4 decides (review §5)
         rd = "unresolved (localization)"
     return dict(pb, width=width, reading=rd)
 
 
+def _dt_before(t, x):
+    """The dense step that ends at x, or None at the first sample (no preceding interval; review §5)."""
+    t = np.asarray(t, float)
+    i_ = r._ix(t, x)
+    return None if i_ == 0 else float(t[i_] - t[i_ - 1])
+
+
 def located_events(br_base, br_arm, Eq, read_arm, t_base, t_arm, arm, scale=1.0, resolution=True):
     """§3.4: W4b-2v's events_of on the located brackets (the base in W's role, its dense times for its detection step), then each
-    both-observed pair's located paired bracket at b x scale, each run's own dense step before its event."""
+    both-observed pair's located paired bracket at b x scale, each run's own dense step before its event. An event at a run's first
+    sample reads 'initial sample' (no bracket); an unread run (br_arm None) reads nothing (review §5)."""
     ev = v.events_of({"W": br_base, arm: br_arm}, Eq, {arm: read_arm}, t_base, arms=(arm,))
     out = []
     for y in ev:
@@ -176,9 +222,13 @@ def located_events(br_base, br_arm, Eq, read_arm, t_base, t_arm, arm, scale=1.0,
         if rd.get("kind") == "both observed":
             tb = float(y["base"]["t"])
             ta = tb + float(rd["diff"])
-            pb = located_pair(ta, v.dt_before(t_arm, ta), tb, v.dt_before(t_base, tb), row["b"], resolution=resolution)
-            row.update(t_base=tb, t_arm=ta, diff=float(rd["diff"]), lo=pb["lo"], hi=pb["hi"], width=pb["width"], located=pb["reading"],
-                       dt_arm=v.dt_before(t_arm, ta), dt_base=v.dt_before(t_base, tb))
+            da, db = _dt_before(t_arm, ta), _dt_before(t_base, tb)
+            row.update(t_base=tb, t_arm=ta, diff=float(rd["diff"]), dt_arm=da, dt_base=db)
+            if da is None or db is None:
+                row.update(located="initial sample", width=None)
+            else:
+                pb = located_pair(ta, da, tb, db, row["b"], resolution=resolution)
+                row.update(lo=pb["lo"], hi=pb["hi"], width=pb["width"], located=pb["reading"])
         out.append(row)
     return out
 
@@ -233,6 +283,25 @@ def interaction(items_J, sep, arms=("R", "N", "Q"), arm="J"):
                 note="a finite interaction diagnostic: not a decomposition, no ratio a fraction of error")
 
 
+def successive_signs(items_J, items_J2, a1="J", a2="J2"):
+    """Review §2 (reported): the signs of the successive increments J - W' and J2 - J on every comparable item both read; 'reversed'
+    where both are nonzero and differ; the same on the items with |J - W'| > b/10 (the ratio's selection)."""
+    by = {_key(x): x for x in items_J2}
+    rows = []
+    for x in items_J:
+        y = by.get(_key(x))
+        if y is None or not _read(x, a1) or not _read(y, a2):
+            continue
+        d1 = float(x["values"][a1]) - float(x["W"])
+        d2 = float(y["values"][a2]) - float(x["values"][a1])
+        rows.append(dict(id=x["id"], level=x["level"], row=x["row"], e=x["e"], b=float(x["b"]), d1=d1, d2=d2,
+                         reversed=bool(d1 != 0.0 and d2 != 0.0 and np.sign(d1) != np.sign(d2)), selected=bool(abs(d1) > RATIO_FLOOR * float(x["b"]))))
+    signed = [y for y in rows if y["d1"] != 0.0 and y["d2"] != 0.0]
+    sel = [y for y in signed if y["selected"]]
+    return dict(n_all=len(rows), n=len(signed), reversed=sum(1 for y in signed if y["reversed"]), items=rows,
+                selected=dict(n=len(sel), reversed=sum(1 for y in sel if y["reversed"])))
+
+
 def j2_trigger(items_J, reading, arm="J"):
     """§3.5: J's largest comparable e/b above 1/2, or J reads other than 'within budget'."""
     r_ = [(float(x["contrib"][arm]["e"]) / float(x["b"]), x) for x in items_J if _read(x, arm) and x.get("b")]
@@ -275,10 +344,12 @@ def _m40_free_eq(xn, xr, names, free):
     prof = {}
     for f in free:
         a_, b_ = xn[..., F[f]], xr[..., F[f]]
-        if not np.array_equal(np.isnan(a_), np.isnan(b_)):
-            return False, dict(why=f"{f}: NaN pattern")
+        if not np.array_equal(np.isnan(a_), np.isnan(b_)) or not np.array_equal(np.isfinite(a_), np.isfinite(b_)):
+            return False, dict(why=f"{f}: NaN or finite pattern")
         m = np.isfinite(a_)
         d = a_[m] - b_[m]
+        if np.any(a_[m] != np.round(a_[m])) or np.any(b_[m] != np.round(b_[m])):   # review §1: counts are whole numbers
+            return False, dict(why=f"{f}: not whole counts")
         lim = (np.nan_to_num(xn[..., F["n_trunc"]]) + np.nan_to_num(xn[..., F["n_fail"]]))[m]
         prof[f] = dict(finite=int(m.sum()), differ=int((d != 0).sum()), min=(float(d.min()) if d.size else None),
                        max=(float(d.max()) if d.size else None), sum=float(d.sum()))
@@ -595,8 +666,9 @@ def _common():
 
 def _located_run(out, arm, thr):
     d = dense_of(os.path.join(out, arm))
-    bd, bc = a.bracket(d["t"], d["V"], thr), a.bracket(d["times"], d["V_seg"], thr)
-    return dict(t=d["t"], times=d["times"], br=bd, br_coarse=bc, excursions=excursions(bd, bc, d["times"]))
+    bd, bc = located_bracket(d["t"], d["V"], thr), located_bracket(d["times"], d["V_seg"], thr)
+    return dict(t=d["t"], times=d["times"], br=bd, br_coarse=bc, excursions=(excursions(bd, bc, d["times"]) if bd and bc else None),
+                transitions=transitions(d["t"], d["V"], thr, d["times"]))
 
 
 def _run_part(out, arm, base, clo, taus, Cn, t62, Eq, loc3, thr):
@@ -744,7 +816,76 @@ def stage_summary(out, log=print):
     log(f"  summary: {rec['package']}; hits {rec['hits']}; misses {rec['misses']}; not scoreable {rec['not_scoreable']}")
 
 
-STAGES = dict(B=stage_B, W3g=stage_W3g, EJ=stage_EJ, E=stage_E, summary=stage_summary)
+# ---- review -------------------------------------------------------------------------------------------------------------------------------
+def _signature(dn, dr):
+    """Review §1 (reported): on M40's two arrays, W''' - W'' in n_cap_att against W'''s n_trunc and n_fail, entry by entry."""
+    zn, zr = (np.load(os.path.join(d_, "coupled.npz"), allow_pickle=True) for d_ in (dn, dr))
+    F = {str(nm).split(":", 1)[1]: k for k, nm in enumerate(list(zn["m40_names"])) if str(nm).startswith("march:")}
+    out = {}
+    for key in M40_ARRAYS:
+        xn, xr = np.asarray(zn[key], float), np.asarray(zr[key], float)
+        m = np.isfinite(xn[..., F["n_cap_att"]])
+        d = (xn[..., F["n_cap_att"]] - xr[..., F["n_cap_att"]])[m]
+        tr, nf = xn[..., F["n_trunc"]][m], xn[..., F["n_fail"]][m]
+        out[key] = dict(finite=int(m.sum()), changed=int((d != 0).sum()), equals_n_trunc=bool(np.array_equal(d, tr)),
+                        n_fail_all_zero=bool(np.all(nf == 0)), values=sorted({float(x) for x in d}))
+    return out
+
+
+def stage_review(out, log=print):
+    """Codex's landed review (validation/sanity/W4b-2j_critical_review__2026-10-30.md): archive only, post hoc, gating nothing. The strict
+    M43 check and the transition scan on every run; the tightened 8-2 comparator and the n_cap_att signature; the located readings
+    re-read with the strict b/4 rule; J2's chunk-end continuity; J2 - J at b/3 with the resolution check on; the successive signs."""
+    key = "W4b2j_review"
+    _refuse(out, key)
+    t0 = time.perf_counter()
+    thr = thresholds()
+    Eq, _taus, _Cn, _t62 = _common()
+    EJ, E, G = (_need(out, STAGE_JSON[k]) for k in ("EJ", "E", "summary"))
+    sub = dict(W3=20, J=40, J2=80)
+    m43, trans, loc = {}, {}, {}
+    for k in RUNS:
+        z = np.load(os.path.join(out, k, "coupled.npz"), allow_pickle=True)
+        m43[k] = m43_check(z, sub[k])
+        loc[k] = _located_run(out, k, thr)
+        trans[k] = loc[k]["transitions"]
+    dn, dr = os.path.join(out, "W3"), os.path.join(SRC_I, "Wpp")
+    ident = same_identity(dn, dr, m40_free=M40_FREE)
+    rJ, r2 = EJ["arms"]["J"]["reads"].get(str(T_B)), E["J2"]["arm"]["reads"].get(str(T_B))
+    reJ = located_events(loc["W3"]["br"], loc["J"]["br"], Eq, rJ, loc["W3"]["t"], loc["J"]["t"], "J")
+    re2 = located_events(loc["W3"]["br"], loc["J2"]["br"], Eq, r2, loc["W3"]["t"], loc["J2"]["t"], "J2")
+    diff = lambda new, old: [dict(id=y["id"], row=y["row"], now=y["located"], landed=x["located"]) for y, x in zip(new, old) if y["located"] != x["located"]]
+    cnt = lambda ev: {str(k): sum(1 for y in ev if y["located"] == k) for k in sorted({y["located"] for y in ev}, key=str)}
+    ce2 = located_events(loc["W3"]["br_coarse"], loc["J2"]["br_coarse"], Eq, r2, loc["W3"]["times"], loc["J2"]["times"], "J2", resolution=False)
+    b3 = located_events(loc["J"]["br"], loc["J2"]["br"], Eq, r2, loc["J"]["t"], loc["J2"]["t"], "J2", scale=SETTLED_FRAC, resolution=True)
+    sg = successive_signs(EJ["items"]["J"], E["J2"]["items"])
+    rev = [y for y in sg["items"] if y["reversed"]]
+    rec = dict(prereg=PREREG, review="validation/sanity/W4b-2j_critical_review__2026-10-30.md",
+               note="archive only, post hoc, gating nothing; the landed JSONs unchanged",
+               m43_strict={k: dict((kk, x[kk]) for kk in ("pass_", "chunks", "n_extra", "n_bad", "bad")) for k, x in m43.items()},
+               transitions={k: dict(n=len(x), items=x[:20]) for k, x in trans.items()},
+               identity_8_2_tightened=dict(pass_=ident["pass_"], parts={k: x["pass_"] for k, x in ident.items() if isinstance(x, dict)},
+                                           profile=ident["series"]["m40_free_profile"]),
+               n_cap_att_signature=_signature(dn, dr),
+               located_strict=dict(J=dict(counts=cnt(reJ), changed=diff(reJ, EJ["located"]["J"])),
+                                   J2=dict(counts=cnt(re2), changed=diff(re2, E["J2"]["located"]))),
+               J2_chunk_end=dict(counts=cnt(ce2), unresolved=[dict(id=y["id"], row=y["row"]) for y in ce2 if y["located"] == "unresolved"]),
+               J2_vs_J_b3_with_resolution=dict(counts=cnt(b3), max_width_over_b3=max((y["width"] / y["b"] for y in b3 if y.get("width")), default=None)),
+               successive_signs=dict(n_all=sg["n_all"], n=sg["n"], reversed=sg["reversed"], selected=sg["selected"],
+                                     example=(max(rev, key=lambda y: abs(y["d1"]) / y["b"]) if rev else None)),
+               predictions=dict(landed={k: x["hit"] for k, x in G["predictions"].items()}, conditional_on_8_2=[f"P{n}" for n in range(3, 11)],
+                                P7_note="the numerical outcome only; its host-step explanation is untested (J2 changes three controls)"),
+               wall_s=time.perf_counter() - t0)
+    _save(out, key, rec)
+    log(f"  review: M43 strict {({k: x['pass_'] for k, x in m43.items()})}; transitions {({k: len(x) for k, x in trans.items()})}; 8-2 tightened "
+        f"{ident['pass_']}; signature {({k: (x['equals_n_trunc'], x['values']) for k, x in rec['n_cap_att_signature'].items()})}; located strict J "
+        f"{rec['located_strict']['J']['counts']} (changed {len(rec['located_strict']['J']['changed'])}), J2 {rec['located_strict']['J2']['counts']} "
+        f"(changed {len(rec['located_strict']['J2']['changed'])}); J2 chunk-end {rec['J2_chunk_end']['counts']}; J2-J at b/3 with resolution "
+        f"{rec['J2_vs_J_b3_with_resolution']['counts']}; signs {sg['reversed']} / {sg['n']} (of {sg['n_all']}), selected {sg['selected']}; "
+        f"{rec['wall_s']:.0f} s")
+
+
+STAGES = dict(B=stage_B, W3g=stage_W3g, EJ=stage_EJ, E=stage_E, summary=stage_summary, review=stage_review)
 
 
 def main():

@@ -646,8 +646,8 @@ def test_U17_each_run_brackets_with_its_own_dense_step_on_unequal_grids():
 
 def test_U18_the_successive_signs():
     j = _j()
-    J = [_it("J", "x", 1.0, 1.06), _it("J", "y", 2.0, 2.02), _it("J", "z", 0.0, 0.0), _it("J", "u", 0.0, 0.5, comparable=False)]
-    J2 = [_it("J2", "x", 1.0, 1.08), _it("J2", "y", 2.0, 2.01), _it("J2", "z", 0.0, 0.01), _it("J2", "u", 0.0, 0.1, comparable=False)]
+    J = [_it("J", "x", 1.0, 1.06), _it("J", "y", 2.0, 2.005), _it("J", "z", 0.0, 0.0), _it("J", "u", 0.0, 0.5, comparable=False)]
+    J2 = [_it("J2", "x", 1.0, 1.08), _it("J2", "y", 2.0, 2.001), _it("J2", "z", 0.0, 0.01), _it("J2", "u", 0.0, 0.1, comparable=False)]
     g = j.successive_signs(J, J2)
     assert g["n"] == 2 and g["reversed"] == 1 and [x["id"] for x in g["items"] if x["reversed"]] == ["y"]   # z: J - W = 0, no sign
     assert g["selected"]["n"] == 1 and g["selected"]["reversed"] == 0                         # |J - W| > b/10 = 0.01: x only
