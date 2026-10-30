@@ -11,6 +11,12 @@ or a Codex prereg review first.
 
 **Status:** FINAL when committed. Deviations go in §8 before the affected gate or reading is evaluated.
 
+**Landed 2026-10-30** (`validation/sanity/W4b-2j_joint_inner_arm__2026-10-30.md`). W‴'s registered gate failed on my
+registration error (`n_cap_att`, redefined by `a3546f7`); under §8-2 W‴ passes. J reads "within budget" (max 0.879 b,
+interaction ≤ 0.086 b). J2 triggered and reads "within budget except 22 items" (1.228 b on the depth rows at 0.167 d);
+"not settled" (|J2 − J| ≤ 0.349 b, 8 items above b/3). Every located event pair decides within budget, the 15 named
+included. P1 and P3–P10 hit; P2 misses. All launches on battery under §8-1.
+
 **Label.** W4b-2j ("the joint inner arm").
 
 **The questions.**
