@@ -187,7 +187,21 @@ The coupling interval; a restart arm; a fine schedule; the host tolerance; a sec
 
 ## 8. Deviations
 
-(none)
+**8-1 (logged 2026-10-30 16:11 EDT, before B and before any native run): the launches start on battery.** On Arik's "start on battery
+now" (2026-10-30), after I reported that the Mac was on battery, that the launcher was waiting for AC, and offered this
+deviation. `pmset -g batt` at logging: `Now drawing from 'Battery Power' -InternalBattery-0 (id=7209059)	99%; discharging; 19:43 remaining present: true`. The AC-waiting launcher was stopped before it launched anything
+(`~/parflow-runs/w4b2h/` empty).
+- **Scope.** This package's launches in §1's order (as amended §9): B, H16 and H32, their meters, and K and its meter if
+  E1 names a candidate. Each runs with `--battery-deviation 8-1`, and the launcher does not wait for AC. A stage that
+  starts on AC runs on AC. W4b-2j's 8-1 is not extended; this entry is W4b-2h's own (§9-10).
+- **The record.** The driver reads `pmset -g batt` before and after every launch and stores both in the stage's JSON, with
+  the deviation and the provenance (§9-6). The power at each launch is reported in the record.
+- **The effect on the readings: none expected, and none is claimed from it.** The power source enters no deck, input or
+  setting. `caffeinate -s` has no effect on battery, but `-i` still holds off idle sleep. A sleep pauses the processes, and
+  `perf_counter` excludes it, so a pause changes elapsed time only. The walls are concurrent (§4) and become less comparable
+  still. The runs are compared with J and J2, which also ran on battery (W4b-2j 8-1).
+- **Risk.** About 1–2 h of runs, H16 and H32 concurrently, at the charge above. A low-battery sleep pauses the runs; it does
+  not change a value. A run stopped by its wall cap is incomplete evidence (§9-1, §9-10), not a numerical result.
 
 ## 9. Amendments before the build (the Codex prereg review, 2026-10-30)
 
