@@ -12,6 +12,10 @@ registered, or a Codex prereg review first.
 2026-10-29 before the build on the Codex review of the registration** (`validation/sanity/W4b-2i_prereg_critical_review__2026-10-29.md`,
 untracked): the amendments are §9, and §9 governs where it differs from §0–§7. The originals are kept with markers.
 
+**Landed 2026-10-29** (`validation/sanity/W4b-2i_inner_integrators__2026-10-29.md`): the identity passes; R, N, Q and H2 each
+read "within budget" (N at 0.90 b); all 14 predictions hit. §8 deviations 1 and 2 (B and W″ on battery) were logged before
+their launches; the four arms ran on AC.
+
 **Label.** W4b-2i ("the inner integrators").
 
 **The question.** W4b-2v found that halving every chunk (S1) moves the storm-time storage and exits by up to 2.68 τ. The
