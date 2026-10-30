@@ -209,7 +209,7 @@ class Coupler:
                  elevation=False, picard=None, feedback=None, archive_iterates=False, prescribed=None, capacity_law="registered",
                  supply=None, min_chunk_frac=None, footprint_sealed=False, contact="lumped", drywells=None, sump_rain_frac=None,
                  spill_chain=False, water_limited=False, correction_wall="mean", wet_gain_diag=False, contact_override="registered",
-                 substep_record=False):
+                 substep_record=False, network_record=False):
         """spill_to / d_s (plan §3.4 rev. 3.1): the SIDECAR spills -- at each chunk boundary the pond above the rim
         d_s in a sump cell (after the drain) is moved to spill_to[cell] as a positive top flux over the next chunk
         and removed from the sump by an equal negative flux (a kinematic pit never overtops by itself). dt_h_fn(t)
@@ -256,7 +256,10 @@ class Coupler:
         W4b-2i M40 (prereg 2026-10-29 §9-3): substep_record = every channel sub-model (RadialRichards, wet and dry) logs its
         attempted steps (radial.StepLog), and each booked chunk keeps, per segment and model, the booked march (the marches since
         the model's last restore), the proposal (the march before a correction's restore) and the other marches' totals by role
-        (`m40_arrays`). A diagnostic: no march, state or control decision reads it; off (the default) logs nothing, bit for bit."""
+        (`m40_arrays`). A diagnostic: no march, state or control decision reads it; off (the default) logs nothing, bit for bit.
+        W4b-2j M43 (prereg 2026-10-30 §2.1): network_record = each booked chunk keeps the network solve it books (`res.times` from
+        the chunk start and `res.V`, every substep), as `m43_arrays`. A diagnostic: nothing reads it; the interface loop's run path
+        only (feedback=, no prescribed=); off (the default) keeps nothing, bit for bit."""
         if contact_override not in ("registered", "area"):
             raise ValueError(f"contact_override must be registered|area, not {contact_override!r} ('off' is the probe's only)")
         if contact_override == "area" and (mapping != "layers" or contact != "lumped"):
@@ -264,6 +267,8 @@ class Coupler:
         self.contact_override = contact_override
         self.substep_record = bool(substep_record)
         self._m40 = dict(booked=[], proposal=[], other=[])
+        self.network_record = bool(network_record)                # W4b-2j M43
+        self._m43 = dict(t=[], V=[])
         if correction_wall not in ("mean", "capped"):
             raise ValueError(f"correction_wall must be mean|capped, not {correction_wall!r}")
         if correction_wall == "capped":
@@ -1646,6 +1651,16 @@ class Coupler:
         self._m40["proposal"].append(prop)
         self._m40["other"].append(other)
 
+    def m43_arrays(self):
+        """M43's three archive arrays (prereg 2026-10-30 §2.1): the booked solves' times and storages, every chunk concatenated, and
+        each chunk's first index (n + 1 entries); None when the record is off."""
+        if not self.network_record:
+            return None
+        ts, Vs = self._m43["t"], self._m43["V"]
+        off = np.cumsum([0] + [len(x) for x in ts]).astype(np.int64)
+        return dict(m43_t=(np.concatenate(ts) if ts else np.zeros(0)), m43_V=(np.concatenate(Vs) if Vs else np.zeros((0, self.net.n))),
+                    m43_off=off)
+
     def m40_arrays(self):
         """M40's four archive arrays (prereg §9-3), or None when the record is off."""
         if not self.substep_record:
@@ -1795,6 +1810,10 @@ class Coupler:
         t_run0 = time.perf_counter()
         if probe is not None and (self.feedback is None or self.prescribed is not None):
             raise ValueError("probe= needs the interface loop (feedback=) and a host (not prescribed=)")
+        if self.network_record and (self.feedback is None or self.prescribed is not None):
+            raise ValueError("network_record (M43) needs the interface loop (feedback=) and a host (not prescribed=)")
+        if self.network_record:                                   # W4b-2j M43: this run's record
+            self._m43 = dict(t=[], V=[])
         if self.prescribed is not None:                           # W4b-1e M21: the fixed-history mode (no host step)
             if start is not None or on_chunk_start is not None:
                 raise ValueError("prescribed= runs from t = 0 without checkpoints")
@@ -2005,6 +2024,9 @@ class Coupler:
                 self.timing["feedback"] += time.perf_counter() - tw_fb
             proposed_cum += proposed
             V = res.V[-1]
+            if self.network_record:                               # W4b-2j M43: the booked solve's path through the chunk
+                self._m43["t"].append(t + np.array(res.times, float))
+                self._m43["V"].append(np.array(res.V, float))
             outlet_chunk = float(res.outlet_cum[-1].sum())
             outlet_cum += outlet_chunk
             overflow_rate = res.overflow_cum[-1] / dt

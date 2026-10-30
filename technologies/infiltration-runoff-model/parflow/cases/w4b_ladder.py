@@ -1089,13 +1089,13 @@ def coupler_for(cfg, kind, S_drain, host, far="ring", r_out=R_OUT, refine=1.0, e
                 elevation=False, profile="continuous", picard=None, drain_down=None, feedback=None, archive_iterates=False, prescribed=None,
                 capacity_law="registered", min_chunk_frac=None, contact="lumped", rain_schedule=None, extra_switches=(), chain_kw=None,
                 water_limited=False, correction_wall="mean", wet_gain_diag=False, contact_override="registered", substeps=None,
-                substep_record=False):
+                substep_record=False, network_record=False):
     """The coupled run's Coupler on `host` (run_coupled's construction; W4b-1e M21 builds its fixed-history coupler here with
     `prescribed`, so the two cannot drift apart). Returns (coupler, net, chain info, rain, drain_down?). W4b-2 B1:
     `rain_schedule` ((t0, t1, rate), ...) replaces the single storm (None: `rain_of`, switch [STORM], bit-identical);
     `extra_switches` are registered schedule boundaries without a rain change. W4b-2i (prereg 2026-10-29 §9-1, §9-3): `substeps`
     (M42) = the network's backward-Euler substeps per chunk, handed to the Coupler only when given (None: its default 20, bit for
-    bit); `substep_record` (M40) is handed to the Coupler."""
+    bit); `substep_record` (M40) is handed to the Coupler. W4b-2j: `network_record` (M43) is handed to the Coupler."""
     if substeps is not None and (isinstance(substeps, bool) or not isinstance(substeps, (int, np.integer)) or int(substeps) < 1):
         raise ValueError(f"network_substeps must be None or an integer >= 1, not {substeps!r}")
     net, seg_sump, seg_kernel, z_rim, spill_to, far_field, info, return_to = chain(cfg, kind, S_drain, r_out=r_out, far=far, profile=profile,
@@ -1123,6 +1123,7 @@ def coupler_for(cfg, kind, S_drain, host, far="ring", r_out=R_OUT, refine=1.0, e
                 correction_wall=correction_wall, wet_gain_diag=wet_gain_diag,   # W4b-2c M34 / M35 ("mean" / False = before them)
                 contact_override=contact_override,                        # W4b-2t M36 ("registered" = the recorded runs)
                 substep_record=substep_record,                            # W4b-2i M40 (False = no record)
+                network_record=network_record,                            # W4b-2j M43 (False = no record)
                 **({} if substeps is None else dict(substeps=int(substeps))))   # W4b-2i M42 (None = the default 20)
     return c, net, info, rain, dd
 
@@ -1133,7 +1134,7 @@ def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, ent
                 ic=None, capacity_law="registered", min_chunk_frac=None, contact="lumped", rain_schedule=None, extra_switches=(),
                 top_cells=None, chain_kw=None, incremental=False, stop_flagged=None, wall_cap_s=None, stop_t=None, log_header=None, probe=None,
                 water_limited=False, probe_attempt=0, correction_wall="mean", wet_gain_diag=False, contact_override="registered",
-                final_checkpoint=False, substep_record=False, host_max_step_frac=None, network_substeps=None):
+                final_checkpoint=False, substep_record=False, host_max_step_frac=None, network_substeps=None, network_record=False):
     """One coupled run (prereg §2): the pond-only drain with the ladder, the adaptive chunk on the extrapolated
     inflow with the 5 % margin, snapped to the rain switch, one clock; the chain with the two-part wall and the
     exchange correction; the far-field option `far` (ring | kernel | ring_uniform | ring_1m). `refine` scales the
@@ -1157,7 +1158,9 @@ def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, ent
     needs `checkpoints` and no `top_cells` (prereg 2026-10-21 §8 deviation 1 (h)); default False, bit-identical.
     W4b-2i (prereg 2026-10-29 §9): `substep_record` (M40) writes the sub-models' step record to coupled.npz (`m40_booked`,
     `m40_proposal`, `m40_other`, `m40_names`); `host_max_step_frac` (M41') caps the host's native step at rnd(chunk * f), the
-    start clamped (ParFlowHost max_step_frac); `network_substeps` (M42) sets the network's substeps. Each default is bit-identical."""
+    start clamped (ParFlowHost max_step_frac); `network_substeps` (M42) sets the network's substeps. Each default is bit-identical.
+    W4b-2j (prereg 2026-10-30 §2.1): `network_record` (M43) writes the booked network solves' within-chunk path to coupled.npz
+    (`m43_t`, `m43_V`, `m43_off`); off, no key."""
     if network_substeps is not None and (isinstance(network_substeps, bool) or not isinstance(network_substeps, (int, np.integer))
                                          or int(network_substeps) < 1):
         raise ValueError(f"network_substeps must be None or an integer >= 1, not {network_substeps!r}")
@@ -1177,7 +1180,7 @@ def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, ent
                                          min_chunk_frac=min_chunk_frac, contact=contact, rain_schedule=rain_schedule,
                                          extra_switches=extra_switches, chain_kw=chain_kw, water_limited=water_limited,
                                          correction_wall=correction_wall, wet_gain_diag=wet_gain_diag, contact_override=contact_override,
-                                         substeps=network_substeps, substep_record=substep_record)
+                                         substeps=network_substeps, substep_record=substep_record, network_record=network_record)
     t_end = (T_DD if dd else T_END) if t_end is None else float(t_end)
     storm_end = STORM if rain_schedule is None else schedule_end(rain_schedule)
     on_start = None
@@ -1261,7 +1264,7 @@ def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, ent
                V_end_by_segment=[float(v) for v in res.V_seg[-1]], t_full_first=res.first_time(res.network_full),
                network_full_end=bool(res.network_full[-1]))
     out.update(substep_record=bool(substep_record), host_max_step_frac=host_max_step_frac, network_substeps=network_substeps,
-               network_substeps_used=int(c.substeps))                     # W4b-2i: M40 / M41' / M42 (provenance)
+               network_substeps_used=int(c.substeps), network_record=bool(network_record))   # W4b-2i: M40 / M41' / M42; W4b-2j M43 (provenance)
     for lane, cols in ln.items():
         out[f"{lane}_m3"] = ph.lane_sum(rows, cols)
     out["over_not_edge_m3"] = float(sum(r["over_total"] for r in rows)) - out["all_m3"]
@@ -1305,7 +1308,8 @@ def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, ent
               link_vol=res.link_vol, top_storage=np.array(top_series, float).reshape(-1, 2),
               lane_gap=np.array(ph.lane_series(rows, ln.get("gap", ln["all"]))), lane_all=np.array(ph.lane_series(rows, ln["all"])),
               part_dS=res.part_dS, part_Q=res.part_Q, part_F=res.part_F, part_src=res.part_src, part_names=np.array(c.part_names, dtype=object),
-              **(c.m40_arrays() if substep_record else {}))                    # W4b-2i M40 (off: no key)
+              **(c.m40_arrays() if substep_record else {}),                    # W4b-2i M40 (off: no key)
+              **(c.m43_arrays() if network_record else {}))                    # W4b-2j M43 (off: no key)
     out["stopped"] = c.stopped
     if top_cells is not None:
         out["top_storage"] = [[float(a), float(b)] for a, b in top_series]
