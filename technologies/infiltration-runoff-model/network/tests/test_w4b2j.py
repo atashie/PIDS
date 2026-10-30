@@ -406,3 +406,79 @@ def test_U9_every_launch_refuses_battery_without_a_deviation_and_main_forwards_i
         monkeypatch.setattr(sys, "argv", argv)
         j.main()
     assert seen == ["d-B", "d-W3", "d-J", "d-J2", "d-M"]
+
+
+# ---- U10. §8 deviation 8-2: W'''s identity with M40's n_cap_att exempt within [0, n_trunc + n_fail] -------------------------------------
+def _m40_pair(d_ref, d_new, n=4):
+    """W'' (M40 with real field names) and W''' (the same + M43); returns (dn, dr, F) to perturb W'''s M40 arrays."""
+    from pids_network.exchange.radial import M40_FIELDS
+    F = {f: k for k, f in enumerate(M40_FIELDS)}
+    names = np.array(I._names(), dtype=object)
+    b = np.zeros((n, 2, 2, len(M40_FIELDS)))
+    b[..., F["n_acc"]] = 64
+    b[..., F["n_trunc"]] = 1
+    b[..., F["n_cap_att"]] = 3
+    p = np.full_like(b, np.nan)
+    p[1, 0, 0] = b[1, 0, 0]
+    for d, m43 in ((d_ref, False), (d_new, True)):
+        dn = _w3_archive(d, n=n, m43=m43)
+        z = dict(np.load(os.path.join(dn, "coupled.npz"), allow_pickle=True))
+        z.update(m40_booked=b.copy(), m40_proposal=p.copy(), m40_names=names)
+        np.savez(os.path.join(dn, "coupled.npz"), **z)
+    return str(d_new), str(d_ref), F
+
+
+def _set(dn, key, fn):
+    z = dict(np.load(os.path.join(dn, "coupled.npz"), allow_pickle=True))
+    x = np.asarray(z[key], float).copy()
+    fn(x)
+    z[key] = x
+    np.savez(os.path.join(dn, "coupled.npz"), **z)
+
+
+def test_U10_deviation_8_2_exempts_n_cap_att_only_within_its_bound_and_the_consumers_read_it(tmp_path, monkeypatch):
+    j = _j()
+    free = j.M40_FREE
+    assert free == ("n_cap_att",)
+    dn, dr, F = _m40_pair(tmp_path / "r0", tmp_path / "n0")
+    assert j.same_identity(dn, dr)["pass_"] and j.same_identity(dn, dr, m40_free=free)["pass_"]
+    cases = {"+1 on n_cap_att (the redefinition)": (lambda x: x.__setitem__((0, 1, 0, F["n_cap_att"]), 4.0), True),
+             "+2 above n_trunc + n_fail": (lambda x: x.__setitem__((0, 1, 0, F["n_cap_att"]), 5.0), False),
+             "-1 on n_cap_att": (lambda x: x.__setitem__((0, 1, 0, F["n_cap_att"]), 2.0), False),
+             "another field": (lambda x: x.__setitem__((0, 1, 0, F["n_acc"]), 63.0), False),
+             "a NaN pattern": (lambda x: x.__setitem__((2, 1, 1, F["n_cap_att"]), np.nan), False)}
+    for k, (name, (fn, ok)) in enumerate(cases.items()):
+        dn, dr, F = _m40_pair(tmp_path / f"r{k + 1}", tmp_path / f"n{k + 1}")
+        _set(dn, "m40_booked", fn)
+        assert not j.same_identity(dn, dr)["series"]["pass_"], name                        # the registered rule fails every change
+        assert j.same_identity(dn, dr, m40_free=free)["series"]["pass_"] is ok, name
+    dn, dr, F = _m40_pair(tmp_path / "rp", tmp_path / "np")                                  # the proposal array, on its own counts
+    _set(dn, "m40_proposal", lambda x: x.__setitem__((1, 0, 0, F["n_cap_att"]), 4.0))
+    assert j.same_identity(dn, dr, m40_free=free)["series"]["pass_"]
+    # the re-read stage: a new JSON, W4b2j_W3.json untouched; the consumers read the 8-2 gate; P2 stays on the registered record
+    out = str(tmp_path / "o")
+    os.makedirs(out)
+    dn, dr, F = _m40_pair(tmp_path / "ref8", tmp_path / "o" / "W3")
+    _set(dn, "m40_booked", lambda x: x.__setitem__((0, 1, 0, F["n_cap_att"]), 4.0))
+    monkeypatch.setattr(j, "SRC_I", str(tmp_path))
+    os.rename(str(tmp_path / "ref8"), str(tmp_path / "Wpp"))
+    X = _w3_rec()
+    X["identity"] = j.same_identity(dn, str(tmp_path / "Wpp"))
+    X["gate"] = j.w3_gate(X)
+    assert X["gate"]["pass_"] is False
+    I._jw(out, "W4b2j_B", dict(all_pass=True))
+    I._jw(out, "W4b2j_W3", X)
+    before = open(os.path.join(out, "W4b2j_W3.json")).read()
+    with pytest.raises(SystemExit, match="W'''"):
+        j._w3_passed(out)
+    j.stage_W3g(out, log=lambda m: None)
+    assert open(os.path.join(out, "W4b2j_W3.json")).read() == before
+    G = json.load(open(os.path.join(out, "W4b2j_W3_dev2.json")))
+    assert G["deviation"] == "8-2" and G["gate"]["pass_"] is True and G["gate_registered"]["pass_"] is False
+    assert j._w3_passed(out)["deviation"] == "8-2"
+    with pytest.raises(SystemExit, match="exists"):
+        j.stage_W3g(out, log=lambda m: None)
+    EJ = dict(gate=G["gate"], arms={}, located={}, named={}, interaction={}, trigger=dict(fires=False), excursions={})
+    P = j.score_predictions(dict(all_pass=True), X, EJ, None)
+    assert P["P2"]["hit"] is False                                                           # the registered gate's miss stays
+    assert P["P6"]["hit"] is False                                                           # the rest scoreable under 8-2
