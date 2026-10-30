@@ -299,3 +299,23 @@ logging: `Now drawing from 'Battery Power' -InternalBattery-0 (id=7209059)	92%; 
   gates (B, W‴'s identity against W″) are the evidence on the battery-run stages.
 - **Risk.** The planned work is about 2 h of sequential runs at 92 % charge. A low-battery sleep pauses the runs; it does not
   change a value.
+
+**8-2 (logged 2026-10-30 10:33 EDT, after W‴'s registered gate failed and before J or any other reading; on Arik's choice "Deviation
+8-2, then J"): W‴'s identity exempts M40's `n_cap_att`, within a bound.**
+- **What failed.** W‴'s registered gate (`W4b2j_W3.json`): the `coupled.npz` comparison failed on `m40_booked` and
+  `m40_proposal` only. The records, the checkpoints c0001–c0081, every native deck and press.00001, and the 58 other keys
+  are bit-equal. M40 reconciles on 3,040 of 3,040 entries, and M43 passes on 80 of 80 chunks. J refused to launch, as §3.1
+  requires.
+- **The cause: my registration error.** `a3546f7` (the W4b-2i review's fix, committed before this registration)
+  redefined `n_cap_att` to count the truncated cap-bound attempts too. W″'s archive carries the old definition. §3.1 still
+  required those two arrays to be bit-equal. U6 tested the comparator on synthetic M40 arrays that were equal on both
+  sides, so it could not catch this.
+- **The read-only diagnosis.** Only `n_cap_att` differs: on 2,223 of 3,020 finite booked entries and 498 of 654 proposal
+  entries. W‴ − W″ is always 0 or +1, and never above the entry's own n_trunc + n_fail. Every other M40 field is
+  bit-equal, the NaN patterns are equal, and `m40_other` and `m40_names` are equal.
+- **The deviation.** W‴'s identity compares `m40_booked` and `m40_proposal` with `n_cap_att` exempt only where
+  W‴ − W″ lies in [0, n_trunc + n_fail] of W‴'s own entry, with equal NaN patterns. Every other field and key stays
+  bit-equal. The re-read is a new JSON, `W4b2j_W3_dev2.json` (`--stage W3g`, archive only). `W4b2j_W3.json` is not
+  rewritten. The launches, the meters, EJ and E read the 8-2 gate. Tests U10 come first.
+- **What stays.** The registered gate stays failed, and P2 stays a miss: it is scored on `W4b2j_W3.json`. The 8-2 gate
+  is reported beside it.
