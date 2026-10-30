@@ -8,6 +8,7 @@ storage record):
 
     B        tests/test_w4b2j.py, the network and cases suites                                        -> W4b2j_B.json
     W3       the run, its identity, M40 and M43 (§3.1)                                                  -> W4b2j_W3.json
+    W3g      §8-2: W'''s gate re-read with M40's n_cap_att exempt within [0, n_trunc + n_fail]         -> W4b2j_W3_dev2.json
     J, J2    the runs (§2.2); J2 only when W4b2j_EJ.json's trigger fires                                -> W4b2j_<run>.json
     M        --arm J|J2: H1's meter on the run's accepted chunks (§2.3)                                 -> W4b2j_M_<run>.json (+ M_<run>_meter.npz)
     EJ       J against W3: items, closures, located events, the interaction, J2's trigger (§3.2-§3.5)  -> W4b2j_EJ.json
@@ -61,7 +62,10 @@ TOL_T = 1e-12                                                      # §2.1: the 
 RES_FRAC = 0.25                                                    # §3.4: a located pair decides only if its width <= b/4
 TRIGGER_FRAC, SETTLED_FRAC, IOTA_FRAC, RATIO_FLOOR = 0.5, 1.0 / 3.0, 1.0 / 3.0, 0.1   # §3.5, §3.3
 NAMED_15 = [("E1_depletion", k) for k in range(3)] + [("E2_depletion", k) for k in range(12)]   # F6
-STAGE_JSON = dict(B="W4b2j_B", W3="W4b2j_W3", J="W4b2j_J", J2="W4b2j_J2", EJ="W4b2j_EJ", E="W4b2j_E", summary="W4b2j_gates")
+STAGE_JSON = dict(B="W4b2j_B", W3="W4b2j_W3", W3g="W4b2j_W3_dev2", J="W4b2j_J", J2="W4b2j_J2", EJ="W4b2j_EJ", E="W4b2j_E",
+                  summary="W4b2j_gates")
+M40_FREE = ("n_cap_att",)                                          # §8-2: redefined by a3546f7 after W''s archive
+M40_ARRAYS = ("m40_booked", "m40_proposal")
 W_IN = "within the bracket-based budget"
 
 
@@ -258,13 +262,40 @@ def settled(items_J, items_J2):
 
 
 # ==== §3.1 W3's identity and gate =======================================================================================================
-def _id_series_same(dn, dr):
+def _m40_free_eq(xn, xr, names, free):
+    """§8-2: an M40 array of W''' against W'''s with the `free` fields exempt only where W''' - W'' lies in [0, n_trunc + n_fail] of
+    W'''s own entry, the NaN patterns equal; every other field bit-equal. Returns (equal, profile)."""
+    F = {str(nm).split(":", 1)[1]: k for k, nm in enumerate(names) if str(nm).startswith("march:")}
+    xn, xr = np.asarray(xn, float), np.asarray(xr, float)
+    if xn.shape != xr.shape:
+        return False, dict(why="shape")
+    keep = [k for f, k in sorted(F.items(), key=lambda y: y[1]) if f not in free]
+    if not v._arr_eq(np.ascontiguousarray(xn[..., keep]), np.ascontiguousarray(xr[..., keep])):
+        return False, dict(why="another field")
+    prof = {}
+    for f in free:
+        a_, b_ = xn[..., F[f]], xr[..., F[f]]
+        if not np.array_equal(np.isnan(a_), np.isnan(b_)):
+            return False, dict(why=f"{f}: NaN pattern")
+        m = np.isfinite(a_)
+        d = a_[m] - b_[m]
+        lim = (np.nan_to_num(xn[..., F["n_trunc"]]) + np.nan_to_num(xn[..., F["n_fail"]]))[m]
+        prof[f] = dict(finite=int(m.sum()), differ=int((d != 0).sum()), min=(float(d.min()) if d.size else None),
+                       max=(float(d.max()) if d.size else None), sum=float(d.sum()))
+        if np.any(d < 0) or np.any(d > lim):
+            return False, dict(prof, why=f"{f}: outside [0, n_trunc + n_fail]")
+    return True, prof
+
+
+def _id_series_same(dn, dr, m40_free=()):
     """coupled.npz: the new key set is W'''s plus exactly M43's three keys (W'' has none); every other key bit-equal (W4b-2v's comparison,
-    the host ledger's wall_s exempt), M40's arrays included."""
+    the host ledger's wall_s exempt), M40's arrays included -- under §8-2 (`m40_free`), M40's two arrays with those fields exempt within
+    their bound."""
     zn = np.load(os.path.join(dn, "coupled.npz"), allow_pickle=True)
     zr = np.load(os.path.join(dr, "coupled.npz"), allow_pickle=True)
     kn, kr, mk = set(zn.files), set(zr.files), set(M43_KEYS)
     bad = sorted((kn - mk) ^ kr) + [f"missing {k}" for k in sorted(mk - kn)] + [f"reference has {k}" for k in sorted(mk & kr)]
+    free = {}
     for k in sorted((kn & kr) - mk):
         if k in v._TIMING:
             jn, jr = json.loads(str(zn[k])), json.loads(str(zr[k]))
@@ -272,16 +303,19 @@ def _id_series_same(dn, dr):
                 jn.pop(f, None)
                 jr.pop(f, None)
             ok = json.dumps(jn, sort_keys=True) == json.dumps(jr, sort_keys=True)
+        elif m40_free and k in M40_ARRAYS and "m40_names" in zn.files:
+            ok, free[k] = _m40_free_eq(zn[k], zr[k], list(zn["m40_names"]), tuple(m40_free))
         else:
             ok = v._arr_eq(zn[k], zr[k])
         if not ok:
             bad.append(k)
-    return dict(pass_=not bad, compared=len(kr - mk), unequal=bad, exempt=sorted(mk))
+    return dict(pass_=not bad, compared=len(kr - mk), unequal=bad, exempt=sorted(mk), m40_free=list(m40_free), m40_free_profile=free)
 
 
-def same_identity(dn, dr):
-    """§3.1: W4b-2i's comparator (records, equal checkpoint sets, natives) with M43's exemption in place of M40's."""
-    g = dict(records=v._id_records(dn, dr), series=_id_series_same(dn, dr), checkpoints=i._id_checkpoints_same(dn, dr), natives=v._id_natives(dn, dr))
+def same_identity(dn, dr, m40_free=()):
+    """§3.1: W4b-2i's comparator (records, equal checkpoint sets, natives) with M43's exemption in place of M40's; §8-2: `m40_free`."""
+    g = dict(records=v._id_records(dn, dr), series=_id_series_same(dn, dr, m40_free=m40_free), checkpoints=i._id_checkpoints_same(dn, dr),
+             natives=v._id_natives(dn, dr))
     g["pass_"] = bool(all(x["pass_"] for x in g.values()))
     return g
 
@@ -334,11 +368,33 @@ def _b_passed(out):
     return B
 
 
+def _w3_record(out):
+    """The W''' record whose gate the consumers read: §8-2's re-read (W4b2j_W3_dev2.json) when it exists, else W4b2j_W3.json."""
+    return fl._load_json(out, STAGE_JSON["W3g"]) or fl._load_json(out, STAGE_JSON["W3"])
+
+
 def _w3_passed(out):
-    X = _need(out, STAGE_JSON["W3"], "W''' has not run")
+    X = _w3_record(out)
+    if X is None:
+        raise SystemExit("W''' has not run")
     if not w3_gate(X)["pass_"]:
         raise SystemExit("W''' failed its gate (§3.1: the identity, M40, M43): nothing else runs or is read")
     return X
+
+
+def stage_W3g(out, log=print):
+    """§8 deviation 8-2 (archive only): W'''s gate re-read with M40's n_cap_att exempt within [0, n_trunc + n_fail]; W4b2j_W3.json is not
+    rewritten."""
+    _refuse(out, STAGE_JSON["W3g"])
+    X = _need(out, STAGE_JSON["W3"], "W''' has not run")
+    ident = same_identity(os.path.join(out, "W3"), os.path.join(SRC_I, "Wpp"), m40_free=M40_FREE)
+    rec = {k: X[k] for k in ("chunks", "network_substeps", "M40", "M43", "power", "power_end") if k in X}
+    rec.update(prereg=PREREG, deviation="8-2", identity=ident, identity_registered=X.get("identity"), gate_registered=X.get("gate"))
+    rec["gate"] = w3_gate(rec)
+    _save(out, STAGE_JSON["W3g"], rec)
+    log(f"  W3g (8-2): gate {rec['gate']['pass_']} (registered {(X.get('gate') or {}).get('pass_')}); series {ident['series']['pass_']} "
+        f"{ident['series']['m40_free_profile']}; records {ident['records']['pass_']}; checkpoints {ident['checkpoints']['pass_']}; "
+        f"natives {ident['natives']['pass_']}")
 
 
 # ---- B ------------------------------------------------------------------------------------------------------------------------------------
@@ -570,7 +626,9 @@ def stage_EJ(out, log=print):
     trigger."""
     _refuse(out, STAGE_JSON["EJ"])
     t0 = time.perf_counter()
-    W3 = _need(out, STAGE_JSON["W3"], "W''' has not run")
+    W3 = _w3_record(out)
+    if W3 is None:
+        raise SystemExit("W''' has not run")
     gate = w3_gate(W3)
     if not gate["pass_"]:
         _save(out, STAGE_JSON["EJ"], dict(prereg=PREREG, gate=gate, package=dict(reading="not readable (W''' gate)"),
@@ -648,7 +706,7 @@ def stage_E(out, log=print):
 def score_predictions(B, W3, EJ, E):
     """P1-P10 (§3.7); a miss stays a miss; None ('not scoreable') where the reading does not exist (P7 without J2)."""
     B, W3, EJ, E = (x or {} for x in (B, W3, EJ, E))
-    ok = w3_gate(W3)["pass_"] and (EJ.get("gate") or {}).get("pass_")
+    ok = bool((EJ.get("gate") or {}).get("pass_"))                 # the gate EJ read (§8-2's when it exists); P2 on the registered record
     aJ = (EJ.get("arms") or {}).get("J") or {}
     locJ = (EJ.get("located") or {}).get("J") or []
     both = [y for y in locJ if y.get("kind") == "both observed"]
@@ -679,12 +737,14 @@ def stage_summary(out, log=print):
     order = lambda ks: sorted(ks, key=lambda k: int(k[1:]))
     rec = dict(prereg=PREREG, predictions=P, hits=order(k for k, x in P.items() if x["hit"] is True),
                misses=order(k for k, x in P.items() if x["hit"] is False), not_scoreable=order(k for k, x in P.items() if x["hit"] is None),
-               package=((E or {}).get("package") or (EJ or {}).get("package") or {}))
+               package=((E or {}).get("package") or (EJ or {}).get("package") or {}),
+               W3_gate=dict(registered=w3_gate(W3)["pass_"], read=((EJ or {}).get("gate") or {}).get("pass_"),
+                            deviation_8_2=bool(fl._load_json(out, STAGE_JSON["W3g"]))))
     _save(out, STAGE_JSON["summary"], rec)
     log(f"  summary: {rec['package']}; hits {rec['hits']}; misses {rec['misses']}; not scoreable {rec['not_scoreable']}")
 
 
-STAGES = dict(B=stage_B, EJ=stage_EJ, E=stage_E, summary=stage_summary)
+STAGES = dict(B=stage_B, W3g=stage_W3g, EJ=stage_EJ, E=stage_E, summary=stage_summary)
 
 
 def main():
