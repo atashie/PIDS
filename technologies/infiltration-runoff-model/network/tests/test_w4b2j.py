@@ -482,3 +482,172 @@ def test_U10_deviation_8_2_exempts_n_cap_att_only_within_its_bound_and_the_consu
     P = j.score_predictions(dict(all_pass=True), X, EJ, None)
     assert P["P2"]["hit"] is False                                                           # the registered gate's miss stays
     assert P["P6"]["hit"] is False                                                           # the rest scoreable under 8-2
+
+
+# ==== Codex's review of the landed package (2026-10-30): U11-U18 =========================================================================
+def test_U11_a_wide_pair_never_decides_not_even_beyond_budget():
+    j = _j()
+    wide = j.located_pair(0.22, 0.002, 0.20, 0.002, 0.01)                         # width 0.004 > b/4 = 0.0025
+    assert wide["reading"] == "unresolved (localization)"
+    assert j.located_pair(0.22, 0.002, 0.20, 0.002, 0.01, resolution=False)["reading"] == "resolved beyond budget"
+    assert j.located_pair(0.22, 0.001, 0.20, 0.001, 0.01)["reading"] == "resolved beyond budget"   # width b/5: decides
+
+
+def test_U12_m43_check_validates_the_whole_path(m43t):
+    j = _j()
+    c, res = m43t["on"]["c"], m43t["on"]["res"]
+    z = c.m43_arrays()
+    base = dict(times=res.times, V_seg=res.V_seg, **z)
+    assert j.m43_check(base, c.substeps)["pass_"]
+    s1, e1 = int(z["m43_off"][1]), int(z["m43_off"][2])
+    for what in ("NaN", "before start", "uneven", "columns", "beyond end"):
+        y = {k: np.array(x, copy=True) for k, x in z.items()}
+        if what == "NaN":
+            y["m43_V"][s1 + 3, 2] = np.nan
+        elif what == "before start":
+            y["m43_t"][s1 + 2] = y["m43_t"][s1] - 1e-6
+        elif what == "uneven":
+            y["m43_t"][s1 + 5] += 0.3 * (y["m43_t"][s1 + 6] - y["m43_t"][s1 + 5])
+        elif what == "columns":
+            y["m43_V"] = y["m43_V"][:, :-1]
+        else:
+            y["m43_t"][e1 - 2] = y["m43_t"][e1 - 1] + 1e-6
+        assert not j.m43_check(dict(times=res.times, V_seg=res.V_seg, **y), c.substeps)["pass_"], what
+    # a truncated extra substep (a tiny last step) is reported, not a failure
+    t0, t1 = float(res.times[0]), float(res.times[1])
+    h = (t1 - t0) / 4
+    tt = np.array([t0, t0 + h, t0 + 2 * h, t0 + 3 * h, t1 - 1e-13, t1])
+    V = np.vstack([res.V_seg[0]] * 5 + [res.V_seg[1]])
+    g = j.m43_check(dict(times=res.times[:2], V_seg=res.V_seg[:2], m43_t=tt, m43_V=V, m43_off=np.array([0, 6])), 4)
+    assert g["pass_"] and g["n_extra"] == 1
+
+
+def test_U13_an_unread_run_and_an_initial_sample_do_not_break_the_located_reader():
+    j, a = _j(), _a()
+    tc, thr = _grid(), (1.0, 2.0)
+    mt, mV, off = _m43_of(tc, 20, _fn())
+    t, V = j.dense_series(tc, off, mt, mV)
+    assert j.located_bracket(t, V, thr) is not None
+    cut = t <= 0.3 + 1e-12                                                          # stopped before t_b
+    assert j.located_bracket(t[cut], V[cut], thr) is None
+    rows = lambda f: (lambda x: (f(x) * 5)[:N_SEG])
+    mtb, mVb, offb = _m43_of(tc, 20, rows(_fn()))
+    tb_, Vb = j.dense_series(tc, offb, mtb, mVb)
+    Eq = dict(items=[dict(id=f"{ev}_{kind}", row=r_, e=None, tau=0.03) for ev in ("E1", "E2") for kind in ("onset", "depletion")
+                     for r_ in range(N_SEG)] + [dict(id=f"{ev}_onset_{nm}", row=None, e=None, tau=0.03) for ev in ("E1", "E2")
+                                                for nm in ("first", "median")])
+    loc = j.located_events(a.bracket(tb_, Vb, thr), None, Eq, "stop", tb_, None, "J")
+    assert len(loc) == 80 and all(not y["read"] and y["located"] is None for y in loc)
+    # an onset at the first sample has no preceding interval: no bracket, no negative width
+    f0 = lambda x: ([1.5] + _fn()(x)[1:]) * 5
+    m0, V0_, o0 = _m43_of(tc, 20, lambda x: f0(x)[:N_SEG])
+    t0_, Vv = j.dense_series(tc, o0, m0, V0_)
+    loc = j.located_events(a.bracket(t0_, Vv, thr), a.bracket(t0_, Vv, thr), Eq, None, t0_, t0_, "J")
+    y = [x for x in loc if x["id"] == "E1_onset" and x["row"] == 0][0]
+    assert y["kind"] == "both observed" and y["t_base"] == 0.0 and y["located"] == "initial sample" and y.get("width") is None
+
+
+def test_U14_the_transition_scan_sees_an_excursion_after_the_first_event():
+    j, a = _j(), _a()
+    tc, thr = _grid(), (1.0, 2.0)
+
+    def f(x):
+        r0 = 1.5 if x >= 0.1 else 0.5                                               # onset at a chunk end
+        if 0.16 < x < 0.17:
+            r0 = 0.5                                                                # a dip below E1 and back, inside one chunk, before t_a
+        return [r0, 0.2]
+    mt, mV, off = _m43_of(tc, 20, f)
+    t, V = j.dense_series(tc, off, mt, mV)
+    bd = a.bracket(t, V, thr)
+    assert j.excursions(bd, a.bracket(tc, np.array([f(x) for x in tc]), thr), tc) == []      # the first events agree
+    tr = j.transitions(t, V, thr, tc)
+    assert [(x["threshold"], x["row"], x["chunk"], x["n"]) for x in tr] == [("E1", 0, 3, 2)]
+    mono = lambda x: [10.0 * x, 0.2]
+    mt, mV, off = _m43_of(tc, 20, mono)
+    t, V = j.dense_series(tc, off, mt, mV)
+    assert j.transitions(t, V, thr, tc) == []
+
+
+def test_U15_the_8_2_exemption_takes_whole_counts_and_old_and_new_n_cap_att_differ_by_the_cap_bound_truncations(tmp_path):
+    j = _j()
+    free = j.M40_FREE
+    cases = {"+0.5": (lambda x, F: x.__setitem__((0, 1, 0, F["n_cap_att"]), 3.5), False),
+             "an inf for a finite": (lambda x, F: x.__setitem__((0, 1, 0, F["n_cap_att"]), np.inf), False)}
+    for k, (name, (fn, ok)) in enumerate(cases.items()):
+        dn, dr, F = _m40_pair(tmp_path / f"r{k}", tmp_path / f"n{k}")
+        _set(dn, "m40_booked", lambda x: fn(x, F))
+        assert j.same_identity(dn, dr, m40_free=free)["series"]["pass_"] is ok, name
+    # a failed truncated cap-bound attempt (n_trunc 0, n_fail 1): +1 is inside the bound
+    dn, dr, F = _m40_pair(tmp_path / "rf", tmp_path / "nf")
+    for d in (dn, dr):
+        _set(d, "m40_booked", lambda x: (x.__setitem__((0, 1, 0, F["n_trunc"]), 0.0), x.__setitem__((0, 1, 0, F["n_fail"]), 1.0)))
+    _set(dn, "m40_booked", lambda x: x.__setitem__((0, 1, 0, F["n_cap_att"]), 4.0))
+    assert j.same_identity(dn, dr, m40_free=free)["series"]["pass_"]
+    # old (before a3546f7) and new march_fields on one march: the difference is the cap-bound truncated attempts
+    from pids_network.exchange.radial import M40_FIELDS, march_fields
+    G = {f: k for k, f in enumerate(M40_FIELDS)}
+    steps = [(0.1, True, 3, False, True), (0.05, True, 3, True, True), (0.05, False, 9, True, True), (0.04, True, 3, True, False),
+             (0.02, False, 9, False, True)]
+    x = march_fields([dict(role="contact", dt_in=1.0, cap=0.1, dt_out=0.1, steps=steps)])
+    old = sum(1 for s in steps if s[4] and not s[3])
+    assert x[G["n_cap_att"]] - old == sum(1 for s in steps if s[4] and s[3]) == 2
+    assert 0 <= x[G["n_cap_att"]] - old <= x[G["n_trunc"]] + x[G["n_fail"]]
+
+
+def test_U16_M43_is_the_last_solve_of_each_booked_chunk_on_halved_and_corrected_chunks_and_the_terminal_checkpoint_closes_it():
+    _j()
+    with I._coupler_kw(network_record=True):
+        c, net = I._halving_chain()
+    sol, marks, orig = [], [], c.solver.run
+
+    def run(V, t_end, dt, **k):
+        r = orig(V, t_end=t_end, dt=dt, **k)
+        sol.append((np.array(r.times, float), np.array(r.V, float)))
+        return r
+    c.solver.run = run
+    cks = {}
+    res = c.run(t_end=2 * T.DT, rain=lambda t: 0.0, V0=net.V_max() * U.F0, final_checkpoint=True,
+                on_chunk_start=lambda k, ck: (marks.append(len(sol)), cks.__setitem__(k, ck)))
+    n = len(res.times) - 1
+    assert res.fb_halvings[1:].max() >= 1 and np.sum(np.asarray(res.exchange_gap)[1:] > 0) >= 1      # halved and corrected chunks
+    z = c.m43_arrays()
+    off, earlier = z["m43_off"], 0
+    for k in range(n):
+        win = sol[marks[k]:marks[k + 1]]
+        last = win[-1]
+        assert z["m43_V"][off[k]:off[k + 1]].tobytes() == last[1].tobytes(), k                  # every sample, bit for bit
+        assert np.array_equal(z["m43_t"][off[k]:off[k + 1]], res.times[k] + last[0]), k
+        earlier += any(w[1].tobytes() != last[1].tobytes() for w in win[:-1])
+    assert earlier >= 1                                                                         # rejected solves were not kept
+    assert sorted(cks) == list(range(n + 1)) and cks[n]["t"] == res.times[-1]                    # the terminal checkpoint
+    assert cks[n]["V"].tobytes() == np.asarray(res.V_seg[-1], float).tobytes() == z["m43_V"][-1].tobytes()
+
+
+def test_U17_each_run_brackets_with_its_own_dense_step_on_unequal_grids():
+    j, a = _j(), _a()
+    tc, thr = _grid(), (1.0, 2.0)
+    rows = lambda f: (lambda x: (f(x) * 5)[:N_SEG])
+    mtb, mVb, offb = _m43_of(tc, 20, rows(_fn()))
+    mta, mVa, offa = _m43_of(tc, 40, rows(_fn(shift=0.0007)))
+    tb_, Vb = j.dense_series(tc, offb, mtb, mVb)
+    ta_, Va = j.dense_series(tc, offa, mta, mVa)
+    Eq = dict(items=[dict(id=f"{ev}_{kind}", row=r_, e=None, tau=0.03) for ev in ("E1", "E2") for kind in ("onset", "depletion")
+                     for r_ in range(N_SEG)] + [dict(id=f"{ev}_onset_{nm}", row=None, e=None, tau=0.03) for ev in ("E1", "E2")
+                                                for nm in ("first", "median")])
+    loc = j.located_events(a.bracket(tb_, Vb, thr), a.bracket(ta_, Va, thr), Eq, None, tb_, ta_, "J")
+    both = [y for y in loc if y["kind"] == "both observed" and y["located"] != "initial sample"]
+    assert both
+    for y in both:
+        kb, ka = int(np.searchsorted(tb_, y["t_base"])), int(np.searchsorted(ta_, y["t_arm"]))
+        assert y["dt_base"] == pytest.approx(tb_[kb] - tb_[kb - 1], abs=1e-15) and y["dt_arm"] == pytest.approx(ta_[ka] - ta_[ka - 1], abs=1e-15)
+        assert y["width"] == pytest.approx(y["dt_base"] + y["dt_arm"], abs=1e-15)
+    assert any(abs(y["dt_base"] - 2 * y["dt_arm"]) < 1e-12 for y in both)                      # the two grids differ
+
+
+def test_U18_the_successive_signs():
+    j = _j()
+    J = [_it("J", "x", 1.0, 1.06), _it("J", "y", 2.0, 2.02), _it("J", "z", 0.0, 0.0), _it("J", "u", 0.0, 0.5, comparable=False)]
+    J2 = [_it("J2", "x", 1.0, 1.08), _it("J2", "y", 2.0, 2.01), _it("J2", "z", 0.0, 0.01), _it("J2", "u", 0.0, 0.1, comparable=False)]
+    g = j.successive_signs(J, J2)
+    assert g["n"] == 2 and g["reversed"] == 1 and [x["id"] for x in g["items"] if x["reversed"]] == ["y"]   # z: J - W = 0, no sign
+    assert g["selected"]["n"] == 1 and g["selected"]["reversed"] == 0                         # |J - W| > b/10 = 0.01: x only
