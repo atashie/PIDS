@@ -1,0 +1,408 @@
+"""W4b-2j (prereg docs/plans/2026-10-30-W4b-2j-joint-inner-arm-prereg.md §2.4): M43 the network's within-chunk storage record (U1,
+U2), the located events (U3, U4), the runs' arguments (U5), W'''s identity comparator (U6) and complete gate at every consumer (U7),
+the interaction, J2's trigger and 'settled at J' (U8), the power gate at every launch (U9).
+
+Synthetic inputs, W4b-2t's and W4b-2i's mocks, and synthetic archives; no ParFlow. Written before the code."""
+import json
+import os
+
+import numpy as np
+import pytest
+
+import test_w4b2t as U
+import test_w4b2w as T
+import test_w4b2i as I
+from test_w4b_extensions import _ladder                                  # noqa: E402
+
+N_SEG = 19
+
+
+def _j():
+    _ladder()
+    import w4b2j
+    return w4b2j
+
+
+def _a():
+    _ladder()
+    import w4b2a
+    return w4b2a
+
+
+# ---- U1. M43 off and on: bit-identical on W4b-2t's mock ----------------------------------------------------------------------------
+def _run_t(rec=None, n=3, mk=None, **run_kw):
+    kw = {} if rec is None else dict(network_record=rec)
+    with I._coupler_kw(**kw):
+        c, net = (mk or U._mk)()
+    cks = {}
+    res = c.run(t_end=n * T.DT, rain=lambda t: 0.0, V0=net.V_max() * U.F0, on_chunk_start=lambda k, ck: cks.__setitem__(k, ck), **run_kw)
+    return dict(c=c, net=net, res=res, cks=cks, recs=json.loads(json.dumps(c.fb_iterates)))
+
+
+def _paths_match(z, res, substeps):
+    """Every booked chunk's recorded path: first sample = the booked V at its start, last = at its end (bit for bit), its time span
+    the booked chunk, substeps + 1 samples."""
+    off, t = z["m43_off"], np.asarray(res.times, float)
+    n = len(t) - 1
+    assert len(off) == n + 1 and off[0] == 0 and off[-1] == len(z["m43_t"]) == z["m43_V"].shape[0]
+    for k in range(n):
+        s, e = int(off[k]), int(off[k + 1])
+        assert e - s == substeps + 1, k
+        assert z["m43_V"][s].tobytes() == np.asarray(res.V_seg[k], float).tobytes(), k
+        assert z["m43_V"][e - 1].tobytes() == np.asarray(res.V_seg[k + 1], float).tobytes(), k
+        assert z["m43_t"][s] == t[k] and abs(z["m43_t"][e - 1] - t[k + 1]) <= 1e-12, k
+
+
+@pytest.fixture(scope="module")
+def m43t():
+    _j()
+    return dict(none=_run_t(None), off=_run_t(False), on=_run_t(True))
+
+
+def test_U1_M43_off_and_on_are_bit_identical_and_the_path_ends_are_the_booked_storage(m43t):
+    a = m43t["none"]
+    for key in ("off", "on"):
+        b = m43t[key]
+        assert I._res_equal(a["res"], b["res"]) == [], key
+        assert json.dumps(a["recs"], sort_keys=True) == json.dumps(b["recs"], sort_keys=True), key
+        assert sorted(a["cks"]) == sorted(b["cks"]) and all(I._deq(a["cks"][k], b["cks"][k]) for k in a["cks"]), key
+        assert I._deq(I._final_states(a["c"]), I._final_states(b["c"])), key
+    assert m43t["none"]["c"].m43_arrays() is None and m43t["off"]["c"].m43_arrays() is None
+    c, res = m43t["on"]["c"], m43t["on"]["res"]
+    z = c.m43_arrays()
+    assert sorted(z) == ["m43_V", "m43_off", "m43_t"]
+    assert z["m43_t"].dtype == np.float64 and z["m43_V"].dtype == np.float64 and z["m43_V"].shape[1] == N_SEG
+    _paths_match(z, res, c.substeps)
+    j = _j()
+    g = j.m43_check(dict(times=res.times, V_seg=res.V_seg, **z), c.substeps)
+    assert g["pass_"] and g["chunks"] == len(res.times) - 1 and g["n_extra"] == 0
+    for ck in m43t["on"]["cks"].values():                                            # kept out of the checkpoints
+        assert not any(str(k).startswith("m43") or str(k) == "_m43" for k in ck)
+    # the check fails on a perturbed sample, a short chunk, a wrong end time
+    for what in ("V", "t", "off"):
+        y = {k: np.array(x, copy=True) for k, x in z.items()}
+        if what == "V":
+            y["m43_V"][int(y["m43_off"][1]) - 1, 3] = np.nextafter(y["m43_V"][int(y["m43_off"][1]) - 1, 3], np.inf)
+        elif what == "t":
+            y["m43_t"][int(y["m43_off"][1]) - 1] += 1e-9
+        else:
+            y["m43_off"][1] -= 1
+        assert not j.m43_check(dict(times=res.times, V_seg=res.V_seg, **y), c.substeps)["pass_"], what
+
+
+def test_U2_M43_keeps_the_booked_solve_over_halved_chunks_and_a_stop_and_refuses_another_path():
+    j = _j()
+    with I._coupler_kw(network_record=True):
+        c, net = I._halving_chain()
+    res = c.run(t_end=2 * T.DT, rain=lambda t: 0.0, V0=net.V_max() * U.F0)
+    assert res.fb_halvings[1:].max() >= 1                                              # a rejected full-length attempt (not vacuous)
+    z = c.m43_arrays()
+    _paths_match(z, res, c.substeps)                                                    # each path spans its booked (halved) chunk
+    assert j.m43_check(dict(times=res.times, V_seg=res.V_seg, **z), c.substeps)["pass_"]
+    with I._coupler_kw(network_record=True):
+        c, net = I._halving_chain()
+    cks = {}
+    res = c.run(t_end=4 * T.DT, rain=lambda t: 0.0, V0=net.V_max() * U.F0, on_chunk_start=lambda k, ck: cks.__setitem__(k, ck),
+                final_checkpoint=True, stop_when=lambda k, info: ("test stop" if k == 1 else None))
+    assert c.stopped and len(res.times) == 3
+    z = c.m43_arrays()
+    assert len(z["m43_off"]) == 3
+    _paths_match(z, res, c.substeps)
+    # M43 is scoped to the interface loop's run path
+    from test_w4b1d_stability import _chain
+    c, net, cfg, h = _chain("pad", "loam", T.WT, 0.21, host=T._resp(), network_record=True)
+    c.dt_h = T.DT
+    with pytest.raises(ValueError, match="network_record"):
+        c.run(t_end=T.DT, rain=lambda t: 0.0, V0=net.V_max() * U.F0)
+
+
+# ---- U3, U4. the located events ------------------------------------------------------------------------------------------------------
+def _grid():
+    a = _a()
+    return np.array([0.0, 0.05, 0.1, 0.15, 0.2, a.T_A, 0.3, 0.35, a.T_B])
+
+
+def _m43_of(tc, sub, fn):
+    """M43-shaped arrays from V(t) (rows), each chunk on `sub` equal substeps."""
+    ts, Vs, off = [], [], [0]
+    for k in range(len(tc) - 1):
+        tt = np.linspace(tc[k], tc[k + 1], sub + 1)
+        ts.append(tt)
+        Vs.append(np.array([fn(x) for x in tt], float))
+        off.append(off[-1] + sub + 1)
+    return np.concatenate(ts), np.concatenate(Vs), np.array(off, np.int64)
+
+
+def _fn(shift=0.0, rows=4):
+    a = _a()
+
+    def f(t):
+        t = t - shift
+        up = 10.0 * t + 0.03
+        r0 = up if t <= a.T_A else (10.0 * a.T_A + 0.03) - 20.0 * (t - a.T_A)    # rises, ponds at t_a, depletes
+        r1 = 0.2                                                                 # never ponds
+        r2 = 1.5 if 0.12 < t < 0.13 else 0.2                                     # an excursion inside a chunk only
+        r3 = 1.5 if t >= 0.1 else 0.5                                            # ponded at t_b (right-censored depletion)
+        return [r0, r1, r2, r3][:rows]
+    return f
+
+
+def test_U3_the_located_crossings_censoring_excursions_and_one_substep():
+    j, a = _j(), _a()
+    tc, thr = _grid(), (1.0, 2.0)
+    mt, mV, off = _m43_of(tc, 20, _fn())
+    t, V = j.dense_series(tc, off, mt, mV)
+    assert len(t) == 8 * 20 + 1 and t[-1] == tc[-1] and np.all(np.diff(t) > 0)
+    assert all(np.any(t == x) for x in tc)                                             # every chunk end on the grid, t_a and t_b included
+    bd = a.bracket(t, V, thr)
+    bc = a.bracket(tc, np.array([_fn()(x) for x in tc]), thr)
+    # row 0: each located crossing lies inside its chunk-end bracket, after the true crossing, within one substep of it
+    true = dict(E1_onset=(1.0 - 0.03) / 10.0, E2_onset=(2.0 - 0.03) / 10.0,
+                E1_depletion=a.T_A + (10.0 * a.T_A + 0.03 - 1.0) / 20.0, E2_depletion=a.T_A + (10.0 * a.T_A + 0.03 - 2.0) / 20.0)
+    for key, tt in true.items():
+        ev, kind = key.split("_")
+        td, tcoarse = bd[ev][kind][0], bc[ev][kind][0]
+        k = int(np.searchsorted(tc, tcoarse)) - 1
+        assert tc[k] < td <= tcoarse and tt <= td + 1e-12 and td - tt <= (tc[k + 1] - tc[k]) / 20.0 + 1e-12, key
+        assert td < tcoarse, key                                                        # located inside the chunk
+    assert bd["E1"]["onset"][1] is None and bd["E1"]["label"][1] == "dry at t_a"
+    assert bd["E1"]["depletion"][3] is None and bd["E1"]["label"][3] == "ponded at t_b"
+    assert bc["E1"]["onset"][2] is None and bd["E1"]["onset"][2] is not None              # row 2: an excursion
+    ex = j.excursions(bd, bc, tc)
+    assert [(x["event"], x["kind"], x["row"]) for x in ex] == [("E1", "onset", 2)]
+    # one substep: the dense series is the chunk ends, and the reader is W4b-2a's on them
+    mt1, mV1, off1 = _m43_of(tc, 1, _fn())
+    t1, V1 = j.dense_series(tc, off1, mt1, mV1)
+    assert np.array_equal(t1, tc) and json.dumps(a.bracket(t1, V1, thr), sort_keys=True) == json.dumps(bc, sort_keys=True)
+    assert j.excursions(a.bracket(t1, V1, thr), bc, tc) == []
+
+
+def test_U4_the_located_paired_bracket_and_its_resolution_check():
+    j = _j()
+    b = 0.01
+    r = j.located_pair(0.2005, 0.0005, 0.2, 0.0005, b)
+    assert r["lo"] == pytest.approx(0.0) and r["hi"] == pytest.approx(0.001) and r["width"] == pytest.approx(0.001)
+    assert r["reading"] == "within the bracket-based budget"
+    assert j.located_pair(0.2200, 0.0005, 0.2, 0.0005, b)["reading"] == "resolved beyond budget"
+    assert j.located_pair(0.2100, 0.0005, 0.2, 0.0005, b)["reading"] == "unresolved"            # straddles +b
+    wide = j.located_pair(0.2005, 0.002, 0.2, 0.002, b)                                       # within, but wider than b/4
+    assert wide["reading"] == "unresolved (localization)"
+    assert j.located_pair(0.2005, 0.002, 0.2, 0.002, b, resolution=False)["reading"] == "within the bracket-based budget"
+    assert j.located_pair(None, 0.001, 0.2, 0.001, b)["reading"] is None
+    # on 19 rows: a shift of 0.001 d is decided on the located brackets; the chunk ends (0.05 d) leave it unresolved
+    tc, thr = _grid(), (1.0, 2.0)
+    rows = lambda f: (lambda t: (f(t) * 5)[:N_SEG])                                    # the four patterns repeated over 19 rows
+    fb, fa = rows(_fn()), rows(_fn(shift=0.001))
+    mtb, mVb, offb = _m43_of(tc, 200, fb)
+    mta, mVa, offa = _m43_of(tc, 200, fa)
+    tb_, Vb = j.dense_series(tc, offb, mtb, mVb)
+    ta_, Va = j.dense_series(tc, offa, mta, mVa)
+    a = _a()
+    Eq = dict(items=[dict(id=f"{ev}_{kind}", row=r_, e=None, tau=0.03) for ev in ("E1", "E2") for kind in ("onset", "depletion")
+                     for r_ in range(N_SEG)] + [dict(id=f"{ev}_onset_{nm}", row=None, e=None, tau=0.03) for ev in ("E1", "E2")
+                                                for nm in ("first", "median")])
+    loc = j.located_events(a.bracket(tb_, Vb, thr), a.bracket(ta_, Va, thr), Eq, None, tb_, ta_, "J")
+    assert len(loc) == 80
+    y = [x for x in loc if x["id"] == "E1_depletion" and x["row"] == 0][0]
+    assert y["kind"] == "both observed" and y["located"] == "within the bracket-based budget" and y["diff"] == pytest.approx(0.001, abs=3e-4)
+    coarse = j.located_pair(y["t_arm"], 0.05, y["t_base"], 0.05, y["b"])              # the same pair on 0.05-d chunk brackets
+    assert coarse["reading"] != "within the bracket-based budget"
+    assert all(x["located"] is None for x in loc if x["kind"] != "both observed")
+
+
+# ---- U5. the runs' arguments ---------------------------------------------------------------------------------------------------------
+def test_U5_each_runs_arguments_are_W_double_primes_with_exactly_its_registered_changes(tmp_path, monkeypatch):
+    j = _j()
+    import w4b2i as i
+    import w4b_ladder as w
+    got = []
+
+    def rec(*a, **k):
+        got.append((a, k))
+        raise RuntimeError("recorded, not run")
+    monkeypatch.setattr(w, "run_coupled", rec)
+    i._arm_run(str(tmp_path / "i"), "Wpp", log=lambda *x: None)
+    b_a, b_k = got[-1]
+    want = dict(W3=(1.0 / 64, None, 20), J=(1.0 / 128, 1.0 / 8, 40), J2=(1.0 / 256, 1.0 / 16, 80))
+    for arm in j.RUNS:
+        r_, _wd = j._arm_run(str(tmp_path / "j"), arm, log=lambda *x: None)
+        a_, k_ = got[-1]
+        assert repr(a_[:3]) == repr(b_a[:3]) and os.path.basename(a_[3]) == arm, arm
+        ch = {"submodel_dt_frac", "host_max_step_frac", "network_substeps"}
+        apart = {"log", "log_header", "wall_cap_s", "network_record"} | ch
+        js = lambda d: json.dumps({kk: vv for kk, vv in d.items() if kk not in apart}, sort_keys=True, default=repr)
+        assert js(k_) == js(b_k) and set(k_) == set(b_k) | {"network_record"}, arm
+        assert k_["network_record"] is True and k_["substep_record"] is True and k_["final_checkpoint"] is True, arm
+        assert k_["wall_cap_s"] == j.CAP_MIN[arm] * 60.0 and k_["log_header"]["prereg"] == j.PREREG and k_["log_header"]["arm"] == arm
+        assert (k_["submodel_dt_frac"], k_["host_max_step_frac"], k_["network_substeps"]) == want[arm], arm
+        assert r_["infeasible"] == "stalled: recorded, not run" and r_["arm"] == arm
+    assert (b_k["submodel_dt_frac"], b_k["host_max_step_frac"], b_k["network_substeps"]) == want["W3"]
+    assert j.CAP_MIN == dict(W3=60, J=120, J2=240)
+
+
+# ---- U6. W'''s identity comparator --------------------------------------------------------------------------------------------------
+def _w3_archive(d, n=4, m43=True):
+    dn = I._archive(d, n=n, m40=True)
+    if m43:
+        z = dict(np.load(os.path.join(dn, "coupled.npz"), allow_pickle=True))
+        z.update(m43_t=np.linspace(0.0, 1.0, 3 * n), m43_V=np.zeros((3 * n, 2)), m43_off=np.arange(0, 3 * n + 1, 3))
+        np.savez(os.path.join(dn, "coupled.npz"), **z)
+    return dn
+
+
+def test_U6_the_identity_is_W_double_prime_plus_exactly_M43s_keys(tmp_path):
+    j = _j()
+    dr = I._archive(tmp_path / "ref", m40=True)                                          # W'' (M40, no M43)
+    g = j.same_identity(_w3_archive(tmp_path / "new"), dr)
+    assert g["pass_"], g
+    assert g["series"]["exempt"] == sorted(j.M43_KEYS) and g["checkpoints"]["compared"] == 5
+    assert not j.same_identity(_w3_archive(tmp_path / "no43", m43=False), dr)["series"]["pass_"]      # W''' must carry M43
+    assert not j.same_identity(_w3_archive(tmp_path / "r43"), _w3_archive(tmp_path / "ref43"))["series"]["pass_"]   # the reference has none
+    for key, change in (("m43_extra", "add"), ("m40_booked", "alter"), ("m40_other", "drop"), ("V_seg", "alter")):
+        dn = _w3_archive(tmp_path / f"k_{key}")
+        z = dict(np.load(os.path.join(dn, "coupled.npz"), allow_pickle=True))
+        if change == "add":
+            z[key] = np.zeros(1)
+        elif change == "drop":
+            z.pop(key)
+        else:
+            x = np.asarray(z[key], float).copy()
+            x.flat[0] = np.nextafter(x.flat[0], np.inf)
+            z[key] = x
+        np.savez(os.path.join(dn, "coupled.npz"), **z)
+        assert not j.same_identity(dn, dr)["series"]["pass_"], key
+    import test_w4b2v as V
+    dn = _w3_archive(tmp_path / "nat")
+    V._flip(os.path.join(dn, "c0003a1.out.press.00001.pfb"))
+    assert not j.same_identity(dn, dr)["natives"]["pass_"]
+    dn = _w3_archive(tmp_path / "ck")
+    os.remove(os.path.join(dn, "checkpoints", "c0005.npz"))
+    assert not j.same_identity(dn, dr)["checkpoints"]["pass_"]
+
+
+# ---- U7. W'''s complete gate at every consumer ---------------------------------------------------------------------------------------
+_DROP = object()
+
+
+def _w3_rec(**over):
+    X = dict(identity=dict(pass_=True), chunks=80, network_substeps=20,
+             M40=dict(present=True, reconcile=dict(pass_=True, checked=3040, n_bad=0)), M43=dict(present=True, pass_=True, chunks=80, n_extra=0))
+    for path, val in over.items():
+        d, keys = X, path.split(".")
+        for k in keys[:-1]:
+            d = d[k]
+        if val is _DROP:
+            d.pop(keys[-1])
+        else:
+            d[keys[-1]] = val
+    return X
+
+
+_W3_BAD = {"identity": {"identity.pass_": False}, "M40 absent": {"M40": dict(present=False)}, "M40 fails": {"M40.reconcile.pass_": False},
+           "M40 short": {"M40.reconcile.checked": 3002}, "M43 absent": {"M43": _DROP}, "M43 fails": {"M43.pass_": False},
+           "M43 short": {"M43.chunks": 79}}
+
+
+def test_U7_W_triple_primes_gate_at_the_launches_the_readings_and_the_predictions(tmp_path, monkeypatch):
+    j = _j()
+    assert j.w3_gate(_w3_rec())["pass_"]
+    monkeypatch.setattr(j, "_arm_run", lambda *a, **k: pytest.fail("a run launched behind a failed W''' gate"))
+    monkeypatch.setattr(j, "power", lambda: pytest.fail("the power was read behind a failed W''' gate"))
+    for name, over in _W3_BAD.items():
+        X = _w3_rec(**over)
+        assert not j.w3_gate(X)["pass_"], name
+        out = str(tmp_path / name.replace(" ", "_"))
+        I._jw(out, "W4b2j_B", dict(all_pass=True))
+        I._jw(out, "W4b2j_W3", X)
+        I._jw(out, "W4b2j_EJ", dict(trigger=dict(fires=True)))
+        for arm in ("J", "J2"):
+            with pytest.raises(SystemExit, match="W'''"):
+                j.stage_run(out, arm, log=lambda m: None)
+        I._jw(out, "W4b2j_J", dict(reached=[]))
+        with pytest.raises(SystemExit, match="W'''"):
+            j.stage_M(out, "J", log=lambda m: None)
+        os.remove(os.path.join(out, "W4b2j_EJ.json"))
+        j.stage_EJ(out, log=lambda m: None)
+        E = json.load(open(os.path.join(out, "W4b2j_EJ.json")))
+        assert E["package"]["reading"].startswith("not readable") and E["gate"]["pass_"] is False and "items" not in E, name
+        P = j.score_predictions(dict(all_pass=True), X, E, None)
+        assert P["P2"]["hit"] is False and P["P3"]["hit"] is not True, name
+
+
+# ---- U8. the interaction, J2's trigger and 'settled at J' -----------------------------------------------------------------------------
+def _it(arm, qid, W, v, tau=0.9, comparable=True, row=None, e="0.1"):
+    return dict(id=qid, level=("row" if row is not None else "total"), row=row, e=e, tau=tau, b=tau / 9.0, comparable=comparable, W=W,
+                values={arm: v}, contrib={arm: dict(e=(None if v is None else abs(v - W)), why=(None if v is not None else "not run"))})
+
+
+def test_U8_the_interaction_the_trigger_and_settled():
+    j = _j()
+    b = 0.1
+    J = [_it("J", "x", 1.0, 1.06), _it("J", "y", 2.0, 2.02), _it("J", "z", 0.0, 0.5, comparable=False), _it("J", "u", 0.0, None)]
+    sep = dict(R=[_it("R", "x", 1.0, 1.0), _it("R", "y", 2.0, 2.0)], N=[_it("N", "x", 1.0, 1.05), _it("N", "y", 2.0, 1.98)],
+               Q=[_it("Q", "x", 1.0, 1.0), _it("Q", "y", 2.0, 2.0)])
+    g = j.interaction(J, sep)
+    assert g["n"] == 2 and g["left_out"] == 2
+    iota = {x["id"]: x["iota"] for x in g["items"]}
+    assert iota["x"] == pytest.approx(0.01) and iota["y"] == pytest.approx(0.04)
+    assert g["max_abs_tau"] == pytest.approx(0.04 / 0.9) and g["at"]["id"] == "y"
+    assert g["n_over_third_b"] == 1                                                 # |0.04| > b/3 = 0.0333; |0.01| is not
+    # the trigger: J's largest comparable e/b above 1/2, or J not within budget
+    assert j.j2_trigger(J, "within budget")["fires"] is True                         # x: 0.06 / 0.1 = 0.6
+    small = [_it("J", "x", 1.0, 1.04), _it("J", "y", 2.0, 2.02)]
+    assert j.j2_trigger(small, "within budget")["fires"] is False
+    assert j.j2_trigger(small, "within budget except 1 items")["fires"] is True
+    assert j.j2_trigger(small, "within budget")["max_e_over_b"] == pytest.approx(0.4)
+    # settled at J: |J2 - J| <= b/3 on every comparable item both read
+    J2 = [_it("J2", "x", 1.0, 1.07), _it("J2", "y", 2.0, 2.02), _it("J2", "z", 0.0, 9.0, comparable=False)]
+    s = j.settled(J, J2)
+    assert s["reading"] == "settled at J" and s["n"] == 2
+    Js = [_it("J", "x", 1.0, 1.06), _it("J", "y", 2.0, 2.005)]
+    J2b = [_it("J2", "x", 1.0, 1.10), _it("J2", "y", 2.0, 2.005)]
+    s = j.settled(Js, J2b)
+    assert s["reading"] == "not settled" and [x["id"] for x in s["exceed"]] == ["x"]
+    assert s["ratio"]["n"] == 1 and s["ratio"]["median"] == pytest.approx(0.04 / 0.06)   # only x has |J - W| > b/10 (y: 0.005)
+    assert j.settled(J, [])["reading"] == "not settled"                              # nothing both read is not a pass
+
+
+# ---- U9. the power gate at every launch ------------------------------------------------------------------------------------------------
+def test_U9_every_launch_refuses_battery_without_a_deviation_and_main_forwards_it(tmp_path, monkeypatch):
+    j = _j()
+    monkeypatch.setattr(j, "power", lambda: dict(source="battery", text="Now drawing from 'Battery Power'", at="t"))
+    calls = []
+
+    def arm_run(out, arm, log=print):
+        calls.append(arm)
+        raise RuntimeError("launched")
+    monkeypatch.setattr(j, "_arm_run", arm_run)
+    out, om = str(tmp_path / "o"), str(tmp_path / "om")
+    for d in (out, om):
+        I._jw(d, "W4b2j_B", dict(all_pass=True))
+        I._jw(d, "W4b2j_W3", _w3_rec())
+    I._jw(out, "W4b2j_EJ", dict(gate=dict(pass_=True), trigger=dict(fires=True)))
+    I._jw(om, "W4b2j_J", dict(reached=[]))
+    with pytest.raises(SystemExit, match="AC"):
+        j.stage_B(str(tmp_path / "b"), log=lambda m: None)
+    assert not os.path.exists(os.path.join(str(tmp_path / "b"), "W4b2j_B.json"))
+    for arm in ("W3", "J", "J2"):
+        d = out if arm != "W3" else str(tmp_path / "w3")
+        if arm == "W3":
+            I._jw(d, "W4b2j_B", dict(all_pass=True))
+        with pytest.raises(SystemExit, match="AC"):
+            j.stage_run(d, arm, log=lambda m: None)
+        with pytest.raises(RuntimeError, match="launched"):
+            j.stage_run(d, arm, log=lambda m: None, deviation="8-1")
+    assert calls == ["W3", "J", "J2"]
+    with pytest.raises(SystemExit, match="AC"):
+        j.stage_M(om, "J", log=lambda m: None)
+    j.stage_M(om, "J", log=lambda m: None, deviation="8-2")
+    M = json.load(open(os.path.join(om, "W4b2j_M_J.json")))
+    assert M["power"]["deviation"] == "8-2" and M["not_read"]
+    seen = []
+    import sys
+    for stage, fn in (("B", "stage_B"), ("W3", "stage_run"), ("J", "stage_run"), ("J2", "stage_run"), ("M", "stage_M")):
+        monkeypatch.setattr(j, fn, lambda *a, deviation=None, **k: seen.append(deviation))
+        argv = ["w4b2j.py", "--stage", stage, "--out", str(tmp_path / "m"), "--battery-deviation", f"d-{stage}"] + (["--arm", "J"] if stage == "M" else [])
+        monkeypatch.setattr(sys, "argv", argv)
+        j.main()
+    assert seen == ["d-B", "d-W3", "d-J", "d-J2", "d-M"]
