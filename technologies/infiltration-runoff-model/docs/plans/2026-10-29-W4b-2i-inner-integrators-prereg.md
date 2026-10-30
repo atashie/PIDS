@@ -16,6 +16,17 @@ untracked): the amendments are §9, and §9 governs where it differs from §0–
 read "within budget" (N at 0.90 b); all 14 predictions hit. §8 deviations 1 and 2 (B and W″ on battery) were logged before
 their launches; the four arms ran on AC.
 
+**Codex review of the landed package integrated 2026-10-30** (record §9). The readings and the scores stand. Four things
+change:
+- W″'s gate is now enforced as amended (§9-3, §9-4): the identity and both M40 reconciliations, at the launches, E and P2.
+  The landed W″ passes it, and P2 re-scores as a hit.
+- §9-3's proposal convention is corrected: the proposal is NaN where no correction restored the model. A restored dry model
+  has a booked contact march and a finite proposal (record §9.2).
+- `n_cap_att` counts every attempted cap-bound step, as §9-3 defines it. The landed field leaves out the truncated ones.
+- Each arm's M40 check is reported in its A record. It is not an acceptance condition.
+
+§5 and §9-6's options are replaced by record §9.6: the requirements that the next registration must meet.
+
 **Label.** W4b-2i ("the inner integrators").
 
 **The question.** W4b-2v found that halving every chunk (S1) moves the storm-time storage and exits by up to 2.68 τ. The
@@ -505,7 +516,9 @@ written, bit for bit. On:
     source march's cap); n_sub (the replay's subdivisions).
   - Missing values are NaN: a segment without that model, and n_cap and n_cap_att on a replay.
 - **The proposal.** For a corrected or replayed model, its contact march in the retained evaluation:
-  `m40_proposal[k, j, m, :]`, with the same fields. It is NaN where the booked march is the contact march.
+  `m40_proposal[k, j, m, :]`, with the same fields. It is NaN where the booked march is the contact march. *(Corrected
+  2026-10-30 on Codex's landed review: NaN where no correction restored the model. A restored dry model's booked march is a
+  second contact march, and its proposal is the earlier one; record §9.2.)*
 - **Everything else** (discarded interface evaluations, rejected chunks, prepasses, diagnostic copies): totals per accepted
   chunk, `m40_other[k, :]`, the accepted steps and the failures by role. Work before a rejection belongs to the chunk
   accepted next.
