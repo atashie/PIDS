@@ -17,6 +17,11 @@ interaction ≤ 0.086 b). J2 triggered and reads "within budget except 22 items"
 "not settled" (|J2 − J| ≤ 0.349 b, 8 items above b/3). Every located event pair decides within budget, the 15 named
 included. P1 and P3–P10 hit; P2 misses. All launches on battery under §8-1.
 
+**Codex review of the landed package integrated 2026-10-30** (record §9). The readings and the scores stand. §8-2 stays
+a post-failure amendment: P2 is a miss, and P3–P10 are conditional on 8-2. The exemption now takes whole counts. §3.4's
+b/4 rule now applies to every reading, as registered; the implementation had exempted "resolved beyond budget", and no
+landed reading changes. §5 is replaced by record §9.6: a bounded host-step package next.
+
 **Label.** W4b-2j ("the joint inner arm").
 
 **The questions.**
