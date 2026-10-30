@@ -2,6 +2,11 @@
 (U1, U2, U12, U16), M41' the host step cap (U3, U9) and its clock (U10), M42 the network substeps (U11), the arms' arguments (U4),
 the identity comparator (U5, U13), the per-arm categories and the package reading (U6), the attribution (U7, U15), the M40
 reader (U8) and the rung rule (U14). M41 (the step fraction) is withdrawn (§9-2): U3 tests M41' in its place.
+Codex's review of the landed package (validation/sanity/W4b-2i_critical_review__2026-10-30.md): U17-U23, written before their code --
+W''s complete gate at every consumer (U17), n_cap_att and the restored contact models (U18), the meter's power gate (U19), M40 over a
+halved chunk and over a stop with the real terminal checkpoint (U20), the network's requested step (U21), the acceptance wrapper
+itself (U22), the additive surrogate (U23). U2's n_cap_att assertion encoded the defect (a truncated cap-bound step left out) and is
+corrected to the registered definition.
 
 Synthetic inputs, W4b-2t's, W4b-2w's and W4b-2c's mocks, and synthetic archives; no ParFlow. Written before the code. U4 reads
 K_fo's coupled.npz (the forced schedule), read only."""
@@ -160,7 +165,7 @@ def test_U2_the_step_log_counts_a_capped_march_its_truncation_and_a_failure():
     x2 = march_fields([mar2])
     assert x2[F["n_fail"]] == 1 == m2.n_fail and x2[F["n_acc"]] == m2.n_steps
     assert mar2["steps"][0][1] is False and mar2["steps"][0][4] is True
-    assert x2[F["n_cap_att"]] == x2[F["n_cap"]] + 1
+    assert x2[F["n_cap_att"]] == sum(1 for s in mar2["steps"] if s[4]) >= x2[F["n_cap"]] + 1   # §9-3: attempted, truncated and failed included
     assert x2[F["h_sum"]] == pytest.approx(T_, abs=1e-12)
     # a restore is marked; a march with no hook is not recorded
     m.restore(m.state())
@@ -739,3 +744,228 @@ def test_U14_a_rung_2_run_at_or_before_an_endpoint_makes_it_unread_on_every_arm(
     # only accepted runs count: the rung reader reads `attempts` (one per booked chunk), not the decks on disk
     import inspect
     assert "attempts" in inspect.getsource(v.rungs)
+
+
+# ==== Codex's review of the landed package (2026-10-30): U17-U23 ===========================================================================
+def _wpp_rec(**over):
+    """A W'' stage record shaped as W4b2i_Wpp.json: the identity, M40 with both reconciliations on all 3,040 entries, M38."""
+    X = dict(identity=dict(pass_=True), chunks=80, M38=dict(chunks=80, max_abs=1.1e-17),
+             M40=dict(present=True, summary={}, reconcile=dict(pass_=True, checked=3040, n_bad=0), reconcile_ref=dict(pass_=True, checked=3040, n_bad=0)))
+    for path, val in over.items():
+        d = X
+        keys = path.split(".")
+        for k in keys[:-1]:
+            d = d[k]
+        if val is _DROP:
+            d.pop(keys[-1])
+        else:
+            d[keys[-1]] = val
+    return X
+
+
+_DROP = object()
+_WPP_BAD = {"identity": {"identity.pass_": False}, "M40 absent": {"M40": dict(present=False)}, "M40 key absent": {"M40": _DROP},
+            "own reconcile fails": {"M40.reconcile.pass_": False}, "reference reconcile fails": {"M40.reconcile_ref.pass_": False},
+            "no reference reconcile": {"M40.reconcile_ref": _DROP}, "short coverage": {"M40.reconcile.checked": 3002},
+            "short reference coverage": {"M40.reconcile_ref.checked": 0}}
+
+
+def _jw(d, key, rec):
+    os.makedirs(d, exist_ok=True)
+    with open(os.path.join(d, key + ".json"), "w") as f:
+        json.dump(rec, f)
+
+
+def test_U17_the_W_double_prime_gate_needs_M40_and_both_reconciliations_at_every_consumer(tmp_path, monkeypatch):
+    i = _i()
+    g = i.wpp_gate(_wpp_rec())
+    assert g["pass_"] and g["identity"] and g["m40_present"] and g["reconcile"]["pass_"] and g["reconcile_ref"]["pass_"]
+    assert g["reconcile"]["expected"] == 3040 == g["reconcile_ref"]["expected"]
+    E_ok = dict(arms={}, package=dict(parts={}))
+    assert i.score_predictions(dict(all_pass=True), _wpp_rec(), E_ok)["P2"]["hit"] is True
+    monkeypatch.setattr(i, "_arm_run", lambda *a, **k: pytest.fail("an arm launched behind a failed W'' gate"))
+    monkeypatch.setattr(i, "power", lambda: pytest.fail("the power was read behind a failed W'' gate"))
+    for name, over in _WPP_BAD.items():
+        X = _wpp_rec(**over)
+        assert not i.wpp_gate(X)["pass_"], name
+        out = str(tmp_path / name.replace(" ", "_"))
+        _jw(out, "W4b2i_B", dict(all_pass=True))
+        _jw(out, "W4b2i_Wpp", X)
+        with pytest.raises(SystemExit, match="W''"):                                     # the launches
+            i._wpp_passed(out)
+        with pytest.raises(SystemExit, match="W''"):
+            i.stage_arm(out, "R", log=lambda m: None)
+        i.stage_E(out, log=lambda m: None)                                               # E: not readable, nothing else read
+        E = json.load(open(os.path.join(out, "W4b2i_E.json")))
+        assert E["package"]["reading"].startswith("not readable") and "items" not in E, name
+        assert E["gate"]["pass_"] is False, name
+        assert i.score_predictions(dict(all_pass=True), X, E_ok)["P2"]["hit"] is False, name   # P2
+
+
+def test_U18_n_cap_att_counts_every_cap_bound_attempt_and_the_restored_contact_models_are_counted():
+    from pids_network.exchange.radial import M40_FIELDS, march_fields
+    F = {f: j for j, f in enumerate(M40_FIELDS)}
+    mar = dict(role="contact", dt_in=1.0, cap=0.1, dt_out=0.1,
+               steps=[(0.1, True, 3, False, True),                     # accepted, untruncated, cap-bound
+                      (0.05, True, 3, True, True),                     # accepted, truncated, cap-bound
+                      (0.05, False, 9, True, True),                    # failed, truncated, cap-bound
+                      (0.04, True, 3, True, False),                    # accepted, truncated, not cap-bound
+                      (0.02, False, 9, False, True)])                  # failed, untruncated, cap-bound
+    x = march_fields([mar])
+    assert x[F["n_cap"]] == 1 and x[F["n_cap_att"]] == 4 and x[F["n_trunc"]] == 2
+    assert x[F["n_acc"]] == 3 and x[F["n_fail"]] == 2
+    # the restored contact models: a booked contact march with a finite proposal (a dry model restored by the correction)
+    i = _i()
+    b, p, o, F2 = _syn_m40()
+    p[2, 1, 1, :] = b[2, 1, 1, :]                                     # one restored dry model
+    sm = i.m40_summary(b, p, o, _names())
+    assert sm["dry"]["restored_contact"] == 1 and sm["wet"]["restored_contact"] == 0
+    assert sm["dry"]["roles"] == {"contact": 6} and sm["dry"]["contact_read"]["booked"] == 6     # read on its booked march
+
+
+def test_U19_the_meter_refuses_a_battery_launch_without_a_deviation_and_main_forwards_one(tmp_path, monkeypatch):
+    i = _i()
+    out = str(tmp_path)
+    _jw(out, "W4b2i_B", dict(all_pass=True))
+    _jw(out, "W4b2i_R", dict(reached=[]))
+    monkeypatch.setattr(i, "power", lambda: dict(source="battery", text="Now drawing from 'Battery Power'", at="t"))
+    with pytest.raises(SystemExit, match="AC"):
+        i.stage_M(out, "R", log=lambda m: None)
+    assert not os.path.exists(os.path.join(out, "W4b2i_M_R.json"))
+    i.stage_M(out, "R", log=lambda m: None, deviation="8-3")
+    M = json.load(open(os.path.join(out, "W4b2i_M_R.json")))
+    assert M["power"]["deviation"] == "8-3" and M["power"]["source"] == "battery" and M["not_read"]
+    seen = []
+    monkeypatch.setattr(i, "stage_M", lambda o, arm, log, deviation=None: seen.append((arm, deviation)))
+    import sys
+    monkeypatch.setattr(sys, "argv", ["w4b2i.py", "--stage", "M", "--arm", "N", "--out", str(tmp_path / "m"), "--battery-deviation", "8-4"])
+    i.main()
+    assert seen == [("N", "8-4")]
+
+
+def _halving_chain():
+    """W4b-2t's mock with an interface loop that cannot converge in four iterates: chunks are rejected and halved once."""
+    from test_w4b1d_stability import _chain
+    c, net, cfg, h = _chain("pad", "loam", T.WT, 0.21, host=T._resp(), feedback=dict(host=True, max_iter=4, max_halvings=1), archive_iterates=True,
+                            exchange_correction=True, water_limited=True, correction_wall="capped", wet_gain_diag=True, substep_record=True)
+    c.dt_h = T.DT
+    return c, net
+
+
+@contextlib.contextmanager
+def _step_count():
+    """Every RadialRichards.step call made while the model logs (copies included): (accepted, failed)."""
+    from pids_network.exchange.radial import RadialRichards
+    orig, n = RadialRichards.step, dict(ok=0, fail=0)
+
+    def step(self, dt, wall, far):
+        ok, it = orig(self, dt, wall, far)
+        if getattr(self, "steplog", None) is not None:
+            n["ok" if ok else "fail"] += 1
+        return ok, it
+    RadialRichards.step = step
+    try:
+        yield n
+    finally:
+        RadialRichards.step = orig
+
+
+def _logged_totals(z, F):
+    from pids_network.sidecar.coupler import M40_OTHER
+    b, o = z["m40_booked"], z["m40_other"]
+    acc = float(np.nansum(b[..., F["n_acc"]])) + sum(float(o[:, j].sum()) for j, f in enumerate(M40_OTHER) if f.endswith("_n_acc"))
+    fail = float(np.nansum(b[..., F["n_fail"]])) + sum(float(o[:, j].sum()) for j, f in enumerate(M40_OTHER) if f.endswith("_n_fail"))
+    return acc, fail
+
+
+def test_U20_M40_over_halved_chunks_and_over_a_stop_with_the_real_terminal_checkpoint():
+    _i()
+    from pids_network.exchange.radial import M40_FIELDS
+    F = {f: j for j, f in enumerate(M40_FIELDS)}
+    # halved chunks: the booked march reconciles, the rejected attempts' marches are the chunk's other work, every logged step once
+    c, net = _halving_chain()
+    cks = {}
+    with _step_count() as n:
+        res = c.run(t_end=2 * T.DT, rain=lambda t: 0.0, V0=net.V_max() * U.F0, on_chunk_start=lambda k, ck: cks.__setitem__(k, ck),
+                    final_checkpoint=True)
+    assert res.fb_halvings[1:].max() >= 1                                              # not vacuous
+    z = c.m40_arrays()
+    _reconciled(c, res, z, [cks[k] for k in sorted(cks)])                              # the real terminal checkpoint
+    assert _logged_totals(z, F) == (float(n["ok"]), float(n["fail"]))
+    from pids_network.sidecar.coupler import M40_OTHER
+    O = {f: j for j, f in enumerate(M40_OTHER)}
+    halved = [k for k in range(len(res.times) - 1) if res.fb_halvings[k + 1] >= 1]
+    assert all(z["m40_other"][k, O["contact_n_acc"]] > 0 for k in halved)
+    # a stop after the second chunk: two booked chunks, the terminal checkpoint taken after the logs are detached
+    c, net = _halving_chain()
+    cks = {}
+    with _step_count() as n:
+        res = c.run(t_end=4 * T.DT, rain=lambda t: 0.0, V0=net.V_max() * U.F0, on_chunk_start=lambda k, ck: cks.__setitem__(k, ck),
+                    final_checkpoint=True, stop_when=lambda k, info: ("test stop" if k == 1 else None))
+    assert c.stopped and c.stopped["chunk"] == 1 and len(res.times) == 3 and sorted(cks) == [0, 1, 2]
+    z = c.m40_arrays()
+    assert z["m40_booked"].shape[0] == 2
+    _reconciled(c, res, z, [cks[k] for k in sorted(cks)])
+    assert _logged_totals(z, F) == (float(n["ok"]), float(n["fail"]))
+    assert all(m.steplog is None for m in list(c.subs.values()) + list(c.dry.values()))
+
+
+def test_U21_the_network_solver_is_asked_for_chunk_over_substeps_and_takes_that_many_steps():
+    _i()
+    for sub in (None, 40):
+        with _coupler_kw(**({} if sub is None else dict(substeps=sub))):
+            c, net = U._mk()
+        seen, orig = [], c.solver.run
+
+        def run(V, t_end, dt, **k):
+            r = orig(V, t_end=t_end, dt=dt, **k)
+            seen.append((t_end, dt, len(r.times)))
+            return r
+        c.solver.run = run
+        c.run(t_end=T.DT, rain=lambda t: 0.0, V0=net.V_max() * U.F0)
+        want = 20 if sub is None else 40
+        assert seen and all(dt == te / want and nt == want + 1 for te, dt, nt in seen), (sub, seen[:3])
+
+
+def test_U22_the_acceptance_wrapper_applies_the_rung_rule_and_reports_M40_on_every_arm(tmp_path, monkeypatch):
+    i, v = _i(), _v()
+    t = np.array([0.0] + [float(e) for e in v.ENDPOINTS])
+    seen = []
+
+    def inner(out, arm, taus, Cn, t62):
+        seen.append((arm, v.STAGE_JSON.get(arm), v._meter_of(out, arm)[1]))
+        return dict(arm=arm, accepted=True, acceptance="accepted", A=dict(A4=dict(pass_=True)), times=t, reads={}, obs={})
+    monkeypatch.setattr(v, "arm_acceptance", inner)
+    before = dict(v.STAGE_JSON)
+    out = str(tmp_path)
+    for arm in i.RUN_ARMS:
+        n = len(t) - 1
+        m40 = dict(present=True, reconcile=dict(pass_=(arm != "Q"), checked=n * 38, n_bad=(1 if arm == "Q" else 0)))
+        _jw(out, i.STAGE_JSON[arm], dict(chunks=n, rungs=dict(rung2_chunks=[1], counts={"0": n - 1, "2": 1}), stopped=None, infeasible=None, M40=m40))
+        os.makedirs(os.path.join(out, arm), exist_ok=True)
+        np.savez(os.path.join(out, arm, "coupled.npz"), fb_flag=np.zeros(len(t), bool), times=t)
+        x = i.arm_acceptance(out, arm, None, None, None)
+        assert seen[-1][1] == i.STAGE_JSON[arm] and seen[-1][2].endswith(f"M_{arm}_meter.npz"), arm   # W4b-2i's names inside
+        assert x["rung2_chunks"] == [1] and x["info"]["rung2_ends"] == [float(v.ENDPOINTS[1])], arm
+        assert [x["reads"][str(e)] for e in v.ENDPOINTS] == [None] + ["rung"] * (len(v.ENDPOINTS) - 1), arm
+        assert x["A"]["M40"]["pass_"] is (arm != "Q") and x["A"]["M40"]["expected"] == n * 38, arm
+        assert x["accepted"] is True, arm                                               # reported, not an acceptance condition
+    assert v.STAGE_JSON == before                                                        # the reader's names restored
+
+
+def test_U23_the_additive_surrogate_of_the_separate_responses():
+    i = _i()
+
+    def it(qid, e, W, vals, tau=1.0, comparable=True, row=None):
+        return {a: dict(id=qid, level=("row" if row is not None else "total"), row=row, e=e, tau=tau, b=tau / 9.0, comparable=comparable, W=W,
+                        values={a: x}) for a, x in vals.items()}
+    rows = [it("x", "0.1", 1.0, dict(R=1.01, N=1.06, Q=1.05)),                      # signed 0.12, absolute 0.12
+            it("y", "0.1", 2.0, dict(R=2.0, N=1.9, Q=2.08)),                        # signed -0.02, absolute 0.18
+            it("z", "0.1", 0.0, dict(R=5.0, N=5.0, Q=5.0), comparable=False),        # not comparable: left out
+            it("w", "0.1", 0.0, dict(R=0.1, N=None, Q=0.1))]                         # one arm unread: left out
+    items = {a: [r[a] for r in rows] for a in ("R", "N", "Q")}
+    g = i.additive_surrogate(items)
+    assert g["n"] == 2 and g["left_out"] == 2
+    assert g["max_signed_tau"] == pytest.approx(0.12) and g["at_signed"]["id"] == "x"
+    assert g["max_abs_tau"] == pytest.approx(0.18) and g["at_abs"]["id"] == "y"
+    assert g["n_signed_over_b"] == 1 and g["n_abs_over_b"] == 2
