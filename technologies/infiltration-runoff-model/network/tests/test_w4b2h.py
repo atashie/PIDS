@@ -190,7 +190,7 @@ def test_U4_the_split_the_cancellation_the_rectangle_and_the_carried_keys():
     sp = h.path_split(J, H16, J2u, K)
     assert sp["n"] == 2 and sp["left_out"] == 1
     H32 = _items("H32", {K[0]: 0.6 * b, K[1]: 0.1 * b, K[2]: 0.0})
-    KK = _items("K", {K[0]: 0.3 * b, K[1]: 0.15 * b, K[2]: 0.45 * b})
+    KK = _items("K", {K[0]: 0.3 * b, K[1]: 0.15 * b, K[2]: 0.3 * b})
     rc = h.rectangle(KK, H32, J2, H16, K)
     r = {tuple(x["key"]): x for x in rc["rows"]}
     assert r[K[0]]["K_H32"] == pytest.approx(-0.3 * b) and r[K[0]]["K_J2"] == pytest.approx(0.2 * b)
@@ -384,13 +384,6 @@ def test_U7_every_launch_refuses_battery_without_a_deviation_main_forwards_it_an
     h.stage_M(om, "H16", log=lambda m: None, deviation="8-1")
     M = json.load(open(os.path.join(om, "W4b2h_M_H16.json")))
     assert M["power"]["deviation"] == "8-1" and M["not_read"] and M["provenance"]["git_head"]
-    seen = []
-    for stage, fn in (("B", "stage_B"), ("H16", "stage_run"), ("H32", "stage_run"), ("K", "stage_run"), ("M", "stage_M")):
-        monkeypatch.setattr(h, fn, lambda *a, deviation=None, **k: seen.append(deviation))
-        argv = ["w4b2h.py", "--stage", stage, "--out", str(tmp_path / "m"), "--battery-deviation", f"d-{stage}"] + (["--arm", "H16"] if stage == "M" else [])
-        monkeypatch.setattr(sys, "argv", argv)
-        h.main()
-    assert seen == ["d-B", "d-H16", "d-H32", "d-K", "d-M"]
     # the provenance
     pf = tmp_path / "pf" / "bin"
     os.makedirs(pf)
@@ -410,6 +403,14 @@ def test_U7_every_launch_refuses_battery_without_a_deviation_main_forwards_it_an
     h.stage_run(o2, "H16", log=lambda m: None)
     X = json.load(open(os.path.join(o2, "W4b2h_H16.json")))
     assert X["power"]["source"] == "AC" and X["power_end"] and X["provenance"]["parflow_sha256"] == p["parflow_sha256"]
+    # main forwards the deviation (last: it replaces the stages)
+    seen = []
+    for stage, fn in (("B", "stage_B"), ("H16", "stage_run"), ("H32", "stage_run"), ("K", "stage_run"), ("M", "stage_M")):
+        monkeypatch.setattr(h, fn, lambda *a, deviation=None, **k: seen.append(deviation))
+        argv = ["w4b2h.py", "--stage", stage, "--out", str(tmp_path / "m"), "--battery-deviation", f"d-{stage}"] + (["--arm", "H16"] if stage == "M" else [])
+        monkeypatch.setattr(sys, "argv", argv)
+        h.main()
+    assert seen == ["d-B", "d-H16", "d-H32", "d-K", "d-M"]
 
 
 # ---- U8. the predictions -----------------------------------------------------------------------------------------------------------------
