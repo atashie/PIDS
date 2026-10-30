@@ -74,7 +74,7 @@ def march_fields(marches, cap_src=None):
     x[F["n_trunc"]] = sum(1 for s in acc if s[3])
     if not replay:
         x[F["n_cap"]] = sum(1 for s in acc if s[4] and not s[3])
-        x[F["n_cap_att"]] = sum(1 for s in st if s[4] and not s[3])
+        x[F["n_cap_att"]] = sum(1 for s in st if s[4])          # §9-3: attempted, failures and truncated steps included
     if acc:
         h = [s[0] for s in acc]
         x[F["h_min"]], x[F["h_max"]], x[F["h_sum"]] = min(h), max(h), float(np.sum(h))

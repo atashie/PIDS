@@ -14,6 +14,10 @@ W'' (W' with M40 on, M41' None and M42 20 explicitly) is the identity gate and t
     E        each arm's A1-A10 with the rung rule (§9-2), its items and events against its own base (§3.4), the package
              reading (§3.6), the attribution (§3.5, §9-5), M40, the step tables and the clock (§9-2) -> W4b2i_E.json
     summary  the predictions (§3.7 as amended §9-7)                                                  -> W4b2i_gates.json
+    review   Codex's landed review (2026-10-30): archive only, post hoc, gating nothing               -> W4b2i_review.json
+
+W'''s gate is `wpp_gate` (the identity, M40 present and reconciled with W'''s and W''s checkpoints on all 3,040 entries); the launches,
+E and P2 read it (Codex's landed review §1). Each arm's own reconciliation is reported in its A record, not an acceptance condition.
 
 W4b-2v's readers are reused by import and none of them is changed; W4b-2i's own (pure) readers are the identity on equal checkpoint
 sets, the per-arm items, the attribution, M40's reconciliation and summary, the clock and the rung list. Read only: ~/parflow-runs/w4b2v/
@@ -67,6 +71,7 @@ CHANGE_KEYS = dict(Wpp=(), R=("submodel_dt_frac",), N=(), Q=(), H2=("host_tol_fa
 CAP_MIN = dict(Wpp=60, R=120, N=180, Q=120, H2=240)
 R_FRAC, N_FRAC, Q_SUBSTEPS, H2_FACTOR = 1.0 / 128, 1.0 / 8, 40, 0.001
 M40_KEYS = ("m40_booked", "m40_names", "m40_other", "m40_proposal")
+M40_PER_CHUNK = 2 * v.NROW                                         # §9-3: the (segment, wet | dry) entries of one chunk on K_fo
 TOL_H = 1e-9                                                       # §9-3: |h_sum - the chunk| (d)
 P12_MAX = 1.0 * LITRE
 STAGE_JSON = dict(B="W4b2i_B", Wpp="W4b2i_Wpp", R="W4b2i_R", N="W4b2i_N", Q="W4b2i_Q", H2="W4b2i_H2", E="W4b2i_E", summary="W4b2i_gates")
@@ -202,7 +207,9 @@ def m40_reconcile(booked, names, sids, cks, dts, tol_h=TOL_H):
 
 def m40_summary(booked, proposal, other, names):
     """Per model (wet, dry): the booked roles, the steps, the cap's activity on the contact march (the booked march when it is one,
-    else the proposal: P5's reading, §9-7), the replays' subdivisions; the other marches' totals by role."""
+    else the proposal: P5's reading, §9-7), the replays' subdivisions; the other marches' totals by role. `restored_contact`: the
+    entries whose booked march is a contact march and whose proposal is finite -- a model the correction restored and re-advanced
+    under its own contact wall (the dry models; Codex's landed review §2)."""
     F, onames = _fields(names)
     b, p, o = np.asarray(booked, float), np.asarray(proposal, float), np.asarray(other, float)
     st = lambda a: (dict(min=float(np.min(a)), median=float(np.median(a)), max=float(np.max(a))) if np.size(a) else None)
@@ -218,6 +225,7 @@ def m40_summary(booked, proposal, other, names):
                         n_acc=int(np.nansum(bb[..., F["n_acc"]])), n_fail=int(np.nansum(bb[..., F["n_fail"]])), n_trunc=int(np.nansum(bb[..., F["n_trunc"]])),
                         n_sub=int(np.nansum(bb[..., F["n_sub"]])), cap_bound=int(np.sum(np.nan_to_num(ncap, nan=0.0) >= 1.0)),
                         contact_read=dict(booked=int(is_c.sum()), proposal=int(use_p.sum()), missing=int((have & ~is_c & ~use_p).sum())),
+                        restored_contact=int((is_c & np.isfinite(pp[..., F["n_acc"]])).sum()),
                         steps_per_march=st(bb[..., F["n_acc"]][have]), h_min=(float(np.nanmin(bb[..., F["h_min"]])) if have.any() else None),
                         h_max=(float(np.nanmax(bb[..., F["h_max"]])) if have.any() else None))
     out["other"] = {nm: float(o[:, i].sum()) for i, nm in enumerate(onames)} if o.size else {nm: 0.0 for nm in onames}
@@ -248,6 +256,27 @@ def m40_of(wd, ref_wd=None):
     if ref_wd is not None:
         out["reconcile_ref"] = m40_reconcile(z["m40_booked"], names, sids, _ck_states(ref_wd), dts)
     return out
+
+
+def m40_check(m, expected, key="reconcile"):
+    """§9-3 as a check: M40 present and its reconciliation (`key`) passing on exactly the expected entries (every accepted chunk x
+    every segment x {wet, dry})."""
+    m = m or {}
+    rc = m.get(key) or {}
+    present = bool(m.get("present"))
+    return dict(pass_=bool(present and rc.get("pass_") is True and rc.get("checked") == expected), present=present, checked=rc.get("checked"),
+                expected=expected, n_bad=rc.get("n_bad"))
+
+
+def wpp_gate(X):
+    """§3.2 as amended §9-3 and §9-4 (Codex's landed review §1): W'''s complete gate -- the identity, M40 present, and M40 reconciled with
+    W'''s own checkpoints and with W''s on all 3,040 entries. The launches, E and P2 read this, and nothing else."""
+    X = X or {}
+    m, exp = X.get("M40") or {}, M40_PER_CHUNK * q.N_K
+    g = dict(identity=bool((X.get("identity") or {}).get("pass_")), m40_present=bool(m.get("present")),
+             reconcile=m40_check(m, exp), reconcile_ref=m40_check(m, exp, "reconcile_ref"))
+    g["pass_"] = bool(g["identity"] and g["m40_present"] and g["reconcile"]["pass_"] and g["reconcile_ref"]["pass_"])
+    return g
 
 
 # ==== §3.4 the per-arm items (pure) ======================================================================================================
@@ -321,6 +350,33 @@ def attribution(ex, obs, reads, arms=("R", "N", "Q")):
     return dict(items=rows, coverage=cov, median=med, iqr=iqr, by=by, note="descriptive, not causal (§9-5); gating nothing")
 
 
+def additive_surrogate(items, arms=("R", "N", "Q")):
+    """Codex's landed review §8 (a review diagnostic, gating nothing): on the items that every arm reads and that are comparable, the sum
+    of the separate signed responses d_a = a - W' and the sum of their magnitudes, against tau and b = tau / 9. Neither predicts a
+    combined arm; they show what separate passes do not bound."""
+    by = {}
+    for a in arms:
+        for x in items.get(a) or []:
+            by.setdefault((x["id"], x["level"], x["row"], x["e"]), {})[a] = x
+    rows, left = [], 0
+    for key, xs in by.items():
+        if not (len(xs) == len(arms) and all(y["comparable"] and y["tau"] and y["W"] is not None and y["values"].get(a) is not None
+                                             for a, y in xs.items())):
+            left += 1
+            continue
+        tau = float(xs[arms[0]]["tau"])
+        d = {a: float(xs[a]["values"][a]) - float(xs[a]["W"]) for a in arms}
+        rows.append(dict(id=key[0], level=key[1], row=key[2], e=key[3], tau=tau, d=d, signed_tau=sum(d.values()) / tau,
+                         abs_tau=sum(abs(z) for z in d.values()) / tau))
+    if not rows:
+        return dict(n=0, left_out=left)
+    ts = max(rows, key=lambda y: abs(y["signed_tau"]))
+    ta = max(rows, key=lambda y: y["abs_tau"])
+    return dict(n=len(rows), left_out=left, max_signed_tau=abs(ts["signed_tau"]), at_signed=ts, max_abs_tau=ta["abs_tau"], at_abs=ta,
+                n_signed_over_b=sum(1 for y in rows if abs(y["signed_tau"]) > 1.0 / 9.0), n_abs_over_b=sum(1 for y in rows if y["abs_tau"] > 1.0 / 9.0),
+                note="a review diagnostic: not a prediction of a combined arm, not a decomposition")
+
+
 # ==== §9-2 the rung rule (every arm) ===================================================================================================
 def rung2_of(X):
     """The accepted rung-2 chunks of an arm's stage record (W4b-2v's rung reader on coupled.npz's `attempts`: booked chunks only)."""
@@ -346,7 +402,7 @@ def _as_v(out, arm):
 
 def arm_acceptance(out, arm, taus, Cn, t62):
     """W4b-2v's arm_acceptance (A1-A10, the read rule, the OBS values) on a W4b-2i arm, then the rung rule of §9-2 for every arm: the
-    read conditions recomputed with the arm's accepted rung-2 chunks."""
+    read conditions recomputed with the arm's accepted rung-2 chunks; the arm's own M40 reconciliation reported in its A record (§9-3)."""
     with _as_v(out, arm):
         x = v.arm_acceptance(out, arm, taus, Cn, t62)
     X = _need(out, STAGE_JSON[arm])
@@ -355,6 +411,8 @@ def arm_acceptance(out, arm, taus, Cn, t62):
         z = np.load(os.path.join(out, arm, "coupled.npz"), allow_pickle=True)
         info = v.arm_info(x["times"], np.asarray(z["fb_flag"], bool), rung2, X.get("stopped"), X.get("infeasible"), x["accepted"])
         x.update(info=info, reads={str(e): v.read_status(info, e) for e in ENDPOINTS}, rung2_chunks=rung2)
+    if x.get("A") is not None:                                     # §9-3: in every arm's A record; reported, not an acceptance condition
+        x["A"]["M40"] = dict(m40_check(X.get("M40"), M40_PER_CHUNK * int(X.get("chunks") or 0)), gates=False)
     return x
 
 
@@ -402,8 +460,9 @@ def _b_passed(out):
 
 def _wpp_passed(out):
     X = _need(out, STAGE_JSON["Wpp"], "W'' has not run")
-    if not (X.get("identity") or {}).get("pass_"):
-        raise SystemExit("W'' failed its identity (§3.2): nothing else runs or is read (prereg §1)")
+    if not wpp_gate(X)["pass_"]:
+        raise SystemExit("W'' failed its gate (§3.2 as amended §9-3, §9-4: the identity and M40's reconciliations): nothing else runs or is "
+                         "read (prereg §1)")
     return X
 
 
@@ -560,7 +619,7 @@ def stage_M(out, arm, log=print, deviation=None):
     if arm not in RUN_ARMS:
         raise SystemExit("W'' is not metered: W' (W4b-2s's M_W) serves (§2.4)")
     X = _need(out, STAGE_JSON[arm], f"{arm} has not run")
-    rec = dict(prereg=PREREG, arm=arm, power=power())
+    rec = dict(prereg=PREREG, arm=arm, power=_power_gate(deviation, log))   # the meter launches native replays (Codex's landed review §7)
     wd = os.path.join(out, arm)
     if not X.get("reached") or not os.path.exists(os.path.join(wd, "coupled.npz")):
         rec["not_read"] = f"{arm} reached no endpoint"
@@ -578,6 +637,7 @@ def stage_M(out, arm, log=print, deviation=None):
     rec.update(chunks=recs, n=n, stalled=[x["k"] for x in recs if x.get("stalled")], I1=q._gate_summary(recs, "I1"), I2=q._gate_summary(recs, "I2"),
                resid_ss_to=q._to_endpoints(t, per), c_R_to=q._to_endpoints(t, cR), steps=int(sum(x.get("steps", 0) for x in recs)), replay_wall_s=wall,
                wall_s=time.perf_counter() - t0, cost_limited=bool(time.perf_counter() - t0 > v.CAP_M_MIN * 60.0))
+    rec["power_end"] = power()
     _save(out, key, rec)
     log(f"  M {arm}: {n} chunks; {rec['wall_s']:.0f} s; M-I1 {rec['I1']['pass_']}; M-I2 {rec['I2']['pass_']}")
 
@@ -606,9 +666,11 @@ def stage_E(out, log=print):
     _refuse(out, STAGE_JSON["E"])
     t0 = time.perf_counter()
     Wpp = _need(out, STAGE_JSON["Wpp"], "W'' has not run")
-    if not (Wpp.get("identity") or {}).get("pass_"):
-        _save(out, STAGE_JSON["E"], dict(prereg=PREREG, package=dict(reading="not readable (identity)"), not_read="W'' failed its identity (§3.2)"))
-        log("  E: not readable (identity)")
+    gate = wpp_gate(Wpp)
+    if not gate["pass_"]:
+        _save(out, STAGE_JSON["E"], dict(prereg=PREREG, gate=gate, package=dict(reading="not readable (W'' gate)"),
+                                         not_read="W'' failed its gate (§3.2 as amended §9-3, §9-4)"))
+        log("  E: not readable (W'' gate)")
         return
     for k in RUN_ARMS:
         X = _need(out, STAGE_JSON[k], f"{k} has not run")
@@ -654,7 +716,7 @@ def stage_E(out, log=print):
         y = v._slim(x)
         y["reads"] = x["reads"]
         arms_out[k] = y
-    rec = dict(prereg=PREREG, arms=arms_out, bases={b: dict(acceptance=x["acceptance"], accepted=x["accepted"], reads=x["reads"]) for b, x in bases.items()},
+    rec = dict(prereg=PREREG, gate=gate, arms=arms_out, bases={b: dict(acceptance=x["acceptance"], accepted=x["accepted"], reads=x["reads"]) for b, x in bases.items()},
                items=items_all, events=events_all, paired=paired_all, package=dict(identity="passes", parts={k: parts[k]["reading"] for k in RUN_ARMS},
                                                                                    detail=parts),
                named=named_all, attribution=att, baseline_vs_W=dict(compared=len(items_all["R"]), mismatches=len(mism)),
@@ -688,8 +750,8 @@ def score_predictions(B, Wpp, E, N=None):
     ck = (N.get("clock") or {}).get("vs_logs") or {}
     P = dict(
         P1=("B passes on its first reading", bool(B.get("all_pass"))),
-        P2=("W'' passes §3.2 (as amended §9-4), and M38 on W'' covers chunks 0-79 within 1e-12 m^3",
-            bool((Wpp.get("identity") or {}).get("pass_") and m38.get("chunks") == q.N_K and m38.get("max_abs") is not None and m38["max_abs"] <= v.TOL_ID)),
+        P2=("W'' passes §3.2 (as amended §9-3, §9-4: the identity and M40's reconciliations), and M38 on W'' covers chunks 0-79 within 1e-12 m^3",
+            bool(wpp_gate(Wpp)["pass_"] and m38.get("chunks") == q.N_K and m38.get("max_abs") is not None and m38["max_abs"] <= v.TOL_ID)),
         P3=("R and N each reach t_b, accepted, with no flag", clean("R") and clean("N")),
         P4=("H2 reaches t_b, accepted, with no flag and no rung-2 chunk", clean("H2", rung=True)),
         P5=("W'''s M40 record shows the cap binding on at least one sub-step in more than half of the 1,520 wet segment-chunks (the contact march)",
@@ -722,7 +784,48 @@ def stage_summary(out, log=print):
         f"not scoreable {rec['not_scoreable']}")
 
 
-STAGES = dict(B=stage_B, Wpp=stage_Wpp, E=stage_E, summary=stage_summary)
+# ---- review -------------------------------------------------------------------------------------------------------------------------------
+def stage_review(out, log=print):
+    """Codex's landed review (validation/sanity/W4b-2i_critical_review__2026-10-30.md): archive only, post hoc, gating nothing. W'''s
+    complete gate and the predictions re-read with it; each arm's M40 reconciliation as its A record carries it; the restored contact
+    models; the landed n_cap_att's meaning; each arm's slack to b; the additive surrogate of R, N and Q; the unresolved timing items."""
+    key = "W4b2i_review"
+    _refuse(out, key)
+    t0 = time.perf_counter()
+    stage = {k: _need(out, STAGE_JSON[k]) for k in ("Wpp",) + RUN_ARMS}
+    B, E, G = (_need(out, STAGE_JSON[k]) for k in ("B", "E", "summary"))
+    gate = wpp_gate(stage["Wpp"])
+    P = score_predictions(B, stage["Wpp"], E, stage["N"])
+    arms_m40 = {k: m40_check(stage[k].get("M40"), M40_PER_CHUNK * int(stage[k].get("chunks") or 0)) for k in RUN_ARMS}
+    restored = {}
+    for k in ("Wpp",) + RUN_ARMS:
+        z = np.load(os.path.join(out, k, "coupled.npz"), allow_pickle=True)
+        sm = m40_summary(z["m40_booked"], z["m40_proposal"], z["m40_other"], list(z["m40_names"]))
+        restored[k] = dict(wet=sm["wet"]["restored_contact"], dry=sm["dry"]["restored_contact"])
+    slack = {}
+    for k in RUN_ARMS:
+        r_ = [(x["contrib"][k]["e"] / x["b"], x) for x in E["items"][k] if x["comparable"] and x["b"] and x["contrib"][k]["e"] is not None]
+        top, x = max(r_, key=lambda y: y[0])
+        slack[k] = dict(max_e_over_b=top, slack_b=1.0 - top, at=dict(id=x["id"], level=x["level"], row=x["row"], e=x["e"]), n=len(r_))
+    sur = additive_surrogate({k: E["items"][k] for k in ("R", "N", "Q")})
+    unresolved = {k: [dict(id=y["id"], row=y.get("row"), category=y["category"]) for y in E["paired"][k] if y["reading"] == "unresolved"]
+                  for k in RUN_ARMS}
+    rec = dict(prereg=PREREG, review="validation/sanity/W4b-2i_critical_review__2026-10-30.md",
+               note="archive only, post hoc, gating nothing; the landed JSONs unchanged", wpp_gate=gate,
+               predictions=dict(landed={k: x["hit"] for k, x in G["predictions"].items()}, with_the_gate={k: x["hit"] for k, x in P.items()}),
+               arms_M40=arms_m40, restored_contact=restored,
+               n_cap_att_landed="attempted cap-bound steps that were not truncated, failures included (march_fields before the review's fix); "
+                                "§9-3's field also counts the truncated ones; the step events are not archived, so it is not recomputed",
+               slack=slack, additive_surrogate=sur, timing_unresolved=unresolved, wall_s=time.perf_counter() - t0)
+    _save(out, key, rec)
+    log(f"  review: W'' gate {gate['pass_']} ({gate['reconcile']['checked']}, {gate['reconcile_ref']['checked']}); predictions equal "
+        f"{rec['predictions']['landed'] == rec['predictions']['with_the_gate']}; arms M40 " + ", ".join(f"{k} {x['pass_']}" for k, x in arms_m40.items())
+        + f"; restored contact {restored}; slack " + ", ".join(f"{k} {x['slack_b']:.4f} b" for k, x in slack.items())
+        + f"; surrogate max signed {sur.get('max_signed_tau')}, max abs {sur.get('max_abs_tau')} tau; unresolved "
+        + ", ".join(f"{k} {len(x)}" for k, x in unresolved.items()) + f"; {rec['wall_s']:.0f} s")
+
+
+STAGES = dict(B=stage_B, Wpp=stage_Wpp, E=stage_E, summary=stage_summary, review=stage_review)
 
 
 def main():
@@ -744,7 +847,7 @@ def main():
     if args.stage == "M":
         if not args.arm:
             raise SystemExit("--stage M needs --arm")
-        stage_M(args.out, args.arm, log)
+        stage_M(args.out, args.arm, log, deviation=args.battery_deviation)
     elif args.stage in RUN_ARMS:
         stage_arm(args.out, args.stage, log, deviation=args.battery_deviation)
     elif args.stage in ("B", "Wpp"):
