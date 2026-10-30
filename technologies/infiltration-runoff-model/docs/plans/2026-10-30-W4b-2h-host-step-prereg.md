@@ -336,7 +336,9 @@ B runs `test_w4b2h.py` and `test_w4b2j.py`. If the build touches shared code, B 
 ### 9-8 Predictions (amended before any run; the originals kept above) (review §9)
 
 - **P1, P2, P3:** unchanged. P2 scores H16's and H32's completion, acceptance, flags, rungs, M40 (3,040 entries) and strict
-  M43 (80 chunks) one by one. P3 also reports the per-chunk agreement of the printed step tables with the clock.
+  M43 (80 chunks) one by one. P3 also reports the per-chunk agreement of the printed step tables with the clock. **[Added at the build, before any
+  run:]** P3 is scored only if both runs reach t_b; otherwise not scoreable (an incomplete run cannot be compared with the
+  clock's 80-chunk totals). A run that does not reach t_b is a P2 miss.
 - **P4:** the signed path contribution on the 8 rows, not a fraction of error. Scored only if H16 is complete and all 8 rows
   are read and finite on H16, J and J2; otherwise not scoreable.
 - **P5, P6:** scored on the §9-1 states: "pass" a hit, "exceeds" a miss, "incomplete" not scoreable. P6 is speculative. Its
