@@ -6,9 +6,12 @@
 landed W4b-2h package (`validation/sanity/W4b-2h_critical_review__2026-11-02.md`, untracked), §10.
 
 **Registered on Arik's** "integrate, then register the tolerance package with J2′" (2026-11-02). The build waits for Arik's
-call: build as registered, or a Codex prereg review first.
+call: build as registered, or a Codex prereg review first. **[2026-11-02: Arik chose the Codex review, then "Integrate
+codex's plans before we proceed with the plan" (§9).]**
 
-**Status:** FINAL when committed. Deviations go in §8 before the affected gate or reading is evaluated.
+**Status:** FINAL when committed. Deviations go in §8 before the affected gate or reading is evaluated. **Amended
+2026-11-02 before the build on the Codex review of the registration** (`validation/sanity/W4b-2k_prereg_critical_review__2026-11-02.md`,
+untracked; §9). Where §9 and §0–§7 differ, §9 governs.
 
 **Label.** W4b-2k ("the host tolerance").
 
@@ -35,7 +38,8 @@ So W4b-2h's host screen is incomplete, and it names no candidate. This package a
 `host_tol_factor` 0.001 in place of 0.01. Everything else is the twin's: the schedule; the radial and network controls;
 the forcing; the initial state; the executable; the solver and linear-solver settings; the retry ladder and the dump
 retries; the clock rules; and M41′'s clamps on the starting step and the cap. The replays are W4b-2q's replay and meter
-(`stage_replay`, `run_replay`, `chunk_meter`) with `tol_mult` 0.1 as their one change. No new construction, and no
+(`stage_replay`, `run_replay`, `chunk_meter`) with `tol_mult` 0.1 as their one change. **[amended 2026-11-02, §9-5:
+`run_replay`'s child handling is replaced by a deadline-bound launcher of the same ParFlow command.]** No new construction, and no
 W4b-2h, W4b-2j or earlier gate, reading or prediction is re-read.
 
 **Archive:** `~/parflow-runs/w4b2k/` (fresh). Read only:
@@ -88,7 +92,7 @@ any physics; an extrapolation.
 - **F7. The carried sets** (W4b-2h §9-6), read by key: the 8 settlement rows; the 22 J2 exceptions, which are also H16's;
   the 15 named depletions.
 
-## 1. Stages and order
+## 1. Stages and order **[amended 2026-11-02, §9-5, §9-8]**
 
 B → L (L32 and L16: the replays at ×0.001 and their meters, one process) → EL (L's reading) → **if EL reads L32 as "local
 recovery" or "partial":** H16′, H32′ and J2′ concurrently (three processes) → their meters → E (the readings) → summary →
@@ -104,14 +108,15 @@ ends with that reading (§3.6).
 - **H16′, H32′:** W4b-2h's run record for H16 and H32 with `host_tol_factor` 0.001. **J2′:** W4b-2j's run record for J2
   with `host_tol_factor` 0.001. No other argument differs from the twin's.
 - **L32, L16:** W4b-2q's `_replay_arm` on the twin's 80 booked chunks (their archived decks and start states, read only),
-  with `tol_mult` 0.1 and `step_div` 1. The identity gates against the archive are off, because the solution is meant to
+  with `tol_mult` 0.1 and `step_div` 1. **[amended 2026-11-02, §9-5: W4b-2k's own loop with an aggregate deadline]** The identity gates against the archive are off, because the solution is meant to
   change. The meter (`chunk_meter`) is on.
 - **The meters of the coupled runs:** H1's meter on each run's accepted chunks (W4b-2j's `stage_M` under W4b-2k's names).
 - **The stopping norms:** on every booked step of L32, L16, H16′, H32′ and J2′, W4b-2h's `_step_closures` and `norm_check`
-  against the run's own KINSOL log.
+  against the run's own KINSOL log. **[amended 2026-11-02, §9-2: through `norm_gate`, with the histories reconciled]**
 - **The driver** `parflow/cases/w4b2k.py` reuses W4b-2h's, W4b-2j's and W4b-2q's run construction and readers by import,
   unchanged.
-- **The tests** `network/tests/test_w4b2k.py` are written before the code, and each fails before it:
+- **The tests** `network/tests/test_w4b2k.py` are written before the code, and each fails before it **[amended 2026-11-02, §9-7: U3, U4, U5, U8
+  amended; U9–U11 added]**:
   - **U1** the runs' arguments: each is its twin's record with `host_tol_factor` 0.001 and nothing else changed. The
     replays have `tol_mult` 0.1, `step_div` 1, and nothing else changed;
   - **U2** the deck gate D (§3.1) on synthetic key databases;
@@ -146,7 +151,7 @@ every endpoint, never relaxed. **Complete** means: ran; acceptance exactly "acce
 rung-2 chunk; all 8 endpoints read; and D passes. Events are read only when strict M43 passes on both members and both
 are accepted (W4b-2h's readers as fixed at `05dd04e`).
 
-### 3.3 L's reading (registered)
+### 3.3 L's reading (registered) **[amended 2026-11-02, §9-1: "complete" replaced by V; R_L is the aggregate local balance, §9-3]**
 
 R0 is the twin's archived full residual over its 80 booked chunks: −2.737438 L for H32, −0.072443 L for H16. R_L is the
 replay's full residual, −Σ F over every replayed step (the meter's closure; W4b-2h record §9.2). The ×0.01 meters are
@@ -188,7 +193,7 @@ the tolerance.
 For each comparison, the following are reported: the largest |d|/b and its item; the counts above b/6 and b/3; the 8
 settlement rows; and the carried sets by key (F7).
 
-### 3.5 The causal reading (registered)
+### 3.5 The causal reading (registered) **[replaced 2026-11-02 by §9-1's balance reading; §9-3]**
 
 | state | condition |
 |---|---|
@@ -201,7 +206,7 @@ Reported beside, with no gate: H32′'s one-iteration steps; its iteration distr
 residual; its rebuilt stopping norms; and its residual at each endpoint. A change in the iteration counts alone supports
 nothing.
 
-### 3.6 The candidate at ×0.001, and the stopping rule
+### 3.6 The candidate at ×0.001, and the stopping rule **[amended 2026-11-02, §9-1: C′ needs V; §9-4: the stopping text]**
 
 - **The candidate C′** from W4b-2h's table on (host′, rn′):
   - (pass, pass) → H16′;
@@ -261,13 +266,13 @@ One line for each part:
 - **P13.** Every event record of H16′, H32′ and J2′ against W‴ is read. Every both-observed pair is within its
   bracket-based budget, no censoring state changes, and the 15 named depletions are within (moderate–high).
 
-**Scoring** (as W4b-2h §9-8):
+**Scoring** (as W4b-2h §9-8) **[replaced 2026-11-02 by §9-6; P12 split]**:
 - A prediction about a part that is incomplete or not run is "not scoreable".
 - P6 and P7 are scored on each coupled run that reaches t_b.
 - If the stopping rule ends the package after L, P5–P13 are not scoreable.
 - A miss stays a miss.
 
-## 4. Costs, wall caps, conduct
+## 4. Costs, wall caps, conduct **[amended 2026-11-02, §9-5: the L and meter deadlines enforced; the cost explanation corrected]**
 
 - **Estimates, not promises:**
   - B ≈ 3 min.
@@ -284,7 +289,7 @@ One line for each part:
   - calendar times and process durations recorded apart, with the concurrency stated;
   - fresh run directories; a JSON once written is not rewritten; nothing is pushed.
 
-## 5. What comes out, and the decisions it feeds (each Arik's call)
+## 5. What comes out, and the decisions it feeds (each Arik's call) **[amended 2026-11-02, §9-4: three rows replaced, two added]**
 
 | outcome | what it supports | next (each its own registration) |
 |---|---|---|
@@ -316,3 +321,255 @@ earlier gate, reading or prediction.
 ## 8. Deviations
 
 None.
+
+## 9. Amendments before the build (the Codex prereg review, 2026-11-02)
+
+Codex reviewed this registration at `93c2257` (`validation/sanity/W4b-2k_prereg_critical_review__2026-11-02.md`,
+untracked). Its recommendation: "retain the experiment, amend the decision rules and reader requirements before building."
+It confirms the baseline numbers, and it adds no arm. Arik's call: "Integrate codex's plans before we proceed with the plan"
+(2026-11-02).
+
+**Unchanged:** the five runs; the one change; the physics; the 1,640 comparison keys and b/3; A6; L's thresholds (/10 and
+/2); the comparisons' three states; the candidate table; the stopping rule's arm limits; and the numbers of P1–P13.
+
+**Reproduced before this amendment** (in memory and on the read-only archives; scratch scripts, not committed):
+- `w4b2h.norm_check`:
+  - an all-zero closure with a printed norm of zero raises `ZeroDivisionError`;
+  - two steps, the second with a NaN cell, return `max_rel_l2` 0, `n_over_tol` 0, `max_inf` 1e-10 and `sum_L` NaN;
+  - no steps return `n_over_tol` 0 and null maxima.
+- `w4b2q.run_replay` gives each chunk 600 s (`REPLAY_CAP_S`), then kills its child. The child is `sh $PARFLOW_DIR/bin/run`,
+  and that script starts ParFlow with `eval $CMD`, not `exec`. So the kill stops the shell, and ParFlow can continue as an
+  orphan. `_replay_arm` has no aggregate deadline: 2 × 80 × 600 s = 26.7 h. W4b-2h's `stage_M` computes `cost_limited`
+  after its loop.
+- The baseline of the localisation reading (§9-3), from the archived ×0.01 meters (`M_H32`, `M_H16`: the per-step domain
+  closure `c_sum` and the cells' absolute closure `c_abs`) and their KINSOL logs. The step balance is r = −`c_sum`.
+
+  | run | steps | Σ r (L) | Σ r < 0 | Σ r > 0 | Σ \|r\| | Σ `c_abs` |
+  |---|---|---|---|---|---|---|
+  | H32, one-iteration cohort | 2,006 | −2.728596 | −2.754812 | +0.026216 | 2.781028 | 3.111409 |
+  | H32, the other steps | 717 | −0.008842 | −0.009335 | +0.000493 | 0.009828 | 0.010889 |
+  | H16, one-iteration cohort | 111 | −0.056901 | −0.057468 | +0.000567 | 0.058035 | 0.074903 |
+  | H16, the other steps | 1,249 | −0.015542 | −0.015744 | +0.000202 | 0.015947 | 0.020490 |
+
+  At ×0.01, H32's cohort residual has little cancellation: Σ |r| exceeds |Σ r| by 1.9 %.
+- The booked chunks' own logs (`c*.out.log`, `c*.out.kinsol.log`) are archived in each run directory.
+
+Nothing has been built or run.
+
+### 9-1 Valid balance evidence before every balance reading (review §2)
+
+**The predicate V(X),** for a replay set (L32, L16) or a coupled run (H16′, H32′, J2′). V(X) holds when all of these hold:
+1. **The intervention.** D passes on every deck of X (§3.1). For a coupled run, there is also no rung-2 chunk. *(Mine, not
+   the review's: rung 2's tolerance at ×0.001 is 1e-5 × 0.001 = 1e-8, which is rung 0's value at ×0.01. So a rung-2 chunk
+   does not carry the intervention.)*
+2. **The meter's coverage.** Every chunk that X must cover is metered: for L32 and L16, all 80 booked chunks; for a coupled
+   run, every accepted chunk to t_b. No chunk stalled, and no chunk was stopped by a deadline (§9-5).
+3. **The solver histories and the norms** pass on every chunk (§9-2).
+4. **For a coupled run, the meter's identity.** M-I1 and M-I2 pass, and every chunk's meter-replay log equals the booked
+   chunk's log (§9-2).
+
+V does not include acceptance. A6 does not have to pass to diagnose A6: valid evidence of a large residual is readable when
+the run is not accepted. Acceptance stays required where §3.2 requires it: "complete", the comparisons and the candidate.
+Neither V nor a small residual at t_b overrides a failed acceptance at any endpoint.
+
+If V fails, the reading that needs it is "incomplete (evidence)", with each failed condition listed. It is never read as a
+numerical result.
+
+**L's reading (§3.3, amended).** "Complete" in §3.3 is replaced by V(L32), or V(L16). The four states and their
+thresholds stand. The code takes R0 at full precision from `W4b2h_review.json` (`runs.<run>.host_balance.resid_ss_total_L`:
+H32 −2.737437980082358 L, H16 −0.07244332508816659 L). The rounded figures in §3.3 and §3.5 explain the thresholds. They
+are not other thresholds. |R_L| = |R0|/10 exactly reads "local recovery", and |R_L| = |R0|/2 exactly reads "no local
+recovery" (§3.3's ≤ and ≥).
+
+**The balance reading (§3.5 replaced).** It is renamed from "the causal reading" (§9-3). R_H is H32′'s full residual at t_b,
+from its meter (`resid_ss`, the quantity that A6 books).
+
+| state | condition |
+|---|---|
+| **supported** | V(L32), and L32 reads "local recovery"; V(H32′); H32′ complete (§3.2: accepted, so A6 passes at every endpoint); and \|R_H\| ≤ \|R0(H32)\| / 10 |
+| **not supported** | V(L32), and L32 reads "no local recovery"; or V(H32′), H32′ reached t_b, and \|R_H\| ≥ \|R0(H32)\| / 2 (acceptance not required) |
+| **mixed** | V(L32), and L32 reads "local recovery" or "partial"; V(H32′); H32′ reached t_b; and neither row above holds |
+| **incomplete** | anything else, with the failed evidence listed |
+
+In every state other than "supported", the record gives the parts: L32's state and R_L/R0; H32′'s acceptance and its failed
+clauses; R_H/R0; and the criterion that failed.
+
+**The candidate (§3.6, amended).** C′ needs V on the three coupled runs that enter its two screens: H16′, H32′ and J2′. If V
+fails on any one of them, C′ reads "incomplete (evidence)", and this package selects no candidate (Codex's recommendation).
+The four comparisons keep §3.4's states: they compare OBS values of accepted runs. A member's failed V is reported beside
+each comparison it enters.
+
+### 9-2 The norm gate and the solver histories (review §3)
+
+`w4b2h.norm_check` stays as it is: a descriptive helper of W4b-2h's supplement. W4b-2k reads the norms through its own
+validating wrapper, `norm_gate` in `w4b2k.py`. No shared helper changes, so this does not trigger §2's broader test rule.
+
+`norm_gate` takes, per chunk: the step table's accepted rows; the clock (`step_sequence`) and its `seq_ok`; the KINSOL log;
+the deck's `ResidualTol`; and the meter's closure arrays. It checks, in this order:
+- **The history.** Each KINSOL block is one of these:
+  - a success: return value 1, or the zero-iteration form (as W4b-2h's `kinsol_steps`);
+  - a failure: a complete block with a negative return value;
+  - anything else: the chunk reads "incomplete (history)".
+
+  The successes map in order onto the step table's accepted steps, one to one. Before each accepted step, the number of
+  failures equals the clock's `failures` for that step. Any other number reads "incomplete (history)". The failures are
+  counted and reported, and they enter no norm. `kinsol_steps` is not used here: it raises on a failure block, and an
+  exception must not stop the record from being written.
+- **The tolerance.** Every block prints `fnormtol used`, equal to the deck's `ResidualTol`. A missing or different value
+  reads "incomplete (tolerance)".
+- **The clock.** `seq_ok` holds. If the clock falls back to the printed (rounded) times, the chunk reads "incomplete
+  (clock)".
+- **The coverage.** At least one step. The closures, the successes and the step table's rows are equal in number. Each
+  closure has the host's cell shape (11,520 cells). Otherwise "incomplete (coverage)".
+- **Finiteness.** Every closure cell, every printed norm and every tolerance is finite. The printed norms are ≥ 0, and the
+  tolerances are > 0. Otherwise "incomplete (nonfinite)".
+- **The L2 check, per successful step.** If the printed final `fnorm` is positive: |L2 / printed − 1| ≤ 1e-6, as
+  registered. If the printed norm is zero: a pass only if the rebuilt L2 is exactly zero. A nonzero L2 against a zero print
+  reads "fails (zero print)". No absolute floor is added.
+- **The maximum check, per successful step.** max |F| ≤ that block's `fnormtol`.
+
+The result for X: "pass" (every chunk passes both checks); "fails" (valid inputs, and at least one step fails a check, with
+the steps listed); or "incomplete (reason)", with the chunks. `norm_gate` returns a record and does not raise on its inputs.
+Each stage writes its JSON in every case.
+
+**The coupled runs.** Their closures come from their meter replays (`tol_mult` 1 on the booked chunks), and only after M-I1
+and M-I2 pass. On every chunk, the meter replay's log is reconciled with the booked chunk's own log: equal step tables;
+equal successes (iterations, final printed `fnorm`, `fnormtol`); equal failures. A difference reads "incomplete (history)"
+for that run.
+
+### 9-3 Net recovery and localisation are two claims (review §4)
+
+- **R_L is the aggregate local balance.** It is the sum of 80 local balances, each from its own archived start. It is not
+  the domain balance of one continuous run at ×0.001. The record names it that way.
+- **Claim 1, "the tolerance intervention supports balance recovery",** is §9-1's balance reading. "Supported" means this
+  claim only.
+- **Claim 2, "the recovery is localised to the steps identified before",** is a separate reading on L32 (L16 is reported the
+  same way). It is reported. It gates nothing, and no prediction scores it.
+  - **The cohort O:** H32's booked steps that stopped after one iteration at ×0.01 (2,006 steps, −2.728596 L). O is taken
+    from the ×0.01 archive, not from the new steps: after the tightening, many of these steps can take two iterations.
+  - **A matched chunk:** its replayed step table equals the archived one, row for row as printed. On a matched chunk, step s
+    of the replay pairs with step s of the archive.
+  - **Reported:** within the matched chunks, on O and on its complement: the old and new Σ r, and each one's share of the
+    change; the totals of each sign (old and new); Σ |r|; Σ `c_abs`; the cumulative balance at the 8 endpoints. Also the
+    unmatched chunks' old and new totals, and the new one-iteration steps and their share.
+  - **"Localised"** holds when all four hold:
+    1. V(L32), and L32 reads "local recovery";
+    2. the matched chunks carry at least 90 % of O's old Σ |r|;
+    3. on O in the matched chunks, the new Σ |r| ≤ the old Σ |r| / 10 (the steps shrink one by one, not by cancellation);
+    4. O's change is at least 90 % of the matched chunks' change.
+
+    "Unavailable" when 1 holds and 2 fails. "Not shown" otherwise, with the failed conditions listed. The thresholds are
+    chosen screens, as §3.3's.
+  - **H32′** (coupled): its per-step attribution (as W4b-2h record §9.2), its totals of each sign and its Σ |r| are reported
+    beside the balance reading, with H32′ − H32 per chunk. Its steps are not paired with H32's: the trajectories differ.
+- **What neither claim shows.** A pass does not show that a second Newton iteration is the remedy. It does not separate that
+  account from the effective absolute tolerance per unit time. The iteration counts stay diagnostics.
+- **tol16 and tolJ2.** A pass is a sensitivity screen from ×0.01 to ×0.001. It does not show that ×0.001 is itself accurate
+  enough (§7).
+
+### 9-4 The wording of the outcomes (review §2, §4)
+
+- **§3.6's stopping text.** "The tighter tolerance does not restore the host balance locally" is replaced by "this tenfold
+  tightening did not meet the registered local-recovery screen". The stopping decision stands.
+- **§5's rows, three replaced and two added:**
+
+  | outcome | what it supports | next (each its own registration) |
+  |---|---|---|
+  | L32 "no local recovery" (with V) | this tenfold tightening did not meet the registered local-recovery screen. It does not rule out another tolerance level or an interaction | a renewed accounting and solver investigation; no coupled runs |
+  | L32 "incomplete (evidence)" | nothing | the failed evidence first |
+  | balance "not supported", with L32 "local recovery" | the local screen passed, and the coupled residual did not halve | a diagnostic of the coupled feedback |
+  | balance "mixed" | given by its parts (§9-1): L32's state and R_L/R0; H32′'s acceptance and its failed clauses; R_H/R0; the failed criterion | as the failed criterion. A diagnostic of the coupled feedback only if \|R_H\| > \|R_L\| |
+  | C′ "incomplete (evidence)" | no candidate | the failed evidence first |
+
+  The other rows of §5 stand. In them, "causal" reads "balance".
+
+### 9-5 The deadlines, and the cost wording (review §6)
+
+- **L has one aggregate deadline: 30 min** (process duration, `perf_counter`). It covers the whole L stage: both replay sets,
+  their meters, and the §9-2 norm work, which is done in L chunk by chunk. So EL only reads L's records.
+- **W4b-2k's own replay loop.** It does `_replay_arm`'s steps (`stage_replay`, the ParFlow command, `chunk_meter`, the
+  end-state reductions), with three changes:
+  1. each chunk's child gets min(600 s, the remaining time) as its limit;
+  2. no chunk launches when no time remains;
+  3. each child starts in its own process group. On a timeout, the whole group is killed, so no ParFlow outlives it.
+
+  The ParFlow command, its environment, the staged files and the meter are unchanged.
+- **On the deadline,** the stage writes its JSON once, as "incomplete (deadline)", with the completed coverage: the chunks
+  replayed, metered and checked. V(L32) then fails, so the coupled runs do not launch.
+- **The coupled runs' meters** each have an aggregate deadline of 15 min (W4b-2v's `CAP_M_MIN`, now enforced the same way,
+  not only labelled after the loop). At ×0.01 they took 43–65 s. A meter stopped by its deadline makes V of its run fail.
+- **The coupled runs** keep their caps (§4).
+- **§4's cost explanation corrected.** "Most of the cost is the network and radial integrators, not the host solve: H32's
+  twice as many host steps cost 4 % more than H16" does not follow. H32 also took fewer Newton iterations per host step
+  (1.32 against H16's 2.10). The split of the cost between the host and the network is not measured. The estimates stay
+  estimates, and the concurrent and solo durations stay apart.
+
+### 9-6 The prediction scoring (review §5; §3.9's "Scoring" replaced)
+
+- **Clauses.** Each prediction is a set of clauses. A clause is "hit", "miss" or "unread". A prediction is a **miss** if any
+  clause is a readable miss. It is a **hit** if every clause is a readable hit. Otherwise it is **not scoreable**. Unread
+  evidence never makes a hit, and a known miss stays a miss when another clause is unread.
+- **"Not scoreable"** is kept for evidence that does not exist: an arm not launched under the stopping rule, or a reader
+  whose own inputs are unavailable.
+- **P2, P3:** their states need V of their replay set. **P4:** per replay set, the step tables (read on every chunk whose
+  history passes §9-2) and the one-iteration share (read on the histories).
+- **P5,** per run and clause by clause: reached t_b; acceptance "accepted"; no flag; no rung-2 chunk; M40; strict M43; D. A
+  run that is not accepted (A6 included), that does not reach t_b, or that fails D is a P5 miss. P5 is not scoreable only if
+  the coupled runs did not launch.
+- **P6, P7:** per run that reaches t_b, whatever its acceptance (as §3.9).
+- **P8–P11, P13:** each clause on its own reader's evidence. A comparison clause reads the comparison's state: "pass" a hit,
+  "exceeds" a miss, "incomplete" unread. P9's band reads the 8 rows when host′ is complete. P11's C′ clause is unread when C′
+  is "incomplete". P13 reads the events (§3.7).
+- **P12 is split:**
+  - **P12a** the balance reading is "supported": a hit on "supported"; a miss on "not supported" or "mixed"; also a miss when
+    L32 reads "partial" or "no local recovery" with V(L32), because "supported" is then impossible; otherwise unread;
+  - **P12b** |R_H| ≤ 0.10 L: read on V(H32′) and H32′ reaching t_b;
+  - **P12c** at most 10 % of H32′'s steps stop after one iteration: read on its §9-2 histories.
+
+  Each is scored and reported apart.
+- **If the stopping rule ends the package after L:** P1–P4 and P12a are scored; P5–P11, P12b, P12c and P13 are not
+  scoreable.
+- **The summary is written in every case.** A missing E after an early stop does not suppress L's reading, the scores or the
+  terminal summary.
+- A miss stays a miss.
+
+### 9-7 The tests (amended before the code)
+
+U1, U2, U6 and U7 stand. Amended and added, each written before the code and failing before it:
+- **U3** L's four states on the full-precision R0. Values exactly at |R0|/10 and |R0|/2, and the adjacent floats
+  (`np.nextafter`) on each side. "Incomplete (evidence)" for each failed V condition.
+- **U4** the balance reading's four states (§9-1), with these cases:
+  - L32 local recovery, and H32′ with a large residual that fails V: "incomplete", not "mixed";
+  - a failed D with a large residual: "incomplete", not "not supported";
+  - a valid H32′ that is not accepted, with |R_H| ≥ |R0|/2: "not supported";
+  - a valid accepted H32′ with |R_H| just above |R0|/10: "mixed";
+  - a rung-2 chunk;
+  - the exact thresholds and the adjacent floats.
+- **U5** as registered, and C′ "incomplete (evidence)" when V fails on H16′, H32′ or J2′.
+- **U8** (replaced) the scoring of §9-6 on synthetic cases:
+  - a run that reaches t_b and fails A6: P5 a miss;
+  - a stop before the coupled launch: P5–P11, P12b, P12c and P13 not scoreable, P12a scored;
+  - a failed deck;
+  - a known failed clause with another clause unread: a miss;
+  - unread evidence only: not scoreable;
+  - the summary written without E.
+- **U9** (new) `norm_gate`, which returns a record and never raises, on:
+  - a zero closure with a zero print (pass), and a nonzero closure with a zero print ("fails (zero print)");
+  - NaN and ±inf in a closure, a printed norm and a tolerance; a negative printed norm; a zero or negative tolerance;
+  - no steps; fewer closures than steps; a wrong cell shape;
+  - a missing `fnormtol`; a tolerance unequal to the deck's; `seq_ok` False;
+  - a failure block before an accepted step, matched and mismatched with the clock; a block that does not parse;
+  - a booked log and a meter-replay log that differ.
+- **U10** (new) the deadlines, with a fake clock and a fake child (a script that starts a grandchild and sleeps):
+  - each child's limit is min(600 s, the remaining time);
+  - no launch after the deadline;
+  - the process group killed on a timeout, with no grandchild left;
+  - the stage JSON written once, "incomplete (deadline)", with the completed coverage;
+  - the meters' deadline the same.
+- **U11** (new) the localisation reading: matched and unmatched chunks; its three states; a small Σ r with a large Σ |r|
+  (cancellation), which reads "not shown"; the cohort taken from the ×0.01 archive.
+
+### 9-8 The order and the costs
+
+The order stands: B → L → EL → (if EL reads L32 as "local recovery" or "partial", with V) H16′, H32′, J2′ → their meters → E →
+summary → the record. EL reads L's records (the norms and histories are computed in L, §9-5). The estimates stand (≈1 h).
