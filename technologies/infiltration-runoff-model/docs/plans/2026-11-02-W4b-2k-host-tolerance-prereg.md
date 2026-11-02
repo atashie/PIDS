@@ -13,6 +13,9 @@ codex's plans before we proceed with the plan" (§9).]**
 2026-11-02 before the build on the Codex review of the registration** (`validation/sanity/W4b-2k_prereg_critical_review__2026-11-02.md`,
 untracked; §9). Where §9 and §0–§7 differ, §9 governs.
 
+**Built 2026-11-02** on Arik's "Please build now": §8-1 logged before the code (`cebc5ca`); tests U1–U11 first (`8d6983c`, all
+eleven failing before the code); the driver `parflow/cases/w4b2k.py` (`ad47951`). No shared code changed. Nothing run.
+
 **Label.** W4b-2k ("the host tolerance").
 
 **The questions.** At host tolerance ×0.01 (`ResidualTol` 1e-8), H32 (1/128, rnd(ΔK/32), 40) is not accepted: its full
