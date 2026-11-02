@@ -14,6 +14,7 @@ Every run is W4b-2j's J construction (W'' + M40 + M43: W4b-2j's _arm_run and _fi
     K        only on E1's candidate, with the table's settings                                                       -> W4b2h_K.json
     E        K against W''' and K - C (§9-1); the rectangle when C = H16 (§9-2); the package reading                  -> W4b2h_E.json
     summary  the predictions (§3.6 as amended §9-8)                                                                 -> W4b2h_gates.json
+    diag     the landing diagnosis: why H32 is not accepted (A6); post hoc, archive only, gating nothing           -> W4b2h_diag.json
 
 The numerical construction and W4b-2j's readers are reused by import, unchanged; only the stage plumbing that W4b-2j hard-wires to J
 and J2 (its record, names and meter lookups) is adapted here (§9-7). J's and J2's values, acceptance and reads come from
@@ -43,6 +44,7 @@ sys.path.insert(0, os.path.normpath(os.path.join(HERE, "..", "..", "network")))
 
 import w4b2q as q                                                  # noqa: E402
 import w4b2r as r                                                  # noqa: E402
+import w4b2s as s                                                  # noqa: E402
 import w4b2v as v                                                  # noqa: E402
 import w4b2i as i                                                  # noqa: E402
 import w4b2j as j                                                  # noqa: E402
@@ -774,7 +776,73 @@ def stage_summary(out, log=print):
     log(f"  summary: {rec['package']}; hits {rec['hits']}; misses {rec['misses']}; not scoreable {rec['not_scoreable']}")
 
 
-STAGES = dict(E1=stage_E1, E=stage_E, summary=stage_summary)
+# ==== the landing diagnosis (post hoc, archive only, gating nothing) ========================================================================
+LITRE = 1e-3
+
+
+def host_balance(rows, times, ends=ENDPOINTS):
+    """Post hoc: the host's own water-balance residual of each booked chunk (coupled.npz `rows`, m^3) beside its native steps and
+    nonlinear iterations; the chunks whose every step took one iteration; the residual on them and on the rest; the chunks above 10 mL;
+    the cumulative residual at the endpoints (L)."""
+    res = np.array([float(x["resid"]) for x in rows])
+    st = np.array([int(x["native"]["steps"]) for x in rows])
+    nn = np.array([int(x["native"]["nni_total"]) for x in rows])
+    one = nn == st
+    t = np.asarray(times, float)
+    return dict(chunks=int(res.size), steps=int(st.sum()), nni=int(nn.sum()), nni_per_step=float(nn.sum() / st.sum()),
+                one_iteration_chunks=[int(k) for k in np.flatnonzero(one)], n_one_iteration=int(one.sum()),
+                resid_total_L=float(res.sum()) / LITRE, resid_one_iteration_L=float(res[one].sum()) / LITRE, resid_other_L=float(res[~one].sum()) / LITRE,
+                n_over_10mL=int((np.abs(res) > 10e-6).sum()), cum_L={str(e): float(res[:r._ix(t, e)].sum()) / LITRE for e in ends},
+                resid_L=[float(x) / LITRE for x in res])
+
+
+def signed(items_x, x, items_y, y, keys):
+    """Post hoc: X - Y on every registered key both read, signed, with no state (descriptive only)."""
+    vx, vy = _vals(items_x, x), _vals(items_y, y)
+    rows, left = [], 0
+    for k in map(tuple, keys):
+        if k not in vx or k not in vy:
+            left += 1
+            continue
+        rows.append(dict(key=list(k), b=vx[k][1], d=vx[k][0] - vy[k][0]))
+    return dict(n=len(rows), n_keys=len(keys), left_out=left, d=_sum(rows, "d"), rows=rows)
+
+
+def stage_diag(out, log=print):
+    """Post hoc, archive only, gating nothing: why H32 is not accepted (A6's host domain residual) -- the host balance by chunk for J,
+    J2, H16 and H32 beside their nonlinear iterations; A6 by endpoint; H32's dump retry and clock tables; H32's unaccepted values
+    against H16 and W' (descriptive: H32 reads nothing under the registered rule)."""
+    key = "W4b2h_diag"
+    j._refuse(out, key)
+    t0 = time.perf_counter()
+    E1 = j._need(out, STAGE_JSON["E1"], "E1 has not run")
+    X32 = j._need(out, STAGE_JSON["H32"])
+    dirs = dict(J=os.path.join(SRC_J, "J"), J2=os.path.join(SRC_J, "J2"), H16=os.path.join(out, "H16"), H32=os.path.join(out, "H32"))
+    hb = {}
+    for k, d in dirs.items():
+        z = np.load(os.path.join(d, "coupled.npz"), allow_pickle=True)
+        hb[k] = host_balance(json.loads(str(z["rows"])), z["times"])
+    a6 = {k: {e: dict((kk, x.get(kk)) for kk in ("pass_", "fails", "domain_resid", "n_over", "max_ratio"))
+              for e, x in E1["parts"][k]["acc"]["A"]["A6"]["by_endpoint"].items()} for k in ("H16", "H32")}
+    A, R = _archived(), _readers()
+    X = arm_acceptance(out, "H32", R["taus"], R["Cn"], R["t62"])
+    items32 = i.arm_items(R["base"]["obs"], X["obs"], "H32", R["taus"], {str(e): None for e in ENDPOINTS}, R["clo"])
+    d16 = signed(items32, "H32", E1["parts"]["H16"]["items"], "H16", A["keys"])
+    rec = dict(prereg=PREREG, note="post hoc, archive only, gating nothing; H32 is not accepted (A6) and reads nothing under the registered rule",
+               host_tol_factor=X32.get("host_tol_factor"), host_balance=hb, A6=a6, domain_max_L=float(s.DOMAIN_MAX) / LITRE,
+               H32_dump_retries=X32.get("dump_retries"), H32_clock=dict((k, X32["clock"][k]) for k in ("steps",)) | dict(vs_logs=X32["clock"]["vs_logs"]),
+               H32_accepted_steps=X32.get("accepted_steps"),
+               H32_unaccepted=dict(minus_H16=d16, vs_W=obs_facts(items32, "H32", A["keys"]),
+                                   settle8=[x_ for x_ in d16["rows"] if tuple(x_["key"]) in set(SETTLE8)],
+                                   caveat="includes H32's host balance residual (-2.56 L over the run); not a host-step effect"),
+               wall_s=time.perf_counter() - t0)
+    _save(out, key, rec)
+    log("  diag: " + "; ".join(f"{k} {x['steps']} steps, nni/step {x['nni_per_step']:.3f}, one-iteration chunks {x['n_one_iteration']}, "
+                               f"resid {x['resid_total_L']:+.3f} L (one-iteration {x['resid_one_iteration_L']:+.3f})" for k, x in hb.items())
+        + f"; H32 - H16 (unaccepted) max {d16['d'].get('max_over_b')} b, {d16['d'].get('n_over_third_b')} > b/3; {rec['wall_s']:.0f} s")
+
+
+STAGES = dict(E1=stage_E1, E=stage_E, summary=stage_summary, diag=stage_diag)
 
 
 def main():
