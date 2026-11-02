@@ -1,6 +1,8 @@
 """W4b-2h (prereg docs/plans/2026-10-30-W4b-2h-host-step-prereg.md, as amended §9-7): the runs' arguments (U1), the three states of a
 registered comparison (U2), the candidate table (U3), the signed comparisons, the split, the rectangle and the carried sets (U4), the
-events behind strict M43 on both members (U5), the order (U6), the power gate, `main` and the provenance (U7), the predictions (U8).
+events behind strict M43 on both members (U5), the order (U6), the power gate, `main` and the provenance (U7), the predictions (U8);
+the landing diagnosis (U9, U10); the review integration (U11-U15: brackets behind a passing strict M43, both members' acceptance, complete
+solver blocks and every tolerance, the exact one-iteration count and the full residual, the supplement's step attribution).
 
 Synthetic inputs, W4b-2j's synthetic dense series, and synthetic stage records; no ParFlow. Written before the code."""
 import copy
@@ -515,3 +517,106 @@ KINSol return value 1
     assert g["steps"] == 2 and g["one_iteration"] == 1 and g["final_sum"] == pytest.approx(1.201e-07)
     assert g["final_median_one"] == pytest.approx(1.2e-07) and g["final_median_more"] == pytest.approx(1e-10)
     assert h.kinsol_steps("") == [] and h.kinsol_summary([])["steps"] == 0
+
+
+# ---- the review integration (Codex's landed review, 2026-11-02; written before the code) ----------------------------------------------
+def _locs():
+    j, a = JT._j(), JT._a()
+    tc, thr = JT._grid(), (1.0, 2.0)
+    rows = lambda f: (lambda x: (f(x) * 5)[:JT.N_SEG])
+    out = []
+    for n, f in ((20, JT._fn()), (40, JT._fn(shift=0.0007))):
+        mt, mV, off = JT._m43_of(tc, n, rows(f))
+        t, V = j.dense_series(tc, off, mt, mV)
+        out.append(dict(br=a.bracket(t, V, thr), t=t))
+    return out
+
+
+def test_U11_brackets_are_built_only_behind_a_passing_strict_M43(monkeypatch):
+    """Review §8 (1): `_located` checked `present`, so a present but failed path was consumed."""
+    h = _h()
+    calls = []
+    monkeypatch.setattr(h.j, "_located_run", lambda d, arm, thr: calls.append(arm) or dict(arm=arm))
+    assert h._located("d", "H16", (1.0, 2.0), dict(present=True, pass_=False)) is None
+    assert h._located("d", "H16", (1.0, 2.0), dict(present=False, pass_=False)) is None
+    assert h._located("d", "H16", (1.0, 2.0), None) is None
+    assert calls == []                                                                 # nothing touched behind a failed check
+    assert h._located("d", "H16", (1.0, 2.0), dict(present=True, pass_=True)) == dict(arm="H16") and calls == ["H16"]
+
+
+def test_U12_a_pair_of_events_is_read_only_when_both_members_are_accepted():
+    """Review §8 (2): the b/3 comparisons carried only the second member's read status."""
+    h = _h()
+    locB, locA = _locs()
+    ev = h.events_between(locB, True, locA, True, _Eq(), None, "J2", read_base=None)
+    assert ev["status"] == "read" and len(ev["events"]) == 80
+    g = h.events_between(locB, True, locA, True, _Eq(), None, "J2", read_base="not accepted")
+    assert g["status"] == "not read (acceptance)" and g["events"] == [] and g["read_base"] == "not accepted"
+    assert h.event_status(g)["complete"] is False and h.events_desc(g)["status"] == "not read (acceptance)"
+    assert h.events_between(None, False, None, True, _Eq(), None, "J2", read_base="not accepted")["status"] == "not read (M43)"
+    # the stage's two b/3 comparisons: H16 is the base of both
+    P = lambda r16, r32: dict(H16=dict(m43=dict(pass_=True), loc=locB, read_tb=r16), H32=dict(m43=dict(pass_=True), loc=locA, read_tb=r32))
+    e = h.events_b3(P(None, None), locA, True, None, _Eq())
+    assert e["H32_H16"]["status"] == "read" and e["J2_H16"]["status"] == "read"
+    e = h.events_b3(P("not accepted", None), locA, True, None, _Eq())
+    assert e["H32_H16"]["status"] == "not read (acceptance)" and e["J2_H16"]["status"] == "not read (acceptance)"
+    e = h.events_b3(P(None, "not accepted"), locA, True, None, _Eq())
+    assert e["J2_H16"]["status"] == "read" and e["H32_H16"]["status"] == "read"           # the arm's status: its events unread
+    assert not any(y["read"] for y in e["H32_H16"]["events"])
+
+
+def test_U13_the_solver_log_requires_complete_successful_blocks_and_every_tolerance():
+    """Review §8: `kinsol_steps` took any block; `stage_kinsol` read `fnormtol` from the first chunk only."""
+    h = _h()
+    ok = "KINSOL starting step for time 0.1\nfnormtol  used:        1e-08\nKINSolInit nni=    0  fnorm=      2e-05  nfe=     1\n" \
+         "KINSol nni=    1 fnorm=       3e-09 nfe=     2\nKINSol return value 1\n---KINSOL_SUCCESS\n"
+    zero = "KINSOL starting step for time 0.2\nfnormtol  used:        1e-08\nKINSolInit nni=    0  fnorm=      4e-09  nfe=     1\n" \
+           "Nonlin. Its.:               0                 3\n"
+    assert h.kinsol_steps(ok + zero) == [dict(initial=2e-05, final=3e-09, nni=1), dict(initial=4e-09, final=4e-09, nni=0)]
+    cut = "KINSOL starting step for time 0.3\nfnormtol  used:        1e-08\nKINSolInit nni=    0  fnorm=      2e-05  nfe=     1\n" \
+          "KINSol nni=    1 fnorm=       3e-07 nfe=     2\n"
+    with pytest.raises(ValueError, match="incomplete"):
+        h.kinsol_steps(ok + cut)
+    with pytest.raises(ValueError, match="returned -6"):
+        h.kinsol_steps(ok.replace("return value 1", "return value -6"))
+    t = h.kinsol_tols(ok + zero.replace("fnormtol  used:        1e-08\n", "") + ok.replace("1e-08", "1e-09"))
+    assert t == dict(values=[1e-09, 1e-08], missing=1)
+
+
+def test_U14_the_host_balance_counts_one_iteration_steps_exactly_and_carries_the_full_residual():
+    """Review §2, §8: the full residual (with specific storage) beside `resid`; a chunk of 0- and 2-iteration steps is not one-iteration."""
+    h = _h()
+    rows = [dict(resid=1e-6, dS_ss=2e-6, resid_ss=-1e-6, native=dict(steps=4, nni_total=4, nni_max=2)),      # 0, 2, 1, 1
+            dict(resid=-4e-5, dS_ss=1e-6, resid_ss=-4.1e-5, native=dict(steps=3, nni_total=3, nni_max=1))]
+    g = h.host_balance(rows, np.array([0.0, 0.1, 0.2]), ends=(0.1, 0.2))
+    assert g["one_iteration_chunks"] == [1] and g["n_one_iteration"] == 1
+    assert g["resid_total_L"] == pytest.approx(-0.039) and g["dS_ss_total_L"] == pytest.approx(0.003)
+    assert g["resid_ss_total_L"] == pytest.approx(-0.042) and g["resid_ss_one_iteration_L"] == pytest.approx(-0.041)
+    assert g["cum_ss_L"] == {"0.1": pytest.approx(-0.001), "0.2": pytest.approx(-0.042)}
+    g = h.host_balance([dict(resid=1e-6, native=dict(steps=2, nni_total=2, nni_max=1))], np.array([0.0, 0.1]), ends=(0.1,))
+    assert g["resid_ss_total_L"] is None and g["dS_ss_total_L"] is None and g["cum_ss_L"] is None
+
+
+def test_U15_the_review_supplement_step_attribution_reconciliation_and_ranks():
+    """Review §2, §3: the meter's per-step closure matched to the solver's per-step iterations (the host balance is -c); the full residual
+    against A6 by endpoint; the chunk groups and a rank correlation."""
+    h = _h()
+    nni, t = [1, 2, 1, 3], [0.1, 0.2, 0.3, 0.4]
+    c = [2e-6, -1e-7, 3e-6, 1e-7]
+    s = h.step_localise(nni, t, [0.1, 0.2, 0.3, 0.4 + 4e-7], c)
+    assert s["ok"] is True and s["n"] == 4 and s["n_one"] == 2
+    assert s["balance_one_L"] == pytest.approx(-0.005) and s["balance_other_L"] == pytest.approx(0.0)
+    assert h.step_localise(nni, t, t[:3], c[:3])["ok"] is False
+    bad = h.step_localise(nni, t, [0.1, 0.2, 0.31, 0.4], c)
+    assert bad["ok"] is False and "times" in bad["why"]
+    rows = [dict(resid=1e-6, dS_ss=2e-6, resid_ss=-1e-6), dict(resid=-4e-5, dS_ss=1e-6, resid_ss=-4.1e-5)]
+    r_ = h.reconcile(rows, np.array([0.0, 0.1, 0.2]), {"0.1": -1e-6, "0.2": -4.2e-5}, ends=(0.1, 0.2))
+    assert r_["resid_L"] == pytest.approx(-0.039) and r_["dS_ss_L"] == pytest.approx(0.003) and r_["resid_ss_L"] == pytest.approx(-0.042)
+    assert r_["max_abs_vs_A6_m3"] == pytest.approx(0.0, abs=1e-18)
+    assert r_["by_endpoint"]["0.2"] == dict(cum_resid_ss_L=pytest.approx(-0.042), A6_L=pytest.approx(-0.042), diff_m3=pytest.approx(0.0, abs=1e-18))
+    assert h.reconcile(rows, np.array([0.0, 0.1, 0.2]), None, ends=(0.1, 0.2))["by_endpoint"]["0.1"]["A6_L"] is None
+    assert h.spearman([1, 2, 3, 4], [10, 20, 30, 40]) == pytest.approx(1.0)
+    assert h.spearman([1, 2, 2, 3], [3, 2, 2, 1]) == pytest.approx(-1.0)                # ties take their average rank
+    g = h.chunk_groups([1.0, 0.95, 0.4, 0.6], [-2e-3, -1e-3, -1e-5, 5e-6])
+    assert g["hi"] == dict(n=2, L=pytest.approx(-3.0)) and g["lo"] == dict(n=1, L=pytest.approx(-0.01))
+    assert g["spearman"] == pytest.approx(h.spearman([1.0, 0.95, 0.4, 0.6], [-2e-3, -1e-3, -1e-5, 5e-6]))
