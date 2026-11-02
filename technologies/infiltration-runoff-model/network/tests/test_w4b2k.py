@@ -250,7 +250,8 @@ def test_U5_the_candidate_needs_V_on_all_three_and_carries_its_tolerance_status(
     assert g["state"] == "pass" and g["max_over_b"] == pytest.approx(0.2)
     g = k.screen(X, H._acc(), "H32p", dict(pass_=False), Y, H._acc(), "H16p", dict(pass_=True), H.KEYS)
     assert g["state"] == "incomplete" and any("D" in w_ for w_ in g["why"])
-    g = k.screen(X, H._acc(), "H32p", None, Y, H._acc(), "H16", None, H.KEYS)                    # an archived twin: no D
+    Y16 = H._items("H16", {kk: 0.0 for kk in H.KEYS})
+    g = k.screen(X, H._acc(), "H32p", None, Y16, H._acc(), "H16", None, H.KEYS)                  # an archived twin: no D
     assert g["state"] == "pass"
 
 
