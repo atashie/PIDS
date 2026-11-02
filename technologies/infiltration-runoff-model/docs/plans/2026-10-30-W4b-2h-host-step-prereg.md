@@ -20,6 +20,13 @@ was not run. "Radial and network small at /16" passes (J2 − H16 ≤ 0.240 b). 
 (−0.34 to −0.36 b). P1, P4, P5 hit; P2, P3 miss; P6–P9 not scoreable. All launches on battery under §8-1. A post-hoc
 diagnosis (archive only) localises H32's residual to host steps that stopped after one nonlinear iteration (untested).
 
+**Codex review of the landed package integrated 2026-11-02** (record §9). The readings and the scores stand. H32's A6
+failure is a genuine conservation failure of the archived solution: the full residual (with specific storage) equals A6's
+domain residual at every endpoint. Every accepted step met KINSOL's stopping test (the maximum norm; the printed `fnorm` is
+the L2 norm), and H32's one-iteration steps carry 99.7 % of its residual; the mechanism stays untested. Two event-reader
+gaps and the diagnostic parsers are fixed, with no landed reading changed. §9-9's next steps are replaced by record §9.7: a
+bounded host-tolerance package (W4b-2k).
+
 **Label.** W4b-2h ("the host step").
 
 **The questions.** W4b-2j's J (radial 1/128, host cap rnd(ΔK/8), 40 network substeps) is within budget against W′. One
