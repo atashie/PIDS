@@ -472,3 +472,24 @@ def test_U8_the_predictions_score_only_on_complete_evidence():
     # no E1: only P1 scores
     P = h.score_predictions(B, None, None)
     assert P["P1"]["hit"] is True and all(P[f"P{n}"]["hit"] is None for n in range(2, 10))
+
+
+# ==== the landing diagnosis (post hoc, archive only, gating nothing): U9 ===================================================================
+def test_U9_the_host_balance_by_chunk_and_the_signed_descriptive_difference():
+    h = _h()
+    nat = lambda s, n: dict(steps=s, nni_total=n, nni_max=(1 if n == s else 2))
+    rows = [dict(resid=1e-6, native=nat(10, 25)), dict(resid=-4e-5, native=nat(20, 20)), dict(resid=-2e-5, native=nat(20, 20)),
+            dict(resid=3e-6, native=nat(10, 12))]
+    t = np.array([0.0, 0.1, 0.2, 0.3, 0.4])
+    g = h.host_balance(rows, t, ends=(0.2, 0.4))
+    assert g["chunks"] == 4 and g["steps"] == 60 and g["nni"] == 77 and g["nni_per_step"] == pytest.approx(77 / 60)
+    assert g["one_iteration_chunks"] == [1, 2] and g["n_one_iteration"] == 2
+    assert g["resid_total_L"] == pytest.approx(-0.056) and g["resid_one_iteration_L"] == pytest.approx(-0.06) and g["resid_other_L"] == pytest.approx(0.004)
+    assert g["n_over_10mL"] == 2                                                        # |r| > 1e-5 m^3
+    assert g["cum_L"] == {"0.2": pytest.approx(-0.039), "0.4": pytest.approx(-0.056)}
+    # the signed difference without a state (an unaccepted run's values; descriptive only)
+    X = _items("H32", {KEYS[0]: 0.5 * B_, KEYS[1]: -0.1 * B_, KEYS[2]: 0.0})
+    Y = _items("H16", {k: 0.0 for k in KEYS})
+    d = h.signed(X, "H32", Y, "H16", KEYS)
+    assert d["n"] == 3 and d["d"]["max_over_b"] == pytest.approx(0.5) and d["d"]["n_over_third_b"] == 1 and "state" not in d
+    assert [r_["d"] for r_ in d["rows"]] == [0.5 * B_, -0.1 * B_, 0.0]
