@@ -13,6 +13,13 @@ review, then "amend and build" (§9).]**
 2026-10-30 before the build on the Codex review of the registration** (`validation/sanity/W4b-2h_prereg_critical_review__2026-10-30.md`,
 untracked; §9). Where §9 and §0–§7 differ, §9 governs.
 
+**Landed 2026-11-02** (`validation/sanity/W4b-2h_host_step__2026-11-02.md`). H16 is accepted and reads "within budget except
+22 items" (exactly J2's 22), with every event record within. H32 reaches t_b but is not accepted (A6: the host domain residual
+−0.75 → −2.74 L against 0.667 L). So "host settled at /16" is incomplete, the candidate rule reads "incomplete (screen)", and K
+was not run. "Radial and network small at /16" passes (J2 − H16 ≤ 0.240 b). On the 8 settlement rows, H16 − J carries J → J2
+(−0.34 to −0.36 b). P1, P4, P5 hit; P2, P3 miss; P6–P9 not scoreable. All launches on battery under §8-1. A post-hoc
+diagnosis (archive only) localises H32's residual to host steps that stopped after one nonlinear iteration (untested).
+
 **Label.** W4b-2h ("the host step").
 
 **The questions.** W4b-2j's J (radial 1/128, host cap rnd(ΔK/8), 40 network substeps) is within budget against W′. One
