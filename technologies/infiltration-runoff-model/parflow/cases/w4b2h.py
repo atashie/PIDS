@@ -15,6 +15,7 @@ Every run is W4b-2j's J construction (W'' + M40 + M43: W4b-2j's _arm_run and _fi
     E        K against W''' and K - C (§9-1); the rectangle when C = H16 (§9-2); the package reading                  -> W4b2h_E.json
     summary  the predictions (§3.6 as amended §9-8)                                                                 -> W4b2h_gates.json
     diag     the landing diagnosis: why H32 is not accepted (A6); post hoc, archive only, gating nothing           -> W4b2h_diag.json
+    kinsol   the landing diagnosis: the host's nonlinear solve per accepted step (KINSOL logs); post hoc              -> W4b2h_diag_kinsol.json
 
 The numerical construction and W4b-2j's readers are reused by import, unchanged; only the stage plumbing that W4b-2j hard-wires to J
 and J2 (its record, names and meter lookups) is adapted here (§9-7). J's and J2's values, acceptance and reads come from
@@ -31,6 +32,7 @@ import copy
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -842,7 +844,55 @@ def stage_diag(out, log=print):
         + f"; H32 - H16 (unaccepted) max {d16['d'].get('max_over_b')} b, {d16['d'].get('n_over_third_b')} > b/3; {rec['wall_s']:.0f} s")
 
 
-STAGES = dict(E1=stage_E1, E=stage_E, summary=stage_summary, diag=stage_diag)
+_KIN = re.compile(r"KINSol(?:Init)? nni=\s*(\d+)\s+fnorm=\s*([0-9.eE+-]+)")
+
+
+def kinsol_steps(text):
+    """Post hoc: ParFlow's KINSOL log, one entry per host step: the initial and final printed fnorm and the nonlinear iterations."""
+    out = []
+    for blk in text.split("KINSOL starting step")[1:]:
+        m = _KIN.findall(blk)
+        if m:
+            out.append(dict(initial=float(m[0][1]), final=float(m[-1][1]), nni=int(m[-1][0])))
+    return out
+
+
+def kinsol_summary(steps):
+    fin = np.array([x["final"] for x in steps], float)
+    one = np.array([x["nni"] == 1 for x in steps], bool)
+    med = lambda a: (float(np.median(a)) if a.size else None)
+    return dict(steps=int(fin.size), one_iteration=int(one.sum()), final_sum=float(fin.sum()), final_median=med(fin),
+                final_median_one=med(fin[one]) if fin.size else None, final_median_more=med(fin[~one]) if fin.size else None,
+                initial_median=med(np.array([x["initial"] for x in steps], float)))
+
+
+def stage_kinsol(out, log=print):
+    """Post hoc, archive only, gating nothing: the host's nonlinear solve per accepted step (each accepted chunk's KINSOL log) for J,
+    J2, H16 and H32 -- the steps that stopped after one iteration and the final printed fnorm -- with each chunk's host balance."""
+    key = "W4b2h_diag_kinsol"
+    j._refuse(out, key)
+    t0 = time.perf_counter()
+    dirs = dict(J=os.path.join(SRC_J, "J"), J2=os.path.join(SRC_J, "J2"), H16=os.path.join(out, "H16"), H32=os.path.join(out, "H32"))
+    runs = {}
+    for k, d in dirs.items():
+        z = np.load(os.path.join(d, "coupled.npz"), allow_pickle=True)
+        rows = json.loads(str(z["rows"]))
+        per, allst = [], []
+        for x in rows:
+            with open(os.path.join(d, x["name"] + ".out.kinsol.log")) as fh:
+                st = kinsol_steps(fh.read())
+            allst += st
+            per.append(dict(name=x["name"], steps=len(st), one_iteration=sum(1 for y in st if y["nni"] == 1), final_sum=float(sum(y["final"] for y in st)),
+                            resid_L=float(x["resid"]) / LITRE))
+        runs[k] = dict(summary=kinsol_summary(allst), per_chunk=per, fnormtol=sorted(set(re.findall(r"fnormtol\s+used:\s+([0-9.eE+-]+)",
+                                                                                                 open(os.path.join(d, rows[0]["name"] + ".out.kinsol.log")).read()))))
+    rec = dict(prereg=PREREG, note="post hoc, archive only, gating nothing; fnorm as ParFlow prints it", runs=runs, wall_s=time.perf_counter() - t0)
+    _save(out, key, rec)
+    log("  kinsol: " + "; ".join(f"{k} {x['summary']['steps']} steps, {x['summary']['one_iteration']} one-iteration, final median "
+                                 f"{x['summary']['final_median']:.2e}, sum {x['summary']['final_sum']:.3e}" for k, x in runs.items()))
+
+
+STAGES = dict(E1=stage_E1, E=stage_E, summary=stage_summary, diag=stage_diag, kinsol=stage_kinsol)
 
 
 def main():
