@@ -320,7 +320,22 @@ earlier gate, reading or prediction.
 
 ## 8. Deviations
 
-None.
+### 8-1 The failure block's return code (my registration error; logged at the build, before any code or run)
+
+§9-2 defines a failure block as "a complete block with a negative return value". That is wrong for this build. Its bundled
+KINSOL prints positive codes: 1 = KINSOL_SUCCESS and 2 = KINSOL_INITIAL_GUESS_OK (`parflow/cases/pf_logs.py`). The failures
+seen in the archive are 4 and 8 (Codex review G0-S2-05), and 7 prints without a label. ParFlow's wrapper accepts 1 and 2
+only (`kinsol_nonlin_solver.c`), and halves the step on any other code. W4b-2h's U13 had used −6 as a synthetic code. The
+definitions in §9-2 are replaced:
+- **a success:** a printed return value of 1 or 2, or a block with no return line and zero nonlinear iterations (code 2, as
+  `pf_logs.kinsol_returns` reads it);
+- **a failure:** a block with a printed return value other than 1 and 2;
+- **anything else** (no return line with nonzero iterations, no final statistics, an unreadable value): "incomplete
+  (history)".
+
+The tolerance check of §9-2 ("equal to the deck's `ResidualTol`") compares at the print's precision. ParFlow prints
+`fnormtol used` as `%g` (six significant digits), so the check is: the printed value equals `float(f"{deck:g}")`. Nothing else
+in §9 changes. No gate, reading or prediction has been evaluated.
 
 ## 9. Amendments before the build (the Codex prereg review, 2026-11-02)
 
