@@ -493,3 +493,25 @@ def test_U9_the_host_balance_by_chunk_and_the_signed_descriptive_difference():
     d = h.signed(X, "H32", Y, "H16", KEYS)
     assert d["n"] == 3 and d["d"]["max_over_b"] == pytest.approx(0.5) and d["d"]["n_over_third_b"] == 1 and "state" not in d
     assert [r_["d"] for r_ in d["rows"]] == [0.5 * B_, -0.1 * B_, 0.0]
+
+
+def test_U10_the_nonlinear_solver_log_per_step():
+    h = _h()
+    txt = """
+KINSOL starting step for time 0.000108
+fnormtol  used:        1e-08
+KINSolInit nni=    0  fnorm=      2.5e-05  nfe=     1
+KINSol nni=    1 fnorm=       1.2e-07 nfe=     2
+KINSol return value 1
+KINSOL starting step for time 0.000216
+KINSolInit nni=    0  fnorm=      5e-05  nfe=     1
+KINSol nni=    1 fnorm=       3e-08 nfe=     2
+KINSol nni=    2 fnorm=       1e-10 nfe=     3
+KINSol return value 1
+"""
+    st = h.kinsol_steps(txt)
+    assert st == [dict(initial=2.5e-05, final=1.2e-07, nni=1), dict(initial=5e-05, final=1e-10, nni=2)]
+    g = h.kinsol_summary(st)
+    assert g["steps"] == 2 and g["one_iteration"] == 1 and g["final_sum"] == pytest.approx(1.201e-07)
+    assert g["final_median_one"] == pytest.approx(1.2e-07) and g["final_median_more"] == pytest.approx(1e-10)
+    assert h.kinsol_steps("") == [] and h.kinsol_summary([])["steps"] == 0
