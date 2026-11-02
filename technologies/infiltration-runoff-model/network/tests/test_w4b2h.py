@@ -2,7 +2,7 @@
 registered comparison (U2), the candidate table (U3), the signed comparisons, the split, the rectangle and the carried sets (U4), the
 events behind strict M43 on both members (U5), the order (U6), the power gate, `main` and the provenance (U7), the predictions (U8);
 the landing diagnosis (U9, U10); the review integration (U11-U15: brackets behind a passing strict M43, both members' acceptance, complete
-solver blocks and every tolerance, the exact one-iteration count and the full residual, the supplement's step attribution).
+solver blocks and every tolerance, the exact one-iteration count and the full residual, the supplement's step attribution; U16: the stopping norms rebuilt from the meter).
 
 Synthetic inputs, W4b-2j's synthetic dense series, and synthetic stage records; no ParFlow. Written before the code."""
 import copy
@@ -620,3 +620,19 @@ def test_U15_the_review_supplement_step_attribution_reconciliation_and_ranks():
     g = h.chunk_groups([1.0, 0.95, 0.4, 0.6], [-2e-3, -1e-3, -1e-5, 5e-6])
     assert g["hi"] == dict(n=2, L=pytest.approx(-3.0)) and g["lo"] == dict(n=1, L=pytest.approx(-0.01))
     assert g["spearman"] == pytest.approx(h.spearman([1.0, 0.95, 0.4, 0.6], [-2e-3, -1e-3, -1e-5, 5e-6]))
+
+
+def test_U16_the_stopping_norms_rebuilt_from_the_meters_cell_closure():
+    """Review §3: ParFlow prints the L2 norm of its residual and stops on the maximum norm (the scaling vector is ones). The meter's cell
+    closure is that residual: its L2 norm reproduces the printed final fnorm, and its maximum norm is what the stopping test compares."""
+    h = _h()
+    cs = [np.array([3e-9, -4e-9, 0.0]), np.array([[6e-9, 8e-9], [0.0, 0.0]]), np.array([1.2e-8, 0.0])]
+    printed = [5e-9, 1e-8, 1.2e-8]
+    g = h.norm_check(cs, printed, 1e-8)
+    assert g["n"] == 3 and g["max_rel_l2"] == pytest.approx(0.0, abs=1e-12)
+    assert g["n_over_tol"] == 1 and g["max_inf_over_tol"] == pytest.approx(1.2)
+    assert g["sum_L"] == pytest.approx((3e-9 - 4e-9 + 14e-9 + 12e-9) / 1e-3)
+    g = h.norm_check(cs[:2], [5e-9, 2e-8], 1e-8)
+    assert g["max_rel_l2"] == pytest.approx(0.5) and g["n_over_tol"] == 0
+    with pytest.raises(ValueError):
+        h.norm_check(cs, printed[:2], 1e-8)
