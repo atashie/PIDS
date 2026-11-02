@@ -16,6 +16,7 @@ Every run is W4b-2j's J construction (W'' + M40 + M43: W4b-2j's _arm_run and _fi
     summary  the predictions (§3.6 as amended §9-8)                                                                 -> W4b2h_gates.json
     diag     the landing diagnosis: why H32 is not accepted (A6); post hoc, archive only, gating nothing           -> W4b2h_diag.json
     kinsol   the landing diagnosis: the host's nonlinear solve per accepted step (KINSOL logs); post hoc              -> W4b2h_diag_kinsol.json
+    review   Codex's landed review (2026-11-02): the full residual, the per-step attribution, the stopping norms; post hoc -> W4b2h_review.json
 
 The numerical construction and W4b-2j's readers are reused by import, unchanged; only the stage plumbing that W4b-2j hard-wires to J
 and J2 (its record, names and meter lookups) is adapted here (§9-7). J's and J2's values, acceptance and reads come from
@@ -44,6 +45,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.normpath(os.path.join(HERE, "..", "..", "network")))
 
+import pf_logs                                                     # noqa: E402
 import w4b2q as q                                                  # noqa: E402
 import w4b2r as r                                                  # noqa: E402
 import w4b2s as s                                                  # noqa: E402
@@ -270,11 +272,15 @@ def m43_dir(wd, substeps):
     return j.m43_check(np.load(p, allow_pickle=True), int(substeps))
 
 
-def events_between(loc_base, ok_base, loc_arm, ok_arm, Eq, read_arm, arm, scale=1.0, resolution=True):
-    """§9-3: W4b-2j's located_events of a pair, built only when the strict M43 check passes on both members."""
+def events_between(loc_base, ok_base, loc_arm, ok_arm, Eq, read_arm, arm, scale=1.0, resolution=True, read_base=None):
+    """§9-3: W4b-2j's located_events of a pair, built only when the strict M43 check passes on both members. The arm's read status
+    goes to located_events; a base that is not read at t_b reads the whole pair as not read (review 2026-11-02 §8 (2)). W''' as
+    the base is accepted by W4b-2j's gate, which `_archived` requires."""
     m = dict(base=bool(ok_base), arm=bool(ok_arm))
     if not (ok_base and ok_arm):
         return dict(status="not read (M43)", m43=m, events=[])
+    if read_base is not None:
+        return dict(status="not read (acceptance)", m43=m, events=[], read_base=read_base)
     ev = j.located_events(loc_base["br"], loc_arm["br"], Eq, read_arm, loc_base["t"], loc_arm["t"], arm, scale=scale, resolution=resolution)
     return dict(status="read", m43=m, events=ev)
 
@@ -307,6 +313,15 @@ def events_desc(E_):
     return dict(status="read", m43=E_["m43"], counts=dict(Counter(str(y.get("located")) for y in ev)),
                 unresolved=[dict(id=y["id"], row=y["row"]) for y in ev if y.get("located") == "unresolved (localization)"],
                 max_width_over_b=(max(w_) if w_ else None), events=ev)
+
+
+def events_b3(P, loc2, ok2, r2, Eq):
+    """§9-3 (5): the two b/3 comparisons of stage E1, H16 the base of both; each pair read only when both members are accepted
+    (review 2026-11-02 §8 (2))."""
+    ok16, r16 = P["H16"]["m43"].get("pass_"), P["H16"]["read_tb"]
+    b3 = lambda loc, ok, r, arm: events_desc(events_between(P["H16"]["loc"], ok16, loc, ok, Eq, r, arm, scale=SETTLED_FRAC, resolution=True,
+                                                             read_base=r16))
+    return dict(H32_H16=b3(P["H32"]["loc"], P["H32"]["m43"].get("pass_"), P["H32"]["read_tb"], "H32"), J2_H16=b3(loc2, ok2, r2, "J2"))
 
 
 def obs_facts(items, arm, keys):
@@ -639,7 +654,8 @@ def _archived():
 
 
 def _located(d, arm, thr, m43):
-    return j._located_run(d, arm, thr) if (m43 or {}).get("present") else None
+    """The located brackets, built only behind a passing strict M43 check (review 2026-11-02 §8 (1); it had checked `present`)."""
+    return j._located_run(d, arm, thr) if (m43 or {}).get("pass_") else None
 
 
 def _run_part(out, arm, base, clo, taus, Cn, t62, Eq, loc3, ok3, thr, keys):
@@ -702,11 +718,7 @@ def stage_E1(out, log=print):
                         for k in ("H16", "H32")})
     loc2 = _located(SRC_J, "J2", R["thr"], m43a["J2"])
     r2 = A["J2"]["acc"]["reads"].get(str(T_B))
-    ok16, ok32 = P["H16"]["m43"].get("pass_"), P["H32"]["m43"].get("pass_")
-    evd = dict(H32_H16=events_desc(events_between(P["H16"]["loc"], ok16, P["H32"]["loc"], ok32, R["Eq"], P["H32"]["read_tb"], "H32",
-                                                  scale=SETTLED_FRAC, resolution=True)),
-               J2_H16=events_desc(events_between(P["H16"]["loc"], ok16, loc2, m43a["J2"].get("pass_"), R["Eq"], r2, "J2", scale=SETTLED_FRAC,
-                                                 resolution=True)))
+    evd = events_b3(P, loc2, m43a["J2"].get("pass_"), r2, R["Eq"])
     lines = dict(H16=P["H16"]["line"], H32=P["H32"]["line"], host=f"host settled at /16: {host['state']}",
                  rn=f"radial and network small at /16: {rn['state']}", candidate=cand["reading"])
     rec = dict(prereg=PREREG, base="W' archive values (W''' = W'' = W' bit for bit on every series)", W3_gate=A["gate"], thresholds=list(R["thr"]),
@@ -785,17 +797,29 @@ LITRE = 1e-3
 def host_balance(rows, times, ends=ENDPOINTS):
     """Post hoc: the host's own water-balance residual of each booked chunk (coupled.npz `rows`, m^3) beside its native steps and
     nonlinear iterations; the chunks whose every step took one iteration; the residual on them and on the rest; the chunks above 10 mL;
-    the cumulative residual at the endpoints (L)."""
+    the cumulative residual at the endpoints (L).
+
+    Review 2026-11-02: a chunk is one-iteration when its total equals its steps AND its largest count is 1 (the total alone also
+    counts a mixture of 0- and 2-iteration steps, §8). `resid` leaves out specific storage; the full residual `resid_ss` = resid -
+    dS_ss is what A6's domain budget books (§2), reported beside it when the rows carry it."""
     res = np.array([float(x["resid"]) for x in rows])
     st = np.array([int(x["native"]["steps"]) for x in rows])
     nn = np.array([int(x["native"]["nni_total"]) for x in rows])
-    one = nn == st
+    nm = np.array([int(x["native"].get("nni_max", -1)) for x in rows])
+    one = (nn == st) & (nm == 1)
     t = np.asarray(times, float)
+    ss = bool(rows) and all("resid_ss" in x and "dS_ss" in x for x in rows)
+    rss = np.array([float(x["resid_ss"]) for x in rows]) if ss else None
+    dss = np.array([float(x["dS_ss"]) for x in rows]) if ss else None
+    L = lambda a: (None if a is None else float(a.sum()) / LITRE)
     return dict(chunks=int(res.size), steps=int(st.sum()), nni=int(nn.sum()), nni_per_step=float(nn.sum() / st.sum()),
                 one_iteration_chunks=[int(k) for k in np.flatnonzero(one)], n_one_iteration=int(one.sum()),
                 resid_total_L=float(res.sum()) / LITRE, resid_one_iteration_L=float(res[one].sum()) / LITRE, resid_other_L=float(res[~one].sum()) / LITRE,
                 n_over_10mL=int((np.abs(res) > 10e-6).sum()), cum_L={str(e): float(res[:r._ix(t, e)].sum()) / LITRE for e in ends},
-                resid_L=[float(x) / LITRE for x in res])
+                resid_L=[float(x) / LITRE for x in res],
+                dS_ss_total_L=L(dss), resid_ss_total_L=L(rss), resid_ss_one_iteration_L=(None if rss is None else L(rss[one])),
+                resid_ss_other_L=(None if rss is None else L(rss[~one])),
+                cum_ss_L=(None if rss is None else {str(e): float(rss[:r._ix(t, e)].sum()) / LITRE for e in ends}))
 
 
 def signed(items_x, x, items_y, y, keys):
@@ -848,13 +872,30 @@ _KIN = re.compile(r"KINSol(?:Init)? nni=\s*(\d+)\s+fnorm=\s*([0-9.eE+-]+)")
 
 
 def kinsol_steps(text):
-    """Post hoc: ParFlow's KINSOL log, one entry per host step: the initial and final printed fnorm and the nonlinear iterations."""
+    """Post hoc: ParFlow's KINSOL log, one entry per host step: the initial and final printed fnorm (the L2 norm; the stopping test
+    uses the maximum norm) and the nonlinear iterations. Review 2026-11-02 §8: every block must be complete and successful -- a
+    return value of 1, or no iteration and no return line (INITIAL_GUESS_OK); anything else raises."""
     out = []
     for blk in text.split("KINSOL starting step")[1:]:
         m = _KIN.findall(blk)
-        if m:
-            out.append(dict(initial=float(m[0][1]), final=float(m[-1][1]), nni=int(m[-1][0])))
+        ret = re.search(r"KINSol return value\s+(-?\d+)", blk)
+        its = re.search(r"Nonlin\. Its\.:\s+(\d+)", blk)
+        if ret is None and m and its and int(its.group(1)) == 0:
+            out.append(dict(initial=float(m[0][1]), final=float(m[0][1]), nni=0))
+            continue
+        if not m or ret is None:
+            raise ValueError(f"an incomplete KINSOL step block: {blk[:60]!r}")
+        if int(ret.group(1)) != 1:
+            raise ValueError(f"a KINSOL step returned {ret.group(1)}: {blk[:60]!r}")
+        out.append(dict(initial=float(m[0][1]), final=float(m[-1][1]), nni=int(m[-1][0])))
     return out
+
+
+def kinsol_tols(text):
+    """Review 2026-11-02 §8: the `fnormtol used` of every block (sorted, distinct) and the blocks that print none."""
+    blk = text.split("KINSOL starting step")[1:]
+    got = [re.search(r"fnormtol\s+used:\s+([0-9.eE+-]+)", b) for b in blk]
+    return dict(values=sorted({float(m.group(1)) for m in got if m}), missing=sum(1 for m in got if not m))
 
 
 def kinsol_summary(steps):
@@ -877,22 +918,170 @@ def stage_kinsol(out, log=print):
     for k, d in dirs.items():
         z = np.load(os.path.join(d, "coupled.npz"), allow_pickle=True)
         rows = json.loads(str(z["rows"]))
-        per, allst = [], []
+        per, allst, tols, miss = [], [], set(), 0
         for x in rows:
             with open(os.path.join(d, x["name"] + ".out.kinsol.log")) as fh:
-                st = kinsol_steps(fh.read())
+                text = fh.read()
+            st = kinsol_steps(text)
+            tt = kinsol_tols(text)                                          # every booked chunk (review 2026-11-02 §8)
+            tols, miss = tols | set(tt["values"]), miss + tt["missing"]
             allst += st
             per.append(dict(name=x["name"], steps=len(st), one_iteration=sum(1 for y in st if y["nni"] == 1), final_sum=float(sum(y["final"] for y in st)),
                             resid_L=float(x["resid"]) / LITRE))
-        runs[k] = dict(summary=kinsol_summary(allst), per_chunk=per, fnormtol=sorted(set(re.findall(r"fnormtol\s+used:\s+([0-9.eE+-]+)",
-                                                                                                 open(os.path.join(d, rows[0]["name"] + ".out.kinsol.log")).read()))))
+        runs[k] = dict(summary=kinsol_summary(allst), per_chunk=per, fnormtol=sorted(tols), fnormtol_missing=miss)
     rec = dict(prereg=PREREG, note="post hoc, archive only, gating nothing; fnorm as ParFlow prints it", runs=runs, wall_s=time.perf_counter() - t0)
     _save(out, key, rec)
     log("  kinsol: " + "; ".join(f"{k} {x['summary']['steps']} steps, {x['summary']['one_iteration']} one-iteration, final median "
                                  f"{x['summary']['final_median']:.2e}, sum {x['summary']['final_sum']:.3e}" for k, x in runs.items()))
 
 
-STAGES = dict(E1=stage_E1, E=stage_E, summary=stage_summary, diag=stage_diag, kinsol=stage_kinsol)
+# ==== the review supplement (Codex's landed review 2026-11-02; post hoc, archive only, gating nothing) ===================================
+def step_localise(nni, t_nat, t_met, c_sum, tol_t=1e-6):
+    """Review §3: the meter's per-step domain closure matched to the solver's per-step iterations. The host balance is -c (the
+    meter's closure is dS + dSs + dPond - (in - out) - src). The step times must agree within the log's printed precision."""
+    n = len(nni)
+    if not (len(t_nat) == n == len(t_met) == len(c_sum)):
+        return dict(ok=False, why="step counts differ", n=n)
+    dev = float(np.max(np.abs(np.asarray(t_nat, float) - np.asarray(t_met, float)))) if n else 0.0
+    if dev > tol_t:
+        return dict(ok=False, why=f"step times differ (by {dev:.3g} d)", n=n)
+    one = np.asarray(nni) == 1
+    bal = -np.asarray(c_sum, float)
+    return dict(ok=True, why=None, n=n, n_one=int(one.sum()), balance_one_L=float(bal[one].sum()) / LITRE,
+                balance_other_L=float(bal[~one].sum()) / LITRE)
+
+
+def reconcile(rows, times, a6, ends=ENDPOINTS):
+    """Review §2: `resid`, the specific-storage change and the full residual over the run; the cumulative full residual at each
+    endpoint against A6's domain residual (m^3), when A6 is given."""
+    a = lambda f: np.array([float(x[f]) for x in rows])
+    res, dss, rss = a("resid"), a("dS_ss"), a("resid_ss")
+    t = np.asarray(times, float)
+    by = {}
+    for e in ends:
+        cum = float(rss[:r._ix(t, e)].sum())
+        x = None if a6 is None else a6.get(str(e))
+        by[str(e)] = dict(cum_resid_ss_L=cum / LITRE, A6_L=(None if x is None else float(x) / LITRE), diff_m3=(None if x is None else cum - float(x)))
+    d = [abs(y["diff_m3"]) for y in by.values() if y["diff_m3"] is not None]
+    return dict(resid_L=float(res.sum()) / LITRE, dS_ss_L=float(dss.sum()) / LITRE, resid_ss_L=float(rss.sum()) / LITRE, by_endpoint=by,
+                max_abs_vs_A6_m3=(max(d) if d else None))
+
+
+def _ranks(a):
+    a = np.asarray(a, float)
+    rk = np.empty(a.size)
+    rk[np.argsort(a, kind="mergesort")] = np.arange(1, a.size + 1)
+    for u in np.unique(a):
+        m = a == u
+        rk[m] = rk[m].mean()
+    return rk
+
+
+def spearman(x, y):
+    """The rank correlation, ties at their average rank (descriptive; chunks share forcing and history, so no test is read)."""
+    return float(np.corrcoef(_ranks(x), _ranks(y))[0, 1])
+
+
+def chunk_groups(share, resid, hi=0.9, lo=0.5):
+    """Review §3: the residual (m^3 in, L out) on the chunks whose one-iteration share is >= hi and < lo, and the rank correlation."""
+    sh, rs = np.asarray(share, float), np.asarray(resid, float)
+    H, Lo = sh >= hi, sh < lo
+    return dict(hi=dict(n=int(H.sum()), L=float(rs[H].sum()) / LITRE), lo=dict(n=int(Lo.sum()), L=float(rs[Lo].sum()) / LITRE),
+                spearman=spearman(sh, rs))
+
+
+def norm_check(cs, printed, fnormtol):
+    """Review §3: per step, the L2 norm of the meter's cell closure against the printed final fnorm, and its maximum norm against
+    fnormtol (ParFlow's scaling vector is ones, so the stopping test is max |F| <= fnormtol)."""
+    if len(cs) != len(printed):
+        raise ValueError("the closures and the printed norms differ in number")
+    l2 = [float(np.sqrt((np.asarray(c, float) ** 2).sum())) for c in cs]
+    inf = [float(np.abs(np.asarray(c, float)).max()) for c in cs]
+    rel = [abs(a / b - 1.0) for a, b in zip(l2, printed)]
+    return dict(n=len(cs), max_rel_l2=(max(rel) if rel else None), n_over_tol=sum(1 for x in inf if x > fnormtol),
+                max_inf=(max(inf) if inf else None), max_inf_over_tol=(max(inf) / fnormtol if inf else None),
+                sum_L=float(sum(float(np.asarray(c, float).sum()) for c in cs)) / LITRE)
+
+
+def _step_closures(d, name, g):
+    """The meter's cell closure of every native step of one replayed chunk, as w4b2q.chunk_meter computes it (its loop, c only)."""
+    db = pf_logs.read_pfidb(os.path.join(d, f"{name}.pfidb"))
+    rows = q.log_rows(os.path.join(d, f"{name}.out.log"))
+    seq = q.step_sequence(float(db["TimeStep.InitialStep"]), float(db["TimeStep.MaxStep"]), float(db["TimeStep.MinStep"]),
+                          float(db["TimingInfo.StopTime"]), rows)
+    bc = float(db["Patch.z_upper.BCPressure.alltime.Value"])
+    evap = db.get("Solver.EvapTransFile", "False") == "True"
+    b = os.path.join(d, f"{name}.out")
+    p0, s0 = q._pfb(f"{b}.press.00000.pfb"), q._pfb(f"{b}.satur.00000.pfb")
+    out = []
+    for k in range(1, len(rows) + 1):
+        p1, s1 = q._pfb(f"{b}.press.{k:05d}.pfb"), q._pfb(f"{b}.satur.{k:05d}.pfb")
+        vel = tuple(q._pfb(f"{b}.{x}.{k:05d}.pfb") for x in ("velx", "vely", "velz"))
+        qx, qy = (q._pfb(f"{b}.{x}_overland.{k:05d}.pfb").reshape(g["shape"][1:]) for x in ("qx", "qy"))
+        osum = q._pfb(f"{b}.overlandsum.{k:05d}.pfb").reshape(g["shape"][1:])
+        esum = q._pfb(f"{b}.evaptranssum.{k:05d}.pfb") if evap else np.zeros(g["shape"])
+        out.append(q.cell_closure(g, dict(press=p0, satur=s0), dict(press=p1, satur=s1), vel, qx, qy, osum, esum, bc, seq["dt"][k - 1])["c"])
+        p0, s0 = p1, s1
+    return out
+
+
+def stage_review(out, log=print):
+    """Post hoc, archive only, gating nothing (Codex's landed review 2026-11-02 §2, §3, §8) for J, J2, H16 and H32: the full residual
+    against A6; the hardened host balance and chunk groups on `resid` and `resid_ss`; every booked solver block complete and successful,
+    every tolerance, the per-step counts against the run's own record and the meter's replay; the per-step attribution of the meter's
+    closure; the stopping norms rebuilt on every metered step; the conditions the event fixes add, read on the landed E1."""
+    key = "W4b2h_review"
+    j._refuse(out, key)
+    t0 = time.perf_counter()
+    E1 = j._need(out, STAGE_JSON["E1"], "E1 has not run")
+    src = dict(J=SRC_J, J2=SRC_J, H16=out, H32=out)
+    _cfg, g, _reg = q.rep_geom()
+    runs = {}
+    for k, base in src.items():
+        d, md = os.path.join(base, k), os.path.join(base, f"M_{k}")
+        z = np.load(os.path.join(d, "coupled.npz"), allow_pickle=True)
+        rows, times = json.loads(str(z["rows"])), z["times"]
+        a6 = ({e: x["domain_resid"] for e, x in E1["parts"][k]["acc"]["A"]["A6"]["by_endpoint"].items()} if k in E1["parts"] else None)
+        M = np.load(os.path.join(base, f"M_{k}_meter.npz"))
+        tols, miss, eq_run, eq_met, share, loc, nc = set(), 0, 0, 0, [], [], []
+        for x in rows:
+            c = int(x["chunk"])
+            text = open(os.path.join(d, x["name"] + ".out.kinsol.log")).read()
+            st = kinsol_steps(text)
+            tt = kinsol_tols(text)
+            tols, miss = tols | set(tt["values"]), miss + tt["missing"]
+            eq_run += int([y["nni"] for y in st] == list(x["native"]["nni"]))
+            mdir = os.path.join(md, f"c{c:04d}")
+            sm = kinsol_steps(open(os.path.join(mdir, x["name"] + ".out.kinsol.log")).read())
+            eq_met += int(sm == st)
+            share.append(sum(1 for y in st if y["nni"] == 1) / len(st))
+            loc.append(step_localise([y["nni"] for y in st], x["native"]["t"], M[f"c{c:04d}_t"], M[f"c{c:04d}_dom_c_sum"]))
+            nc.append(norm_check(_step_closures(mdir, x["name"], g), [y["final"] for y in sm], min(tt["values"])))
+        good = [y for y in loc if y["ok"]]
+        hb = host_balance(rows, times)
+        runs[k] = dict(reconcile=reconcile(rows, times, a6),
+                       host_balance=dict((f, hb[f]) for f in hb if f not in ("resid_L",)),
+                       chunks=dict(resid=chunk_groups(share, [x["resid"] for x in rows]), resid_ss=chunk_groups(share, [x["resid_ss"] for x in rows])),
+                       kinsol=dict(chunks=len(rows), blocks_complete_and_successful=True, fnormtol=sorted(tols), fnormtol_missing=miss,
+                                   chunks_equal_to_run_record=eq_run, chunks_meter_log_equal=eq_met),
+                       steps=dict(chunks_ok=len(good), not_ok=[dict(chunk=i_, why=y["why"]) for i_, y in enumerate(loc) if not y["ok"]],
+                                  n=sum(y["n"] for y in good), n_one=sum(y["n_one"] for y in good),
+                                  balance_one_L=sum(y["balance_one_L"] for y in good), balance_other_L=sum(y["balance_other_L"] for y in good)),
+                       norms=dict(steps=sum(y["n"] for y in nc), max_rel_l2=max(y["max_rel_l2"] for y in nc), n_over_tol=sum(y["n_over_tol"] for y in nc),
+                                  max_inf=max(y["max_inf"] for y in nc), max_inf_over_tol=max(y["max_inf_over_tol"] for y in nc),
+                                  sum_L=sum(y["sum_L"] for y in nc)))
+        log(f"  review {k}: resid_ss {runs[k]['reconcile']['resid_ss_L']:+.6f} L; one-iteration steps {runs[k]['steps']['n_one']} carry "
+            f"{runs[k]['steps']['balance_one_L']:+.6f} L; stopping norm over tol on {runs[k]['norms']['n_over_tol']} steps")
+    fixes = dict(m43_pass={**{k: E1["archived"]["m43"][k]["pass_"] for k in ("W3", "J", "J2")}, **{k: E1["parts"][k]["m43"]["pass_"] for k in ("H16", "H32")}},
+                 H16_read_t_b=E1["parts"]["H16"]["acc"]["reads"].get(str(T_B)))
+    fixes["landed_readings_unchanged"] = bool(all(fixes["m43_pass"].values()) and fixes["H16_read_t_b"] is None)
+    rec = dict(prereg=PREREG, review="validation/sanity/W4b-2h_critical_review__2026-11-02.md (untracked)",
+               note="post hoc, archive only, gating nothing; the host balance is -c, the meter's closure", runs=runs, event_fixes=fixes,
+               wall_s=time.perf_counter() - t0)
+    _save(out, key, rec)
+
+
+STAGES = dict(E1=stage_E1, E=stage_E, summary=stage_summary, diag=stage_diag, kinsol=stage_kinsol, review=stage_review)
 
 
 def main():
