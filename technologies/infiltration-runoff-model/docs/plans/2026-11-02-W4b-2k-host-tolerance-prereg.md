@@ -22,6 +22,13 @@ one-iteration cohort. H16′, H32′ and J2′ are accepted (H32′'s residual �
 0.292 d, at most 0.559 b); rn′ passes (0.240 b); tol16 and tolJ2 pass (0.011 b). The balance reading is "supported". C′ =
 H32′, provisional, its tolerance status untested. P9 and P11 miss; the other 13 hit.
 
+**Codex review of the landed package integrated 2026-11-03** (record §9). The readings and the scores stand. Corrected: §9-3's
+"the steps shrink one by one" (the cohort's aggregate absolute step balance shrinks; 1,940 of 2,006 steps decrease, 20 increase, 46
+are unchanged); the missing endpoint balances and cohort cell closures supplied (`W4b2k_review.json`); the validity gates and the
+deadline (§9-1, §9-2, §9-5) hardened, tests U12–U19 first, with the landed readings unchanged. The window before 0.292 d traces to the
+sump pond left at the end of chunk 73 (0.329 L at /16, 0.437 L at /32; `W4b2k_window.json`). Next: the tolerance pair at the
+candidate (record §9.6).
+
 **Label.** W4b-2k ("the host tolerance").
 
 **The questions.** At host tolerance ×0.01 (`ResidualTol` 1e-8), H32 (1/128, rnd(ΔK/32), 40) is not accepted: its full
