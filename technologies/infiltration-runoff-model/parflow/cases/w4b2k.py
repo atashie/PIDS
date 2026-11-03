@@ -13,6 +13,10 @@ cap. The one change: host_tol_factor 0.01 -> 0.001 (ResidualTol 1e-8 -> 1e-9).
     E        D, acceptance and V per run; the four screens; the balance reading (§9-1); the candidate; the events
              (with the stopping rule: L's readings only)                                                                  -> W4b2k_E.json
     summary  the predictions, clause by clause (§3.9 as amended §9-6); written with or without E                        -> W4b2k_gates.json
+    review   Codex's landed review (2026-11-03): the corrected readers on the landed archive, the per-step localisation counts, the
+             endpoint balances, H32''s attribution with its cell closures; post hoc, archive only                       -> W4b2k_review.json
+    window   the review's §12 (1): chunks 72-76 around 0.29165 d at /16 against /32 (the ledger rows, the dense trench volume);
+             post hoc, archive only, gating nothing                                                                     -> W4b2k_window.json
 
 The run construction, W4b-2h's and W4b-2j's readers and W4b-2q's replay, meter and identity gates are reused by import, unchanged.
 W4b-2k's own code: the deck gate, the replay loop with its deadline and process-group kill (W4b-2q's run_replay kills only `sh`; the
@@ -240,7 +244,9 @@ def _f(x):
 
 def history(text):
     """One entry per `KINSOL starting step` block: a success (a printed code 1 or 2, or no return line with zero nonlinear iterations:
-    code 2, as pf_logs.kinsol_returns reads it); a failure (a printed code other than 1 and 2: ParFlow halves the step); or bad."""
+    code 2, as pf_logs.kinsol_returns reads it); a failure (a printed code other than 1 and 2: ParFlow halves the step); or bad. A block
+    without its final statistics is bad: ParFlow prints them after every solve (kinsol_nonlin_solver.c, PrintFinalStats; §8-1; Codex's
+    landed review 2026-11-03 §9). `norms` keeps every printed norm of the block for the finiteness check."""
     blocks, bad = [], []
     for n_, blk in enumerate((text or "").split("KINSOL starting step")[1:]):
         norms = [(int(a_), _f(b_)) for a_, b_ in _NORM.findall(blk)]
@@ -251,15 +257,16 @@ def history(text):
                 ret = int(rm.group(1))
             except ValueError:
                 ret = "unreadable"
-        if ret == "unreadable" or not norms or any(x is None for _, x in norms):
+        if ret == "unreadable" or not norms or any(x is None for _, x in norms) or its is None:
             kind = "bad"
         elif ret is None:
-            kind = "success" if (its is not None and int(its.group(1)) == 0 and norms[-1][0] == 0) else "bad"
+            kind = "success" if (int(its.group(1)) == 0 and norms[-1][0] == 0) else "bad"
         else:
             kind = "success" if ret in pf_logs.KINSOL_OK else "failure"
         code = (pf_logs.KINSOL_INITIAL_GUESS_OK if (ret is None and kind == "success") else ret)
         blocks.append(dict(kind=kind, code=code, nni=(norms[-1][0] if norms else None), initial=(norms[0][1] if norms else None),
-                           final=(norms[-1][1] if norms else None), tol=(_f(tm.group(1)) if tm else None), tol_printed=tm is not None))
+                           final=(norms[-1][1] if norms else None), tol=(_f(tm.group(1)) if tm else None), tol_printed=tm is not None,
+                           norms=[x for _, x in norms]))
         if kind == "bad":
             bad.append(n_)
     return dict(blocks=blocks, bad=bad)
@@ -317,9 +324,11 @@ def _norms_core(text, n_rows, seq, deck_tol, closures, shape):
     C = [np.asarray(c, float) for c in closures]
     printed = [b["final"] for b in succ]
     stol = [b["tol"] for b in succ]
-    if (not all(bool(np.isfinite(c).all()) for c in C) or not all(np.isfinite(p) and p >= 0.0 for p in printed)
+    alln = [x for b in hist["blocks"] for x in (b.get("norms") or [])]
+    if (not all(bool(np.isfinite(c).all()) for c in C) or not all(np.isfinite(p) and p >= 0.0 for p in alln)
             or not all(np.isfinite(t_) and t_ > 0.0 for t_ in tols)):
-        return dict(base, state="incomplete (nonfinite)", why=["a nonfinite closure, a nonfinite or negative printed norm, or a tolerance <= 0"])
+        return dict(base, state="incomplete (nonfinite)", why=["a nonfinite closure, a nonfinite or negative printed norm (in any block), or a "
+                                                                "tolerance <= 0"])
     rels, infs, bad_l2, bad_inf, bad_zero = [], [], [], [], []
     for s_, (c, p, t_) in enumerate(zip(C, printed, stol)):
         l2, inf = float(np.sqrt((c ** 2).sum())), float(np.abs(c).max())
@@ -474,8 +483,10 @@ def _meter_chunk(d, name, g, reg, src_dir, rows, k_, gates, booked):
 
 def replay_set(out, label, src_dir, rows, n, tol_mult, g, reg, gates, deadline, clock=None, log=print, booked=False):
     """§9-5: W4b-2q's _replay_arm steps on chunks 0..n-1 of src_dir's booked runs, each from its archived start, under an absolute deadline
-    on `clock`: each child gets min(600 s, the time remaining); no chunk launches when none remains; a child stopped at the deadline ends the
-    set. Returns the chunk records, the meters and the set's info (deadline hit, error, chunks done)."""
+    on `clock`. The time remaining is read just before each launch (after staging) and gives the child min(600 s, the time remaining); no
+    chunk launches when none remains; a child stopped at the deadline ends the set; the clock is read again after each chunk's meter and
+    norm work, and a set past its deadline there ends, marked (Codex's landed review 2026-11-03 §10). Returns the chunk records, the meters
+    and the set's info (deadline hit, error, chunks done)."""
     import w4b1dd_diag as dd
     clock = clock or _clock
     moved = dd._fresh_dir(out, label)
@@ -484,20 +495,26 @@ def replay_set(out, label, src_dir, rows, n, tol_mult, g, reg, gates, deadline, 
     base = os.path.join(out, label)
     os.makedirs(base)
     recs, meters = [], []
-    info = dict(deadline_hit=False, error=None, n=int(n), n_done=0, moved_aside=moved, deadline=float(deadline))
+    info = dict(deadline_hit=False, error=None, n=int(n), n_done=0, moved_aside=moved, deadline=float(deadline), staged_not_launched=None)
     t0 = time.perf_counter()
     for k_ in range(int(n)):
-        rem = float(deadline) - float(clock())
-        if rem <= 0.0:
-            info["deadline_hit"] = True
-            log(f"    {label}: the deadline reached before chunk {k_}")
-            break
         name = rows[k_]["name"]
         d = os.path.join(base, f"c{k_:04d}")
-        limit = min(CHILD_CAP_S, rem)
         try:
             st = _stage_chunk(src_dir, name, d, tol_mult)
             deck = _deck_check(src_dir, name, d, tol_mult)
+        except Exception as err:                                   # noqa: BLE001 -- recorded; the set ends
+            info["error"] = f"chunk {k_} staging: {err!r}"
+            recs.append(dict(k=k_, name=name, stalled=True, complete=False, why="error"))
+            meters.append(None)
+            break
+        rem = float(deadline) - float(clock())
+        if rem <= 0.0:
+            info["deadline_hit"], info["staged_not_launched"] = True, k_
+            log(f"    {label}: the deadline reached before chunk {k_}'s launch")
+            break
+        limit = min(CHILD_CAP_S, rem)
+        try:
             rr = run_replay_bounded(d, name, limit)
         except Exception as err:                                   # noqa: BLE001 -- recorded; the set ends
             info["error"] = f"chunk {k_}: {err!r}"
@@ -531,6 +548,12 @@ def replay_set(out, label, src_dir, rows, n, tol_mult, g, reg, gates, deadline, 
         rec.update(fields)
         recs.append(rec)
         meters.append(m)
+        over = float(clock()) - float(deadline)
+        if over > 0.0:
+            rec["over_deadline_s"] = over
+            info["deadline_hit"] = True
+            log(f"    {label}: past the deadline after chunk {k_}'s meter ({over:.1f} s)")
+            break
         if k_ % 10 == 9 or k_ == int(n) - 1:
             log(f"    {label}: {k_ + 1} / {n} chunks ({time.perf_counter() - t0:.0f} s)")
     info["wall_s"] = time.perf_counter() - t0
@@ -548,21 +571,38 @@ def r0_of(review, twin):
     return float(review["runs"][twin]["host_balance"]["resid_ss_total_L"])
 
 
-def replay_valid(S):
-    """V on a replay set (§9-1): all 80 chunks replayed to their stop time and metered, no deadline and no error, D on every deck, the norm
-    gate passing on every chunk."""
+def _consistent(x):
+    nm = x.get("norms") or {}
+    try:
+        return int(x["steps"]) > 0 and int(x["steps"]) == len(x["rows"]) == int(nm["n"]) == len(nm["nni"])
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
+def replay_valid(S, names=None, stage_deadline=False):
+    """V on a replay set (§9-1): the chunk records are chunks 0..79, each once (and the expected booked chunks when `names` is given); all
+    replayed to their stop time and metered, with consistent summaries (steps = step-table rows = checked steps); no deadline (the set's or,
+    with `stage_deadline`, the whole L stage's) and no error; D on every deck; the norm gate passing on every chunk (Codex's landed review
+    2026-11-03 §9, §10)."""
     why = []
+    if stage_deadline:
+        why.append("the L stage's deadline (§9-5: one deadline over the whole of L)")
     info = (S or {}).get("info") or {}
     if info.get("deadline_hit"):
         why.append("the deadline stopped the set")
     if info.get("error"):
         why.append(f"error: {info['error']}")
     ch = (S or {}).get("chunks") or []
-    if len(ch) != N_CHUNKS:
-        why.append(f"{len(ch)} of {N_CHUNKS} chunks replayed")
+    if [x.get("k") for x in ch] != list(range(N_CHUNKS)):
+        why.append(f"the chunk records are not chunks 0..{N_CHUNKS - 1}, each once ({len(ch)} records)")
+    if names is not None and [x.get("name") for x in ch] != list(names):
+        why.append("the chunk records are not the expected booked chunks (names)")
     st = [x.get("k") for x in ch if x.get("stalled") or not x.get("complete")]
     if st:
         why.append(f"{len(st)} chunks not complete or not metered (first {st[0]})")
+    inc = [x.get("k") for x in ch if not x.get("stalled") and not _consistent(x)]
+    if inc:
+        why.append(f"{len(inc)} chunks with inconsistent summaries (first {inc[0]})")
     bd = [x.get("k") for x in ch if not (x.get("deck") or {}).get("pass_")]
     if bd:
         why.append(f"D fails on {len(bd)} chunks (first {bd[0]})")
@@ -570,6 +610,33 @@ def replay_valid(S):
     if bn:
         why.append(f"the norm gate does not pass on {len(bn)} chunks (first {bn[0]})")
     return (not why), why
+
+
+def meter_complete(S, z):
+    """R_L's evidence (Codex's landed review 2026-11-03 §9): every metered chunk's c_sum and c_abs in the set's meter file, finite, one
+    value per step."""
+    if z is None:
+        return False, ["no meter file"]
+    why = []
+    for x in (S or {}).get("chunks") or []:
+        if x.get("stalled"):
+            continue
+        k_, n_ = int(x["k"]), x.get("steps")
+        for q_ in ("c_sum", "c_abs"):
+            key = f"c{k_:04d}_dom_{q_}"
+            if key not in z:
+                why.append(f"chunk {k_}: {q_} missing")
+                continue
+            a = np.asarray(z[key], float)
+            if n_ is None or a.size != int(n_) or not np.isfinite(a).all():
+                why.append(f"chunk {k_}: {q_} has {a.size} values against {n_} steps, or a nonfinite value")
+    return (not why), why[:20]
+
+
+def stage_deadline_of(L):
+    """§9-5: the whole L stage past its deadline (a set's deadline, or the stage's own final reading of the clock)."""
+    L = L or {}
+    return bool(L.get("state") == "incomplete (deadline)" or L.get("deadline_expired"))
 
 
 def l_state(R_L, R0, valid):
@@ -602,14 +669,43 @@ def _stats(c_sum, c_abs):
                 abs_r=float(np.abs(r_).sum()) / LITRE, c_abs=float(np.sum(np.asarray(c_abs, float))) / LITRE)
 
 
+def endpoint_balances(times, per_chunk):
+    """The cumulative per-chunk balances (m^3) at each endpoint the chunk times reach, in L; None once a chunk is not read."""
+    e = q._to_endpoints(np.asarray(times, float), list(per_chunk))
+    return {k_: (None if v_ is None else float(v_) / LITRE) for k_, v_ in e.items()}
+
+
+WINDOW = (72, 73, 74, 75, 76)
+
+
+def window_rows(rows, z, ks=WINDOW):
+    """The ledger around a window of chunks, by the ledger's own names: dry-out, the requested source, ParFlow's booked source and the
+    deviation field (booked - requested), the sump pond at the chunk's start and end, the trench volume at its start and end (total and
+    per row), the chunk's outlet volume and the exchange rate at its end (series index k + 1)."""
+    out = []
+    for k_ in ks:
+        x = rows[k_]
+        out.append(dict(chunk=int(x["chunk"]), t0=float(x["t0"]), dt=float(x["dt"]), t1=float(x["t0"]) + float(x["dt"]), dry_out=int(x.get("dry_out") or 0),
+                        source_in_L=float(x["source_in"]) / LITRE, source_booked_L=float(x["source_booked"]) / LITRE,
+                        deviation_in_L=float(x.get("deviation_in") or 0.0) / LITRE,
+                        pond_sump_start_L=float(z["pond_sump"][k_]) / LITRE, pond_sump_end_L=float(z["pond_sump"][k_ + 1]) / LITRE,
+                        V_seg_start_L=float(np.sum(z["V_seg"][k_])) / LITRE, V_seg_end_L=float(np.sum(z["V_seg"][k_ + 1])) / LITRE,
+                        V_seg_end_rows_L=[float(v_) / LITRE for v_ in np.asarray(z["V_seg"][k_ + 1], float)],
+                        outlet_vol_L=float(z["outlet_vol"][k_ + 1]) / LITRE, exchange_rate_end=float(z["exchange_rate"][k_ + 1])))
+    return out
+
+
 def localise(old, new, l_ok, cover=LOC_COVER, share=LOC_SHARE, factor=LOC_FACTOR):
     """§9-3 claim 2 on the x0.01 one-iteration cohort O (taken from the archive): matched chunks (the replayed step table equals the
-    archived one) pair step by step; 'localised' needs L32's local recovery with V, the matched chunks carrying >= 90 % of O's old sum |r|,
-    O's new sum |r| <= old / 10 (the steps shrink one by one, not by cancellation), and O carrying >= 90 % of the matched change;
-    'unavailable' when the coverage fails; 'not shown' otherwise. r = -c_sum, in L."""
+    archived one) pair step by step -- the same time interval in two forced chunk experiments, not the same evolving state. 'localised'
+    needs L32's local recovery with V, the matched chunks carrying >= 90 % of O's old sum |r|, O's new sum |r| <= old / 10 (the aggregate
+    absolute step balance shrinks tenfold, so the signed reduction is not cancellation between step balances; it does not show a decrease
+    on every step -- the per-step counts are reported), and O carrying >= 90 % of the matched chunks' signed change; 'unavailable' when the
+    coverage fails or old cohort evidence is missing (Codex's landed review 2026-11-03 §3, §9); 'not shown' otherwise. r = -c_sum, in L."""
     matched, unmatched = [], []
     acc = {k_: [] for k_ in ("Oo", "On", "Xo", "Xn", "Oao", "Oan", "Xao", "Xan")}
     um_old, um_new, O_abs_all = 0.0, 0.0, 0.0
+    missing_old = [k_ for k_, o in enumerate(old) if o is None]
     for k_, o in enumerate(old):
         n_ = new[k_] if k_ < len(new) else None
         if o is not None:
@@ -630,32 +726,39 @@ def localise(old, new, l_ok, cover=LOC_COVER, share=LOC_SHARE, factor=LOC_FACTOR
     cat = lambda xs: np.concatenate(xs) if xs else np.zeros(0)
     coh = dict(old=_stats(cat(acc["Oo"]), cat(acc["Oao"])), new=_stats(cat(acc["On"]), cat(acc["Oan"])))
     oth = dict(old=_stats(cat(acc["Xo"]), cat(acc["Xao"])), new=_stats(cat(acc["Xn"]), cat(acc["Xan"])))
+    ro, rn_ = np.abs(cat(acc["Oo"])), np.abs(cat(acc["On"]))
+    steps = dict(n=int(ro.size), decrease=int((rn_ < ro).sum()), increase=int((rn_ > ro).sum()), unchanged=int((rn_ == ro).sum()),
+                 not_tenfold=int((rn_ > ro / factor).sum()))
     coverage = coh["old"]["abs_r"] / O_abs_all if O_abs_all > 0.0 else 0.0
     d_O = coh["new"]["sum_r"] - coh["old"]["sum_r"]
     d_M = d_O + oth["new"]["sum_r"] - oth["old"]["sum_r"]
     sh = (d_O / d_M) if d_M != 0.0 else None
-    c1, c2 = bool(l_ok), bool(coverage >= cover)
+    c1, c2 = bool(l_ok), bool(coverage >= cover and not missing_old)
     c3 = bool(coh["new"]["abs_r"] <= coh["old"]["abs_r"] / factor)
     c4 = bool(sh is not None and sh >= share)
     why = []
     if not c1:
         why.append("L32 does not read 'local recovery' with V")
-    if not c2:
+    if missing_old:
+        why.append(f"old cohort evidence missing for {len(missing_old)} chunks (first {missing_old[0]}): the coverage cannot be read")
+    elif not c2:
         why.append(f"the matched chunks carry {coverage:.4f} of O's old sum |r| (< {cover})")
     if not c3:
-        why.append(f"on O the new sum |r| {coh['new']['abs_r']:.6g} L is above the old {coh['old']['abs_r']:.6g} L / {factor:g}: the steps do not "
-                   "shrink one by one (cancellation)")
+        why.append(f"on O the new sum |r| {coh['new']['abs_r']:.6g} L is above the old {coh['old']['abs_r']:.6g} L / {factor:g}: the cohort's "
+                   "aggregate absolute step balance does not shrink tenfold, and the signed reduction may be cancellation")
     if not c4:
-        why.append(f"O carries {sh} of the matched chunks' change (< {share})")
+        why.append(f"O carries {sh} of the matched chunks' signed change (< {share})")
     state = "localised" if (c1 and c2 and c3 and c4) else ("unavailable" if (c1 and not c2) else "not shown")
-    return dict(state=state, why=why, matched=matched, unmatched=unmatched, coverage=coverage, share_of_change=sh, cohort=coh, other=oth,
-                unmatched_totals=dict(old=um_old, new=um_new), note="claim 2 only; a reported reading, gating nothing (§9-3)")
+    return dict(state=state, why=why, matched=matched, unmatched=unmatched, missing_old=missing_old, coverage=coverage, share_of_change=sh,
+                cohort=coh, other=oth, steps=steps, unmatched_totals=dict(old=um_old, new=um_new),
+                note="claim 2 only; a reported reading, gating nothing (§9-3); the share is of the signed net change")
 
 
 # ==== §9-1 the balance reading, V on a coupled run, the candidate (pure) =================================================================
 def coupled_valid(D, X, M):
     """V on a coupled run (§9-1): D; no rung-2 chunk (rung 2 at x0.001 is the old 1e-8); reached t_b; every booked chunk to t_b metered,
-    no deadline, no stall; M-I1 and M-I2; every meter-replay log equal to the booked log; the norm gate passing."""
+    no deadline, no stall; M-I1 and M-I2; every meter-replay log equal to the booked log; the norm gate passing -- read on the chunk
+    records (chunks 0..79, each once), not only on the summaries (Codex's landed review 2026-11-03 §9)."""
     why = []
     if not (D or {}).get("pass_"):
         why.append("D fails")
@@ -672,8 +775,16 @@ def coupled_valid(D, X, M):
         why.append("the meter's deadline stopped it")
     if info.get("error"):
         why.append(f"meter error: {info['error']}")
-    if M.get("n") != N_CHUNKS or M.get("metered", M.get("n")) != M.get("n"):
-        why.append(f"{M.get('metered', M.get('n'))} of {N_CHUNKS} booked chunks metered")
+    if M.get("n") != N_CHUNKS or M.get("metered") != N_CHUNKS:
+        why.append(f"{M.get('metered')} of {N_CHUNKS} booked chunks metered (n {M.get('n')})")
+    ch = M.get("chunks")
+    if not isinstance(ch, list) or [x.get("k") for x in ch] != list(range(N_CHUNKS)):
+        why.append(f"the meter's chunk records are not chunks 0..{N_CHUNKS - 1}, each once")
+    else:
+        bad = [x["k"] for x in ch if x.get("stalled") or not (x.get("logs") or {}).get("equal") or (x.get("norms") or {}).get("state") != "pass"
+               or not (x.get("I1") or {}).get("pass_") or not (x.get("I2") or {}).get("pass_")]
+        if bad:
+            why.append(f"{len(bad)} meter chunk records fail (first {bad[0]}): stalled, log, norm gate, M-I1 or M-I2")
     if M.get("stalled"):
         why.append(f"meter chunks not complete: {list(M['stalled'])[:10]}")
     for g_ in ("I1", "I2"):
@@ -1003,11 +1114,13 @@ def stage_L(out, log=print, deviation=None):
     for S in sets.values():
         S["coverage"] = _coverage(S["chunks"], N_CHUNKS)
         S["norms"] = norm_gate([x.get("norms") for x in S["chunks"]] + [None] * (N_CHUNKS - len(S["chunks"])))
-    hit = any((S["info"] or {}).get("deadline_hit") for S in sets.values())
+    expired = bool(_clock() > deadline)                               # the whole of L (Codex's landed review 2026-11-03 §10)
+    hit = expired or any((S["info"] or {}).get("deadline_hit") for S in sets.values())
     err = any((S["info"] or {}).get("error") for S in sets.values())
     full = all(S["coverage"]["metered"] == N_CHUNKS for S in sets.values())
     state = "incomplete (deadline)" if hit else ("incomplete (error)" if err else ("covered" if full else "incomplete (coverage)"))
     rec = dict(prereg=PREREG, power=pw, power_end=power(), provenance=prov, deadline_s=L_DEADLINE_S, child_cap_s=CHILD_CAP_S, sets=sets, state=state,
+               deadline_expired=expired,
                wall_s=time.perf_counter() - t0, note="process durations (perf_counter); L32 and L16 in one process, one after the other")
     _save(out, STAGE_JSON["L"], rec)
     log(f"  L: {state}; " + "; ".join(f"{k_} {S['coverage']} norms {S['norms']['state']}" for k_, S in sets.items()) + f"; {rec['wall_s']:.0f} s")
@@ -1040,9 +1153,12 @@ def _old_cohort(twin):
     return out
 
 
-def _set_reading(S, label, R0, out):
-    valid, why = replay_valid(S)
+def _set_reading(S, label, R0, out, names=None, stage_deadline=False):
+    valid, why = replay_valid(S, names, stage_deadline)
     z = _npz(os.path.join(out, f"{label}_meter.npz"))
+    mok, mwhy = meter_complete(S, z)
+    if not mok:
+        valid, why = False, why + [f"meter arrays: {w_}" for w_ in mwhy[:5]]
     ch = S.get("chunks") or []
     new = [None] * N_CHUNKS
     for x in ch:
@@ -1079,16 +1195,21 @@ def stage_EL(out, log=print):
     L = j._need(out, STAGE_JSON["L"], "L has not run: no reading of L (§1)")
     t0 = time.perf_counter()
     rv = json.load(open(os.path.join(SRC_H, "W4b2h_review.json")))
+    sd = stage_deadline_of(L)
     sets = {}
     for label, twin in REPLAYS.items():
         S = (L.get("sets") or {}).get(label) or {}
         R0 = r0_of(rv, twin)
-        rd, new = _set_reading(S, label, R0, out)
+        src, rows = _source(twin)
+        rd, new = _set_reading(S, label, R0, out, names=[x["name"] for x in rows[:N_CHUNKS]], stage_deadline=sd)
+        times = _ledger(src)[0]
+        rd["endpoints"] = dict(new=endpoint_balances(times, [None if x is None else -float(np.sum(x["c_sum"])) for x in new]))
         try:
             old = _old_cohort(twin)
             rd["localisation"] = localise(old, new, rd["valid"] and rd["state"] == "local recovery")
             if all(o is not None for o in old) and len(old) == N_CHUNKS:       # §3.3: the x0.01 meters reproduce R0 (reported)
                 rd["R0_meter_L"] = -sum(float(o["c_sum"].sum()) for o in old) / LITRE
+            rd["endpoints"]["old"] = endpoint_balances(times, [None if o is None else -float(np.sum(o["c_sum"])) for o in old])
         except Exception as err:                                   # noqa: BLE001 -- a reported reading; recorded
             rd["localisation"] = dict(state="not read", why=[repr(err)])
         sets[label] = rd
@@ -1210,29 +1331,35 @@ def _one_share(M):
     return (sum(int(x.get("one") or 0) for x in ns) / steps) if steps else None
 
 
+def attribution_of(chunks, z, zt):
+    """Reported (§9-3): H32''s per-step balance on its own one-iteration steps and the rest -- the totals of each sign, sum |r| and the
+    cells' absolute closures of each part (Codex's landed review 2026-11-03 §8: they had been passed empty) -- and per chunk against H32's
+    x0.01 totals (no step pairing: the trajectories differ)."""
+    parts = {k_: [] for k_ in ("one_c", "one_a", "oth_c", "oth_a", "all_c", "all_a")}
+    per = []
+    for x in chunks or []:
+        k_ = int(x["k"])
+        key, keya = f"c{k_:04d}_dom_c_sum", f"c{k_:04d}_dom_c_abs"
+        if x.get("stalled") or z is None or key not in z:
+            continue
+        c, a = np.asarray(z[key], float), np.asarray(z[keya], float)
+        nni = np.asarray((x.get("norms") or {}).get("nni") or [], int)
+        if nni.size == c.size:
+            parts["one_c"].append(c[nni == 1]); parts["one_a"].append(a[nni == 1])
+            parts["oth_c"].append(c[nni != 1]); parts["oth_a"].append(a[nni != 1])
+        parts["all_c"].append(c); parts["all_a"].append(a)
+        old = (-float(np.sum(zt[key])) / LITRE) if (zt is not None and key in zt) else None
+        per.append(dict(k=k_, new_L=-float(c.sum()) / LITRE, old_L=old))
+    cat = lambda xs: np.concatenate(xs) if xs else np.zeros(0)
+    return dict(read=True, all=_stats(cat(parts["all_c"]), cat(parts["all_a"])), one_iteration=_stats(cat(parts["one_c"]), cat(parts["one_a"])),
+                other=_stats(cat(parts["oth_c"]), cat(parts["oth_a"])), per_chunk=per, note="reported, gating nothing; H32' - H32 per chunk, no step pairing")
+
+
 def _attribution(out, M, twin_meter):
-    """Reported (§9-3): H32''s per-step balance on its own one-iteration steps and the rest, the totals of each sign, sum |r|; per chunk
-    against H32's x0.01 totals (no step pairing: the trajectories differ)."""
     z, zt = _npz(os.path.join(out, "M_H32p_meter.npz")), _npz(twin_meter)
     if z is None or not M or M.get("not_read"):
         return dict(read=False)
-    one_c, oth_c, all_c, abs_c, per = [], [], [], [], []
-    for x in M.get("chunks") or []:
-        k_ = int(x["k"])
-        if x.get("stalled") or f"c{k_:04d}_dom_c_sum" not in z:
-            continue
-        c = np.asarray(z[f"c{k_:04d}_dom_c_sum"], float)
-        nni = np.asarray((x.get("norms") or {}).get("nni") or [], int)
-        if nni.size == c.size:
-            one_c.append(c[nni == 1])
-            oth_c.append(c[nni != 1])
-        all_c.append(c)
-        abs_c.append(np.asarray(z[f"c{k_:04d}_dom_c_abs"], float))
-        old = (-float(np.sum(zt[f"c{k_:04d}_dom_c_sum"])) / LITRE) if (zt is not None and f"c{k_:04d}_dom_c_sum" in zt) else None
-        per.append(dict(k=k_, new_L=-float(c.sum()) / LITRE, old_L=old))
-    cat = lambda xs: np.concatenate(xs) if xs else np.zeros(0)
-    return dict(read=True, all=_stats(cat(all_c), cat(abs_c)), one_iteration=_stats(cat(one_c), np.zeros(0)), other=_stats(cat(oth_c), np.zeros(0)),
-                per_chunk=per, note="reported, gating nothing; H32' - H32 per chunk, no step pairing")
+    return attribution_of(M.get("chunks"), z, zt)
 
 
 def _run_facts(X, part, D, M, V, Hb):
@@ -1326,7 +1453,113 @@ def stage_summary(out, log=print):
     log(f"  summary: {rec['package']}; hits {rec['hits']}; misses {rec['misses']}; not scoreable {rec['not_scoreable']}")
 
 
-STAGES = dict(EL=stage_EL, E=stage_E, summary=stage_summary)
+# ==== Codex's landed review (2026-11-03): post hoc, archive only, gating nothing ==========================================================
+def _histories(paths):
+    """The solver histories of a set of KINSOL logs under U12's rules: the blocks, those that do not parse (a missing final statistics block
+    among them), the failure blocks, the nonfinite or negative printed norms."""
+    n_logs = blocks = bad = fails = nonfinite = 0
+    for p_ in paths:
+        hh = history(_read(p_))
+        n_logs += 1
+        blocks += len(hh["blocks"])
+        bad += len(hh["bad"])
+        fails += sum(1 for b in hh["blocks"] if b["kind"] == "failure")
+        nonfinite += sum(1 for b in hh["blocks"] for x in (b.get("norms") or []) if not (np.isfinite(x) and x >= 0.0))
+    return dict(logs=n_logs, blocks=blocks, bad=bad, failure_blocks=fails, nonfinite_norms=nonfinite)
+
+
+def stage_review(out, log=print):
+    """Codex's landed review 2026-11-03 §3, §8-§10: the corrected readers on the landed archive -- V on L32 and L16 (distinct expected chunks,
+    consistent summaries, the meter arrays, the whole-L deadline) and on the three runs (their chunk records), every history under U12's
+    rules -- against the landed readings; the per-step localisation counts; the endpoint balances, old and new; H32''s attribution with
+    its cell closures."""
+    key = "W4b2k_review"
+    j._refuse(out, key)
+    t0 = time.perf_counter()
+    L, EL, E = (j._need(out, STAGE_JSON[k_]) for k_ in ("L", "EL", "E"))
+    rv = json.load(open(os.path.join(SRC_H, "W4b2h_review.json")))
+    sd = stage_deadline_of(L)
+    sets = {}
+    for label, twin in REPLAYS.items():
+        S = L["sets"][label]
+        src, rows = _source(twin)
+        rd, new = _set_reading(S, label, r0_of(rv, twin), out, names=[x["name"] for x in rows[:N_CHUNKS]], stage_deadline=sd)
+        times = _ledger(src)[0]
+        old = _old_cohort(twin)
+        loc = localise(old, new, rd["valid"] and rd["state"] == "local recovery")
+        landed = EL["sets"][label]
+        sets[label] = dict(valid=rd["valid"], why=rd["why"], state=rd["state"], R_L=rd["R_L"], landed=dict(valid=landed["valid"], state=landed["state"],
+                           localisation=landed["localisation"]["state"]), localisation=dict((k_, loc[k_]) for k_ in ("state", "why", "coverage", "share_of_change",
+                           "steps", "missing_old", "cohort")),
+                           endpoints=dict(new=endpoint_balances(times, [None if x is None else -float(np.sum(x["c_sum"])) for x in new]),
+                                          old=endpoint_balances(times, [None if o is None else -float(np.sum(o["c_sum"])) for o in old])),
+                           histories=_histories([os.path.join(out, label, f"c{x['k']:04d}", f"{x['name']}.out.kinsol.log") for x in S["chunks"]]))
+        log(f"  review {label}: V {rd['valid']} ({rd['why'][:2]}); {rd['state']} (landed {landed['state']}); localisation {loc['state']}; steps "
+            f"{loc['steps']}; histories {sets[label]['histories']}")
+    runs = {}
+    for a_ in RUNS:
+        X, M = j._need(out, STAGE_JSON[a_]), j._need(out, _m_key(a_))
+        ok, why = coupled_valid(E["runs"][a_]["D"], X, M)
+        logs = ([os.path.join(out, f"M_{a_}", f"c{x['k']:04d}", f"{x['name']}.out.kinsol.log") for x in M["chunks"]]
+                + [os.path.join(out, a_, f"{x['name']}.out.kinsol.log") for x in M["chunks"]])
+        runs[a_] = dict(valid=ok, why=why, landed_valid=E["runs"][a_]["V"]["valid"], histories=_histories(logs))
+        log(f"  review {a_}: V {ok} ({why[:2]}; landed {runs[a_]['landed_valid']}); histories {runs[a_]['histories']}")
+    att = _attribution(out, j._need(out, _m_key("H32p")), os.path.join(SRC_H, "M_H32_meter.npz"))
+    launch = bool(sets["L32"]["valid"] and sets["L32"]["state"] in LAUNCH)
+    unchanged = bool(all(x["valid"] == x["landed"]["valid"] and x["state"] == x["landed"]["state"] and x["localisation"]["state"] == x["landed"]["localisation"]
+                         for x in sets.values()) and all(x["valid"] == x["landed_valid"] for x in runs.values()) and launch == bool(EL.get("launch")))
+    rec = dict(prereg=PREREG, review="validation/sanity/W4b-2k_critical_review__2026-11-03.md (untracked)", stage_deadline=sd, sets=sets, runs=runs,
+               attribution_H32p=att, launch=launch, landed_readings_unchanged=unchanged,
+               note="post hoc, archive only, gating nothing; the landed stage JSONs are not rewritten", wall_s=time.perf_counter() - t0)
+    _save(out, key, rec)
+    log(f"  review: launch {launch}; landed readings unchanged {unchanged}; H32' one-iteration c_abs {att.get('one_iteration', {}).get('c_abs')} L, "
+        f"other {att.get('other', {}).get('c_abs')} L; {rec['wall_s']:.0f} s")
+
+
+def stage_window(out, log=print):
+    """Codex's landed review 2026-11-03 §4, §12 (1): chunks 72-76 around the host screen's 37 exceedances at 0.29165 d, at /16 against /32
+    -- the ledger rows of H16', H32' and J2' and of the x0.01 H16, H32 and J2 (H32 descriptive: not accepted), and the dense M43 trench
+    volume through chunks 73-75, H32' - H16' normalised by the V_F b at 0.29165 d. Post hoc, archive only, gating nothing."""
+    key = "W4b2k_window"
+    j._refuse(out, key)
+    t0 = time.perf_counter()
+    E = j._need(out, STAGE_JSON["E"])
+    dirs = dict(H16p=os.path.join(out, "H16p"), H32p=os.path.join(out, "H32p"), J2p=os.path.join(out, "J2p"), H16=TWIN_DIR["H16p"], H32=TWIN_DIR["H32p"],
+                J2=TWIN_DIR["J2p"])
+    win, dens = {}, {}
+    for a_, wd in dirs.items():
+        z = np.load(os.path.join(wd, "coupled.npz"), allow_pickle=True)
+        win[a_] = window_rows(json.loads(str(z["rows"])), z, WINDOW)
+        dens[a_] = j.dense_of(wd)
+    e29 = "0.29164999999999996"
+    bmap = {tuple(j._key(x)): float(x["b"]) for x in E["runs"]["H16p"]["items"] if x.get("comparable")}
+    times = dens["H16p"]["times"]
+    lo, hi = float(times[WINDOW[1]]), float(times[WINDOW[-1]])
+    dense = {}
+    for x_, y_ in (("H32p", "H16p"), ("J2p", "H16p"), ("H32", "H16")):
+        tx, ty = np.asarray(dens[x_]["t"]), np.asarray(dens[y_]["t"])
+        same = bool(tx.shape == ty.shape and np.array_equal(tx, ty))
+        if not same:
+            dense[f"{x_}-{y_}"] = dict(read=False, why="the dense times differ")
+            continue
+        sel = (tx >= lo - 1e-12) & (tx <= hi + 1e-12)
+        dV = np.asarray(dens[x_]["V"], float)[sel] - np.asarray(dens[y_]["V"], float)[sel]
+        b8, bt = bmap.get(("V_F", "row", 8, e29)), bmap.get(("V_F", "total", None, e29))
+        dense[f"{x_}-{y_}"] = dict(read=True, t=tx[sel].tolist(), row8_over_b=(dV[:, 8] / b8).tolist() if b8 else None,
+                                   total_over_b=(dV.sum(axis=1) / bt).tolist() if bt else None, b_row8=b8, b_total=bt)
+    pick = lambda a_, k_, f_: next(r_[f_] for r_ in win[a_] if r_["chunk"] == k_)
+    summary = {a_: dict(pond_sump_end_73_L=pick(a_, 73, "pond_sump_end_L"), deviation_in_74_L=pick(a_, 74, "deviation_in_L"), dry_out_74=pick(a_, 74, "dry_out"),
+                        V_seg_end_74_L=pick(a_, 74, "V_seg_end_L"), V_seg_end_75_L=pick(a_, 75, "V_seg_end_L"), source_in_75_L=pick(a_, 75, "source_in_L"))
+               for a_ in dirs}
+    rec = dict(prereg=PREREG, review="validation/sanity/W4b-2k_critical_review__2026-11-03.md (untracked) §4, §12 (1)", window=list(WINDOW), rows=win,
+               summary=summary, dense=dense, note="post hoc, archive only, gating nothing; H32 (x0.01) is not accepted: its values are descriptive",
+               wall_s=time.perf_counter() - t0)
+    _save(out, key, rec)
+    for a_, x in summary.items():
+        log(f"  window {a_}: " + "; ".join(f"{k_} {v_:.6g}" for k_, v_ in x.items()))
+
+
+STAGES = dict(EL=stage_EL, E=stage_E, summary=stage_summary, review=stage_review, window=stage_window)
 
 
 def main():
