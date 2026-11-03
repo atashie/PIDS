@@ -10,6 +10,9 @@ prereg review first.
 
 **Status:** FINAL when committed. Deviations go in §8 before the affected gate or reading is evaluated.
 
+**Built 2026-11-03** on Arik's "build as registered": tests U1–U8 first (`19a2a4a`, all eight failing before the code); the
+driver `parflow/cases/w4b2m.py` (`4bd99d6`). No shared code changed. Nothing run.
+
 **Label.** W4b-2m ("the candidate's tolerance").
 
 **The questions.** W4b-2k names H32′ (1/128, rnd(ΔK/32), 40, host tolerance ×0.001) as the provisional candidate, with its
