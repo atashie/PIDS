@@ -16,6 +16,12 @@ untracked; §9). Where §9 and §0–§7 differ, §9 governs.
 **Built 2026-11-02** on Arik's "Please build now": §8-1 logged before the code (`cebc5ca`); tests U1–U11 first (`8d6983c`, all
 eleven failing before the code); the driver `parflow/cases/w4b2k.py` (`ad47951`). No shared code changed. Nothing run.
 
+**Landed 2026-11-03** (`validation/sanity/W4b-2k_host_tolerance__2026-11-03.md`), every launch on AC. L32 and L16 read "local
+recovery" (R_L −0.0099 L against −2.737 L; −0.0072 L against −0.0724 L, narrowly); L32's recovery is localised on the ×0.01
+one-iteration cohort. H16′, H32′ and J2′ are accepted (H32′'s residual −0.0096 L). host′ exceeds (37 items above b/3, all at
+0.292 d, at most 0.559 b); rn′ passes (0.240 b); tol16 and tolJ2 pass (0.011 b). The balance reading is "supported". C′ =
+H32′, provisional, its tolerance status untested. P9 and P11 miss; the other 13 hit.
+
 **Label.** W4b-2k ("the host tolerance").
 
 **The questions.** At host tolerance ×0.01 (`ResidualTol` 1e-8), H32 (1/128, rnd(ΔK/32), 40) is not accepted: its full
