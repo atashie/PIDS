@@ -1,8 +1,11 @@
 """W4b-2k (prereg docs/plans/2026-11-02-W4b-2k-host-tolerance-prereg.md, as amended §9 and §8-1): the runs' and the replays' arguments
 (U1), the deck gate D (U2), L's reading and the predicate V on a replay set (U3), the balance reading and V on a coupled run (U4), the
 screens, the candidate and its tolerance status (U5), the order and the stopping rule (U6), the power gate, `main` and the provenance
-(U7), the clause-level scoring (U8), the norm gate and the solver histories (U9), the deadlines (U10), the localisation reading (U11).
-
+(U7), the clause-level scoring (U8), the norm gate and the solver histories (U9), the deadlines (U10), the localisation reading (U11);
+the landed review's integration (U12-U19): every block's final statistics and every printed norm, distinct complete coverage on a replay
+set and a coupled meter, the meter arrays behind R_L, missing old cohort evidence, the deadline before launch and after metering and the
+whole-L deadline, the attribution's cell closures, the endpoint balances, the window rows. U3, U4 and U10's fixtures were tightened with
+them (the review's §9, §10).
 Synthetic inputs, a fake child process, synthetic stage records; no ParFlow. Written before the code."""
 import copy
 import json
@@ -127,7 +130,8 @@ def test_U2_the_deck_gate_on_synthetic_key_databases():
 
 # ---- U3. L's reading and V on a replay set ---------------------------------------------------------------------------------------------
 def _lset(n=80, **over):
-    ch = [dict(k=i, complete=True, stalled=False, deck=dict(pass_=True), norms=dict(state="pass")) for i in range(n)]
+    ch = [dict(k=i, name=f"c{i:04d}a0", complete=True, stalled=False, deck=dict(pass_=True), steps=2, rows=[["0.1", "0.1"], ["0.2", "0.1"]],
+               norms=dict(state="pass", n=2, nni=[2, 2], history_ok=True)) for i in range(n)]
     s = dict(info=dict(deadline_hit=False, error=None), chunks=ch)
     s.update(over)
     return s
@@ -181,6 +185,10 @@ def _H(**o):
     return x
 
 
+def _mchunks(n=80):
+    return [dict(k=i, stalled=False, logs=dict(equal=True), norms=dict(state="pass"), I1=dict(pass_=True), I2=dict(pass_=True)) for i in range(n)]
+
+
 def test_U4_the_balance_reading_needs_valid_evidence_before_any_substantive_state():
     k = _k()
     a = abs(R0_32)
@@ -206,8 +214,8 @@ def test_U4_the_balance_reading_needs_valid_evidence_before_any_substantive_stat
     assert r["parts"]["R_H_over_R0"] == pytest.approx(0.4 / a) and r["parts"]["H_acceptance"] == "accepted" and r["parts"]["failed_criterion"]
     assert k.balance_reading(_L("local recovery"), _H())["parts"]["failed_criterion"] is None
     # V on a coupled run
-    M = dict(n=80, stalled=[], info=dict(deadline_hit=False, error=None), I1=dict(pass_=True), I2=dict(pass_=True), logs=dict(all_equal=True),
-             norms=dict(state="pass"))
+    M = dict(n=80, metered=80, stalled=[], info=dict(deadline_hit=False, error=None), I1=dict(pass_=True), I2=dict(pass_=True),
+             logs=dict(all_equal=True), norms=dict(state="pass"), chunks=_mchunks())
     X = dict(reached_t_b=True, rungs=dict(rung2_chunks=[]))
     ok, why = k.coupled_valid(dict(pass_=True), X, M)
     assert ok and why == []
@@ -637,7 +645,7 @@ def test_U10_the_deadlines_bound_every_child_and_kill_its_process_group(tmp_path
         return dict(rc=(-9 if cap else 0), capped=cap, wall_s=limit_s, complete=not cap)
     monkeypatch.setattr(k, "run_replay_bounded", run)
     monkeypatch.setattr(k, "_meter_chunk", lambda *a, **kw: (dict(stalled=False, steps=1), dict(fake=True)))
-    ticks = iter([0.0, 1500.0, 1600.0, 1700.0])
+    ticks = iter([0.0, 100.0, 1500.0])                                          # before launch, after meter, before launch
     rows = [dict(name=f"c{i:04d}a0") for i in range(4)]
     recs, meters, info = k.replay_set(str(tmp_path / "L"), "L32", str(tmp_path / "src"), rows, 4, 0.1, None, None, False, deadline=1800.0,
                                       clock=lambda: next(ticks), log=quiet)
@@ -731,3 +739,154 @@ def test_U11_localisation_to_the_x0_01_cohort_is_a_separate_reported_reading():
     for x in alt:
         x["nni"] = [1] * len(x["nni"])
     assert k.localise(old, alt, True)["cohort"] == k.localise(old, new, True)["cohort"]
+
+
+# ---- U12-U19. the landed review's integration (review §8-§10) ------------------------------------------------------------------------
+def test_U12_every_block_needs_final_statistics_and_every_printed_norm_is_finite():
+    k = _k()
+    c1, n1 = _cl(1e-10)
+    one = dict(ok=True, failures=[0])
+    st = lambda *a: k.chunk_norms(*a)["state"]
+    # ParFlow prints the final statistics after every solve (kinsol_nonlin_solver.c PrintFinalStats): a block without them is incomplete
+    assert st(_blk(0.1, [1e-5, n1], ret=1, stats=False), 1, one, 1e-9, [c1], SHAPE) == "incomplete (history)"
+    tf = _blk(0.1, [1e-5, 1e-6], ret=4, stats=False) + _blk(0.05, [1e-5, n1])
+    assert st(tf, 1, one | dict(failures=[1]), 1e-9, [c1], SHAPE) == "incomplete (history)"
+    assert k.history(_blk(0.1, [1e-5, n1], ret=1, stats=False))["bad"] == [0]
+    # every printed norm: the initial, the intermediate, a failure block's
+    assert st(_blk(0.1, [float("nan"), n1]), 1, one, 1e-9, [c1], SHAPE) == "incomplete (nonfinite)"
+    assert st(_blk(0.1, [1e-5, float("inf"), n1]), 1, one, 1e-9, [c1], SHAPE) == "incomplete (nonfinite)"
+    assert st(_blk(0.1, [-1e-5, n1]), 1, one, 1e-9, [c1], SHAPE) == "incomplete (nonfinite)"
+    tn = _blk(0.1, [1e-5, float("nan")], ret=4) + _blk(0.05, [1e-5, n1])
+    assert st(tn, 1, dict(ok=True, failures=[1]), 1e-9, [c1], SHAPE) == "incomplete (nonfinite)"
+    assert st(_blk(0.1, [1e-5, n1]), 1, one, 1e-9, [c1], SHAPE) == "pass"
+
+
+def test_U13_V_on_a_replay_set_needs_distinct_expected_chunks_with_consistent_summaries():
+    k = _k()
+    names = [f"c{i:04d}a0" for i in range(80)]
+    assert k.replay_valid(_lset(), names) == (True, [])
+    dup = _lset()
+    dup["chunks"] = [copy.deepcopy(dup["chunks"][0]) for _ in range(80)]                    # eighty copies of one chunk record
+    assert not k.replay_valid(dup)[0] and not k.replay_valid(dup, names)[0]
+    gap = _lset()
+    gap["chunks"][5]["k"] = 81
+    assert not k.replay_valid(gap)[0]
+    assert not k.replay_valid(_lset(), names[:79] + ["c9999a0"])[0]                           # a name not the expected chunk's
+    for f_, val in (("steps", 3), ("rows", [["0.1", "0.1"]])):
+        s = _lset()
+        s["chunks"][7][f_] = val
+        assert not k.replay_valid(s)[0], f_
+    s = _lset()
+    s["chunks"][8]["norms"] = dict(state="pass", n=2, nni=[2])
+    assert not k.replay_valid(s)[0]
+    ok, why = k.replay_valid(_lset(), names, stage_deadline=True)
+    assert not ok and any("deadline" in w_ for w_ in why)
+    assert k.stage_deadline_of(dict(state="incomplete (deadline)")) is True and k.stage_deadline_of(dict(state="covered", deadline_expired=True)) is True
+    assert k.stage_deadline_of(dict(state="covered", deadline_expired=False)) is False
+
+
+def test_U14_V_on_a_coupled_run_needs_its_chunk_records():
+    k = _k()
+    D, X = dict(pass_=True), dict(reached_t_b=True, rungs=dict(rung2_chunks=[]))
+    base = dict(n=80, metered=80, stalled=[], info=dict(deadline_hit=False, error=None), I1=dict(pass_=True), I2=dict(pass_=True),
+                logs=dict(all_equal=True), norms=dict(state="pass"), chunks=_mchunks())
+    assert k.coupled_valid(D, X, base) == (True, [])
+    nochunks = {kk: vv for kk, vv in base.items() if kk not in ("chunks", "metered")}                # summaries only
+    assert not k.coupled_valid(D, X, nochunks)[0]
+    assert not k.coupled_valid(D, X, dict(base, chunks=[copy.deepcopy(base["chunks"][0]) for _ in range(80)]))[0]
+    for f_, val in (("logs", dict(equal=False)), ("norms", dict(state="fails")), ("I1", dict(pass_=False)), ("I2", None), ("stalled", True)):
+        ch = _mchunks()
+        ch[9][f_] = val
+        assert not k.coupled_valid(D, X, dict(base, chunks=ch))[0], f_
+    assert not k.coupled_valid(D, X, dict(base, metered=79))[0]
+
+
+def test_U15_R_L_needs_every_chunks_meter_arrays():
+    k = _k()
+    S = _lset()
+    z = {f"c{i:04d}_dom_{q}": np.array([1e-6, 2e-6]) for i in range(80) for q in ("c_sum", "c_abs")}
+    assert k.meter_complete(S, z) == (True, [])
+    assert not k.meter_complete(S, None)[0]
+    z1 = dict(z)
+    z1.pop("c0003_dom_c_sum")
+    assert not k.meter_complete(S, z1)[0]
+    assert not k.meter_complete(S, dict(z, c0004_dom_c_abs=np.array([1e-6])))[0]               # length against the chunk's steps
+    assert not k.meter_complete(S, dict(z, c0005_dom_c_sum=np.array([np.nan, 1e-6])))[0]
+
+
+def test_U16_missing_old_cohort_evidence_makes_the_localisation_unavailable_and_the_steps_are_counted():
+    k = _k()
+    old = [_old(), _old(c_one=1e-5)]
+    new = []
+    for o in old:
+        c = np.where(o["one"], o["c_sum"] / 20.0, o["c_sum"])
+        c[0] = o["c_sum"][0] * 2.0                                                            # one cohort step grows
+        c[1] = o["c_sum"][1]                                                                  # one is unchanged
+        new.append(dict(rows=list(o["rows"]), c_sum=c, c_abs=np.abs(c)))
+    r = k.localise(old, new, True)
+    assert r["steps"] == dict(n=16, decrease=12, increase=2, unchanged=2, not_tenfold=4)
+    r = k.localise([None, old[1]], [new[0], new[1]], True)
+    assert r["state"] == "unavailable" and any("old" in w_ for w_ in r["why"])
+
+
+def test_U17_the_deadline_before_each_launch_after_each_meter_and_over_the_whole_of_L(tmp_path, monkeypatch):
+    k = _k()
+    import w4b2q as q
+    monkeypatch.setattr(q, "stage_replay", lambda src, name, d, tm, sd: os.makedirs(d) or dict(name=name, changed={}, staged=[], db={}))
+    limits = []
+
+    def run(d, name, limit_s):
+        limits.append(limit_s)
+        return dict(rc=0, capped=False, wall_s=1.0, complete=True)
+    monkeypatch.setattr(k, "run_replay_bounded", run)
+    monkeypatch.setattr(k, "_meter_chunk", lambda *a, **kw: (dict(stalled=False, steps=1), dict(fake=True)))
+    rows = [dict(name=f"c{i:04d}a0") for i in range(3)]
+    # staging took the time: the clock read just before the launch is past the deadline -- no launch
+    recs, meters, info = k.replay_set(str(tmp_path / "a"), "L32", str(tmp_path / "src"), rows, 3, 0.1, None, None, False, deadline=1.0,
+                                      clock=lambda: 2.0, log=quiet)
+    assert limits == [] and recs == [] and info["deadline_hit"] is True and info["staged_not_launched"] == 0
+    # the meter ran past the deadline: the set is stopped and marked
+    ticks = iter([0.0, 2000.0])
+    recs, meters, info = k.replay_set(str(tmp_path / "b"), "L32", str(tmp_path / "src"), rows, 3, 0.1, None, None, False, deadline=1800.0,
+                                      clock=lambda: next(ticks), log=quiet)
+    assert limits == [600.0] and len(recs) == 1 and info["deadline_hit"] is True and recs[0]["over_deadline_s"] == 200.0
+    # the whole of L: past the deadline at the stage's end -> 'incomplete (deadline)', and EL's V then fails on both sets
+    _ac(monkeypatch, k)
+    monkeypatch.setattr(k, "replay_set", lambda *a, **kw: ([], [], dict(deadline_hit=False, error=None, n=80, n_done=0, wall_s=0.0)))
+    monkeypatch.setattr(k, "_geom", lambda: (dict(shape=SHAPE), None))
+    monkeypatch.setattr(k, "_source", lambda twin: (str(tmp_path / twin), [dict(name=f"c{i:04d}a0") for i in range(80)]))
+    clk = iter([0.0, 5000.0])
+    monkeypatch.setattr(k, "_clock", lambda: next(clk))
+    out = str(tmp_path / "o")
+    I._jw(out, "W4b2k_B", dict(all_pass=True))
+    k.stage_L(out, log=quiet)
+    L = json.load(open(os.path.join(out, "W4b2k_L.json")))
+    assert L["state"] == "incomplete (deadline)" and L["deadline_expired"] is True and k.stage_deadline_of(L) is True
+
+
+def test_U18_the_attribution_carries_each_cohorts_cell_closures():
+    k = _k()
+    chunks = [dict(k=0, stalled=False, norms=dict(nni=[1, 2, 1])), dict(k=1, stalled=False, norms=dict(nni=[2, 2]))]
+    z = {"c0000_dom_c_sum": np.array([1e-6, 2e-6, 3e-6]), "c0000_dom_c_abs": np.array([4e-6, 5e-6, 6e-6]),
+         "c0001_dom_c_sum": np.array([1e-6, 1e-6]), "c0001_dom_c_abs": np.array([2e-6, 2e-6])}
+    zt = {"c0000_dom_c_sum": np.array([1e-3]), "c0001_dom_c_sum": np.array([2e-3])}
+    a = k.attribution_of(chunks, z, zt)
+    assert a["one_iteration"]["c_abs"] == pytest.approx((4e-6 + 6e-6) / 1e-3) and a["other"]["c_abs"] == pytest.approx((5e-6 + 4e-6) / 1e-3)
+    assert a["all"]["c_abs"] == pytest.approx(a["one_iteration"]["c_abs"] + a["other"]["c_abs"])
+    assert a["one_iteration"]["sum_r"] == pytest.approx(-(4e-6) / 1e-3) and a["per_chunk"][1]["old_L"] == pytest.approx(-2.0)
+
+
+def test_U19_the_endpoint_balances_and_the_window_rows():
+    k = _k()
+    t = np.array([0.0, 0.083328, 0.12499199999999999, 0.2])
+    e = k.endpoint_balances(t, [-1e-6, -2e-6, None])
+    assert e["0.083328"] == pytest.approx(-1e-3) and e["0.12499199999999999"] == pytest.approx(-3e-3) and "0.166656" not in e
+    assert k.endpoint_balances(t, [None, -2e-6, -1e-6])["0.083328"] is None
+    rows = [dict(chunk=i, t0=0.1 * i, dt=0.1, dry_out=(19 if i == 1 else 0), source_in=0.01 * (i + 1), deviation_in=(-3e-4 if i == 1 else 0.0),
+                 source_booked=0.01 * (i + 1) - (3e-4 if i == 1 else 0.0)) for i in range(3)]
+    z = dict(pond_sump=np.array([0.0, 2e-4, 3e-4, 0.0]), V_seg=np.ones((4, 19)) * np.array([[1.0], [2.0], [3.0], [4.0]]) * 1e-3,
+             outlet_vol=np.array([0.0, 1e-4, 0.0, 0.0]), exchange_rate=np.array([0.0, 1.0, 0.5, 0.2]))
+    w = k.window_rows(rows, z, [1, 2])
+    assert [x["chunk"] for x in w] == [1, 2] and w[0]["dry_out"] == 19 and w[0]["deviation_in_L"] == pytest.approx(-0.3)
+    assert w[0]["pond_sump_start_L"] == pytest.approx(0.2) and w[0]["pond_sump_end_L"] == pytest.approx(0.3)
+    assert w[1]["V_seg_end_L"] == pytest.approx(19 * 4e-3 / 1e-3) and w[0]["source_in_L"] == pytest.approx(20.0)
