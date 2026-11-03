@@ -13,6 +13,12 @@ prereg review first.
 **Built 2026-11-03** on Arik's "build as registered": tests U1–U8 first (`19a2a4a`, all eight failing before the code); the
 driver `parflow/cases/w4b2m.py` (`4bd99d6`). No shared code changed. Nothing run.
 
+**Landed 2026-11-03** (`validation/sanity/W4b-2m_candidate_tolerance__2026-11-03.md`), all launches on battery under §8-1. tol32
+passes (H32″ − H32′ at most 0.0058 b); C′'s tolerance status is "pass (×0.001 against ×0.0001 at /32)"; H32″ is accepted with
+residual −0.00103 L. W reads "mixed" (the chunk-73 pond remainder rises 0.0160, 0.0133, 0.0092 L per halving of MaxStep); the
+local /16 → /32 check misses (0.0373 L: the chunk's first step also matters); the projection for K′ is about 0.062 b at 0.292 d.
+P3, P4, P7 miss; the other 7 hit.
+
 **Label.** W4b-2m ("the candidate's tolerance").
 
 **The questions.** W4b-2k names H32′ (1/128, rnd(ΔK/32), 40, host tolerance ×0.001) as the provisional candidate, with its
