@@ -225,4 +225,10 @@ interval; a restart arm; any physics or construction change; a re-reading of any
 
 ## 8. Deviations
 
-None.
+### 8-1 The launches on battery (logged before B)
+
+On Arik's "run it (we are on battery but battery is 100% so we should be ok)" (2026-11-03). At logging, `pmset -g batt` reads
+"Battery Power", 100 %, discharging. **Scope:** this package's launches in §1's order: B, W, H32″ and its meter, each with
+`--battery-deviation 8-1`. **Conduct:** `pmset -g batt` is still read and stored before and after every launch; long stages run
+under `caffeinate -s -i`. **Effect:** power does not enter any value, gate or reading. A run that stops for power (the Mac sleeping
+or shutting down) is incomplete evidence, not a numerical result, and a stopped run is not restarted in its directory.
