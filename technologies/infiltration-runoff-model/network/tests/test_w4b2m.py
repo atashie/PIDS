@@ -112,16 +112,16 @@ def _W(p, q_, **o):
 def test_U3_W_reads_settling_not_settling_mixed_or_incomplete():
     m = _m()
     q_ = [REF16, REF32 + 0.002, 0.49, 0.52]
-    r = m.w_reading(_W([REF32, REF32 + 0.06, REF32 + 0.09, REF32 + 0.105], q_), resp_b=0.419)
+    r = m.w_reading(_W([REF32, REF32 + 0.06, REF32 + 0.088, REF32 + 0.1], q_), resp_b=0.419)
     assert r["state"] == "settling" and r["complete"] is True
-    assert r["d"] == pytest.approx([0.06, 0.03, 0.015]) and r["local_check_L"] == pytest.approx(0.002)
+    assert r["d"] == pytest.approx([0.06, 0.028, 0.012]) and r["local_check_L"] == pytest.approx(0.002)
     assert r["projection_b"] == pytest.approx(0.06 / (REF32 - REF16) * 0.419) and r["extrapolation_L"] is not None
     assert m.w_reading(_W([REF32, REF32 + 0.06, REF32 + 0.12, REF32 + 0.15], q_))["state"] == "not settling"        # |d3| >= |d2|
     assert m.w_reading(_W([REF32, REF32 + 0.06, REF32 + 0.09, REF32 + 0.12], q_))["state"] == "not settling"        # |d4| >= |d3|
     assert m.w_reading(_W([REF32, REF32 + 0.06, REF32 + 0.10, REF32 + 0.115], q_))["state"] == "mixed"              # d2/2 < d3 < d2, d4 <= d3/2
-    assert m.w_reading(_W([REF32, REF32 + 0.06, REF32 + 0.09, REF32 + 0.105], q_))["extrapolation_L"] == pytest.approx(REF32 + 0.12)
+    assert m.w_reading(_W([REF32, REF32 + 0.06, REF32 + 0.088, REF32 + 0.1], q_))["extrapolation_L"] == pytest.approx(REF32 + 0.1 + 0.012 * (0.012 / 0.028) / (1 - 0.012 / 0.028))
     for bad in ("identity", "I1", "deck", "norms", "stalled", "missing", "deadline"):
-        W = _W([REF32, REF32 + 0.06, REF32 + 0.09, REF32 + 0.105], q_)
+        W = _W([REF32, REF32 + 0.06, REF32 + 0.088, REF32 + 0.1], q_)
         S = W["sets"]["W32"]
         if bad == "identity":
             S["recs"][0]["pond_L"] = REF32 + 2e-9
@@ -139,7 +139,7 @@ def test_U3_W_reads_settling_not_settling_mixed_or_incomplete():
             S["info"]["deadline_hit"] = True
         r = m.w_reading(W)
         assert r["state"] == "incomplete" and r["why"], bad
-    W = _W([REF32, REF32 + 0.06, REF32 + 0.09, REF32 + 0.105], q_)
+    W = _W([REF32, REF32 + 0.06, REF32 + 0.088, REF32 + 0.1], q_)
     W["sets"]["W16"]["recs"][0]["pond_L"] = REF16 - 5e-9                                            # W16's identity enters too
     assert m.w_reading(W)["state"] == "incomplete"
 
