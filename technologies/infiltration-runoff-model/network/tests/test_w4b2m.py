@@ -1,6 +1,8 @@
 """W4b-2m (prereg docs/plans/2026-11-03-W4b-2m-candidate-tolerance-prereg.md): H32''s arguments and W's replays (U1), the deck gates (U2),
 W's reading (U3), tol32 and the tolerance status (U4), the order (U5), the power gate, `main` and the provenance (U6), the clause-level
-scoring (U7), W's deadline and the process-group kill (U8).
+scoring (U7), W's deadline and the process-group kill (U8). Codex's landed review (2026-11-04): the tolerance status needs V on both
+members, through stage E (U9); the settling rule's boundaries (U10); W's evidence once each, named, M-I1 whole, and the first-order
+extrapolation (U11); the W meter's pond sum and its missing end state (U12); the scoring contracts (U13); the review diagnostics (U14).
 
 Synthetic inputs, fake children, synthetic stage records; no ParFlow. Written before the code."""
 import json
@@ -97,14 +99,14 @@ def test_U2_the_deck_gates_for_H32pp_and_for_W():
 
 # ---- U3. W's reading ---------------------------------------------------------------------------------------------------------------
 def _wrec(s, pond, **o):
-    x = dict(s=s, complete=True, stalled=False, deck=dict(pass_=True), norms=dict(state="pass"), pond_L=pond, I1=(dict(pass_=True, exact=True) if s == 1 else None))
+    x = dict(s=s, name="c0073r2a0", complete=True, stalled=False, deck=dict(pass_=True), norms=dict(state="pass"), pond_L=pond, I1=(dict(pass_=True, exact=True) if s == 1 else None))
     x.update(o)
     return x
 
 
 def _W(p, q_, **o):
-    W = dict(sets=dict(W32=dict(ref_L=REF32, recs=[_wrec(s, v) for s, v in zip((1, 2, 4, 8), p)], info=dict(deadline_hit=False, error=None)),
-                       W16=dict(ref_L=REF16, recs=[_wrec(s, v) for s, v in zip((1, 2, 4, 8), q_)], info=dict(deadline_hit=False, error=None))))
+    W = dict(sets=dict(W32=dict(name="c0073r2a0", ref_L=REF32, recs=[_wrec(s, v) for s, v in zip((1, 2, 4, 8), p)], info=dict(deadline_hit=False, error=None)),
+                       W16=dict(name="c0073r2a0", ref_L=REF16, recs=[_wrec(s, v) for s, v in zip((1, 2, 4, 8), q_)], info=dict(deadline_hit=False, error=None))))
     W.update(o)
     return W
 
@@ -119,7 +121,7 @@ def test_U3_W_reads_settling_not_settling_mixed_or_incomplete():
     assert m.w_reading(_W([REF32, REF32 + 0.06, REF32 + 0.12, REF32 + 0.15], q_))["state"] == "not settling"        # |d3| >= |d2|
     assert m.w_reading(_W([REF32, REF32 + 0.06, REF32 + 0.09, REF32 + 0.12], q_))["state"] == "not settling"        # |d4| >= |d3|
     assert m.w_reading(_W([REF32, REF32 + 0.06, REF32 + 0.10, REF32 + 0.115], q_))["state"] == "mixed"              # d2/2 < d3 < d2, d4 <= d3/2
-    assert m.w_reading(_W([REF32, REF32 + 0.06, REF32 + 0.088, REF32 + 0.1], q_))["extrapolation_L"] == pytest.approx(REF32 + 0.1 + 0.012 * (0.012 / 0.028) / (1 - 0.012 / 0.028))
+    assert m.w_reading(_W([REF32, REF32 + 0.06, REF32 + 0.088, REF32 + 0.1], q_))["extrapolation_L"] == pytest.approx(REF32 + 0.1 + 0.012)     # first order: p8 + d4
     for bad in ("identity", "I1", "deck", "norms", "stalled", "missing", "deadline"):
         W = _W([REF32, REF32 + 0.06, REF32 + 0.088, REF32 + 0.1], q_)
         S = W["sets"]["W32"]
@@ -250,7 +252,7 @@ def _EW(state="settling", p=(REF32, REF32 + 0.05, REF32 + 0.075, REF32 + 0.0875)
 
 def _facts(**o):
     f = dict(reached_t_b=True, acceptance="accepted", flagged=[], rung2=[], M40=True, M43=True, M43_chunks=80, D=True, valid=True, native_failures=0,
-             steps=2723, nni=7000, dump_retries=["c0076r3a0d1"], R_L=-0.002, beyond_equal=True, obs_complete=True,
+             steps=2723, nni=7000, dump_retries=["c0076r3a0d1"], R_L=-0.002, beyond_equal=True, n_beyond=35, obs_complete=True,
              events=dict(status="read", complete=True, all_ok=True, n_bad=0))
     f.update(o)
     return f
@@ -325,3 +327,151 @@ def test_U8_Ws_deadline_and_the_process_group_kill(tmp_path, monkeypatch):
     """))
     rr = k.run_child([sys.executable, str(script)], str(tmp_path), dict(os.environ), 1.5, str(tmp_path / "out.txt"))
     assert rr["capped"] is True and K._gone(int(pidf.read_text()))
+
+
+# ---- U9. the tolerance status needs V on both members, through stage E ------------------------------------------------------------
+def test_U9_the_tolerance_status_needs_V_on_both_members_through_stage_E(tmp_path, monkeypatch):
+    m = _m()
+    import w4b2h as h
+    import w4b2i as i
+    import w4b2k as k
+    Y = H._items("H32p", {kk: 0.0 for kk in H.KEYS})
+    X = H._items("H32pp", {kk: 0.01 * H.B_ for kk in H.KEYS})
+    monkeypatch.setattr(h, "_archived", lambda: dict(keys=H.KEYS))
+    monkeypatch.setattr(h, "_readers", lambda: dict(base=None, clo=None, taus=None, Cn=None, t62=None, Eq=None, loc3=None, m3={}, thr=None))
+    monkeypatch.setattr(h, "_run_part", lambda *a: dict(items=X, acc=H._acc(), line="accepted", m43=dict(pass_=True, chunks=80), event_status={}))
+    monkeypatch.setattr(h, "_part_rec", lambda P: {})
+    monkeypatch.setattr(h, "OUT", str(tmp_path / "h"))
+    monkeypatch.setattr(m, "deck_gate_dir_H", lambda wd, tw: dict(pass_=True))
+    monkeypatch.setattr(i, "m40_check", lambda mm, e: dict(pass_=True))
+    n = [0]
+
+    def run(v_x, review=None, landed=True):
+        n[0] += 1
+        src, out = str(tmp_path / f"k{n[0]}"), str(tmp_path / f"o{n[0]}")
+        twin = dict(items=Y, acc=H._acc())
+        if landed is not None:
+            twin["V"] = dict(valid=landed, why=[])
+        I._jw(src, "W4b2k_E", dict(runs=dict(H32p=twin, H16p=dict(items=Y)), comparisons=dict(host=dict(exceed=[], rows=[]), tol16=dict(rows=[]))))
+        if review is not None:
+            I._jw(src, "W4b2k_review", dict(runs=dict(H32p=dict(valid=review, why=[]))))
+        monkeypatch.setattr(m, "SRC_K", src)
+        monkeypatch.setattr(k, "coupled_valid", lambda D, X_, M: (v_x, [] if v_x else ["chunk 0: the norm gate fails"]))
+        I._jw(out, "W4b2m_H32pp", dict(reached=[0.083328]))
+        I._jw(out, "W4b2m_M_H32pp", dict(not_read="synthetic"))
+        m.stage_E(out, log=quiet)
+        return json.load(open(os.path.join(out, "W4b2m_E.json")))
+    E = run(True, review=True)
+    assert E["tol32"]["state"] == "pass" and E["tol_gate"]["state"] == "pass" and E["status"] == "pass (x0.001 against x0.0001 at /32)"
+    E = run(False, review=True)                                                    # H32'''s V fails: the screen's numbers stand, the status does not
+    assert E["tol32"]["state"] == "pass" and E["tol_gate"]["state"] == "incomplete" and E["status"] == "untested (incomplete)"
+    assert any("H32pp" in x for x in E["tol_gate"]["why"]) and "incomplete" in E["package"]["lines"]["tol32"]
+    E = run(True, review=False, landed=True)                                       # W4b-2k's corrected re-reading governs the landed one
+    assert E["tol_gate"]["state"] == "incomplete" and E["status"] == "untested (incomplete)" and any("H32p" in x for x in E["tol_gate"]["why"])
+    E = run(True, review=None, landed=None)                                        # the twin's V not read
+    assert E["tol_gate"]["state"] == "incomplete" and E["status"] == "untested (incomplete)"
+    E = run(True, review=None, landed=True)
+    assert E["tol_gate"]["state"] == "pass" and E["status"] == "pass (x0.001 against x0.0001 at /32)"
+    assert m.tol_gate(dict(state="exceeds"), True, True)["state"] == "exceeds" and m.tol_gate(None, True, True)["state"] == "incomplete"
+
+
+# ---- U10. the settling rule's boundaries ---------------------------------------------------------------------------------------------
+def test_U10_the_settling_rule_at_its_boundaries():
+    m = _m()
+    assert m.w_state([1.0, 0.5, 0.25]) == "settling"                                              # exactly half reads settling (<=)
+    assert m.w_state([1.0, 0.5, float(np.nextafter(0.25, np.inf))]) == "mixed"                      # one float above half
+    assert m.w_state([1.0, float(np.nextafter(0.5, np.inf)), 0.25]) == "mixed"
+    assert m.w_state([1.0, 1.0, 0.5]) == "not settling"                                           # exactly equal reads not settling (>=)
+    assert m.w_state([1.0, 0.5, 0.5]) == "not settling"
+    assert m.w_state([-1.0, 0.5, -0.25]) == "settling"                                            # magnitudes
+    assert m.w_state([0.0, 0.0, 0.0]) == "settling"                                               # both rows hold; settling is read first
+    assert "zero" in (m.w_state.__doc__ or "")
+
+
+# ---- U11. W's evidence once each, named, M-I1 whole; the first-order extrapolation ------------------------------------------------------
+def test_U11_W_needs_each_replay_once_named_and_its_whole_identity():
+    m = _m()
+    q_ = [REF16, REF32 + 0.002, 0.49, 0.52]
+    p = [REF32, REF32 + 0.06, REF32 + 0.088, REF32 + 0.1]
+    assert m.w_reading(_W(p, q_))["state"] == "settling"
+    for bad in ("duplicate", "I1 pass", "I1 missing", "name", "set name"):
+        W = _W(p, q_)
+        S = W["sets"]["W32"]
+        if bad == "duplicate":
+            S["recs"].append(_wrec(2, REF32 + 0.07))
+        elif bad == "I1 pass":
+            S["recs"][0]["I1"] = dict(pass_=False, exact=True)                                 # exact pressure, a failed flux or step identity
+        elif bad == "I1 missing":
+            S["recs"][0]["I1"] = None
+        elif bad == "name":
+            S["recs"][1]["name"] = "c0072r2a0"
+        else:
+            S.pop("name")
+        r = m.w_reading(W)
+        assert r["state"] == "incomplete" and r["complete"] is False and r["why"], bad
+    r = m.w_reading(_W(p, q_), resp_b=0.419)
+    assert r["extrapolation_L"] == pytest.approx(p[3] + (p[3] - p[2])) and "first-order" in r["note"]
+    assert m.w_reading(_W([REF32, REF32 + 0.06, REF32 + 0.10, REF32 + 0.115], q_))["extrapolation_L"] is None    # only when settling
+
+
+# ---- U12. the W meter's pond sum and its missing end state -------------------------------------------------------------------------
+def test_U12_the_W_meter_sums_the_rows_pond_and_reads_a_missing_end_state_as_no_pond(monkeypatch):
+    m = _m()
+    import w4b2k as k
+    got, end = {}, {}
+
+    def meter(d, name, g, reg, src, rows, k_, gates, booked):
+        got.update(k_=k_, gates=gates, booked=booked)
+        return dict(end=end.get("e"), rows=[1]), None
+    monkeypatch.setattr(k, "_meter_chunk", meter)
+    end["e"] = dict(R_pond=[1e-4, 2e-4, 0.0], pond=3e-4)
+    f = m._w_meter("/d", "c0073r2a0", None, None, "/src", [], 1)
+    assert f["pond_L"] == pytest.approx(0.3) and f["pond_domain_L"] == pytest.approx(0.3) and "rows" not in f
+    assert got == dict(k_=73, gates=True, booked=False)
+    m._w_meter("/d", "c0073r2a0", None, None, "/src", [], 2)
+    assert got["gates"] is False
+    for bad in (None, {}, dict(R_pond=[]), dict(R_pond=[1e-4, float("nan")]), dict(R_pond=None)):
+        end["e"] = bad
+        assert m._w_meter("/d", "c0073r2a0", None, None, "/src", [], 1)["pond_L"] is None, bad
+
+
+# ---- U13. the scoring contracts ------------------------------------------------------------------------------------------------------
+def test_U13_the_scoring_reads_the_registered_literal_the_count_of_35_and_leaves_missing_facts_unread():
+    m = _m()
+    B = dict(all_pass=True)
+    EW = _EW()
+    EW["reading"].update(q=[REF16, 0.4369 + 0.0109, 0.5, 0.52], local_check_L=0.0001)       # within 0.0108 of a p1, not of the registered 0.436900
+    assert m.score_predictions(B, EW, _E())["P3"]["hit"] is False
+    EW["reading"].update(q=[REF16, 0.4369 + 0.0107, 0.5, 0.52], local_check_L=0.05)
+    assert m.score_predictions(B, EW, _E())["P3"]["hit"] is True
+    EW["reading"].update(q=None)
+    assert m.score_predictions(B, EW, _E())["P3"]["hit"] is None
+    assert m.score_predictions(B, _EW(), _E(facts=_facts(n_beyond=34)))["P10"]["hit"] is False      # the same keys, but not 35
+    for key, p in (("D", "P5"), ("acceptance", "P5"), ("native_failures", "P5"), ("M43_chunks", "P5"), ("flagged", "P5"),
+                   ("steps", "P6"), ("dump_retries", "P6"), ("nni", "P7"), ("beyond_equal", "P10"), ("n_beyond", "P10")):
+        f = _facts()
+        f.pop(key)
+        P = m.score_predictions(B, _EW(), _E(facts=f))
+        assert P[p]["hit"] is None, (key, P[p])
+
+
+# ---- U14. the review diagnostics (post hoc, gating nothing) -----------------------------------------------------------------------
+def test_U14_the_review_diagnostics():
+    m = _m()
+    p = [0.4369, 0.4529, 0.4661, 0.4754]
+    q_ = [0.3289, 0.3996, 0.4408, 0.4627]
+    L = m.ladder_diag(dict(p=p, q=q_, d=[p[1] - p[0], p[2] - p[1], p[3] - p[2]]), 0.4187)
+    assert L["equal_cap_gaps_L"] == pytest.approx([p[0] - q_[1], p[1] - q_[2], p[2] - q_[3]])
+    assert L["projection_W16_b"] == pytest.approx((q_[2] - q_[1]) / (p[0] - q_[0]) * 0.4187)
+    assert L["apparent_orders"] == pytest.approx([np.log2((p[1] - p[0]) / (p[2] - p[1])), np.log2((p[2] - p[1]) / (p[3] - p[2]))])
+    assert L["left_fraction"] == pytest.approx((p[0] - q_[1]) / (p[0] - q_[0]))
+    assert m.ladder_diag(dict(p=p, q=[None] * 4, d=[None] * 3), 0.4187)["projection_W16_b"] is None
+    rec = dict(end=dict(storage=4.5), totals=dict(dS=0.005, dSs=2e-6, src=-0.006))
+    assert m.start_storage_L(rec) == pytest.approx((4.5 - 0.005 - 2e-6) / 1e-3) and m.start_storage_L(dict(end={}, totals={})) is None
+    a = np.zeros((2, 2, 2))
+    b = a.copy()
+    b[0, 1, 1], b[1, 0, 0] = 0.18, -0.02
+    assert m.field_diff(a, b) == dict(n_differ=2, max_abs=pytest.approx(0.18), n_cells=8)
+    S = m.startup([("2.2e-05", "2.2e-05"), ("5.1e-05", "2.9e-05"), ("8.8e-05", "3.7e-05"), ("0.000137", "4.9e-05")], {"TimeStep.InitialStep": "1.7e-05"})
+    assert S["seed_d"] == pytest.approx(1.7e-05) and S["first_steps_d"] == pytest.approx([2.2e-05, 2.9e-05, 3.7e-05])
+    assert S["first_steps_s"] == pytest.approx([2.2e-05 * 86400, 2.9e-05 * 86400, 3.7e-05 * 86400])
