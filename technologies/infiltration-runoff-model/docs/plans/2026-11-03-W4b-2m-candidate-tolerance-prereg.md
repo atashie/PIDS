@@ -19,6 +19,13 @@ residual −0.00103 L. W reads "mixed" (the chunk-73 pond remainder rises 0.0160
 local /16 → /32 check misses (0.0373 L: the chunk's first step also matters); the projection for K′ is about 0.062 b at 0.292 d.
 P3, P4, P7 miss; the other 7 hit.
 
+**Review 2026-11-04.** Codex's review of the landed package (`validation/sanity/W4b-2m_critical_review__2026-11-04.md`, untracked)
+recommends accept with corrections; it is integrated in the record's §8 on Arik's "integrate the review". The readings and scores
+stand. Corrected: "the chunk's first step also matters" above is withdrawn as an attribution (the start state, the seed and the
+forcing are confounded in the local check); the projection is a conditional calculation, not K′'s expectation. The registered
+§5 row for W "mixed" governs: a registration on the host step at the rain-off transient comes before K′. The driver's tolerance
+gate now needs V on both members (§3.2–§3.3 as registered; tests U9–U14, `b2d5420`; code `6155096`).
+
 **Label.** W4b-2m ("the candidate's tolerance").
 
 **The questions.** W4b-2k names H32′ (1/128, rnd(ΔK/32), 40, host tolerance ×0.001) as the provisional candidate, with its
