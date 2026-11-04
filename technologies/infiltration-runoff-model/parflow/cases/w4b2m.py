@@ -148,7 +148,9 @@ def _w_meter(d, name, g, reg, src_dir, rows, s_):
     """W4b-2k's meter on one W replay (M-I1 / M-I2 against the archive at step_div 1 only), the norm gate, and the sump pond at the end."""
     fields, _m = k._meter_chunk(d, name, g, reg, src_dir, rows, W_CHUNK, s_ == 1, False)
     end = fields.get("end") or {}
-    fields["pond_L"] = float(np.sum(end.get("R_pond", []))) / LITRE
+    rp = end.get("R_pond")
+    tot = float(np.sum(rp)) if rp is not None and len(rp) else None              # Codex's landed review 2026-11-04 §10: no rows, no pond
+    fields["pond_L"] = (tot / LITRE) if tot is not None and np.isfinite(tot) else None
     fields["pond_domain_L"] = (float(end["pond"]) / LITRE) if end.get("pond") is not None else None
     fields.pop("rows", None)
     return fields
@@ -217,7 +219,9 @@ def w_set(out, label, src_dir, name, rows, divs, g, reg, deadline, clock=None, l
 
 
 def w_state(d):
-    """§3.4: 'settling' (each change at most half the last), 'not settling' (a change at least the last), 'mixed' otherwise."""
+    """§3.4: 'settling' (each change at most half the last), 'not settling' (a change at least the last), 'mixed' otherwise. At exactly
+    half the rule reads 'settling' (<=); at exactly equal 'not settling' (>=). With all three changes zero both rows hold, and 'settling'
+    is read because it is the first row (the registered order); no tolerance is added to the frozen rule."""
     d2, d3, d4 = (abs(float(x)) for x in d)
     if d3 <= d2 / 2.0 and d4 <= d3 / 2.0:
         return "settling"
@@ -241,7 +245,15 @@ def w_reading(W, resp_b=None):
             why.append(f"{label}: the deadline stopped it")
         if info.get("error"):
             why.append(f"{label}: error {info['error']}")
-        by = {int(x["s"]): x for x in S.get("recs") or []}
+        recs = S.get("recs") or []
+        by = {}
+        for x in recs:                                             # Codex's landed review 2026-11-04 §10: each replay once, named
+            s_ = int(x["s"])
+            if s_ in by:
+                why.append(f"{label} s={s_}: replayed more than once")
+            by[s_] = x
+            if S.get("name") is None or x.get("name") != S.get("name"):
+                why.append(f"{label} s={s_}: the chunk is {x.get('name')!r}, the set's {S.get('name')!r}")
         v = {}
         for s_ in STEP_DIVS:
             x = by.get(s_)
@@ -264,10 +276,12 @@ def w_reading(W, resp_b=None):
         refs[label] = ref
         x1 = by.get(1)
         if x1 is not None and 1 in v and ref is not None:
-            ok = bool(abs(v[1] - float(ref)) <= ID_TOL_L and (x1.get("I1") or {}).get("exact"))
+            i1 = x1.get("I1") or {}
+            ok = bool(abs(v[1] - float(ref)) <= ID_TOL_L and i1.get("exact") and i1.get("pass_"))     # M-I1 whole, the pressure exact
             ident.append(ok)
             if not ok:
-                why.append(f"{label}: the identity fails (pond {v[1]!r} against the ledger's {ref!r}; M-I1 exact {(x1.get('I1') or {}).get('exact')})")
+                why.append(f"{label}: the identity fails (pond {v[1]!r} against the ledger's {ref!r}; M-I1 exact {i1.get('exact')}, "
+                           f"pass {i1.get('pass_')})")
         else:
             ident.append(None)
             why.append(f"{label}: the identity is not read")
@@ -281,19 +295,36 @@ def w_reading(W, resp_b=None):
     base = (P[0] - Q[0]) if (P[0] is not None and Q[0] is not None) else None
     proj = (d[0] / base * float(resp_b)) if (d[0] is not None and base and resp_b is not None) else None
     extra = None
-    if state == "settling" and d[1] and abs(d[2] / d[1]) < 1.0:
-        rr = d[2] / d[1]
-        extra = P[3] + d[2] * rr / (1.0 - rr)
+    if state == "settling":                                        # §3.4's first-order extrapolation: halving a first-order error halves
+        extra = P[3] + d[2]                                        # the change, so the remainder past p8 is d4 (Codex's review §10)
     return dict(state=state, complete=complete, identity=identity, why=why[:30], p=P, q=Q, d=d, refs=refs, local_check_L=local, projection_b=proj,
                 resp_b=resp_b, extrapolation_L=extra,
-                note="p: H32''s chunk 73 at MaxStep /32, /64, /128, /256; q: H16''s at /16, /32, /64, /128 (its own InitialStep); the "
-                     "extrapolation and the projection are inputs, not readings")
+                note="p: H32''s chunk 73 at MaxStep /32, /64, /128, /256; q: H16''s at /16, /32, /64, /128 (its own InitialStep); "
+                     "step_div divides InitialStep and MaxStep together; the first-order extrapolation (settling only) and the projection "
+                     "are inputs, not readings")
 
 
 # ==== §3.3 T: tol32 and the tolerance status (pure) =======================================================================================
 def tol32(items_x, acc_x, D_x, items_y, acc_y, keys):
     """tol32 = H32'' - H32' by W4b-2k's screen: three states at b/3 on the frozen keys, incomplete also when D fails on H32''."""
     return k.screen(items_x, acc_x, RUN, D_x, items_y, acc_y, TWIN, None, keys)
+
+
+def tol_gate(t32, valid_x, valid_y):
+    """§3.3 as registered: tol32 reads only when both members are complete, V included (Codex's landed review 2026-11-04 §9). A failed
+    or unread V on either makes the gate 'incomplete'; the screen's own state is kept beside it."""
+    screen = (t32 or {}).get("state")
+    why = [f"{arm}: V {'fails' if v is False else 'not read'}" for arm, v in ((RUN, valid_x), (TWIN, valid_y)) if v is not True]
+    return dict(state=("incomplete" if why or screen is None else screen), screen=screen, why=why)
+
+
+def _twin_valid(Ek):
+    """H32''s V: W4b-2k's review re-reading (its corrected readers) when it reads it, else the landed E's; None when neither does."""
+    R = fl._load_json(SRC_K, "W4b2k_review")
+    v = (((R or {}).get("runs") or {}).get(TWIN) or {}).get("valid")
+    if v is None:
+        v = ((((Ek or {}).get("runs") or {}).get(TWIN) or {}).get("V") or {}).get("valid")
+    return v
 
 
 def tol_status(state):
@@ -318,6 +349,17 @@ CLAIMS = dict(P1="B passes on its first reading",
               P9="|H32'''s full residual at t_b| <= 0.003 L",
               P10="H32'' against W''': within budget except H32''s 35 items by key, and every event record within")
 _STATE = {"settling": True, "not settling": False, "mixed": False}
+P3_REF_L = 0.436900                                                # §3.6 P3 as registered: |q2 - 0.436900| <= 0.0108 L
+
+
+def _b(f, key):
+    v = f.get(key)
+    return None if v is None else bool(v)
+
+
+def _eq(f, key, val):
+    v = f.get(key)
+    return None if v is None else v == val
 
 
 def score_predictions(B, EW, E):
@@ -326,29 +368,135 @@ def score_predictions(B, EW, E):
     C["P1"]["B"] = bool((B or {}).get("all_pass")) if B is not None else None
     rd = (EW or {}).get("reading") or {}
     C["P2"]["identity"] = rd.get("identity")
-    lc = rd.get("local_check_L")
-    C["P3"]["<= 0.0108 L"] = (float(lc) <= 0.0108) if lc is not None else None
+    qq = rd.get("q") or [None, None]
+    C["P3"]["|q2 - 0.436900| <= 0.0108 L"] = (abs(float(qq[1]) - P3_REF_L) <= 0.0108) if len(qq) > 1 and qq[1] is not None else None
     C["P4"]["settling"] = _STATE.get(rd.get("state"))
     dd = rd.get("d") or [None]
     C["P4"]["d2 in [0.03, 0.08]"] = (0.03 <= float(dd[0]) <= 0.08) if dd and dd[0] is not None else None
     f = (E or {}).get("facts") or {}
     if f:
-        C["P5"].update({"t_b": bool(f.get("reached_t_b")), "accepted": f.get("acceptance") == "accepted", "no flag": f.get("flagged") == [],
-                        "no rung 2": f.get("rung2") == [], "M40": bool(f.get("M40")), "M43": bool(f.get("M43") and f.get("M43_chunks") == N_CHUNKS),
-                        "D": bool(f.get("D")), "V": bool(f.get("valid")), "no native failure": f.get("native_failures") == 0})
+        m43 = None if f.get("M43") is None or f.get("M43_chunks") is None else bool(f["M43"] and f["M43_chunks"] == N_CHUNKS)
+        C["P5"].update({"t_b": _b(f, "reached_t_b"), "accepted": _eq(f, "acceptance", "accepted"), "no flag": _eq(f, "flagged", []),
+                        "no rung 2": _eq(f, "rung2", []), "M40": _b(f, "M40"), "M43": m43, "D": _b(f, "D"), "V": _b(f, "valid"),
+                        "no native failure": _eq(f, "native_failures", 0)})          # a missing fact unread (Codex's review §10)
         if f.get("reached_t_b"):
-            C["P6"]["steps"] = f.get("steps") == 2723
-            C["P6"]["one dump retry at chunk 76"] = k._retry76(f.get("dump_retries"))
-            C["P7"]["Newton"] = bool(f.get("nni") is not None and 6300 <= int(f["nni"]) <= 9000)
+            C["P6"]["steps"] = _eq(f, "steps", 2723)
+            C["P6"]["one dump retry at chunk 76"] = None if f.get("dump_retries") is None else k._retry76(f["dump_retries"])
+            C["P7"]["Newton"] = None if f.get("nni") is None else bool(6300 <= int(f["nni"]) <= 9000)
         else:
             C["P6"]["t_b"] = C["P7"]["t_b"] = None
         t32 = (E or {}).get("tol32") or {}
-        C["P8"]["tol32"] = k._ST.get(t32.get("state"))
+        C["P8"]["tol32"] = k._ST.get(((E or {}).get("tol_gate") or t32).get("state"))     # the gated state when recorded (§9 of the review)
         C["P8"]["<= 0.02 b"] = k._bound(t32, 0.02)
         C["P9"]["<= 0.003 L"] = (abs(float(f["R_L"])) <= 0.003) if (f.get("valid") and f.get("reached_t_b") and f.get("R_L") is not None) else None
-        C["P10"]["the 35 by key"] = f.get("beyond_equal")
+        C["P10"]["35 items"] = _eq(f, "n_beyond", 35)
+        C["P10"]["H32''s by key"] = _b(f, "beyond_equal")
         C["P10"]["events"] = k._p13(f)
     return {p: dict(claim=CLAIMS[p], hit=k._all(C[p]), clauses=C[p]) for p in ORDER}
+
+
+# ==== the review diagnostics (Codex's landed review 2026-11-04; post hoc, archive only, gating nothing) ===================================
+def ladder_diag(rd, resp_b):
+    """From W's reading: the gaps at equal MaxStep (p_s - q_2s), the same projection formula on W16's equal-cap /32 -> /64 change, the
+    apparent orders log2|d_i / d_i+1| (descriptive, not asymptotic orders), and the share of p1 - q1 that halving from H16''s start leaves."""
+    p, q_, d = list(rd.get("p") or [None] * 4), list(rd.get("q") or [None] * 4), list(rd.get("d") or [None] * 3)
+    ok = lambda *xs: all(x is not None for x in xs)
+    base = (p[0] - q_[0]) if ok(p[0], q_[0]) else None
+    return dict(equal_cap_gaps_L=[(p[x] - q_[x + 1]) if ok(p[x], q_[x + 1]) else None for x in range(3)],
+                projection_W16_b=((q_[2] - q_[1]) / base * float(resp_b)) if (ok(q_[1], q_[2], resp_b) and base) else None,
+                apparent_orders=[float(np.log2(abs(d[x] / d[x + 1]))) if (ok(d[x], d[x + 1]) and d[x] and d[x + 1]) else None for x in range(2)],
+                left_fraction=((p[0] - q_[1]) / base) if (ok(p[0], q_[1]) and base) else None,
+                note="post hoc; the gaps combine start state, startup step and forcing; the W16 projection shows the formula's sensitivity "
+                     "to the replay family, not a prediction for K'")
+
+
+def start_storage_L(rec):
+    """A replay's start storage (phi S V + Ss V p S over the domain, L): the end state's less the metered changes dS and dSs."""
+    end, tot = (rec or {}).get("end") or {}, (rec or {}).get("totals") or {}
+    if end.get("storage") is None or tot.get("dS") is None or tot.get("dSs") is None:
+        return None
+    return (float(end["storage"]) - float(tot["dS"]) - float(tot["dSs"])) / LITRE
+
+
+def field_diff(a, b):
+    dd = np.abs(np.asarray(b, dtype=float) - np.asarray(a, dtype=float))
+    return dict(n_differ=int((dd > 0).sum()), max_abs=float(dd.max()) if dd.size else 0.0, n_cells=int(dd.size))
+
+
+def startup(rows, db):
+    """The seed (the deck's InitialStep: ParFlow grows and clamps it before the first step) and the first three accepted steps."""
+    first = [float(x[1]) for x in list(rows)[:3]]
+    return dict(seed_d=float(db["TimeStep.InitialStep"]), max_step_d=(float(db["TimeStep.MaxStep"]) if "TimeStep.MaxStep" in db else None),
+                first_steps_d=first, first_steps_s=[x * 86400.0 for x in first])
+
+
+def _sha(path):
+    import hashlib
+    return hashlib.sha256(open(path, "rb").read()).hexdigest()
+
+
+def stage_review(out, log=print):
+    """Codex's landed review (2026-11-04): the corrected readers on the landed archive (W's reading, the tolerance gate with V on both
+    members, the clause scores) against the landed readings, and the review's diagnostics read from the archive: chunk 73's two start
+    states and source fields, the seeds and first accepted steps, the carried step into chunk 73, the equal-cap gaps, the W16-based
+    projection, tol32 at the 37 items. Archive only, gating nothing; the landed stage JSONs are not rewritten."""
+    from pids_network.sidecar.pfb import read_pfb
+    j._refuse(out, "W4b2m_review")
+    t0 = time.perf_counter()
+    B, W, EW, E, G = (j._need(out, STAGE_JSON[x], f"{x} has not run") for x in ("B", "W", "EW", "E", "summary"))
+    Ek = json.load(open(os.path.join(SRC_K, "W4b2k_E.json")))
+    win = fl._load_json(SRC_K, "W4b2k_window") or {}
+    resp = _resp_b()
+    rd = w_reading(W, resp)
+    old = EW["reading"]
+    w_same = all(rd[x] == old.get(x) for x in ("state", "complete", "identity", "p", "q", "d", "local_check_L", "projection_b", "extrapolation_L"))
+    tg = tol_gate(E.get("tol32"), (E.get("V") or {}).get("valid"), _twin_valid(Ek))
+    status = tol_status(tg["state"])
+    P = score_predictions(B, dict(reading=rd), E)
+    hits, misses = [x for x in ORDER if P[x]["hit"] is True], [x for x in ORDER if P[x]["hit"] is False]
+    scores_same = hits == G.get("hits") and misses == G.get("misses")
+    starts, startups = {}, {}
+    for label, S in W["sets"].items():
+        by = {int(x["s"]): x for x in S["recs"]}
+        r1 = by[1]
+        d1 = os.path.join(out, label, "s1")
+        db1 = pf_logs.read_pfidb(os.path.join(d1, f"{S['name']}.pfidb"))
+        ic, src_f = db1["Geom.domain.ICPressure.FileName"], db1["Solver.EvapTrans.FileName"]
+        z = np.load(os.path.join(S["src"], "coupled.npz"), allow_pickle=True)
+        rows = json.loads(str(z["rows"]))
+        prev = rows[W_CHUNK - 1]["name"]
+        carried = q.log_rows(os.path.join(S["src"], f"{prev}.out.log"))[-1]
+        wrow = next((x for x in (win.get("rows") or {}).get(S["twin"], []) if x.get("chunk") == W_CHUNK), {})
+        starts[label] = dict(twin=S["twin"], start_file=ic, source_file=src_f,
+                             start_staged_equals_archive=_sha(os.path.join(d1, ic)) == _sha(os.path.join(S["src"], ic)),
+                             source_staged_equals_archive=_sha(os.path.join(d1, src_f)) == _sha(os.path.join(S["src"], src_f)),
+                             pond_sump_start_L=wrow.get("pond_sump_start_L"), storage_start_L=start_storage_L(r1),
+                             source_booked_L=(float(r1["totals"]["src"]) / LITRE) if (r1.get("totals") or {}).get("src") is not None else None,
+                             carried_from=prev, carried_step_d=float(carried[1]))
+        startups[label] = {str(s_): startup(q.log_rows(os.path.join(out, label, f"s{s_}", f"{S['name']}.out.log")),
+                                            pf_logs.read_pfidb(os.path.join(out, label, f"s{s_}", f"{S['name']}.pfidb"))) for s_ in STEP_DIVS}
+    pa = read_pfb(os.path.join(out, "W16", "s1", starts["W16"]["start_file"]))[0]
+    pb = read_pfb(os.path.join(out, "W32", "s1", starts["W32"]["start_file"]))[0]
+    sa = read_pfb(os.path.join(out, "W16", "s1", starts["W16"]["source_file"]))[0]
+    sb = read_pfb(os.path.join(out, "W32", "s1", starts["W32"]["source_file"]))[0]
+    t29 = E.get("at_0_29165") or []
+    rec = dict(prereg=PREREG, review="validation/sanity/W4b-2m_critical_review__2026-11-04.md (untracked)",
+               note="post hoc, archive only, gating nothing; the landed stage JSONs are not rewritten",
+               W=dict(reading=rd, landed_unchanged=w_same), tol=dict(gate=tg, status=status, landed_status=E.get("status"),
+                                                                    landed_unchanged=status == E.get("status")),
+               scores=dict(hits=hits, misses=misses, landed_unchanged=scores_same, predictions=P),
+               landed_readings_unchanged=bool(w_same and status == E.get("status") and scores_same),
+               ladder=ladder_diag(rd, resp), starts=starts, start_pressure_W32_minus_W16=field_diff(pa, pb), source_W32_minus_W16=field_diff(sa, sb),
+               storage_start_W32_minus_W16_L=(starts["W32"]["storage_start_L"] - starts["W16"]["storage_start_L"]),
+               pond_sump_start_W32_minus_W16_L=((starts["W32"]["pond_sump_start_L"] - starts["W16"]["pond_sump_start_L"])
+                                                if None not in (starts["W32"]["pond_sump_start_L"], starts["W16"]["pond_sump_start_L"]) else None),
+               source_booked_W32_minus_W16_L=(starts["W32"]["source_booked_L"] - starts["W16"]["source_booked_L"]), startup=startups,
+               tol32_at_0_29165=dict(n=len(t29), max_abs_over_b=max((abs(x["d_over_b"]) for x in t29), default=None)),
+               provenance=provenance(), wall_s=time.perf_counter() - t0)
+    _save(out, "W4b2m_review", rec)
+    log(f"  review: landed readings unchanged {rec['landed_readings_unchanged']} (W {w_same}, status {status}, scores {hits}/{misses}); "
+        f"ladder {rec['ladder']}; start p {rec['start_pressure_W32_minus_W16']}; storage {rec['storage_start_W32_minus_W16_L']} L; "
+        f"carried {[(x, starts[x]['carried_step_d']) for x in starts]}; {rec['wall_s']:.1f} s")
 
 
 # ==== the stages ==========================================================================================================================
@@ -584,7 +732,8 @@ def stage_E(out, log=print):
     M = fl._load_json(out, _m_key())
     ok, vwhy = k.coupled_valid(D, X, M)
     t32 = tol32(P["items"], P["acc"], D, twin["items"], twin["acc"], keys)
-    status = tol_status(t32["state"])
+    tg = tol_gate(t32, ok, _twin_valid(Ek))
+    status = tol_status(tg["state"])
     rs = ((M or {}).get("resid_ss_to") or {}).get(str(T_B)) if M and not M.get("not_read") else None
     acc = P["acc"]
     m40 = i.m40_check(X.get("M40"), i.M40_PER_CHUNK * N_CHUNKS)
@@ -604,8 +753,9 @@ def stage_E(out, log=print):
                 H32pp_H32=_minus_h32(t32.get("rows") or [], Ek, fl._load_json(h.OUT, "W4b2h_diag")))
     EW = fl._load_json(out, STAGE_JSON["EW"]) or {}
     lines = dict((EW.get("package") or {}).get("lines") or {}, H32pp=P["line"] + ("" if ok else f"; V fails ({'; '.join(vwhy[:3])})"),
-                 tol32=f"the tolerance small at the candidate: {t32['state']}", status=f"C''s tolerance status: {status}")
-    rec = dict(prereg=PREREG, run=h._part_rec(P), facts=facts, D=D, V=dict(valid=ok, why=vwhy), tol32=t32, status=status, at_0_29165=t29,
+                 tol32=f"the tolerance small at the candidate: {tg['state']}" + (f" ({'; '.join(tg['why'])})" if tg["why"] else ""),
+                 status=f"C''s tolerance status: {status}")
+    rec = dict(prereg=PREREG, run=h._part_rec(P), facts=facts, D=D, V=dict(valid=ok, why=vwhy), tol32=t32, tol_gate=tg, status=status, at_0_29165=t29,
                descriptive=desc, package=dict(lines=lines), wall_s=time.perf_counter() - t0)
     _save(out, STAGE_JSON["E"], rec)
     log(f"  E: {lines}; tol32 max {t32['max_over_b']} b at {t32['at']}; R {facts['R_L']} L; V {ok}; {rec['wall_s']:.0f} s")
@@ -622,7 +772,7 @@ def stage_summary(out, log=print):
     log(f"  summary: {rec['package']}; hits {rec['hits']}; misses {rec['misses']}; not scoreable {rec['not_scoreable']}")
 
 
-STAGES = dict(EW=stage_EW, E=stage_E, summary=stage_summary)
+STAGES = dict(EW=stage_EW, E=stage_E, summary=stage_summary, review=stage_review)
 
 
 def main():
