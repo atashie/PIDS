@@ -13,6 +13,11 @@ prereg review first. **[2026-11-04: Arik chose the Codex review, then "amend the
 before the build on the Codex review of the registration** (`validation/sanity/W4b-2x_prereg_critical_review__2026-11-04.md`,
 untracked; §9). Where §9 and §0–§7 differ, §9 governs.
 
+**Landed 2026-11-05** (`validation/sanity/W4b-2x_crossed_chunk73__2026-11-05.md`), all launches on AC power, no deviation
+beyond §8-1. Both caps complete, all four identity controls hold. C32 and C64 both read **seed-led**: E_I is 0.9986 of G at C32
+(+0.0372291 of 0.0372814 L) and 0.9956 at C64 (+0.0120332 of 0.0120866 L); |E_S| and |E_F| ≤ 1.2e-04 L; every interaction
+< 5e-08 L. P1–P8 all hit.
+
 **Label.** W4b-2x ("the crossed test").
 
 **The question.** At equal host MaxStep, H16′'s and H32′'s chunk 73 leave different sump ponds at the chunk's end. At MaxStep
