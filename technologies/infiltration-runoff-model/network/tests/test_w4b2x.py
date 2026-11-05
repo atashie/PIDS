@@ -372,7 +372,7 @@ def test_U4_the_seven_contrasts_G_and_the_conditional_effects():
     assert len(ci) == 4 and np.mean(list(ci.values())) == pytest.approx(eff["E_I"], abs=1e-14)
     assert ci["S16F16"] == pytest.approx(y[(16, 16, 32)] - y[(16, 16, 16)], abs=1e-15)
     assert m.effects({kk: v for kk, v in y.items() if kk != (16, 16, 16)}) is None                          # all eight or nothing
-    assert m.effects(dict(y, **{(16, 16, 16): float("nan")})) is None
+    assert m.effects({**y, (16, 16, 16): float("nan")}) is None
 
 
 # ---- U5. the reading ---------------------------------------------------------------------------------------------------------------
