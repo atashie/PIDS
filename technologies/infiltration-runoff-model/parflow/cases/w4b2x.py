@@ -13,6 +13,9 @@
     EX       archive only: completeness fail closed (§9-8), the identity controls by each W reference's final dump, the effects, the
              reading (§3.4, §9-6), the conditional effects, the drain-down, the rowwise contrasts, the ratios across caps (§9-7) -> W4b2x_EX.json
     summary  the predictions, clause by clause (§9-9)                                                      -> W4b2x_gates.json
+    review   (Codex's landed review, 2026-11-05; post hoc, archive only, gating nothing) the landed readings re-read; the raw early
+             histories and the first capped step; the balance residuals' contrasts; the C32 I32 decks against H32''s booked deck; the
+             carry audit of every booked chunk of both twins                                              -> W4b2x_review.json
 
 `replay_db` and `write_db` (W4b-2q), W4b-2k's bounded launcher and meter, and W4b-2m's sources and startup reader are reused by import,
 unchanged; `stage_replay`, `w_set` and `_w_meter` are not (§9-5). Read only: ~/parflow-runs/w4b2k/ (H16''s and H32''s run directories and
@@ -25,6 +28,7 @@ W4b-2x §8 entry. X refuses unless git HEAD and the run path's status equal B's 
 import argparse
 import hashlib
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -74,7 +78,7 @@ SRC_REL = 1e-12                                                    # §8-1: the 
 CLOCK_TOL_D = 1e-9                                                 # §8-1: the clock reaches the stop time (as pf_logs.phase_complete)
 TWO_THIRDS, ONE_THIRD = 2.0 / 3.0, 1.0 / 3.0
 LITRE = k.LITRE
-STAGE_JSON = dict(B="W4b2x_B", X="W4b2x_X", EX="W4b2x_EX", summary="W4b2x_gates")
+STAGE_JSON = dict(B="W4b2x_B", X="W4b2x_X", EX="W4b2x_EX", summary="W4b2x_gates", review="W4b2x_review")
 RUN_PATH = m.RUN_PATH + ("parflow/cases/w4b2x.py",)
 TESTS = ("tests/test_w4b2x.py", "tests/test_w4b2m.py", "tests/test_w4b2k.py", "tests/test_w4b2h.py", "tests/test_w4b2j.py")
 EFFECTS = ("E_S", "E_F", "E_I", "E_SF", "E_SI", "E_FI", "E_SFI")
@@ -343,7 +347,8 @@ def _now():
 
 def x_run(out, cells_, src, name, rows, g, reg, refs, s_arrays, deadline, clock=None, deviation=None, log=print):
     """§9-8: the cells in order under one launch deadline. Each is staged and gated before its launch (a failed gate: not launched,
-    'incomplete (D)'); the clock is read just before each launch and after each meter; the power before and after each launch. No cell
+    'incomplete (D)'); the clock is read before the power read, again just before each launch (after the power and provenance reads; review
+    2026-11-05 §9), and after each meter; the power before and after each launch. No cell
     launches after the deadline, a battery reading without a deviation, or a child capped by the deadline; every cell keeps a record."""
     clock = clock or _clock
     recs, info = [], dict(deadline=float(deadline), deadline_hit=False, power_stop=False, errors=[], n_launched=0)
@@ -377,9 +382,15 @@ def x_run(out, cells_, src, name, rows, g, reg, refs, s_arrays, deadline, clock=
             rec["why"], rec["launch"] = "not launched (power: not on AC and no §8 deviation)", dict(power_before=pw)
             info["power_stop"], stop = True, "power"
             continue
+        facts, head = launcher_facts(name), _head()
+        rem = float(deadline) - float(clock())                     # review 2026-11-05 §9: read again after the power and provenance reads
+        if rem <= 0.0:
+            rec["why"], rec["launch"] = "not launched (deadline)", dict(power_before=dict(pw, deviation=deviation))
+            info["deadline_hit"], stop = True, "deadline"
+            continue
         limit = min(k.CHILD_CAP_S, rem)
-        launch = dict(launcher_facts(name), power_before=dict(pw, deviation=deviation), git_head=_head(), started_at=_now(), limit_s=limit,
-                      deadline_left_s=rem, before_deadline=True)
+        launch = dict(facts, power_before=dict(pw, deviation=deviation), git_head=head, started_at=_now(), limit_s=limit,
+                      deadline_left_s=rem, before_deadline=bool(rem > 0.0))
         rec.update(launched=True, launch=launch)
         info["n_launched"] += 1
         t1 = time.perf_counter()
@@ -653,7 +664,8 @@ def score_predictions(B, EX):
     """Clause by clause (W4b-2k §9-6, §9-9): a miss if any clause is a readable miss, a hit if every clause is a readable hit, else not
     scoreable. Missing or invalid evidence makes a clause unread."""
     C = {p: {} for p in ORDER}
-    C["P1"]["B"] = None if B is None else bool(B.get("all_pass"))
+    ap = (B or {}).get("all_pass")
+    C["P1"]["B"] = ap if isinstance(ap, bool) else None            # review 2026-11-05 §10: no readable pass flag is unread, not a miss
     EX = EX or {}
     ids = EX.get("identity") or {}
     for (cap, lab) in CORNERS:
@@ -679,6 +691,179 @@ def score_predictions(B, EX):
     r_ = p8_ratio(e32, e64) if (e32 is not None and e64 is not None) else None
     C["P8"]["|E_I C64| / |E_I C32| in [0.2, 0.6]"] = None if r_ is None else bool(0.2 <= r_ <= 0.6)
     return {p: dict(claim=CLAIMS[p], hit=k._all(C[p]), clauses=C[p]) for p in ORDER}
+
+
+# ==== the review diagnostics (Codex's landed review 2026-11-05; post hoc, archive only, gating nothing) ==================================
+REVIEW = "validation/sanity/W4b-2x_critical_review__2026-11-05.md (untracked)"
+EARLY_T_D = 0.001                     # review §4: the raw accepted states up to the drain-down's second time (and the first one after it)
+REL_EQ = 1e-6                         # the logs print 7 significant digits: equal steps within this relative tolerance
+
+
+def retry_of(name):
+    """(ladder rung, dump retry) from a booked chunk's name: c<k>[r<rej>]a<rung>[d<m>]."""
+    mt = re.search(r"a(\d+)(?:d(\d+))?$", name)
+    return (int(mt.group(1)), int(mt.group(2) or 0)) if mt else (None, None)
+
+
+def carry_seed(prev_last, dt, cap, attempt, dump_m):
+    """The written InitialStep under the host's rules (`parflow_host.py` run_chunk, ladder_settings, build_host_run): the previous booked
+    chunk's last accepted step (the first chunk: dt / 5), clamped to the chunk and to the cap (M41'), divided by the rung's step divisor,
+    x 0.8 per dump retry, rounded to the base unit and never below it."""
+    ph = k.ph
+    c = float(dt) / 5.0 if prev_last is None else float(prev_last)
+    c = min(c, float(dt), float(cap))
+    d0 = ph.rnd(c / ph.LADDER[int(attempt)].get("dt_div", 1.0))
+    return ph.rnd(max(ph.rnd(d0 * 0.8 ** int(dump_m)), ph.BASE))
+
+
+def chunk_audit(steps, db, stop):
+    """One chunk's clock from its accepted steps [(t, dt)] and deck: the seed and the cap, the first and last steps, the last step before
+    the last ('last full'), whether the seed and the first step are at the cap, whether the last step is shorter than the controller's
+    next proposal (min(previous x growth, cap)), whether the clock ends at the stop time (1e-9 d), and the first step at the cap."""
+    seed, cap = float(db["TimeStep.InitialStep"]), float(db["TimeStep.MaxStep"])
+    gf = float(db.get("TimeStep.GrowthFactor", 1.3))
+    t, d = [float(x) for x, _ in steps], [float(y) for _, y in steps]
+    eq = lambda a, b: abs(a - b) <= REL_EQ * max(abs(a), abs(b))
+    n = len(d)
+    prop = min((d[-2] if n >= 2 else seed) * gf, cap) if n else None
+    fc = next((x for x in range(n) if eq(d[x], cap)), None)
+    return dict(seed_d=seed, cap_d=cap, growth=gf, n=n, first_d=(d[0] if n else None), last_d=(d[-1] if n else None),
+                last_full_d=(d[-2] if n >= 2 else None), seed_eq_cap=bool(eq(seed, cap)), first_eq_cap=bool(n and eq(d[0], cap)),
+                proposal_last_d=prop, shortened=bool(n and d[-1] < prop * (1.0 - REL_EQ)),
+                ends_at_stop=bool(n and abs(t[-1] - float(stop)) <= CLOCK_TOL_D),
+                first_capped=(None if fc is None else dict(step=fc + 1, begin_d=(t[fc - 1] if fc else 0.0), end_d=t[fc])))
+
+
+def carry_audit(wd):
+    """Review §7: every booked chunk of a coupled run directory (read only): its clock (chunk_audit) and its written seed against the carry
+    rule applied to the previous booked chunk's log."""
+    _z, rows = q._ledger_rows(wd)
+    out, prev = [], None
+    for x, r_ in enumerate(rows):
+        nm = r_["name"]
+        steps = [(float(a), float(b)) for a, b in q.log_rows(os.path.join(wd, f"{nm}.out.log"))]
+        au = chunk_audit(steps, pf_logs.read_pfidb(os.path.join(wd, f"{nm}.pfidb")), float(r_["dt"]))
+        a_, m_ = retry_of(nm)
+        carried = None if prev is None else float(pf_logs.last_dt(os.path.join(wd, f"{prev}.out.log")))
+        pred = carry_seed(carried, float(r_["dt"]), au["cap_d"], a_, m_)
+        au.update(chunk=int(r_.get("chunk", x)), name=nm, dt_d=float(r_["dt"]), attempt=a_, ledger_attempt=r_.get("attempt"), dump_retry=m_,
+                  carried_from=prev, carried_d=carried, predicted_seed_d=pred, reconciled=bool(abs(pred - au["seed_d"]) <= 1e-12))
+        out.append(au)
+        prev = nm
+    cnt = lambda key: int(sum(1 for y in out if y[key]))
+    return dict(chunks=out, summary=dict(chunks=len(out), steps=int(sum(y["n"] for y in out)), seed_eq_cap=cnt("seed_eq_cap"),
+                                         first_eq_cap=cnt("first_eq_cap"), shortened=cnt("shortened"), reconciled=cnt("reconciled"),
+                                         dump_retries=int(sum(1 for y in out if y["dump_retry"]))))
+
+
+def common_times(ta, tb, tol=1e-12):
+    """The accepted times two clocks share (within tol)."""
+    return [float(a) for a in ta if any(abs(float(a) - float(b)) <= tol for b in tb)]
+
+
+def step_rates(t, y):
+    """The mean loss rate over each accepted step, (y[i-1] - y[i]) / (t[i] - t[i-1]); the intervals are unequal and stay visible."""
+    return [(float(y[x - 1]) - float(y[x])) / (float(t[x]) - float(t[x - 1])) for x in range(1, len(t))]
+
+
+def level_mean(tr):
+    """The mean history of cells that share one clock ({key: (t, y)}); None if the clocks differ or a value is not finite."""
+    vs = list(tr.values())
+    if not vs:
+        return None
+    t0 = [float(x) for x in vs[0][0]]
+    for t, y in vs:
+        if len(t) != len(t0) or len(y) != len(t0) or any(abs(float(a) - b) > 1e-12 for a, b in zip(t, t0)):
+            return None
+        if not all(_finite(float(v)) for v in y):
+            return None
+    return dict(t=t0, pond_L=[float(np.mean([float(y[x]) for _t, y in vs])) for x in range(len(t0))])
+
+
+def contrasts(vals):
+    """The seven ±1 contrasts of any per-cell number ({(S, F, I): value}) and each main factor's largest conditional difference."""
+    e = effects(vals)
+    if e is None:
+        return None
+    return dict({x: e[x] for x in EFFECTS}, max_conditional={x: float(max(abs(v) for v in e["conditional"][x].values())) for x in MAINS})
+
+
+def deck_diff(a, b):
+    """Two decks' keys: added in b, removed from a, changed (a's value, b's value), and whether every TimeStep key is equal."""
+    ts = sorted(x for x in set(a) | set(b) if x.startswith("TimeStep."))
+    return dict(n_a=len(a), n_b=len(b), added=sorted(set(b) - set(a)), removed=sorted(set(a) - set(b)),
+                changed={x: [a[x], b[x]] for x in sorted(set(a) & set(b)) if a[x] != b[x]},
+                timestep_equal=bool(all(a.get(x) == b.get(x) for x in ts)), timestep_keys=ts)
+
+
+def _early(recs, cap, name):
+    """Review §4: per seed level, the S/F-mean accepted-state pond up to EARLY_T_D (and the first time after it), its per-step mean loss
+    rates, the first capped step's interval; the clocks' common accepted times; the S32F32 pair's first steps (no interpolation)."""
+    by = {(r_["S"], r_["F"], r_["I"]): r_ for r_ in recs if r_.get("cap") == cap}
+    out = {}
+    for lvl in LEVELS:
+        lm = level_mean({(s, f): (by[(s, f, lvl)]["traj"]["t"], by[(s, f, lvl)]["traj"]["pond_L"]) for s in LEVELS for f in LEVELS})
+        r_ = by[(32, 32, lvl)]
+        au = chunk_audit([(float(a), float(b)) for a, b in r_["rows"]], _deck_of(r_["dir"], name), STOP_D)
+        if lm is None:
+            out[str(lvl)] = dict(read=False, first_capped=au["first_capped"])
+            continue
+        n = next((x for x, t in enumerate(lm["t"]) if t > EARLY_T_D + 1e-12), len(lm["t"]) - 1) + 1
+        out[str(lvl)] = dict(read=True, t_d=lm["t"][:n], pond_L=lm["pond_L"][:n], loss_rate_L_per_d=step_rates(lm["t"][:n], lm["pond_L"][:n]),
+                             n_steps=len(lm["t"]) - 1, first_capped=au["first_capped"], seed_d=au["seed_d"], first_d=au["first_d"])
+        tp, yp = r_["traj"]["t"][:5], r_["traj"]["pond_L"][:5]
+        out[str(lvl)]["S32F32_first"] = dict(t_d=tp, pond_L=yp, loss_rate_L_per_d=step_rates(tp, yp))
+    out["common_times_d"] = common_times(by[(32, 32, 16)]["traj"]["t"], by[(32, 32, 32)]["traj"]["t"])
+    return out
+
+
+def stage_review(out, log=print):
+    """Codex's landed review (2026-11-05): the landed readings re-read with the integrated code, and the review's diagnostics read from
+    the archive: the raw early histories and the first capped step (§4), the factorial contrasts of the meter's balance residuals (§5),
+    the C32 I32 decks against H32''s booked deck (§2), and the carry audit of every booked chunk of both twins (§7). Archive only,
+    gating nothing; nothing is launched and the landed stage JSONs are not rewritten."""
+    j._refuse(out, STAGE_JSON["review"])
+    t0 = time.perf_counter()
+    B, X, EX, Gs = (j._need(out, STAGE_JSON[x], f"{x} has not run") for x in ("B", "X", "EX", "summary"))
+    recs, name = X.get("cells") or [], X.get("name") or f"c{CHUNK:04d}r2a0"
+    again = {}
+    for cap in CAP_ORDER:
+        st = cap_status(recs, cap, EX.get("identity"))
+        eff = effects({(r_["S"], r_["F"], r_["I"]): r_.get("pond_L") for r_ in st["by_label"].values()}) if st["complete"] else None
+        old = (EX.get("caps") or {}).get(cap) or {}
+        again[cap] = dict(state=cap_reading(st["complete"], eff), landed_state=old.get("state"),
+                          same=bool(cap_reading(st["complete"], eff) == old.get("state") and eff is not None and old.get("effects") is not None
+                                    and all(eff[x] == old["effects"][x] for x in EFFECTS + ("G",))))
+    P = score_predictions(B, EX)
+    hits, misses = [x for x in ORDER if P[x]["hit"] is True], [x for x in ORDER if P[x]["hit"] is False]
+    scores_same = bool(hits == Gs.get("hits") and misses == Gs.get("misses"))
+    early = {cap: _early(recs, cap, name) for cap in CAP_ORDER}
+    resid = {}
+    for cap in CAP_ORDER:
+        cs = [r_ for r_ in recs if r_.get("cap") == cap]
+        val = lambda key: {(r_["S"], r_["F"], r_["I"]): (float(r_[key]) / LITRE if r_.get(key) is not None else None) for r_ in cs}
+        resid[cap] = dict(resid_ss_meter_L=contrasts(val("resid_ss_meter")), c_R_L=contrasts(val("c_R")),
+                          pond_L=contrasts({(r_["S"], r_["F"], r_["I"]): r_.get("pond_L") for r_ in cs}))
+    booked = pf_logs.read_pfidb(os.path.join(SRC_K, TWINS[32], f"{name}.pfidb"))
+    decks = {}
+    for r_ in recs:
+        if r_.get("cap") == "C32" and r_.get("I") == 32:
+            dd = deck_diff(booked, _deck_of(r_["dir"], name))
+            decks[r_["label"]] = dict(dd, tables_equal=r_.get("tables_equal"))
+    carry = {}
+    for lvl in LEVELS:
+        au = carry_audit(os.path.join(SRC_K, TWINS[lvl]))
+        carry[TWINS[lvl]] = dict(summary=au["summary"], chunks=au["chunks"],
+                                 around_73={str(c["chunk"]): c for c in au["chunks"] if CHUNK - 1 <= c["chunk"] <= CHUNK + 2})
+    rec = dict(prereg=PREREG, review=REVIEW, note="post hoc, archive only, gating nothing; nothing launched; the landed stage JSONs are not rewritten",
+               landed=dict(caps=again, hits=hits, misses=misses, scores_same=scores_same,
+                           unchanged=bool(all(v["same"] for v in again.values()) and scores_same)),
+               early=early, residual_contrasts=resid, decks_C32_I32_vs_booked_H32p=decks, carry=carry, provenance=provenance(),
+               wall_s=time.perf_counter() - t0)
+    _save(out, STAGE_JSON["review"], rec)
+    sm = {x: carry[x]["summary"] for x in carry}
+    log(f"  review: landed unchanged {rec['landed']['unchanged']}; carry {sm}; common times "
+        f"{ {cap: early[cap]['common_times_d'] for cap in CAP_ORDER} }; {rec['wall_s']:.1f} s")
 
 
 # ==== the stages ==========================================================================================================================
@@ -959,7 +1144,7 @@ def stage_summary(out, log=print):
     log(f"  summary: {rec['package']}; hits {rec['hits']}; misses {rec['misses']}; not scoreable {rec['not_scoreable']}")
 
 
-STAGES = dict(EX=stage_EX, summary=stage_summary)
+STAGES = dict(EX=stage_EX, summary=stage_summary, review=stage_review)
 
 
 def main():
