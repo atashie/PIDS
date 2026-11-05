@@ -4,7 +4,11 @@ gate, the binding to B and the provenance (U6), X's launch deadline and the proc
 completeness predicates and EX's wiring (U8), the clause-level scoring (U9).
 
 The expected seeds, caps, step divisors and corner mapping are given here from the registration (§0, §2, §9-2), not computed by the code
-under test. Synthetic inputs, fake children, synthetic stage records; no ParFlow. Written before the code (§9-11)."""
+under test. Synthetic inputs, fake children, synthetic stage records; no ParFlow. Written before the code (§9-11).
+
+U10-U15 (the integration of Codex's landed review, 2026-11-05) were written before their code: the deadline read just before each launch
+(U10), a failed gate driven through X's loop (U11), both floats at every reading boundary (U12), P1 unread without a pass flag (U13), the
+carry audit (U14), and the raw early histories, rates, contrasts and deck differences of the review stage (U15)."""
 import json
 import os
 import shutil
@@ -753,3 +757,180 @@ def test_U9_each_prediction_is_scored_by_its_clauses():
     assert m.score_predictions(B, _EX(e32=_eff(0.0373, E_I=5e-10)))["P8"]["hit"] is None                           # denominator below 1e-9 L
     Pn = m.score_predictions(None, None)
     assert all(Pn[x]["hit"] is None for x in m.ORDER)
+
+
+# ==== the review integration (Codex's landed review, 2026-11-05: validation/sanity/W4b-2x_critical_review__2026-11-05.md, untracked) ======
+def _xargs(m, tmp_path, tag, cells_=None):
+    return (str(tmp_path / tag), cells_ if cells_ is not None else m.cells(), {16: "/a", 32: "/b"}, NAME, {16: [], 32: []}, None, None, {},
+            {16: None, 32: None})
+
+
+def test_U10_the_deadline_is_read_again_after_the_power_and_provenance_reads_just_before_the_launch(tmp_path, monkeypatch):
+    """Review §9: the time left was computed before the power read, the executable hash and the git call, and not read again."""
+    m = _m()
+    import w4b2k as k
+    now, launches = [599.0], []
+    _fakes(m, k, monkeypatch, now, launches)
+
+    def pw():
+        now[0] += 2.0
+        return dict(source="AC", text="", at="t")
+    monkeypatch.setattr(m, "power", pw)
+    recs, info = m.x_run(*_xargs(m, tmp_path, "a"), deadline=600.0, clock=lambda: now[0], log=quiet)
+    assert launches == [] and info["deadline_hit"] is True and info["n_launched"] == 0                # 601 s: not launched
+    assert recs[0]["launched"] is False and "deadline" in recs[0]["why"] and all(r_["launched"] is False for r_ in recs)
+    assert m.cell_complete(recs[0])[0] is False
+    # the child's allowance and the recorded time left come from the read just before the launch
+    now[0], launches[:] = 100.0, []
+    n = {"p": 0}
+
+    def pw2():
+        n["p"] += 1
+        if n["p"] == 1:
+            now[0] += 50.0
+        return dict(source="AC", text="", at="t")
+    monkeypatch.setattr(m, "power", pw2)
+    facts = m.launcher_facts
+    monkeypatch.setattr(m, "launcher_facts", lambda name: (now.__setitem__(0, now[0] + 25.0), facts(name))[1])
+    recs, info = m.x_run(*_xargs(m, tmp_path, "b", m.cells()[:1]), deadline=600.0, clock=lambda: now[0], log=quiet)
+    assert launches == [("S16F16I16", 425.0)]
+    L = recs[0]["launch"]
+    assert L["deadline_left_s"] == 425.0 and L["limit_s"] == 425.0 and L["before_deadline"] is True
+
+
+def test_U11_a_cell_that_fails_its_deck_or_input_gate_is_not_launched_and_no_power_is_read_for_it(tmp_path, monkeypatch):
+    """Review §10 (§9-11 U1: 'no launch after a failed input gate'), driven through x_run."""
+    m = _m()
+    import w4b2k as k
+    now, launches, reads = [0.0], [], []
+    _fakes(m, k, monkeypatch, now, launches)
+    monkeypatch.setattr(m, "power", lambda: reads.append(1) or dict(source="AC", text="", at="t"))
+    bad_in, bad_deck = ("C32", "S16F32I16"), ("C64", "S32F16I32")
+    monkeypatch.setattr(m, "cell_gates", lambda c, src, name, d, refs: (
+        dict(pass_=(c["cap"], c["label"]) != bad_deck, why=["deck"]), dict(pass_=(c["cap"], c["label"]) != bad_in, why=["hash"])))
+    recs, info = m.x_run(*_xargs(m, tmp_path, "o"), deadline=600.0, clock=lambda: now[0], log=quiet)
+    by = {(r_["cap"], r_["label"]): r_ for r_ in recs}
+    for key in (bad_in, bad_deck):
+        assert by[key]["launched"] is False and by[key]["why"] == "incomplete (D)" and "launch" not in by[key]
+        assert m.cell_complete(by[key])[0] is False
+    assert len(launches) == 14 and len(reads) == 28 and info["n_launched"] == 14
+    assert [x for x, _ in launches].count("S16F32I16") == 1 and [x for x, _ in launches].count("S32F16I32") == 1
+
+
+def test_U12_both_adjacent_floats_at_every_reading_boundary():
+    """Review §10 (§9-6: 'one float either side of each boundary'), for each leader, each other term and both signs."""
+    m = _m()
+    up, dn = (lambda x: float(np.nextafter(x, np.inf))), (lambda x: float(np.nextafter(x, -np.inf)))
+    g = 0.03
+    two, one = 2.0 / 3.0 * g, 1.0 / 3.0 * g
+    led = dict(E_S="start-led", E_F="forcing-led", E_I="seed-led")
+    for x, st in led.items():
+        assert m.reading_of(_eff(g, **{x: two})) == st and m.reading_of(_eff(g, **{x: up(two)})) == st
+        assert m.reading_of(_eff(g, **{x: dn(two)})) == "shared"
+        assert m.reading_of(_eff(-g, **{x: -two})) == st and m.reading_of(_eff(-g, **{x: -up(two)})) == st
+        assert m.reading_of(_eff(-g, **{x: -dn(two)})) == "shared"
+    for y in ("E_S", "E_F", "E_SF", "E_SI", "E_FI", "E_SFI"):
+        above = "interacting" if y in ("E_SF", "E_SI", "E_FI", "E_SFI") else "shared"
+        for sgn in (1.0, -1.0):
+            assert m.reading_of(_eff(g, E_I=0.025, **{y: sgn * one})) == "seed-led", (y, sgn)
+            assert m.reading_of(_eff(g, E_I=0.025, **{y: sgn * dn(one)})) == "seed-led", (y, sgn)
+            assert m.reading_of(_eff(g, E_I=0.025, **{y: sgn * up(one)})) == above, (y, sgn)
+    assert m.reading_of(_eff(dn(1e-6), E_I=dn(1e-6))) == "no diagonal gap"                               # g < 1e-6 L
+    assert m.reading_of(_eff(1e-6, E_I=1e-6)) == "seed-led" and m.reading_of(_eff(up(1e-6), E_I=up(1e-6))) == "seed-led"
+
+
+def test_U13_P1_is_unread_when_B_gives_no_readable_pass_flag():
+    """Review §10: a B record without all_pass scored P1 as a miss; under §9-9 that evidence is unread."""
+    m = _m()
+    assert m.score_predictions({}, None)["P1"]["hit"] is None
+    assert m.score_predictions(dict(all_pass=None), None)["P1"]["hit"] is None
+    assert m.score_predictions(dict(all_pass="yes"), None)["P1"]["hit"] is None
+    assert m.score_predictions(dict(all_pass=False), None)["P1"]["hit"] is False
+    assert m.score_predictions(dict(all_pass=True), None)["P1"]["hit"] is True
+    assert m.score_predictions(None, None)["P1"]["hit"] is None
+
+
+def test_U14_the_carry_audit_the_seed_rule_and_one_chunk_step_table():
+    """Review §7: the host's carried seed (W4b-2i M41': the previous booked chunk's last accepted step, clamped to the chunk and to the cap,
+    divided by the rung's step divisor, x 0.8 per dump retry, rounded to the base unit 1e-6 d, never below it); the first chunk's dt / 5.
+    The expected values are worked here by hand, not computed by the code under test."""
+    m = _m()
+    cs = m.carry_seed
+    assert cs(None, 0.004066, 0.000127, 0, 0) == pytest.approx(0.000127, abs=1e-15)                  # dt / 5 = 0.0008132, then the cap
+    assert cs(None, 0.003472, 0.001, 0, 0) == pytest.approx(0.000694, abs=1e-15)                     # dt / 5 = 0.0006944 -> 0.000694
+    assert cs(1.74e-05, 0.004066, 0.000127, 0, 0) == pytest.approx(1.7e-05, abs=1e-15)               # F7, §9-1: rounded to the base unit
+    assert cs(2.050766e-04, 0.004066, 0.000254, 0, 0) == pytest.approx(0.000205, abs=1e-15)
+    assert cs(2.050766e-04, 0.004066, 0.000127, 0, 0) == pytest.approx(0.000127, abs=1e-15)          # the clamp at the cap
+    assert cs(2.050766e-04, 0.004066, 0.000254, 1, 0) == pytest.approx(5.1e-05, abs=1e-15)           # rung 1: / 4 = 5.127e-05 -> 5.1e-05
+    assert cs(2.050766e-04, 0.004066, 0.000254, 1, 1) == pytest.approx(4.1e-05, abs=1e-15)           # one dump retry: x 0.8 = 4.08e-05
+    assert cs(2e-07, 0.004066, 0.000254, 0, 0) == pytest.approx(1e-06, abs=1e-15)                    # never below the base unit
+    assert m.retry_of("c0076r3a0d1") == (0, 1) and m.retry_of("c0073r2a0") == (0, 0) and m.retry_of("c0010a1d2") == (1, 2)
+    db = {"TimeStep.InitialStep": "0.0002", "TimeStep.MaxStep": "0.0003", "TimeStep.GrowthFactor": "1.3"}
+    steps = [(0.00026, 0.00026), (0.00056, 0.0003), (0.00086, 0.0003), (0.001, 0.00014)]
+    a = m.chunk_audit(steps, db, 0.001)
+    assert a["n"] == 4 and a["first_d"] == 0.00026 and a["last_d"] == 0.00014 and a["last_full_d"] == 0.0003
+    assert a["seed_eq_cap"] is False and a["first_eq_cap"] is False and a["shortened"] is True and a["ends_at_stop"] is True
+    assert a["first_capped"] == dict(step=2, begin_d=0.00026, end_d=0.00056)
+    db2 = {"TimeStep.InitialStep": "0.00025", "TimeStep.MaxStep": "0.00025", "TimeStep.GrowthFactor": "1.3"}
+    b = m.chunk_audit([(0.00025, 0.00025), (0.0005, 0.00025), (0.00075, 0.00025), (0.001, 0.00025)], db2, 0.001)
+    assert b["seed_eq_cap"] is True and b["first_eq_cap"] is True and b["shortened"] is False and b["first_capped"]["step"] == 1
+    c = m.chunk_audit([(0.0009, 0.0009)], {"TimeStep.InitialStep": "0.0009", "TimeStep.MaxStep": "0.001", "TimeStep.GrowthFactor": "1.3"}, 0.001)
+    assert c["ends_at_stop"] is False and c["last_full_d"] is None and c["first_capped"] is None
+
+
+def test_U14_the_carry_audit_reads_each_booked_chunk_and_reconciles_its_seed(tmp_path):
+    """A synthetic twin: three booked chunks (the third a dump retry) and their decks and logs; the audit reconciles each written seed
+    with the carry rule from the previous booked chunk's log, and counts the seeds and first steps at the cap and the shortened ends."""
+    m = _m()
+    import w4b2q as q
+    d = tmp_path / "H32p"
+    d.mkdir()
+    chunks = [("c0000a0", 0.001, "0.0002", "0.0003", [(0.00026, 0.00026), (0.00056, 0.0003), (0.00086, 0.0003), (0.001, 0.00014)]),
+              ("c0001a0", 0.001, "0.00014", "0.0003", [(0.000182, 0.000182), (0.0004186, 0.0002366), (0.0007186, 0.0003), (0.001, 0.0002814)]),
+              ("c0002a0d1", 0.002, "0.000225", "0.0006", [(0.0002925, 0.0002925), (0.0008925, 0.0006), (0.0014925, 0.0006), (0.002, 0.0005075)])]
+    rows = []
+    for nm, dt, seed, cap, st in chunks:
+        q.write_db(str(d / f"{nm}.pfidb"), {"TimeStep.InitialStep": seed, "TimeStep.MaxStep": cap, "TimeStep.GrowthFactor": "1.3",
+                                            "TimingInfo.StopTime": str(dt)})
+        lines = ["Sequence #       Time         \\Delta t         Dumpfile #   Recompute?",
+                 "----------   ------------   ------------ -     ----------   ----------",
+                 "  000000     0.000000e+00   0.000000e+00 i       000000          n"]
+        lines += [f"  {x + 1:06d}     {t:.6e}   {s:.6e} p                       y" for x, (t, s) in enumerate(st)]
+        (d / f"{nm}.out.log").write_text("\n".join(lines) + "\n\nTotal Run Time\n")
+        rows.append(dict(name=nm, dt=dt, attempt=0))
+    np.savez(str(d / "coupled.npz"), rows=json.dumps(rows), times=np.array([0.0, 0.001, 0.002, 0.004]))
+    au = m.carry_audit(str(d))
+    assert [x["name"] for x in au["chunks"]] == ["c0000a0", "c0001a0", "c0002a0d1"]
+    # chunk 0: dt / 5 = 0.0002 (below the cap); chunk 1: 0.00014 carried; chunk 2: min(0.0002814, 0.0006) x 0.8 = 0.00022512 -> 0.000225
+    assert [x["predicted_seed_d"] for x in au["chunks"]] == pytest.approx([0.0002, 0.00014, 0.000225], abs=1e-15)
+    assert all(x["reconciled"] for x in au["chunks"]) and au["summary"]["reconciled"] == 3
+    assert au["summary"] == dict(chunks=3, steps=12, seed_eq_cap=0, first_eq_cap=0, shortened=3, reconciled=3, dump_retries=1)
+    assert au["chunks"][1]["carried_from"] == "c0000a0" and au["chunks"][1]["carried_d"] == 0.00014
+
+
+def test_U15_the_raw_early_histories_rates_residual_contrasts_and_deck_differences():
+    """Review §4, §5, §2: the accepted-state histories without interpolation, the per-step mean loss rates, the common accepted times,
+    the factorial contrasts of any per-cell number, and a deck's added, removed and changed keys."""
+    m = _m()
+    ta, tb = [0.0, 0.001, 0.002, 0.004066], [0.0, 0.0005, 0.0015, 0.004066]
+    assert m.common_times(ta, tb) == [0.0, 0.004066]
+    assert m.common_times(ta, [0.0, 0.001 + 5e-13, 0.004066]) == [0.0, 0.001, 0.004066]
+    assert m.step_rates([0.0, 0.5, 1.5], [10.0, 9.0, 8.0]) == pytest.approx([2.0, 1.0])
+    tr = {(16, 16): ([0.0, 0.1, 0.2], [9.0, 8.0, 7.0]), (16, 32): ([0.0, 0.1, 0.2], [9.0, 8.2, 7.2]),
+          (32, 16): ([0.0, 0.1, 0.2], [9.0, 8.4, 7.4]), (32, 32): ([0.0, 0.1, 0.2], [9.0, 8.6, 7.6])}
+    lm = m.level_mean(tr)
+    assert lm["t"] == [0.0, 0.1, 0.2] and lm["pond_L"] == pytest.approx([9.0, 8.3, 7.3])
+    tr[(32, 32)] = ([0.0, 0.1, 0.25], [9.0, 8.6, 7.6])
+    assert m.level_mean(tr) is None                                                                    # different grids: not averaged
+    assert m.level_mean({(16, 16): ([0.0, 0.1], [1.0, float("nan")])}) is None
+    vals = _y(0.0, E_S=2e-8, E_F=-1e-9, E_I=3e-6)
+    rc = m.contrasts(vals)
+    assert rc["E_S"] == pytest.approx(2e-8) and rc["E_F"] == pytest.approx(-1e-9) and rc["E_I"] == pytest.approx(3e-6)
+    assert rc["max_conditional"]["E_S"] == pytest.approx(2e-8) and rc["max_conditional"]["E_F"] == pytest.approx(1e-9)
+    assert m.contrasts({**vals, (16, 16, 16): None}) is None
+    a = {"TimeStep.InitialStep": "1.7e-05", "TimeStep.MaxStep": "0.000127", "TimingInfo.DumpInterval": "0.004066", "Solver.X": "1"}
+    b = {"TimeStep.InitialStep": "1.7e-05", "TimeStep.MaxStep": "0.000127", "TimingInfo.DumpInterval": "-1", "Solver.PrintVelocities": "True"}
+    dd = m.deck_diff(a, b)
+    assert dd["n_a"] == 4 and dd["n_b"] == 4 and dd["added"] == ["Solver.PrintVelocities"] and dd["removed"] == ["Solver.X"]
+    assert dd["changed"] == {"TimingInfo.DumpInterval": ["0.004066", "-1"]} and dd["timestep_equal"] is True
+    assert m.deck_diff(a, dict(b, **{"TimeStep.InitialStep": "2e-05"}))["timestep_equal"] is False
