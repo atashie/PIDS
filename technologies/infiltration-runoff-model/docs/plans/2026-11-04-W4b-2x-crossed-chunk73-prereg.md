@@ -227,7 +227,24 @@ earlier gate, reading or prediction.
 
 ## 8. Deviations
 
-None.
+**8-1. Build readings of unstated numbers and terms (logged 2026-11-05 during the build, before B and before any run).** The amended
+registration names these checks but gives no number or exact rule. The driver (`parflow/cases/w4b2x.py`) reads them as follows. No
+gate is relaxed, and nothing here has been read on a crossed cell.
+- **(a) The source reconciliation** (§9-4 item 6) is a gate: the meter's `dt_vs_evaptranssum` ≤ 1e-12 (relative). This is the
+  relative tolerance of M-I1's dump sums (`TOL_SUMS`). All eight W4b-2m replays read 2.2e-16.
+- **(b) "The reconstructed step clock reaches the stop time"** (§9-8 predicate 4): the clock reconstructs every step (`seq_ok`), and
+  its last time is ≥ the deck's stop time − 1e-9 d. This is the tolerance of `pf_logs.phase_complete`, the launcher's completion rule.
+- **(c) "A sump cell that dries out"** (§9-3, reported): a row whose sump pond is positive at frame 0 and exactly 0 at a later frame.
+  The first such frame is reported.
+- **(d) "The rowwise imposed removal"** (§9-3, reported): the staged source field on the row's sump top cell × dx dy dz_nom × the
+  chunk's duration (the meter's evaptranssum convention), read from the cell's directory. On the native corners this reproduces
+  −9.891864 L (H16′) and −9.891753 L (H32′), §9's figures.
+- **(e) "M-I1 and M-I2 pass"** at C32's S32F32I32 (§3.2, P2): each gate's `pass_`. M-I1's exactness is reported beside it. The
+  corner's end pressure is also checked exactly against W32 s=1's final dump (§3.2).
+- **(f) Power during X:** if a replay launch finds the Mac on battery and no `--battery-deviation` was given, that cell is not
+  launched and no later cell launches. Those cells read incomplete, with the reason "power".
+- **(g) The common drain-down times** are §3.5's five (0.0005 to 0.004066 d). Frame 0 enters each cell's interpolation (§9-7), not the
+  list of contrast times.
 
 ## 9. Amendments before the build (the Codex prereg review, 2026-11-04)
 
