@@ -7,9 +7,11 @@ landed W4b-2m package (`validation/sanity/W4b-2m_critical_review__2026-11-04.md`
 for W "mixed" asks for a registration on the host step at the rain-off transient before K′. This is that registration.
 
 **Registered on Arik's** "register the crossed test" (2026-11-04). The build waits for Arik's call: build as registered, or a Codex
-prereg review first.
+prereg review first. **[2026-11-04: Arik chose the Codex review, then "amend the prereg as codex recommends" (§9).]**
 
-**Status:** FINAL when committed. Deviations go in §8 before the affected gate or reading is evaluated.
+**Status:** FINAL when committed. Deviations go in §8 before the affected gate or reading is evaluated. **Amended 2026-11-04
+before the build on the Codex review of the registration** (`validation/sanity/W4b-2x_prereg_critical_review__2026-11-04.md`,
+untracked; §9). Where §9 and §0–§7 differ, §9 governs.
 
 **Label.** W4b-2x ("the crossed test").
 
@@ -21,7 +23,8 @@ three inputs:
 - **I, the seed:** the deck's `InitialStep`, which M41′ sets from chunk 72's last accepted step.
 
 This package crosses the three inputs at two levels each and reads which input carries the gap. It does this at two caps: MaxStep
-0.000127 d (C32, H32′'s cap) and 6.35e-05 d (C64, K′'s cap).
+0.000127 d (C32, H32′'s cap) and 6.35e-05 d (C64, K′'s cap). **[§9-2: C64 is half the archived C32 cap, not K′'s cap, which
+rounds to 6.4e-05 d.]**
 
 | factor | level 16 | level 32 |
 |---|---|---|
@@ -225,3 +228,202 @@ earlier gate, reading or prediction.
 ## 8. Deviations
 
 None.
+
+## 9. Amendments before the build (the Codex prereg review, 2026-11-04)
+
+Codex reviewed this registration at `6f1ded3` (`validation/sanity/W4b-2x_prereg_critical_review__2026-11-04.md`, untracked). Its
+recommendation: "amend before building; retain the 16-cell factorial design." It confirms F1–F8 with the qualifications in §9-1, and
+it finds no crossed result read in advance. Arik's call: "amend the prereg as codex recommends" (2026-11-04).
+
+**Unchanged:** the 16 cells and their levels (the seeds, the two caps 0.000127 and 6.35e-05 d, the files); the deck construction
+`replay_db(D_I, 1, sd)`; the primary response (the end sump pond); the seven contrasts and G = E_S + E_F + E_I + E_SFI; the 2/3 and
+1/3 thresholds; the identity controls and their tolerances; the numbers of P1–P8; no coupled run.
+
+**Reproduced before this amendment** (read only, in memory; scratch scripts, not committed):
+- `rnd(0.004066/64)` is 6.4e-05 d and `rnd(0.004066/32)` is 0.000127 d (`parflow_host.py:73`).
+- In each twin, the source over the 19 sump top cells integrates over the chunk to exactly minus that twin's starting sump pond:
+  −9.891864 L (H16′) and −9.891753 L (H32′). The rest of the field integrates to +3.920874 and +3.920962 L. The source difference is
+  +0.000111 L (the pond-removal part) and +0.000087 L (the rest), with an L1 volume of 0.000219 L.
+- In S32F16, each sump cell's starting pond plus its imposed removal ranges from −7.8e-06 to −3.7e-06 L, in total −0.000111 L.
+- `_meter_chunk` computes `tables_equal` against `src_dir` whatever `gates` and `booked` are; with `gates` it reads the reference's
+  dump 1 as its end state (`w4b2k.py:450-468`). `_w_meter` turns the gates on whenever s = 1 (`w4b2m.py:147`).
+
+### 9-1 The facts, corrected (review §1)
+
+- **F1:** "reads a missing end state as no pond" means unread (null), not 0 L.
+- **F3:** layer numbers are zero-based (layer 47 is the top).
+- **F4:** the source field has two parts: the removal of the twin's own starting sump pond (on the 19 sump top cells), and the
+  subsurface exchange (the rest). Its difference is +0.000111 L and +0.000087 L in these two parts.
+- **F5:** the growth and clamp rule sets the first **proposed** step. A failed solve could reduce it, so the first **accepted** step is
+  read, not assumed.
+- **F7:** after the clamp, the coupled builder rounds the seed to the base unit (1e-6 d) before it writes the deck. So the archived
+  seeds are 0.000205 d (from the carried 0.0002050766 d) and 1.7e-05 d (from 1.74e-05 d).
+
+### 9-2 What the factors are (review §2)
+
+- **I is the archived seed scaled with the cap.** At a fixed cap it changes only `InitialStep`, a clean intervention. It decomposes
+  W4b-2m's observed equal-cap gap, keeping its identity controls. It is **not** a test of M41′'s seed rule.
+- **At C32, I16 is equivalent to starting at the cap** (any seed ≥ cap/1.3 gives the same first proposed step). So C32 contrasts
+  starting at the cap with growing from the rounded shortened-remainder seed.
+- **C64 is half the archived C32 cap**, not K′'s cap. K′'s coupled cap would be `rnd(0.004066/64)` = 6.4e-05 d. With each twin's
+  archived carry held fixed, M41′ would give seeds of 6.4e-05 d (from H16′'s) and 1.7e-05 d (from H32′'s) at that cap, not this
+  package's 5.125e-05 and 8.5e-06 d. Those counterfactual seeds are not predictions of K′'s carries.
+- A seed-rule intervention is a separate registration. It would compare the rounded carried-remainder seed with a stated
+  alternative (for example the cap, or the last full step) at the actual rounded coupled cap.
+
+### 9-3 Crossing S and F (review §3)
+
+- A crossed cell is an intervention on archived inputs, not a self-consistent alternative coupled chunk. The pond removal in F
+  belongs to F's twin, so S32F16 removes about 0.00011 L more than S32's starting pond, and S16F32 about as much less. Recomputing F
+  from S would destroy the crossing, so F is not recomputed.
+- **F is the whole archived source field:** the pond removal and the subsurface exchange together. "Forcing-led" does not mean
+  network-led or radial-exchange-led.
+- **Reported per cell:** the rowwise imposed removal minus the starting pond, and any sump cell that dries out (pond zero at some
+  step).
+- Crossed cells are not gated against the coupled drain policy or the ledger.
+- No other chunk-start state escapes the design. ParFlow computes the saturation from the pressure (`solver_richards.c:1418`). Both
+  decks have `StartTime` 0, `StartCount` 0, `StopTime` 0.004066 and one rank. The pond is the positive top pressure.
+
+### 9-4 The construction and the input manifest (review §4)
+
+For every cell, before its launch:
+1. A manifest: the deck and exactly the eight named PFB inputs, each with its `.dist`. "No other file is staged" means this
+   manifest before the launch.
+2. Each input's sha256 equals an independently selected reference: the S twin's start file, the F twin's source file, and the fixed
+   inputs of both twins.
+3. A cell that fails a manifest or hash check is not launched, and it reads "incomplete (D)".
+
+After its run:
+4. `press.00000` equals the selected S array exactly.
+5. The start and end arrays have the domain's shape and are finite; the 19 row quantities are present and finite.
+6. The applied source is reconciled with the staged F field and the step durations (the meter's `dt_vs_evaptranssum`).
+
+The deck is built as `replay_db(D_I, 1, sd)[0]` (the function returns the deck and its changes) and written with `write_db`.
+
+### 9-5 The adapter contract (review §5)
+
+- The crossed inputs are staged explicitly from the two twins. `replay_db` and `write_db` are reused; `stage_replay` and `w_set` are
+  not, because each stages from one directory.
+- `_meter_chunk` runs with `gates=True` only for C32's S32F32I32, against H32′'s archive, as W4b-2m's W32 s=1. Every other cell runs
+  with `gates=False, booked=False`. `_w_meter` is not used, because it ties the gates to s = 1.
+- The inherited `tables_equal` (against the original twin) is descriptive only. It is expected to be false in the changed cells.
+- The four corner identities are this package's own check against each W4b-2m replay: its final dump index (not dump 1) and its
+  own step table.
+- The record keeps each cell's step table and the meter arrays the reporting needs.
+- Shared helpers are not modified to hide these differences.
+
+### 9-6 The reading (review §6; §3.4's wording amended, its rule unchanged)
+
+- **"X-led"** means average main-effect leadership under this screen. It does not mean that X has the same effect in every corner.
+- **Reported beside the state:**
+  - each factor's four conditional effects (its change at each fixed level of the other two), with any sign reversal;
+  - the four terms that sum to G (E_S, E_F, E_I, E_SFI), apart from the three two-way interactions;
+  - the signed shares, which can be negative or above 1.
+- **"No gap" is renamed "no diagonal gap".** It is a chosen numerical screen, not a statement that nothing responds. Here the identity
+  controls fix G near 0.0372814 L (C32) and 0.0120866 L (C64), so this state signals a provenance problem if it occurs.
+- **"Interacting"** means that some interaction in the response surface exceeds g/3. A two-way interaction can do so while it adds
+  nothing to G. **"Shared"** is the residual state; it can include cancellation and opposing effects.
+- **Boundaries:** the rule is evaluated on unrounded values, with "≥ (2/3) g" and "≤ (1/3) g" inclusive as registered. The tests
+  check values exactly at and one float either side of each boundary.
+
+### 9-7 The responses and the reporting (review §7)
+
+- The primary response stays the total sump pond at elapsed time 0.004066 d (the chunk's end). The rowwise and trajectory reports
+  qualify its interpretation; they do not replace it.
+- **The drain-down:** times are elapsed from the replay's zero; the absolute coupled time (0.249984 d at the start) is reported
+  apart. Frame 0 is included. Each cell's pond is interpolated onto the common times first, then the contrasts are formed. The
+  accepted times must be strictly increasing and complete; a common time outside a cell's bracket is unread, never extrapolated.
+- **Rowwise:** the endpoint contrasts per row, and any row whose contrast has the opposite sign to the total.
+- **Across caps:** the C64 values describe the combined cap and seed scaling of this design, not a cap-only sensitivity or
+  convergence. The signed ratio of each effect (C64 over C32) is reported apart from P8's magnitude ratio. A ratio is unread when its
+  denominator is below 1e-9 L in magnitude. A ratio near zero from cancellation or a sign change is reported as such, not as an
+  improvement.
+
+### 9-8 Completeness, fail closed (review §8; §3.2 made explicit)
+
+**A cell is complete** only when every predicate below holds; a missing piece of evidence makes it incomplete, with its reason:
+1. its factor tuple is one of the 16 expected, and no other record has the same tuple;
+2. the manifest, hash and deck gates pass (§3.1, §9-4);
+3. the child returned 0 and was not capped;
+4. the reconstructed step clock reaches the stop time (0.004066 d) and the dumps cover every accepted step, 0 to N;
+5. the meter ran without an exception;
+6. the norm gate passes (mapped histories, clock, coverage, finite norms, the L2 reconstruction and the stopping max norm). Failed
+   attempts followed by valid accepted steps are allowed, and they stay visible in the record;
+7. the end sump pond and the 19 row quantities are present and finite;
+8. the cell launched before the deadline.
+
+**A cap is complete** when its 8 distinct cells are complete and its two identity controls hold. If an identity control fails, the
+cap is incomplete and nothing in it is attributed; the cause is diagnosed, and "exact" is not relaxed.
+
+**The deadline** is a launch deadline, not a hard stage cap: no cell launches after 10 min from X's start; each child is capped at
+min(600 s, the time left); the clock is read before each launch and after each meter. The meter runs in process (about 1 s per
+cell) and is not hard-bounded. C32 runs before C64. If C64 meets the deadline, C32's complete evidence stands and C64 is incomplete.
+X's JSON is written in every case.
+
+The meter and the norm gate establish the numerical consistency of these prescribed-input solves. They do not establish coupled
+admissibility or solution accuracy, and no coupled acceptance suite applies.
+
+### 9-9 The predictions' scoring (review §9; §3.7's scoring made explicit)
+
+- **P1** reads the first B record after the build (not the tests' intended failures before the code).
+- **P2** has one clause per identity control and per check (deck, inputs, step table, end pressure, pond; M-I1 and M-I2 at C32's
+  S32F32I32).
+- **P3** needs a complete C32; **P7** a complete C64.
+- **P4–P6** need valid effects at C32. P5 has two clauses (E_S, E_F); P6 has four (E_SF, E_SI, E_FI, E_SFI).
+- **P8** needs valid effects at both caps and a denominator of at least 1e-9 L.
+- Missing or invalid evidence makes a clause unread, never a miss or a zero. A readable miss stays a miss when another clause is
+  unread.
+- **The reasoning given for P3, P5 and P8 is heuristic**, not a bound:
+  - The shrinking diagonal gap combines S, F, I and their interactions, so it does not single out the seed.
+  - The small R differences do not bound the S effect.
+  - The small source totals do not bound a nonlinear F effect.
+  - P8 uses G's ratio for the unknown ratio of E_I.
+- P2 is a reproducibility prediction for archived controls, not a new scientific test.
+
+### 9-10 What each reading supports (review §10; replaces §5's table)
+
+| C32 reading | what it supports | next (each its own registration; Arik's call) |
+|---|---|---|
+| seed-led | the scaled seed leads, on average, under the endpoint screen for the frozen chunk-73 gap at equal cap. It does **not** show a startup effect in the 0.292 d coupled exceedance: the replays do not recompute the exchange, chunk 74's dry-out, the delivery or the later trench state | inspect the conditional effects and the drain-down first; then a seed-rule comparison if changing M41′ is the aim, or K′ with the rule unchanged, its actual seed and clock reported, and no scored 0.292 d expectation drawn from this test |
+| start-led | the full start pressure field leads under the screen. This does not identify which earlier process made that state, and it does not exclude a local seed sensitivity | K′ as the joint coupled test; a spatial or state-localization probe is a separate option |
+| forcing-led | the whole archived source field leads | first separate the pond removal from the subsurface exchange, before any network or radial follow-up |
+| interacting or shared | no factor meets the average-leadership screen, or a response-surface interaction exceeds g/3. This does not show that no single mechanism matters | examine the conditional effects and any cancellation before choosing a follow-up |
+| no diagonal gap | a generic state, effectively excluded here by the identity controls | investigate the provenance |
+| incomplete | no attribution | resolve the specific failure; keep the readable evidence apart |
+
+**The order stays:** this amended local test → its archive reading → a separately registered next experiment or K′. M41′ is not
+changed before a K′ meant to confirm the existing candidate. Before K′ is used as a qualified setting, a tolerance check at the
+finest setting is registered (the W4b-2m record §8.5).
+
+### 9-11 The tests (amended before the code; review §11)
+
+The tests check the contracts above, not only agreement between the code and its own helpers. U1–U9 keep their subjects and add:
+- **U1 construction:** expected seeds and caps given independently (not computed by the code under test); all 16 cells distinct;
+  missing, duplicate, mislabelled and extra cells; a wrong `.dist`; an unexpected file name in the deck; a crossed-only S/F swap; no
+  launch after a failed input gate.
+- **U3 identity:** the W reference's end selected by its final dump index, not `00001`; the corner mapping given independently; M-I1
+  and M-I2 failure cases; one control failing makes its cap incomplete.
+- **New: meter integration** (in U3): a crossed I32 cell at C32 does not get the s = 1 identity gates; the expected inequality of
+  `tables_equal` does not fail a crossed cell; the source is read from the staged directory; the ledger rows do not validate changed
+  cells.
+- **New: completeness** (in U2 or U8): return code 0 without stop-time coverage; a missing start, end or intermediate dump; a wrong
+  row shape; null, NaN or infinite quantities; a failed history mapping, clock or norm rebuild; a meter exception after a successful
+  child.
+- **U4–U5 reading:** two-way interactions that cancel in G; a negative G; opposing main effects; a tiny or zero G with large effects;
+  a conditional sign reversal under a leading average; the exact thresholds and the adjacent floats.
+- **U8–U9 reporting and scoring:** the elapsed-time alignment; a common time without a bracket; the exact endpoint; a zero or
+  near-zero ratio denominator; a sign reversal across caps; partial prediction evidence; a miss that persists beside an unread
+  clause.
+- **U6–U7 conduct and deadline:** power read for each replay launch; the child's effective environment recorded; staging, meters and
+  exceptions consume the same deadline; a C64 deadline does not erase valid C32 evidence; the process-group kill shown on a
+  descendant (a grandchild process), not only the shell parent.
+
+### 9-12 Conduct, provenance and costs (review §12)
+
+- **Per replay launch:** `pmset -g batt` before and after; the resolved command; the executable's path and sha256 (resolved as the
+  launcher resolves it, with `PARFLOW_DIR` defaulted); the child's effective thread environment (`OMP_NUM_THREADS=1`); the
+  factor-to-file manifest with the reference hashes; the build revision; calendar timestamps and monotonic durations apart.
+- **B is bound to the launched code:** X refuses to launch unless git HEAD and the run path's status equal B's record.
+- Partial, failed or deadline evidence is saved without overwriting earlier records.
+- **Disk:** the per-step dumps take about 0.5 GB for the 16 cells (W16/s2 is about 21 MB, W32/s2 about 41 MB).
+- The estimates in §4 stand: B ≈ 4 min, X ≈ 1 min, EX < 1 min.
