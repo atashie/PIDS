@@ -18,6 +18,11 @@ beyond §8-1. Both caps complete, all four identity controls hold. C32 and C64 b
 (+0.0372291 of 0.0372814 L) and 0.9956 at C64 (+0.0120332 of 0.0120866 L); |E_S| and |E_F| ≤ 1.2e-04 L; every interaction
 < 5e-08 L. P1–P8 all hit.
 
+**Review integrated 2026-11-05** (record §9; `validation/sanity/W4b-2x_critical_review__2026-11-05.md`, untracked): accept with
+corrections, both readings and all eight hits kept. Tests U10–U15 (`e8ba96c`), code `b516f89` (the launch deadline read just before
+each launch; P1 unread without a pass flag; `--stage review`). The carry audit: H32′'s seed is at the cap in 3 of 80 chunks, H16′'s in
+64; in chunk 74 the roles reverse. This registration is not changed.
+
 **Label.** W4b-2x ("the crossed test").
 
 **The question.** At equal host MaxStep, H16′'s and H32′'s chunk 73 leave different sump ponds at the chunk's end. At MaxStep

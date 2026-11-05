@@ -12,6 +12,12 @@ directories each), `W4b2x_EX.json`, `W4b2x_gates.json`, and the four stage logs.
 H32′'s run directories, ledgers and decks) and `~/parflow-runs/w4b2m/` (`W32/`, `W16/`, `W4b2m_W.json`). Every number below is read
 from these files.
 
+**Review.** Codex's review of the landed package (2026-11-05, `W4b-2x_critical_review__2026-11-05.md`, at `24b1cfa`, untracked)
+recommends **accept with corrections**, retaining both "seed-led" readings and all eight hits. It reproduces every registered reading
+from the archive. It is integrated in §9: corrections marked in place ("Review 2026-11-05", the original wording kept); a launch
+deadline gap and a scoring hole fixed (tests U10–U15 first, `e8ba96c`; code `b516f89`); and an archive-only supplement
+(`W4b2x_review.json`, `--stage review`) that holds every number §9 adds. No reading, category or prediction changed.
+
 Units: volumes in L; times in d unless marked s. Level labels 16 and 32 name the twin that a value comes from, not a cap. C32 is
 MaxStep 0.000127 d; C64 is 6.35e-05 d (half of C32, not K′'s cap, §9-2). y is a cell's end sump pond. g = |G|.
 
@@ -33,13 +39,25 @@ Predictions: **P1–P8 all hit** (§6). None is a miss and none is not scoreable
 - **The response is additive in this design.** Each two-way and three-way interaction is below 5e-08 L. Each factor's four
   conditional effects agree within 1e-07 L, and none reverses sign. So the "average leadership" of §9-6 is, in this case,
   leadership in every corner.
+  - *Review 2026-11-05:* "the response is additive" is narrowed to **"approximately additive for the tested endpoint response"**. The
+    interactions are small but not zero, and the statement covers the end sump pond at these two levels only, not the trajectory or
+    the state. Leadership in every corner stands.
 - **The level I32 leaves more pond.** At C32, I16 starts at the cap (first accepted step 0.000127 d). I32 starts at 2.21e-05 d and
   grows by 1.3 per step. Its 8th step, at 0.00039 d, is the first at the cap. The I32 cells end with 0.0372 L more pond. At C64
   the first steps are 6.35e-05 d against 1.105e-05 d (the cap reached at 0.00019 d), and the difference is 0.0120 L.
+  - *Review 2026-11-05:* 0.00039 d and 0.00019 d are where I32's first capped step **begins**. That step runs from 0.0003886 to
+    0.0005156 d at C32 and from 0.0001943 to 0.0002578 d at C64 (§9.4). I also changes the whole growth ramp, the phase of the later
+    capped steps and the final shortened step. It does not isolate the first step.
 - **The seed effect is in place early, then carried.** At C32, E_I is 0.0399 L at 0.0005 d, 0.0375 L at 0.001 d and 0.0372 L at the
   end. From 0.001 d on it changes by less than 1 %. C64 has the same shape: 0.0127, 0.0121, 0.0120 L.
+  - *Review 2026-11-05:* kept as "the seed-associated endpoint difference is largely established early and changes little after
+    0.001 d" (by 0.69 % at C32 and 0.59 % at C64). These values are interpolated and descriptive. The raw accepted states show the
+    early separation without interpolation (§9.4).
 - **E_I shrinks with the cap; E_S and E_F do not.** E_I at C64 is 0.323 of its C32 value (G 0.324). E_S's ratio is 0.981 and E_F's
   is 0.999.
+  - *Review 2026-11-05:* all three magnitudes decrease. The supported statement: under this joint cap and seed scaling, **E_I
+    decreases substantially, while E_S and E_F stay nearly unchanged**. The apparent exponent −log2(0.323) = 1.63 is a review
+    diagnostic for the difference between two startup schedules over two settings. It is not an order of either solution's error (§9-7).
 
 **What it does not establish** (§9-10).
 - **Not a startup effect in the 0.292 d coupled exceedance.** The replays do not recompute the exchange, chunk 74's dry-out, the
@@ -48,10 +66,18 @@ Predictions: **P1–P8 all hit** (§6). None is a miss and none is not scoreable
   cap, so C32 contrasts "start at the cap" with "grow from 2.21e-05 d". K′'s seeds at its own cap (6.4e-05 d) are not these.
 - **Not a cap-only sensitivity.** The C64 values describe this design's combined cap and seed scaling (§9-7).
 - **Not why a smaller first step leaves more pond** (§7). The drain-down shows when the difference forms, not its cause.
+  - *Review 2026-11-05:* still not shown. One hypothesis fits the archive: the pond's loss rate rises steeply during startup (§9.4), so
+    a large first implicit step can take more water than a ramp of small steps. That is a mechanism hypothesis, not a result. A larger
+    startup step leaving less pond and W4b-2m's W32 ladder rising as the cap shrinks are compatible. Neither shows which finite-step
+    result is closer to the solution.
 - **Not coupled admissibility or solution accuracy.** The meter and the norm gate establish the numerical consistency of these
   prescribed-input solves only (§9-8).
 - **The small effects are not resolved values.** E_S and E_F (6e-05 to 1.2e-04 L) are of the same order as each run's domain balance
   residual (2.3e-05 to 1.0e-04 L, §4). This record reads them only as small against G.
+  - *Review 2026-11-05:* replaced. A run's domain residual is not an error bar on the sump pond, nor on a paired contrast between runs
+    with the same step tables. The S and F contrasts of the residual itself are at most 1.1e-06 L (§9.4). The supported statement:
+    **E_S and E_F are reproducible signed differences of these numerical solves; their accuracy as continuum sensitivities has not
+    been established** by a paired tolerance or refinement study. They remain small against G.
 
 ## 1. Conduct
 
@@ -141,6 +167,9 @@ E_F grows steadily over the chunk. E_I and E_S are largest at the first time and
 
 *Not used (post hoc, my check):* contrasts at times inside the first 0.0005 d zig-zag, because the I16 and I32 cells step on different
 grids and are interpolated linearly between steps. I did not read them.
+- *Review 2026-11-05:* "because of interpolation" is too categorical, and 0.0005 d is not an accuracy boundary: the registered values
+  are interpolants too. The two clocks share only frame 0 and the end, so the raw accepted states are compared instead (§9.4). They
+  show the early separation, and the steep rise of the loss rate explains why interpolation zig-zags there.
 
 **Rowwise** (the 19 sump rows at the end):
 - E_I is positive in every row: 0.00055 L (row 0) rising to 0.00232 L (row 18) at C32; 0.00020 to 0.00073 L at C64.
@@ -173,6 +202,9 @@ its size.
 - The Newton iterations per cell are 113–117 (C32 I16), 123–124 (C32 I32), 199–200 (C64 I16) and 204–205 (C64 I32).
 - `tables_equal` against the I twin is descriptive only (§9-5). It is true for the four C32 I32 cells, whose decks equal H32′'s
   booked deck, and false for the other 12. §9-5 expected false in all changed cells; the step table follows the deck, not S or F.
+  - *Review 2026-11-05:* the decks are not equal. H32′'s booked deck has 203 keys and the replay 206 (three print keys added,
+    `DumpInterval` −1). Their **time-step settings** match. With no failed attempt, the clock follows those settings, not S or F.
+    §9-5's expectation was mistaken; it was not a gate, and nothing failed.
 
 ## 5. What it feeds (each Arik's call; prereg §9-10, the "seed-led" row)
 
@@ -189,6 +221,9 @@ unchanged, its actual seed and clock reported, and no scored 0.292 d expectation
 - **The order stays** (§9-10): M41′ is not changed before a K′ meant to confirm the existing candidate. Before K′ is used as a
   qualified setting, a tolerance check at the finest setting is registered (the W4b-2m record §8.5).
 - A Codex review of this landed package is the usual step before either.
+
+*Review 2026-11-05:* done (§9). §9.5 replaces this list with the review's sequence: the carry audit (done, §9.4), then a frozen
+seed-rule comparison, then an explicit candidate decision; K′ with M41′ unchanged remains a valid alternative.
 
 ## 6. The predictions (`W4b2x_gates.json`; prereg §3.7, scored by clauses, §9-9)
 
@@ -214,6 +249,8 @@ unchanged, its actual seed and clock reported, and no scored 0.292 d expectation
 - **One driver error, found by the tests before any run:** a log line inside the meter's `try` read a key that a failed post-run
   gate leaves out, so it turned the missing key into a meter failure. The log line now sits outside the `try`.
 - No error was found in the runs or the readings.
+  - *Review 2026-11-05:* the runs and the readings stand. The review names more errors of mine: a launch deadline gap, two missing
+    tests, a scoring hole, and four statements in this record (§9.6).
 
 ## 8. Sources
 
@@ -224,3 +261,173 @@ unchanged, its actual seed and clock reported, and no scored 0.292 d expectation
   `6155096`), and W4b-2q's and W4b-2h's helpers, unchanged.
 - Tests in B: `network/tests/test_w4b2x.py` (19), `test_w4b2m.py` (14), `test_w4b2k.py` (19), `test_w4b2h.py` (16), `test_w4b2j.py`
   (18), all passed.
+- *Review 2026-11-05:* the review integration: tests `e8ba96c` (U10–U15), code `b516f89` (`x_run`'s deadline read,
+  `score_predictions`' P1, `retry_of`, `carry_seed`, `chunk_audit`, `carry_audit`, `common_times`, `step_rates`, `level_mean`,
+  `contrasts`, `deck_diff`, `_early`, `stage_review`); `W4b2x_review.json`; the host's carry rule in
+  `network/pids_network/sidecar/parflow_host.py` (`run_chunk`, `ladder_settings`, `build_host_run`).
+
+## 9. Codex review integration (2026-11-05)
+
+Codex reviewed the landed package at `24b1cfa` (`validation/sanity/W4b-2x_critical_review__2026-11-05.md`, untracked), launched on
+Arik's "launch a codex review of this result". Its recommendation: "Accept with corrections. Retain both 'seed-led' readings and all
+eight prediction hits." Arik's call: "integrate it" (2026-11-05).
+
+### 9.1 What the review confirms
+
+- **The numerical reading reproduces.** Codex rebuilt the 16 meters and stopping norms (808 accepted steps) and reproduced EX and
+  summary in memory. Every end pond, effect, identity clause and score matches the archive and the record.
+- **The interventions are clean as built.** At a fixed cap, the I16 and I32 decks differ only in `TimeStep.InitialStep`. S and F
+  change only the contents of the start and source files. The six fixed PFBs and all eight `.dist` files are byte-identical between
+  the twins (each `.dist` holds `0`). All 256 staged hash instances agree with their twins, and each deck is exactly
+  `replay_db(D_I, 1, sd)[0]` with `ResidualTol` 1e-9.
+- **The adapter is restricted correctly.** Only C32 S32F32I32 is gated, against H32′; every cell has `booked=False`. Codex metered a
+  changed C32 I32 cell with ledger objects that raise on any access, and it passed without touching them.
+- **Completeness and conduct stand.** All eight predicates hold for every cell. AC power is stored at every read; B and X record HEAD
+  `dbb5f7b`; one executable hash; `OMP_NUM_THREADS=1` in each child.
+- **The eight hits are honest**, and the U4 correction touches no prediction rule. The post hoc arithmetic of §4 is sound and
+  correctly labelled.
+
+### 9.2 Claims narrowed in place (marked "Review 2026-11-05")
+
+- §0: "additive" becomes "approximately additive for the tested endpoint response".
+- §0: the interval of I32's first capped step, its beginning and its end.
+- §0: "in place early, then carried" is kept, with the interpolation caveat and the raw evidence.
+- §0: "E_I shrinks with the cap; E_S and E_F do not" becomes "E_I decreases substantially; E_S and E_F stay nearly unchanged".
+- §0: one hypothesis for why a large first step drains more, labelled as a hypothesis.
+- §0: the small effects' uncertainty argument is replaced.
+- §4: the early-value exclusion gives way to the raw accepted states; `tables_equal`'s "decks equal" becomes "time-step settings
+  match".
+- §5 and §7 point to §9.5 and §9.6.
+
+### 9.3 The code fixes and the supplement
+
+- **Tests first** (`e8ba96c`). U10 (the deadline), U13 (P1), the two U14 tests (the carry audit) and U15 (the review helpers) fail
+  before the code. U11 (a failed deck or input gate driven through X's loop) and U12 (both floats at every reading boundary) pass at
+  once: they add the coverage the review asked for, of behaviour that was already correct.
+- **Code** (`b516f89`):
+  - `x_run` reads the clock again after the power read, the executable hash and the git call, just before the launch. The child's
+    allowance and the recorded time left come from that read, and a cell past the deadline there is not launched.
+  - `score_predictions` leaves P1 unread when B holds no boolean `all_pass`.
+  - `--stage review` writes `W4b2x_review.json`: the landed readings re-read; the raw early histories and the first capped step; the
+    residual contrasts; the C32 I32 decks against H32′'s booked deck; the carry audit.
+- **The five B suites:** 93 passed (`test_w4b2x.py` 26, `test_w4b2m.py` 14, `test_w4b2k.py` 19, `test_w4b2h.py` 16, `test_w4b2j.py`
+  18). No shared code changed. The landed B record is not rewritten.
+- **The landed X ran under the old deadline code.** Its 28.8 s never came near the deadline (the child allowances were 573–600 s),
+  so no landed value depends on the gap.
+- **The review stage** (14:49, archive only, AC power, nothing launched) re-reads both caps as "seed-led" with the same effects and
+  the same eight hits: **the landed readings are unchanged.**
+
+### 9.4 The review's diagnostics, read from the archive (`W4b2x_review.json`; post hoc, gating nothing)
+
+**The raw early histories** (the S/F-mean pond at accepted states, no interpolation). At each cap the I16 and I32 clocks share only
+frame 0 and the end, 0.004066 d. The four S/F cells at one seed level share one clock.
+
+| cap | I16: t (d), pond (L) | I32: the next accepted state, t (d), pond (L) | I32 − I16 |
+|---|---|---|---|
+| C32 | 0.000127, 9.773866 | 0.000137, 9.795999 | +0.0221 |
+| C32 | 0.000381, 9.333958 | 0.000389, 9.360731 | +0.0268 |
+| C64 | 6.35e-05, 9.857076 | 6.84e-05, 9.864105 | +0.0070 |
+| C64 | 0.0001905, 9.713775 | 0.0001943, 9.724000 | +0.0102 |
+
+In each pair the I32 state is later and still holds more pond. Every sampled pond falls strictly. If it also falls between accepted
+states (an assumption about the reconstruction), the excess at I16's time is at least the value shown.
+
+**The loss rates** (the mean over each accepted step, L/d, S/F mean):
+- C32 I16 (steps of 0.000127 d): 929, 1,533, 1,931, 2,172, …
+- C32 I32: 239, 465, 729, 1,029, 1,354, 1,683, 1,985 over the seven ramp steps, then 2,202 on its first capped step.
+- C64 I16: 547, 959, 1,298, 1,575, …; C64 I32: 148, 268, 416, 596, 810, 1,058, 1,334, then 1,604.
+- By 0.001 d all four are near 2,430 L/d. For reference (arithmetic): the imposed sump-top removal is 9.891864 L over 0.004066 d,
+  2,433 L/d.
+
+The rate rises steeply over the first 0.0005 d. Straight-line interpolation between unequal steps there can make the contrasts
+zig-zag.
+
+**I32's first capped step** is step 8 at both caps: from 0.0003885807 to 0.0005155807 d at C32, and from 0.0001942904 to
+0.0002577904 d at C64.
+
+**The balance residual's contrasts** (`resid_ss_meter`, L):
+
+| | C32 | C64 |
+|---|---|---|
+| S contrast | −4.13e-08 | −5.20e-07 |
+| F contrast | −3.5e-10 | +2.49e-08 |
+| largest conditional S difference | 6.36e-08 | 1.10e-06 |
+| largest conditional F difference | 9.6e-09 | 1.96e-07 |
+| I contrast | +2.96e-06 | +8.60e-06 |
+
+The meter region's closure contrasts (`c_R`) are 1.1e-07 L or less. All of these are far below E_S and E_F. They do not bound the
+pond's error.
+
+**The C32 I32 decks against H32′'s booked chunk-73 deck:** 206 keys against 203. The replay adds `Solver.PrintQxOverland`,
+`Solver.PrintQyOverland` and `Solver.PrintVelocities`, and changes `TimingInfo.DumpInterval` from 0.004066 to −1. Every `TimeStep`
+key is equal, and `tables_equal` is true for all four.
+
+**The carry audit** (every booked chunk of each twin: its clock, and its written seed against the host's carry rule applied to the
+previous booked chunk's log):
+
+| | H16′ | H32′ |
+|---|---|---|
+| booked chunks; accepted steps | 80; 1,360 | 80; 2,723 |
+| seed equal to the cap | 64 | 3 |
+| first accepted step equal to the cap | 66 | 9 |
+| last step shorter than the controller's next proposal | 17 | 80 |
+| seeds reconciled with the carry rule | 80 | 80 |
+| dump retries | 0 | 1 (chunk 76) |
+
+Chunks 72–74 (d):
+
+| chunk | twin | seed | cap | first step | last step | steps |
+|---|---|---|---|---|---|---|
+| 72 | H16′ | 1.2e-05 | 0.000217 | 1.56e-05 | 0.0002050766 | 23 |
+| 72 | H32′ | 8.2e-05 | 0.000108 | 0.0001066 | 1.74e-05 | 33 |
+| 73 | H16′ | 0.000205 | 0.000254 | 0.000254 | 2e-06 | 17 |
+| 73 | H32′ | 1.7e-05 | 0.000127 | 2.21e-05 | 0.0001214193 | 36 |
+| 74 | H16′ | 2e-06 | 0.001302 | 2.6e-06 | 0.0005133933 | 37 |
+| 74 | H32′ | 0.000121 | 0.000651 | 0.0001573 | 0.0005984765 | 35 |
+
+- Each chunk carries the previous booked chunk's **last accepted step**, clamped and rounded (and reduced on a dump retry). That step
+  is not always a shortened one: in H16′ only 17 of 80 chunks end on a step shorter than the controller's proposal.
+- **In chunk 74 the roles reverse.** H16′'s chunk 73 ends on a 2e-06 d remainder, so H16′ starts chunk 74 from a 2e-06 d seed at a
+  cap of 0.001302 d. H32′ starts from 0.000121 d at 0.000651 d. This does not show a chunk-74 solution effect. It does show that an
+  account of the later coupled response from chunk 73 alone is not enough.
+
+### 9.5 The next step (replaces §5's list; each Arik's call)
+
+The review's sequence, which I adopt: **the carry audit (§9.4, done) → register a frozen seed-rule comparison → make the candidate
+decision explicit.** K′ with M41′ unchanged remains a valid registered alternative for confirming the existing candidate.
+
+- A seed-rule comparison on frozen replays does not change M41′, so it keeps §9-10's order. K′ changes the cap and regenerates the
+  carried remainders through its own coupled history, so it cannot isolate the rule.
+- An unchanged K′ is not a flawed confirmation: there the carry rule is part of the candidate. If K′ comes first, its registration
+  states that purpose and draws no scored 0.292 d expectation from this test.
+- **The seed-rule registration states:**
+  1. the question: diagnose the existing rule, compare candidate rules, or confirm the existing coupled candidate;
+  2. the exact algorithms: the carry source, the clamp order, the base-unit rounding, the growth, the minimum step, the terminal
+     clipping and the retry treatment, with "last full step" defined operationally;
+  3. the actual rounded caps, including 6.4e-05 d for chunk 73 at /64 (not this package's 6.35e-05 d);
+  4. controlled comparisons: rules at the same cap with frozen S and F; if the caps also change, a design that separates the rule and
+     cap effects. An archived carry held fixed is a counterfactual, not a prediction of K′'s carry;
+  5. identity and validity: unchanged controls, exact provenance, complete clocks and dumps, rebuilt norms, and no coupled-ledger gate
+     on changed frozen cells;
+  6. responses and decisions: the end pond, the raw startup histories, the row quantities, the balances and the pressure
+     differences, with criteria for choosing a rule stated in advance. A smaller remainder alone is not evidence of greater accuracy;
+  7. coupled follow-through: every chunk's clock reported, the established acceptance, meter and OBS requirements, and the
+     finest-setting tolerance check before qualification.
+- Chunk 74 is examined as well as chunk 73 before the diagnostic cases are chosen.
+- **Not changed by this package:** W4b-2k's 37 host′ exceedances at 0.292 d remain exceedances. W4b-2m's 0.062 b projection remains
+  a conditional reference calculation; its alternative-family value near 0.160 b remains a warning about that dependence, not a
+  competing forecast.
+
+### 9.6 Errors of mine (in addition to §7)
+
+- **The deadline gap in `x_run`.** The time left was read before the power read, the executable hash and the git call, and not
+  again before the launch, so `before_deadline` was set without a check. Fixed in `b516f89`; no landed value depends on it.
+- **Two promised tests were missing:** a failed input gate driven through `x_run`, and the inside neighbour at each reading boundary
+  (§9-11). Added as U11 and U12.
+- **The P1 scoring hole:** a B record without `all_pass` scored P1 as a miss instead of unread. Fixed.
+- **"Decks equal H32′'s booked deck"** (§4) was wrong; their time-step settings are equal.
+- **The startup time:** I gave the beginning of I32's first capped step as the time the cap was reached, without its end.
+- **The small-effect argument:** I compared paired contrasts with each run's absolute domain residual, which is not their error bar.
+- **The early values:** I set them aside as interpolation artefacts, where the raw accepted states carry usable evidence.
+- **In my review prompt (not in this record):** "every chunk's seed carries the previous chunk's shortened last step". The carry is
+  the last accepted step, which need not be shortened.
