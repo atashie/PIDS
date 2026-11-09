@@ -9,7 +9,13 @@ records; no ParFlow run. U1-U9 and the two integration tests were written before
 
 U11-U15 (the integration of Codex's landed review, 2026-11-09) were written before their code: the premise needs every clock and every
 equivalence read (U11, also on the synthetic archive), the qualifier and nonfinite evidence (U12), a failed gate and a deadline-capped
-child through the new loop (U13), the inside neighbour at each reading boundary (U14), and A's start time (U15)."""
+child through the new loop (U13), the inside neighbour at each reading boundary (U14), and A's start time (U15).
+
+U16-U17 (the integration of Codex's second landed review, 2026-11-09, `W4b-2y_critical_review__2026-11-09.md`; the first is kept as
+`W4b-2y_critical_review_first__2026-11-09.md`) were written before their code: a failed identity control makes the prediction clauses
+that depend on it unread, from a populated EX record (U16, second review §4.2); X refuses a changed or missing archive input of A's, an A
+without input hashes, or a changed driver, with HEAD and the run path's status unchanged (U17, second review §5). U8's fake A now records
+one input hash, because X refuses an A without them."""
 import json
 import os
 import sys
@@ -666,7 +672,12 @@ def test_U8_A_needs_B_X_needs_A_and_their_code_EX_needs_X_battery_refused_main_f
     _fake_inputs(m, monkeypatch)
     runs = []
     monkeypatch.setattr(m, "x_run", lambda *a, **kw: runs.append(kw.get("deviation")) or ([], dict(deadline_hit=False, errors=[])))
-    monkeypatch.setattr(m, "a_compute", lambda log=print: dict(A1=dict(pass_=True), A2=dict(pass_=True), A3=dict(pass_=True)))
+    srck = tmp_path / "k" / "H32p"
+    srck.mkdir(parents=True)
+    (srck / "c0073r2a0.pfidb").write_text("booked")
+    monkeypatch.setattr(m, "SRC_K", str(tmp_path / "k"))
+    inp = {"H32p/c0073r2a0.pfidb": m._sha(str(srck / "c0073r2a0.pfidb"))}
+    monkeypatch.setattr(m, "a_compute", lambda log=print: dict(A1=dict(pass_=True), A2=dict(pass_=True), A3=dict(pass_=True), inputs=dict(inp)))
     out = str(tmp_path / "o")
     os.makedirs(out)
     with pytest.raises(SystemExit, match="B"):
@@ -1104,3 +1115,116 @@ def test_U15_A_records_its_start_before_it_computes(tmp_path, monkeypatch):
     m.stage_A(out, log=quiet)
     A = json.load(open(os.path.join(out, "W4b2y_A.json")))
     assert A["started_at"] == "2026-11-09T11:21:04" and A["ended_at"] == "2026-11-09T11:21:05"
+
+
+# ---- U16-U17: the integration of Codex's second landed review (2026-11-09), written before their code -----------------------------------
+def _fail_booked(root, twin, chunk):
+    """A control's booked end pressure changed, so its end-pressure clause fails."""
+    from pids_network.sidecar.pfb import write_pfb
+    write_pfb(str(root / "k" / twin / f"{NAMES[chunk]}.out.press.00001.pfb"), np.full((2, 1, 2), 9.0), 0.25, 0.2, 0.0625)
+
+
+def test_U16_a_failed_control_makes_the_clauses_that_depend_on_it_unread(tmp_path, monkeypatch):
+    """Second review §4.2, prereg §13-10 ("invalid controls ... make the dependent clauses unread"): a clause at (chunk, twin) needs that
+    twin's identity control at that chunk; P8's qualifier and R0's screen need both chunk-73 controls. The readable clock and identity
+    findings stay scored (P3 a miss, P4 a hit). From a populated EX record: the synthetic archive with one booked end state changed."""
+    m = _m()
+    out = _synthetic_archive(m, tmp_path / "a", monkeypatch)
+    _fail_booked(tmp_path / "a", "H16p", 74)
+    m.stage_EX(str(out), log=quiet)
+    EX = json.load(open(out / "W4b2y_EX.json"))
+    assert EX["identity"]["I74-16"]["pass_"] is False and EX["identity"]["I74-16"]["clauses"]["end_pressure"] is False
+    assert all(EX["identity"][lab]["pass_"] is True for lab in ("I73-32", "I74-32", "I73-16")) and EX["reading"]["state"] == "incomplete"
+    m.stage_summary(str(out), log=quiet)
+    G = json.load(open(out / "W4b2y_gates.json"))
+    P = G["predictions"]
+    assert P["P7"]["clauses"]["74 H16p E(/32) <= 0.008"] is None and P["P7"]["clauses"]["74 H16p E(/64) <= 0.008"] is None
+    assert P["P7"]["clauses"]["74 H32p E(/32) <= 0.008"] is True and P["P11"]["clauses"]["74 H16p"] is None
+    assert P["P11"]["clauses"]["73 H16p"] is True and P["P8"]["clauses"]["qualifier"] is True
+    assert G["hits"] == ["P1", "P2", "P4", "P5", "P6", "P9", "P10"] and G["misses"] == ["P3"] and G["not_scoreable"] == ["P7", "P8", "P11"]
+    out = _synthetic_archive(m, tmp_path / "b", monkeypatch)
+    _fail_booked(tmp_path / "b", "H16p", 73)
+    m.stage_EX(str(out), log=quiet)
+    m.stage_summary(str(out), log=quiet)
+    G = json.load(open(out / "W4b2y_gates.json"))
+    P = G["predictions"]
+    assert P["P5"]["clauses"]["73 H16p /32"] is None and P["P5"]["clauses"]["73 H32p /32"] is True
+    assert P["P6"]["clauses"]["73 H16p E(/32) in [0.03, 0.08]"] is None and P["P9"]["clauses"]["73 H16p eps_R2(/32) < -theta"] is None
+    assert P["P10"]["clauses"]["73 H16p"] is None and P["P10"]["clauses"]["73 H32p"] is True
+    assert P["P8"]["clauses"]["qualifier"] is None and P["P8"]["clauses"]["R0 passes the screen"] is None
+    assert G["hits"] == ["P1", "P2", "P4", "P7"] and G["misses"] == ["P3"]
+    assert G["not_scoreable"] == ["P5", "P6", "P8", "P9", "P10", "P11"]
+
+
+EX_REAL = os.path.expanduser("~/parflow-runs/w4b2y/W4b2y_EX.json")
+
+
+@pytest.mark.skipif(not os.path.exists(EX_REAL), reason="the W4b-2y archive is not on this machine")
+def test_integration_the_real_EX_record_with_I74_16_failed_scores_its_dependents_unread():
+    """Second review §4.2's own case: a copy of the landed EX record with I74-16's end-pressure identity failed and the reading made
+    incomplete. P3 is a miss; P7's and P11's H16' chunk-74 clauses are unread; the chunk-73 predictions keep their hits."""
+    m = _m()
+    EX = json.load(open(EX_REAL))
+    B = json.load(open(os.path.join(os.path.dirname(EX_REAL), "W4b2y_B.json")))
+    A = dict(gates={kk: dict(pass_=True) for kk in ("A1", "A2")})
+    EX["identity"]["I74-16"]["clauses"]["end_pressure"] = False
+    EX["identity"]["I74-16"]["pass_"] = False
+    EX["reading"] = dict(EX["reading"], state="incomplete", named=None, reason=None, R0_screen=None)
+    P = m.score_predictions(B, A, EX)
+    assert P["P3"]["hit"] is False and P["P4"]["hit"] is True
+    assert all(P[p]["hit"] is True for p in ("P5", "P6", "P9", "P10"))
+    assert P["P7"]["hit"] is None and P["P11"]["hit"] is None and P["P8"]["hit"] is None
+    assert P["P7"]["clauses"]["74 H16p E(/32) <= 0.008"] is None and P["P7"]["clauses"]["74 H32p E(/64) <= 0.008"] is True
+
+
+def test_U17_X_refuses_a_changed_archive_input_or_driver_with_HEAD_and_status_unchanged(tmp_path, monkeypatch):
+    """Second review §5, prereg §13-7: before X launches, every archive file A read must still have A's recorded sha256, A must have
+    recorded them, and the driver's sha256 must equal B's and A's. HEAD and the run path's status are the same in every case here."""
+    m = _m()
+    srck = tmp_path / "k"
+    (srck / "H32p").mkdir(parents=True)
+    f = srck / "H32p" / "c0073r2a0.pfidb"
+    f.write_text("booked")
+    monkeypatch.setattr(m, "SRC_K", str(srck))
+    prov = dict(git_head="abc", run_path_status=[], driver_sha256="d1")
+    monkeypatch.setattr(m, "provenance", lambda: dict(prov))
+    monkeypatch.setattr(m, "power", lambda: dict(source="AC", text="Now drawing from 'AC Power'", at="t"))
+    _fake_inputs(m, monkeypatch)
+    runs = []
+    monkeypatch.setattr(m, "x_run", lambda *a, **kw: runs.append(1) or ([], dict(deadline_hit=False, errors=[])))
+    inp = {"H32p/c0073r2a0.pfidb": m._sha(str(f))}
+    gates = dict(A1=dict(pass_=True), A2=dict(pass_=True))
+
+    def setup(tag, inputs=inp, a_prov=prov, b_prov=prov):
+        o = str(tmp_path / tag)
+        I._jw(o, "W4b2y_B", dict(all_pass=True, provenance=b_prov))
+        A = dict(gates=gates, provenance=a_prov)
+        if inputs is not None:
+            A["inputs"] = dict(inputs)
+        I._jw(o, "W4b2y_A", A)
+        return o
+    assert m.input_binding(dict(inputs=inp)) == dict(pass_=True, n=1, changed=[], missing=[])
+    assert m.input_binding(dict(inputs={}))["pass_"] is False and m.input_binding({})["pass_"] is False
+    f.write_text("altered")                                                                   # an archive file changed after A
+    assert m.input_binding(dict(inputs=inp)) == dict(pass_=False, n=1, changed=["H32p/c0073r2a0.pfidb"], missing=[])
+    o = setup("changed")
+    with pytest.raises(SystemExit, match="archive input"):
+        m.stage_X(o, log=quiet)
+    f.write_text("booked")
+    o = setup("missing", inputs=dict(inp, **{"H32p/c0074r3a0.pfidb": "0" * 64}))
+    with pytest.raises(SystemExit, match="archive input"):
+        m.stage_X(o, log=quiet)
+    o = setup("none", inputs=None)
+    with pytest.raises(SystemExit, match="archive input"):
+        m.stage_X(o, log=quiet)
+    o = setup("driverB", b_prov=dict(prov, driver_sha256="d0"))
+    with pytest.raises(SystemExit, match="driver"):
+        m.stage_X(o, log=quiet)
+    o = setup("driverA", a_prov=dict(prov, driver_sha256="d0"))
+    with pytest.raises(SystemExit, match="driver"):
+        m.stage_X(o, log=quiet)
+    assert runs == [] and not any((tmp_path / t / "W4b2y_X.json").exists() for t in ("changed", "missing", "none", "driverB", "driverA"))
+    o = setup("ok")
+    m.stage_X(o, log=quiet)
+    X = json.load(open(os.path.join(o, "W4b2y_X.json")))
+    assert runs == [1] and X["input_binding"] == dict(pass_=True, n=1, changed=[], missing=[])
