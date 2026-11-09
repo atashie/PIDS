@@ -14,6 +14,11 @@ for Arik's call: build as registered, or a Codex prereg review first. **[2026-11
 before the build on the Codex review of the registration** (`validation/sanity/W4b-2y_prereg_critical_review__2026-11-06.md`,
 untracked; §13). Where §13 and §0–§12 differ, §13 governs.
 
+**Landed 2026-11-09** (`validation/sanity/W4b-2y_seed_rule__2026-11-09.md`), all launches on AC power, no deviation beyond §12-1. A-I,
+A-II and A-III pass; all 104 cells complete; the four identity controls and the premise hold. The state is **"change the rule"**,
+naming **R3**, for the reason "R0 not admissible" (R0 passes the chunk-73 screen: ε −0.0114 / −0.0072 L, Φ +0.0043 L), with the
+qualifier "at the rule's predicted seeds". P1–P11 all hit.
+
 **Label.** W4b-2y ("the seed-rule test").
 
 **The question** (§9.5 point 1). This package compares candidate seed rules, with the existing rule as one of them. It is not a
