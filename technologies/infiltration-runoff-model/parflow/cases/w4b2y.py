@@ -116,7 +116,7 @@ START_KEY, SOURCE_KEY = x.START_KEY, x.SOURCE_KEY
 FIXED = x.FIXED
 TOLK = k.TOLK
 INSPECTION_BASE = "4fac9dd"                                        # F1, §13: the registration's inspection base
-STAGE_JSON = dict(B="W4b2y_B", A="W4b2y_A", X="W4b2y_X", EX="W4b2y_EX", summary="W4b2y_gates", review="W4b2y_review")
+STAGE_JSON = dict(B="W4b2y_B", A="W4b2y_A", X="W4b2y_X", EX="W4b2y_EX", summary="W4b2y_gates", review="W4b2y_review", review2="W4b2y_review2")
 RUN_PATH = x.RUN_PATH + ("parflow/cases/w4b2.py", "parflow/cases/w4b2c.py", "parflow/cases/w4b2y.py")
 TESTS = ("tests/test_w4b2y.py", "tests/test_w4b2x.py", "tests/test_w4b2m.py", "tests/test_w4b2k.py", "tests/test_w4b2h.py", "tests/test_w4b2j.py")
 QUAL_UNIFORM, QUAL_PREDICTED = "within θ over the sampled seed curve", "at the rule's predicted seeds"
@@ -952,7 +952,9 @@ def _num(v):
 
 def score_predictions(B, A, EX):
     """Clause by clause (W4b-2k §9-6, W4b-2x §9-9): a miss if any clause is a readable miss, a hit if every clause is a readable hit, else not
-    scoreable. Missing or invalid evidence makes a clause unread."""
+    scoreable. Missing or invalid evidence makes a clause unread: a nonfinite value, a missing curve, an unread state, and (second review
+    §4.2, §13-10) a failed or unread identity control. A clause at (chunk, twin) needs that twin's control at that chunk; P8's screen and
+    qualifier clauses need both chunk-73 controls. P3 and P4 (the controls and the clocks themselves) need none."""
     C = {p: {} for p in ORDER}
     C["P1"]["B"] = _bool((B or {}).get("all_pass"))
     gs = (A or {}).get("gates") or {}
@@ -964,6 +966,8 @@ def score_predictions(B, A, EX):
         cl = (ids.get(lab) or {}).get("clauses") or {}
         for c_ in ("deck", "inputs", "steps", "end_pressure", "M-I1", "M-I2") + (("w4b2x_pond",) if lab == ID_X[0] else ()):
             C["P3"][f"{lab} {c_}"] = _bool(cl.get(c_))
+    ctrl = {(ch, tw): (ids.get(lab) or {}).get("pass_") is True for lab, (ch, tw, _fr, _s) in CONTROLS.items()}
+    dep = lambda v, *keys: v if all(ctrl.get(kk) for kk in keys) else None      # second review §4.2: a clause needs its controls
     ce = EX.get("cells") or {}
     for c in cells():
         r_ = ce.get(c["label"]) or {}
@@ -974,29 +978,30 @@ def score_predictions(B, A, EX):
         d = der.get(f"73 {tw}") or {}
         cv = {fr: _k(d.get("curves"), fr) or {} for fr in FRACS}
         for fr in FRACS:
-            C["P5"][f"73 {tw} /{fr}"] = _bool(cv[fr].get("nonincreasing"))
+            C["P5"][f"73 {tw} /{fr}"] = dep(_bool(cv[fr].get("nonincreasing")), (73, tw))
         for fr, lo, hi in ((32, 0.030, 0.080), (64, 0.010, 0.040)):
             E = _num(cv[fr].get("E"))
-            C["P6"][f"73 {tw} E(/{fr}) in [{lo}, {hi}]"] = None if E is None else bool(lo <= E <= hi)
+            C["P6"][f"73 {tw} E(/{fr}) in [{lo}, {hi}]"] = dep(None if E is None else bool(lo <= E <= hi), (73, tw))
         d74 = der.get(f"74 {tw}") or {}
         for fr in FRACS:
             E = _num((_k(d74.get("curves"), fr) or {}).get("E"))
-            C["P7"][f"74 {tw} E(/{fr}) <= 0.008"] = None if E is None else bool(E <= THETA_L / 4.0)
+            C["P7"][f"74 {tw} E(/{fr}) <= 0.008"] = dep(None if E is None else bool(E <= THETA_L / 4.0), (74, tw))
         e = _num(_k(_k(d.get("eps"), "R2"), 32))
-        C["P9"][f"73 {tw} eps_R2(/32) < -theta"] = None if e is None else bool(e < -THETA_L)
+        C["P9"][f"73 {tw} eps_R2(/32) < -theta"] = dep(None if e is None else bool(e < -THETA_L), (73, tw))
         bs = d.get("base_seq")
-        C["P10"][f"73 {tw}"] = (None if not isinstance(bs, list) or len(bs) != len(BASE_FRACS) or any(_num(v) is None for v in bs)
-                                else bool(all(b > a for a, b in zip(bs, bs[1:]))))
+        C["P10"][f"73 {tw}"] = dep(None if not isinstance(bs, list) or len(bs) != len(BASE_FRACS) or any(_num(v) is None for v in bs)
+                                   else bool(all(b > a for a, b in zip(bs, bs[1:]))), (73, tw))
         for ch in CHUNKS:
-            C["P11"][f"{ch} {tw}"] = _bool(((der.get(f"{ch} {tw}") or {}).get("ref") or {}).get("readable"))
+            C["P11"][f"{ch} {tw}"] = dep(_bool(((der.get(f"{ch} {tw}") or {}).get("ref") or {}).get("readable")), (ch, tw))
     rd = EX.get("reading") or {}
     st = rd.get("state")
     read = st is not None and st != "incomplete"
     C["P8"]["state"] = (st == "change the rule") if read else None
     C["P8"]["named R3"] = (rd.get("named") == "R3") if read else None
-    C["P8"]["R0 passes the screen"] = _bool(rd.get("R0_screen"))
+    c73 = [(73, tw) for tw in TWINS]
+    C["P8"]["R0 passes the screen"] = dep(_bool(rd.get("R0_screen")), *c73)
     qv = rd.get("qualifier")
-    C["P8"]["qualifier"] = None if qv is None else bool(qv == QUAL_PREDICTED)
+    C["P8"]["qualifier"] = dep(None if qv is None else bool(qv == QUAL_PREDICTED), *c73)
     return {p: dict(claim=CLAIMS[p], hit=k._all(C[p]), clauses=C[p]) for p in ORDER}
 
 
@@ -1094,11 +1099,29 @@ def shared_changes():
 
 
 def _bound(R, prov, stage, what):
-    """§13-7: a stage launches only the code B tested (and A modelled): git HEAD and the run path's status equal that record's."""
+    """§13-7: a stage launches only the code B tested (and A modelled): git HEAD, the run path's status and (second review §5) the
+    driver's sha256 equal that record's. The status alone does not tell two uncommitted versions of a file apart."""
     b = (R or {}).get("provenance") or {}
     if b.get("git_head") != prov.get("git_head") or list(b.get("run_path_status") or []) != list(prov.get("run_path_status") or []):
         raise SystemExit(f"{stage} refuses: git HEAD or the run path's status differs from {what}'s record (§13-7): {what} {b.get('git_head')} "
                          f"{b.get('run_path_status')}, now {prov.get('git_head')} {prov.get('run_path_status')}")
+    if b.get("driver_sha256") != prov.get("driver_sha256"):
+        raise SystemExit(f"{stage} refuses: the driver differs from {what}'s record (§13-7, second review §5): {what} "
+                         f"{b.get('driver_sha256')}, now {prov.get('driver_sha256')}")
+
+
+def input_binding(A):
+    """Second review §5, §13-7: every archive file that A read (its `inputs`, keyed relative to SRC_K) still has A's sha256. An A without
+    input hashes binds nothing, so it fails."""
+    inputs = (A or {}).get("inputs") or {}
+    changed, missing = [], []
+    for kk, sha in sorted(inputs.items()):
+        path = os.path.join(SRC_K, kk)
+        if not os.path.exists(path):
+            missing.append(kk)
+        elif _sha(path) != sha:
+            changed.append(kk)
+    return dict(pass_=bool(inputs and not changed and not missing), n=len(inputs), changed=changed, missing=missing)
 
 
 def stage_B(out, log=print, deviation=None):
@@ -1253,10 +1276,14 @@ def stage_X(out, log=print, deviation=None):
     prov = provenance()
     _bound(B, prov, "X", "B")
     _bound(A, prov, "X", "A")
+    ib = input_binding(A)
+    if not ib["pass_"]:
+        raise SystemExit(f"X refuses: A's archive inputs are not bound (§13-7, second review §5): {ib['n']} recorded, changed "
+                         f"{ib['changed'][:5]}, missing {ib['missing'][:5]}")
     pw = _power_gate(deviation, log)
     t0 = time.perf_counter()
     deadline = _clock() + X_DEADLINE_S
-    rec = dict(prereg=PREREG, power=pw, provenance=prov, deadline_s=X_DEADLINE_S, started_at=_now(),
+    rec = dict(prereg=PREREG, power=pw, provenance=prov, input_binding=ib, deadline_s=X_DEADLINE_S, started_at=_now(),
                note="process durations (perf_counter) and calendar times apart; the cells in one process in §13-8's order; the deadline limits launches")
     recs, info = [], dict(deadline_hit=False, errors=[])
     try:
@@ -1543,7 +1570,55 @@ def stage_review(out, log=print):
         f"{ {kk: (v['stall'], v['n_changed']) for kk, v in fl2.items()} }; {rec['wall_s']:.1f} s")
 
 
-STAGES = dict(A=stage_A, EX=stage_EX, summary=stage_summary, review=stage_review)
+# ==== the second review stage (Codex's second landed review 2026-11-09; post hoc, archive only, gating nothing) =========================
+REVIEW2 = "validation/sanity/W4b-2y_critical_review__2026-11-09.md (untracked; the second review, written 12:47)"
+
+
+def _r0_r3(X, EX, A):
+    """Second review §2: R0 against R3 at chunk 73 (each twin): the absolute offsets at /32 and /64, Phi, the halving change, and the /64
+    end pond's distance below the /512 base-unit reference; and stage A's booked-step overhead of R3 over R0 at /32 and /64."""
+    by = {tuple(c["key"]): c for c in X.get("cells") or []}
+    out = {}
+    for tw in TWINS:
+        d = EX["derived"][f"73 {tw}"]
+        ref = d["ref"]["y_ref"]
+        row = {}
+        for r_ in ("R0", "R3"):
+            row[r_] = dict(abs_eps_32_L=abs(d["eps"][r_]["32"]), abs_eps_64_L=abs(d["eps"][r_]["64"]), phi_L=d["phi"][r_], delta_L=d["delta"][r_],
+                           ref_minus_y64_L=ref - by[(73, tw, 64, RULE_SEED[r_][(73, 64)])]["pond_L"])
+        row["base"] = dict(delta_L=d["base_seq"][1] - d["base_seq"][0], ref_minus_y64_L=ref - d["base_seq"][1])
+        out[tw] = row
+    sm = A.get("summaries") or {}
+    out["steps"] = {f"/{fr}": dict(R0=sm[f"R0 /{fr}"]["booked"], R3=sm[f"R3 /{fr}"]["booked"],
+                                   overhead=sm[f"R3 /{fr}"]["booked"] / sm[f"R0 /{fr}"]["booked"] - 1.0) for fr in FRACS}
+    return out
+
+
+def stage_review2(out, log=print):
+    """Codex's second landed review (2026-11-09): the landed archive re-read with the dependency-aware scoring (§4.2); A's archive binding
+    checked on the landed archive, and the driver identity of B, A and X compared (§5); the R0-R3 quantities (§2). Archive only, gating
+    nothing; nothing is launched and no earlier JSON is rewritten."""
+    j._refuse(out, STAGE_JSON["review2"])
+    t0 = time.perf_counter()
+    B, A, X, EX, Gs = (j._need(out, STAGE_JSON[v], f"{v} has not run") for v in ("B", "A", "X", "EX", "summary"))
+    again = ex_compute(X, A)
+    P = score_predictions(B, A, again)
+    hits, misses = [p for p in ORDER if P[p]["hit"] is True], [p for p in ORDER if P[p]["hit"] is False]
+    scores_same = bool(hits == Gs.get("hits") and misses == Gs.get("misses"))
+    clauses_same = bool(all(P[p]["clauses"] == (Gs["predictions"][p]["clauses"]) for p in ORDER))
+    drv = {kk: ((R or {}).get("provenance") or {}).get("driver_sha256") for kk, R in (("B", B), ("A", A), ("X", X))}
+    rec = dict(prereg=PREREG, review=REVIEW2, note="post hoc, archive only, gating nothing; nothing launched; no earlier JSON rewritten",
+               landed=dict(state=again["reading"].get("state"), named=again["reading"].get("named"), reason=again["reading"].get("reason"),
+                           controls={lab: v.get("pass_") for lab, v in again["identity"].items()}, hits=hits, misses=misses,
+                           scores_same=scores_same, clauses_same=clauses_same),
+               input_binding=input_binding(A), driver=dict(drv, equal=bool(len(set(drv.values())) == 1 and None not in drv.values())),
+               r0_r3=_r0_r3(X, EX, A), provenance=provenance(), wall_s=time.perf_counter() - t0)
+    _save(out, STAGE_JSON["review2"], rec)
+    log(f"  review2: scores same {scores_same}, clauses same {clauses_same}; inputs {rec['input_binding']['pass_']} "
+        f"({rec['input_binding']['n']}); driver equal {rec['driver']['equal']}; {rec['wall_s']:.1f} s")
+
+
+STAGES = dict(A=stage_A, EX=stage_EX, summary=stage_summary, review=stage_review, review2=stage_review2)
 
 
 def main():
