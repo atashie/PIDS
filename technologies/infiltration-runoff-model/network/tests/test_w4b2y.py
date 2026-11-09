@@ -765,7 +765,7 @@ def test_U8_power_before_and_after_each_launch_the_deadline_read_again_and_the_e
     assert launches == [] and "executable" in recs[0]["why"] and info["exe_stop"] is True             # §13-12: a mismatch refuses
     # the deadline is read again after the power and provenance reads, just before the launch
     _fakes(m, k, monkeypatch, now, launches)
-    ticks = iter([0.0, 1799.0, 1801.0] + [1801.0] * 100)
+    ticks = iter([0.0, 1801.0] + [1801.0] * 100)                                              # before the power read; after it
     monkeypatch.setattr(m, "power", lambda: dict(source="AC", text="", at="t"))
     launches.clear()
     recs, info = m.x_run(*_xargs(m, tmp_path, "d", 6), deadline=1800.0, clock=lambda: next(ticks), log=quiet)
@@ -824,6 +824,7 @@ def test_U8_the_process_group_kill_reaches_a_grandchild(tmp_path):
 def _ex(m, state="change the rule", named="R3", r0=True, qual="at the rule's predicted seeds", n_cells=104):
     cells = {c["label"]: dict(complete=True, clock=dict(state="equal")) for c in m.cells()[:n_cells]}
     ids = {lab: dict(clauses=dict(deck=True, inputs=True, steps=True, end_pressure=True, **{"M-I1": True, "M-I2": True}), pass_=True) for lab in CONTROLS}
+    ids["I73-32"]["clauses"]["w4b2x_pond"] = True                                              # §4.3: I73-32 against W4b-2x's C32 S32F32I32
     curves = lambda E: {32: dict(complete=True, E=E[0], nonincreasing=True), 64: dict(complete=True, E=E[1], nonincreasing=True)}
     per = {}
     for ch in (73, 74):
@@ -900,3 +901,75 @@ def test_integration_A3_the_far_reader_and_the_sump_soil_reproduce_the_archive(t
     assert set(g3["far"]) == {f"{tw} {kk}" for tw in ("H16p", "H32p") for kk in (74, 75)}
     assert all(v["max_abs_m"] <= 1e-12 for v in g3["far"].values())
     assert g3["sump_soil"]["H16p 74"]["model_L"] == pytest.approx(285.645472873, abs=1e-6)       # F8
+
+
+# ---- U10 (written after the code, coverage of EX's wiring; prereg §12-1 (f)) -----------------------------------------------------------
+def test_U10_EX_reads_a_synthetic_archive_into_the_registered_reading_and_summary_scores_it(tmp_path, monkeypatch):
+    """A synthetic X archive of 104 complete cells whose steps are stage A's clock, whose end states depend only on the first step (so the
+    equivalence pairs hold) and whose responses follow a known seed curve; the booked end states equal the controls'. EX must read the
+    controls, the premise, the offsets and the state 'change the rule' (R3, 'R0 not admissible'); summary scores P1-P11 as hits."""
+    m = _m()
+    import w4b2q as q
+    from pids_network.sidecar.pfb import write_pfb
+    out, srck, srcx = tmp_path / "o", tmp_path / "k", tmp_path / "x"
+    stops = {73: 0.004066, 74: 0.020832999999999997}
+    arr = lambda first: np.full((2, 1, 2), -0.5) + first                           # the end state depends on the first step only
+
+    def y_of(ch, fr, s, cu):
+        eff = min(s, cu / 1.3)
+        if ch == 73:
+            return 0.45 + 0.001 * np.log2(fr / 32.0) - 0.0005 * eff
+        return 46.3 + 0.0001 * np.log2(fr / 32.0) - 0.00001 * eff
+
+    def write_dir(d, name, seed, cap, stop):
+        d.mkdir(parents=True, exist_ok=True)
+        q.write_db(str(d / f"{name}.pfidb"), {"TimingInfo.StopTime": repr(stop), "TimeStep.InitialStep": repr(seed), "TimeStep.MaxStep": repr(cap)})
+        ck = m.clock(seed, cap, stop, min_step=1e-06)
+        rows = [["%e" % t, "%e" % dt] for t, dt in zip(ck["t"], ck["dt"])]
+        n = len(rows)
+        for kind, a in (("press", arr(ck["dt"][0])), ("satur", np.full((2, 1, 2), 0.5))):
+            write_pfb(str(d / f"{name}.out.{kind}.{n:05d}.pfb"), a, 0.25, 0.2, 0.0625)
+        return rows, ck["dt"][0]
+    recs = []
+    for c in m.cells():
+        ch, tw, fr, s = c["key"]
+        d = out / "X" / c["label"]
+        rows, first = write_dir(d, NAMES[ch], c["seed"], c["cap"], stops[ch])
+        y = y_of(ch, fr, s, c["cap_units"])
+        r_ = _crec(c, y=(y if ch == 73 else 0.0), water=(y if ch == 74 else 46.0), dir=str(d), name=NAMES[ch], rows=rows, steps=len(rows),
+                   tables_equal=(c["control"] is not None), I1=(dict(pass_=True) if c["control"] else None), I2=(dict(pass_=True) if c["control"] else None))
+        recs.append(r_)
+        if c["control"]:
+            bd = srck / tw
+            bd.mkdir(parents=True, exist_ok=True)
+            write_pfb(str(bd / f"{NAMES[ch]}.out.press.00001.pfb"), arr(first), 0.25, 0.2, 0.0625)
+    I._jw(str(out), "W4b2y_X", dict(cells=recs, info=dict(deadline_hit=False)))
+    pond17 = next(r_["pond_L"] for r_ in recs if r_["key"] == (73, "H32p", 32, 17))
+    wx = srcx / "C32" / "S16F16I16"
+    rows_x, _f = write_dir(wx, NAMES[73], 0.0001025, 127 * U, 0.004066)
+    I._jw(str(srcx), "W4b2x_X", dict(cells=[dict(cap="C32", label="S32F32I32", pond_L=pond17),
+                                            dict(cap="C32", label="S16F16I16", rows=rows_x, dir=str(wx), name=NAMES[73])]))
+    summ = {f"{r_} /{fr}": dict(booked=COST[r_][0 if fr == 32 else 1]) for r_ in SEEDS for fr in (32, 64)}
+    I._jw(str(out), "W4b2y_A", dict(gates=dict(A1=dict(pass_=True), A2=dict(pass_=True), A3=dict(pass_=False, sump_soil_pass=False)),
+                                    admissible=ADM, summaries=summ))
+    I._jw(str(out), "W4b2y_B", dict(all_pass=True))
+    monkeypatch.setattr(m, "SRC_K", str(srck))
+    monkeypatch.setattr(m, "SRC_X", str(srcx))
+    m.stage_EX(str(out), log=quiet)
+    EX = json.load(open(out / "W4b2y_EX.json"))
+    assert EX["check"] == [] and all(v["complete"] for v in EX["cells"].values()) and len(EX["cells"]) == 104
+    assert all(v["pass_"] is True for v in EX["identity"].values()) and EX["identity"]["I73-32"]["clauses"]["w4b2x_pond"] is True
+    assert EX["premise"]["holds"] is True and all(v is True for v in EX["pairs"].values()) and len(EX["pairs"]) == 5
+    assert all(v["state"] == "equal" for v in EX["clocks"].values())
+    d = EX["derived"]["73 H32p"]
+    assert d["eps"]["R0"]["32"] == pytest.approx(-0.0005 * 16) and d["eps"]["R2"]["32"] == pytest.approx(-0.0005 * (127 / 1.3 - 1))
+    assert d["ref"]["readable"] is True and d["ordering"]["32"] is True and d["curves"]["32"]["nonincreasing"] is True
+    rd = EX["reading"]
+    assert (rd["state"], rd["named"], rd["reason"], rd["qualifier"], rd["label"]) == ("change the rule", "R3", "R0 not admissible",
+                                                                                     "at the rule's predicted seeds", None)
+    assert EX["a3"] == dict(far=False, sump_soil=False) and EX["descriptive"]["c74_H32p_f64_s38"]["far_vs_base"] is None
+    m.stage_summary(str(out), log=quiet)
+    G = json.load(open(out / "W4b2y_gates.json"))
+    assert G["hits"] == m.ORDER and G["misses"] == [] and G["not_scoreable"] == []
+    with pytest.raises(SystemExit, match="exists"):
+        m.stage_EX(str(out), log=quiet)
