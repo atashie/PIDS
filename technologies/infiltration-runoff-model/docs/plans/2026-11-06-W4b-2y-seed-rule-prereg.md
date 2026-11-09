@@ -21,6 +21,9 @@ qualifier "at the rule's predicted seeds". P1–P11 all hit.
 **Codex review of the landed package integrated 2026-11-09** (record §9): accept with corrections, the reading and the eleven hits
 kept; the premise's missing-evidence bug, the qualifier's early return and nonfinite scoring fixed (tests U11–U15 first); claims
 narrowed; next = K′ with M41′ unchanged at /64, as the confirmation of the existing candidate (record §9.5).
+**Codex's second landed review integrated 2026-11-09** (record §9.7; it had replaced the first at the same path): a failed control now
+makes its dependent clauses unread (§13-10, as registered); X now binds A's archive inputs and the driver (§13-7, strengthened); tests
+U16–U17 first. The re-read changes nothing landed. K′ is the joint refinement (1/256, /64, 80, ×0.001), not a host-cap-only test.
 
 **Label.** W4b-2y ("the seed-rule test").
 

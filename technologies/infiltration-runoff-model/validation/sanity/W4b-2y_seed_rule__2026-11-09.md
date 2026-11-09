@@ -17,6 +17,10 @@ recommends **accept with corrections**, retaining the registered reading and all
 archive. It is integrated in §9: corrections marked in place ("Review 2026-11-09", the original wording kept); a premise bug and two scoring
 edge cases fixed, with tests U11–U15 first (`88088b8`, code `7c5f7bf`); and an archive-only re-read (`W4b2y_review.json`, `--stage
 review`) that holds every number §9 adds. The landed reading, the state and the scores are unchanged.
+**Second review.** A second Codex review (12:47) replaced the first at the same path before Arik's call. §9.1–§9.6 integrate the first,
+now restored untracked as `W4b-2y_critical_review_first__2026-11-09.md`. §9.7 integrates the second: two code fixes with tests U16–U17
+first (`9220d7b`, code `00d4787`), a re-read (`W4b2y_review2.json`), the R0–R3 account and K′'s definition. Again nothing landed
+changes.
 
 Units: volumes in L; pressures in m; times in d unless marked s. A seed written as an integer n is n × 1e-06 d. "/N" is the chunk's cap
 rnd(dt / N). y is the chunk-73 end sump pond; at chunk 74 it is R's end water (descriptive). ε_R is an offset from the base-unit seed at
@@ -155,7 +159,9 @@ The registration gives two options for this state:
 
 **My recommendation is option 2.** At chunk 73, M41′ passes the screen with the smallest Φ of the passing rules (0.0043 L against
 R3's 0.0072 L). **[Review 2026-11-09: see §0's correction. The preference for option 2 is a post-result judgment. It rests on keeping
-the existing candidate and testing its coupled refinement, not on R0's smaller Φ (§9.5).]** Its /64 chain is predicted to complete, so K′ can run under it, and H32′ stays the /32 member. Option 1 adds a new
+the existing candidate and testing its coupled refinement, not on R0's smaller Φ (§9.5).]** **[Second review 2026-11-09 §2: R3 has the
+smaller absolute offset at both caps (at /64 about half of R0's) and lies nearer the /512 reference at /64. R0's smaller Φ is therefore
+no evidence that R0 is the better rule. The balanced account is in §9.7.]** Its /64 chain is predicted to complete, so K′ can run under it, and H32′ stays the /32 member. Option 1 adds a new
 /32 coupled run and gains only the /128 admissibility, which matters only if K′ fails its screen and a further halving is needed.
 **[Review 2026-11-09: overclaims. R3 also changes the /32 and /64 schedules and offsets; its coupled advantages and disadvantages are not
 established.]** If a
@@ -207,8 +213,10 @@ state is not evidence that R0's offsets are excessive. The predictions overlap; 
 
 ## 9. Codex review integration (2026-11-09)
 
-Codex reviewed the landed package at `1032812` (`validation/sanity/W4b-2y_critical_review__2026-11-09.md`, untracked). Its
-recommendation: **"Accept with corrections. Retain the registered reading ... and all eleven prediction hits."** Arik's call:
+Codex reviewed the landed package at `1032812` (`validation/sanity/W4b-2y_critical_review__2026-11-09.md`, untracked). **[Second
+review 2026-11-09: §9.1–§9.6 integrate the first review, which that path held until 12:47. It is restored, untracked, as
+`W4b-2y_critical_review_first__2026-11-09.md`, and §9.1–§9.6's section citations refer to it. The path now holds the second review,
+integrated in §9.7.]** Its recommendation: **"Accept with corrections. Retain the registered reading ... and all eleven prediction hits."** Arik's call:
 "Integrate codex's findings" (2026-11-09).
 
 ### 9.1 What the review confirms
@@ -274,7 +282,9 @@ rests on candidate continuity; option 1's gain overclaimed; a floor needs a defi
 **K′ with M41′ unchanged at /64, registered as the confirmation of the existing coupled candidate.** This rests on keeping the candidate
 and testing its coupled refinement, not on R0's smaller Φ. Nothing here qualifies /64 in advance, and nothing shows that /64 resolves the
 rain-off transient. K′'s registration requires (review §10):
-1. the candidate defined explicitly: M41′ unchanged, the host cap /64, every other candidate setting kept;
+1. the candidate defined explicitly: M41′ unchanged, the host cap /64, every other candidate setting kept; **[Second review 2026-11-09
+   §6: wrong as written. K′ is the inherited joint refinement: radial 1/256, host cap rnd(ΔK/64), network substeps 80, tolerance factor
+   ×0.001, against H32′ at (1/128, /32, 40, ×0.001). It is not a host-cap-only test (§9.7).]**
 2. the conditional clock prediction: stage A's /64 chain (5,251 booked steps, no modelled dump retry, chunk 73 from 1.6e-05 d, chunk 74
    from 3.8e-05 d, the first step at the cap in 37 of 80 chunks);
 3. the actual clock reported for every chunk (the carry, the written seed, the cap, the first step, the last full step, the terminal
@@ -302,3 +312,75 @@ acceptance.
 - **Interpretation errors:** "the smallest Φ of the passing rules"; "only the rules' predicted seeds are within θ"; "option 1 gains
   only the /128 admissibility"; the unscoped "the twins barely differ"; the seed-64 mechanism; chunk 74's bounds and variations stated
   too tightly; "about ten times" without its comparison; "rises with the cap"; and P8 described as following from arithmetic alone.
+
+### 9.7 The second review (integrated 2026-11-09, after §9.1–§9.6)
+
+**What happened.** Codex wrote two reviews of the landed package, both at `1032812`. The first (finished 11:50) is the one that
+§9.1–§9.6 integrate. A second review (12:47) then replaced it at the same path. Arik's call named that path. I integrated from my
+earlier reading and did not read the file again. The first version is restored, untracked, from this session's transcript as
+`W4b-2y_critical_review_first__2026-11-09.md`. Below, "second review §n" refers to the file at the named path.
+
+**What it confirms** (second review §1). Every landed number reproduces: the 104 cells, the 10,316 steps, the endpoint responses
+(within 7.11e-15 L), the 204 far-pressure comparisons and P1–P11. Its recommendation: accept the registered local result, then run one
+bounded K′ confirmation with M41′ unchanged. Its §4.1 (the premise) is the first review's §6, already fixed in §9.3.
+
+**The code fixes** (tests first, `9220d7b`, where U16, the real-EX test and U17 failed; code `00d4787`; 41 tests pass):
+- **A clause now needs its controls** (second review §4.2, medium). §13-10 registered that invalid controls make the dependent clauses
+  unread. The scorer did not do this. With I74-16 failed, it still scored P5–P7 and P9–P11 as hits. Now a clause at (chunk, twin) needs
+  that twin's control at that chunk. P8's screen and qualifier clauses need both chunk-73 controls. P3 and P4 need none. U16 tests this
+  on a populated synthetic EX record. A second test does it on a copy of the landed EX record, as the review did.
+- **X binds A's archive inputs and the driver** (second review §5, medium). X compared only HEAD and the run path's status. Now it also
+  refuses unless every archive file that A read keeps A's sha256, and unless the driver's sha256 equals B's and A's. An A without input
+  hashes is refused. U17 tests each case with HEAD and status unchanged. U8's fake A now records one input hash.
+
+**The re-read** (`--stage review2`, `W4b2y_review2.json`; post hoc, archive only, gating nothing). With the dependency-aware scoring, the
+landed state, the named rule, the reason, the hits and every clause are unchanged. All four controls pass, so no clause depends on a
+failed one. All 324 archive files that A read keep their hashes, and B, A and X ran the same driver (`a78dd137…`). So the landed package
+is not affected by either defect.
+
+**R0 against R3** (second review §2; `W4b2y_review2.json`; H32′ shown, H16′ within 4e-06 L):
+
+| quantity (L) | R0 | R3 | base unit |
+|---|---|---|---|
+| \|ε\| at /32 | 0.0114093 | 0.0108703 | 0 |
+| \|ε\| at /64 | 0.0071576 | 0.0036374 | 0 |
+| Φ | 0.0042517 | 0.0072329 | 0 |
+| the /32 → /64 change | 0.0124524 | 0.0154335 | 0.0082007 |
+| the /64 end pond below the /512 base-unit reference | 0.0314656 | 0.0279454 | 0.0243080 |
+
+- R3 has the smaller absolute offset at both caps. At /64 it is about half of R0's. R0 has the smaller Φ.
+- A small change between adjacent caps can come from an offset that persists at both caps. So R0's smaller Φ is not evidence that R0 is
+  the better rule. The reference distances are finite comparisons, not errors. Neither rule is shown to be more accurate.
+- R3 takes its start from the current cap, not from the previous chunk's printed remainder. This removes one cross-chunk dependence.
+  Rounding, retries and failed solves can still change its clock.
+- In stage A's chains, R3 books 8.7 % more steps than R0 at /32 (2,960 against 2,723) and 5.1 % more at /64 (5,519 against 5,251).
+  These are step counts, not runtimes.
+- The larger cost of a change is coupled work. R3 changes the candidate, so it needs its own /32 and /64 coupled runs. H32′ cannot be
+  R3's /32 member.
+- The preference for K′ with M41′ unchanged rests on cost and on keeping the candidate as H32′'s refinement (§9.5). It does not rest on
+  R0's Φ. R3 stays the eligible alternative if a changed startup rule is needed.
+
+**What a K′ pass can mean** (second review §3). At the base unit, the /32 → /64 change (0.0082 L) is about a third of the /64 → /512
+rise (0.0243 L). R0's /64 pond lies 0.0315 L below the /512 reference, while its observed halving change is 0.0125 L. So a screen between
+adjacent caps is a finite sensitivity test, not an estimate of the remaining error. A K′ pass means that the existing finite comparison
+passed at its registered budgets, together with the acceptance and the tolerance check. It does not certify accuracy. The small local
+Δ, the readable reference and W4b-2m's 0.062 b projection do not predict a K′ pass. The fine-cap sequence belongs in K′'s motivation.
+θ is not to be read as a bound on the coupled observables.
+
+**K′'s definition** (second review §6; corrects §9.5 item 1). K′ is the inherited joint refinement of W4b-2k record §8 and §9.6 and
+W4b-2m prereg §5: radial 1/256, host cap rnd(ΔK/64), network substeps 80 and tolerance factor ×0.001, against H32′ at (1/128, /32, 40,
+×0.001). It is not a host-cap-only test. The rest of §9.5 stands. The second review adds:
+- the run and meter deadlines are stated, and no startup rule or tolerance is changed silently;
+- the branches are stated in advance. A readable pass supports the joint finite-sensitivity claim, and the tolerance check at the
+  finest setting comes before any qualification. An exceedance keeps the qualification open and names the observables; it does not
+  show that the startup is responsible. An incomplete run supports no pass;
+- no branch permits a /128 run under unchanged R0 or a carry floor that is not registered;
+- the 37 historical host′ exceedances (W4b-2k) stay historical exceedances.
+
+**Errors of mine** (in addition to §7 and §9.6):
+- I integrated the file at the named path from my earlier reading and did not read it again. It had been replaced. So §9.1–§9.6 integrate
+  only the first review, and the second review's §2, §3, §4.2, §5 and §6 were missing until this section.
+- §9.5 item 1 misdefined K′ as a host-cap change with every other setting kept.
+- The scorer did not implement §13-10's control dependency, which my registration stated.
+- §13-7 bound A to X by HEAD and status only, although A recorded the input hashes and the driver's. My registration and my code compared
+  less than A recorded.
