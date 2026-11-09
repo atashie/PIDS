@@ -116,7 +116,7 @@ START_KEY, SOURCE_KEY = x.START_KEY, x.SOURCE_KEY
 FIXED = x.FIXED
 TOLK = k.TOLK
 INSPECTION_BASE = "4fac9dd"                                        # F1, §13: the registration's inspection base
-STAGE_JSON = dict(B="W4b2y_B", A="W4b2y_A", X="W4b2y_X", EX="W4b2y_EX", summary="W4b2y_gates")
+STAGE_JSON = dict(B="W4b2y_B", A="W4b2y_A", X="W4b2y_X", EX="W4b2y_EX", summary="W4b2y_gates", review="W4b2y_review")
 RUN_PATH = x.RUN_PATH + ("parflow/cases/w4b2.py", "parflow/cases/w4b2c.py", "parflow/cases/w4b2y.py")
 TESTS = ("tests/test_w4b2y.py", "tests/test_w4b2x.py", "tests/test_w4b2m.py", "tests/test_w4b2k.py", "tests/test_w4b2h.py", "tests/test_w4b2j.py")
 QUAL_UNIFORM, QUAL_PREDICTED = "within θ over the sampled seed curve", "at the rule's predicted seeds"
@@ -257,15 +257,18 @@ def seed_of(c, dt, cap, rung=0, m=0):
     return max(ph.rnd(d0 * 0.8 ** int(m)), ph.BASE)
 
 
-def chain(dts, frac, rule):
+def chain(dts, frac, rule, floor=None):
     """§1, §13-1: the chain of `rule` over the chunk lengths `dts` at cap fraction 1/frac, no failed solve: per chunk the cap
     rnd(dt / frac), the carry, every attempt (rung, dump attempt, seed, steps, printed dump time, accepted) and the booked attempt's
-    printed clock. The chain ends at a stall (every rung and dump attempt rejected)."""
+    printed clock. The chain ends at a stall (every rung and dump attempt rejected). `floor` (review 2026-11-09 §10, an arithmetic
+    diagnostic only, not a registered rule): the carry raised to at least `floor` before the clamps, the rung division and the retries."""
     chunks, prev, stall = [], None, None
     for kk, dt in enumerate(dts):
         dt = float(dt)
         cap = ph.rnd(dt * (1.0 / float(frac)))
         c = rule_carry(rule, prev, dt, cap)
+        if floor is not None:
+            c = max(c, float(floor))
         atts, done = [], None
         for a in range(len(ph.LADDER)):
             for mm in range(ph.DUMP_RETRIES + 1):
@@ -803,12 +806,19 @@ def equivalent(rec_a, Pa, rec_b, Pb):
 
 
 def premise(clocks, pairs):
-    """§13-7: the premise holds when no failure-free complete cell's clock differs from stage A's and no equivalence pair differs. A
-    failed solve keeps the premise and sets 'chain conditional'."""
-    differs = sorted(kk for kk, v in (clocks or {}).items() if (v or {}).get("state") == "differs")
-    failed = sorted(kk for kk, v in (clocks or {}).items() if (v or {}).get("state") == "failed solve")
-    bad = sorted(kk for kk, v in (pairs or {}).items() if v is False)
-    return dict(holds=bool(not differs and not bad), clock_differs=differs, failed_solve=failed, pairs_differ=bad, chain_conditional=bool(failed))
+    """§13-7: the premise holds (True) when every complete cell's clock is read and equals stage A's (a failed solve keeps the premise and
+    sets 'chain conditional') and every required equivalence pair is read and identical. An explicit difference refutes it (False). Review
+    2026-11-09 §6: an unread clock or pair, or no clock at all, leaves it unestablished (None), not holding."""
+    clocks, pairs = clocks or {}, pairs or {}
+    st = lambda v: (v or {}).get("state")
+    differs = sorted(kk for kk, v in clocks.items() if st(v) == "differs")
+    failed = sorted(kk for kk, v in clocks.items() if st(v) == "failed solve")
+    unread = sorted(kk for kk, v in clocks.items() if st(v) not in ("equal", "differs", "failed solve"))
+    bad = sorted(kk for kk, v in pairs.items() if v is False)
+    p_unread = sorted(kk for kk, v in pairs.items() if v is not True and v is not False)
+    holds = False if (differs or bad) else (None if (unread or p_unread or not clocks) else True)
+    return dict(holds=holds, clock_differs=differs, failed_solve=failed, clock_unread=unread, pairs_differ=bad, pairs_unread=p_unread,
+                chain_conditional=bool(failed))
 
 
 def far_ok(f):
@@ -890,17 +900,18 @@ def reading(adm, d73, ok, cost, chain_conditional=False):
         if any(scr[r_] is None for r_ in RULES):
             why.append("a decision offset is unread")
     out["screens"] = scr
+    if set(d73 or {}) == set(TWINS):                              # review 2026-11-09 §7: read whenever both twins' curves are, the state aside
+        Ms = [_k(_k(d73[tw].get("curves"), fr) or {}, "M") for tw in TWINS for fr in FRACS]
+        out["qualifier"] = None if any(v is None for v in Ms) else (QUAL_UNIFORM if all(float(v) <= THETA_L for v in Ms) else QUAL_PREDICTED)
+        if any((d73[tw].get("ref") or {}).get("readable") is not True for tw in TWINS):
+            out["label"] = "provisional (reference)"
+        else:
+            ords = [_k(d73[tw].get("ordering"), fr) for tw in TWINS for fr in FRACS]
+            out["label"] = "provisional (ordering)" if any(v is False for v in ords) else ("unread" if any(v is None for v in ords) else None)
     if why:
         out.update(state="incomplete", why=why)
         return out
     out["R0_screen"] = scr["R0"]
-    Ms = [_k(_k(d73[tw].get("curves"), fr) or {}, "M") for tw in TWINS for fr in FRACS]
-    out["qualifier"] = None if any(v is None for v in Ms) else (QUAL_UNIFORM if all(float(v) <= THETA_L for v in Ms) else QUAL_PREDICTED)
-    if any((d73[tw].get("ref") or {}).get("readable") is not True for tw in TWINS):
-        out["label"] = "provisional (reference)"
-    else:
-        ords = [_k(d73[tw].get("ordering"), fr) for tw in TWINS for fr in FRACS]
-        out["label"] = "provisional (ordering)" if any(v is False for v in ords) else ("unread" if any(v is None for v in ords) else None)
     if adm.get("R0") and scr["R0"]:
         out.update(state="keep the rule", named="R0")
         return out
@@ -934,6 +945,11 @@ def _bool(v):
     return v if isinstance(v, bool) else None
 
 
+def _num(v):
+    """A finite number, or None (unread): review 2026-11-09 §7, a NaN or infinite value is missing evidence, not a miss."""
+    return float(v) if _finite(v) else None
+
+
 def score_predictions(B, A, EX):
     """Clause by clause (W4b-2k §9-6, W4b-2x §9-9): a miss if any clause is a readable miss, a hit if every clause is a readable hit, else not
     scoreable. Missing or invalid evidence makes a clause unread."""
@@ -960,16 +976,16 @@ def score_predictions(B, A, EX):
         for fr in FRACS:
             C["P5"][f"73 {tw} /{fr}"] = _bool(cv[fr].get("nonincreasing"))
         for fr, lo, hi in ((32, 0.030, 0.080), (64, 0.010, 0.040)):
-            E = cv[fr].get("E")
-            C["P6"][f"73 {tw} E(/{fr}) in [{lo}, {hi}]"] = None if E is None else bool(lo <= float(E) <= hi)
+            E = _num(cv[fr].get("E"))
+            C["P6"][f"73 {tw} E(/{fr}) in [{lo}, {hi}]"] = None if E is None else bool(lo <= E <= hi)
         d74 = der.get(f"74 {tw}") or {}
         for fr in FRACS:
-            E = (_k(d74.get("curves"), fr) or {}).get("E")
-            C["P7"][f"74 {tw} E(/{fr}) <= 0.008"] = None if E is None else bool(float(E) <= THETA_L / 4.0)
-        e = _k(_k(d.get("eps"), "R2"), 32)
-        C["P9"][f"73 {tw} eps_R2(/32) < -theta"] = None if e is None else bool(float(e) < -THETA_L)
+            E = _num((_k(d74.get("curves"), fr) or {}).get("E"))
+            C["P7"][f"74 {tw} E(/{fr}) <= 0.008"] = None if E is None else bool(E <= THETA_L / 4.0)
+        e = _num(_k(_k(d.get("eps"), "R2"), 32))
+        C["P9"][f"73 {tw} eps_R2(/32) < -theta"] = None if e is None else bool(e < -THETA_L)
         bs = d.get("base_seq")
-        C["P10"][f"73 {tw}"] = (None if not isinstance(bs, list) or len(bs) != len(BASE_FRACS) or any(v is None for v in bs)
+        C["P10"][f"73 {tw}"] = (None if not isinstance(bs, list) or len(bs) != len(BASE_FRACS) or any(_num(v) is None for v in bs)
                                 else bool(all(b > a for a, b in zip(bs, bs[1:]))))
         for ch in CHUNKS:
             C["P11"][f"{ch} {tw}"] = _bool(((der.get(f"{ch} {tw}") or {}).get("ref") or {}).get("readable"))
@@ -1178,10 +1194,10 @@ def stage_A(out, log=print):
     B = _b_passed(out)
     prov = provenance()
     _bound(B, prov, "A", "B")
-    t0 = time.perf_counter()
+    t0, started = time.perf_counter(), _now()                     # review 2026-11-09 §8: the start before the computation
     res = a_compute(log=log)
     gates = {kk: res[kk] for kk in ("A1", "A2", "A3")}
-    rec = dict(prereg=PREREG, provenance=prov, gates=gates, started_at=_now(),
+    rec = dict(prereg=PREREG, provenance=prov, gates=gates, started_at=started, ended_at=_now(),
                **{kk: v for kk, v in res.items() if kk not in gates}, wall_s=time.perf_counter() - t0)
     _save(out, STAGE_JSON["A"], rec)
     log(f"  A: A-I {gates['A1'].get('pass_')}, A-II {gates['A2'].get('pass_')}, A-III {gates['A3'].get('pass_')}; {rec['wall_s']:.1f} s")
@@ -1287,12 +1303,9 @@ def _w4b2x_cell(X2, cap, lab):
     return got[0] if len(got) == 1 else None
 
 
-def stage_EX(out, log=print):
-    """§4-§6, §13-3-§13-7: the readings from X's archive (and the W4b-2k twins' and W4b-2x's records for the identity and the equivalence);
-    nothing is launched."""
-    j._refuse(out, STAGE_JSON["EX"])
-    X = j._need(out, STAGE_JSON["X"], "X has not run: no reading (§3)")
-    A = j._need(out, STAGE_JSON["A"], "A has not run: no reading (§3)")
+def ex_compute(X, A):
+    """§4-§6, §13-3-§13-7: the readings from X's archive (and the W4b-2k twins' and W4b-2x's records for the identity and the equivalence)
+    and A's record, as one dict; nothing is launched or written."""
     t0 = time.perf_counter()
     recs = X.get("cells") or []
     chk = cell_check(recs)
@@ -1408,7 +1421,7 @@ def stage_EX(out, log=print):
     dec = [(73, tw, fr, s) for tw in TWINS for fr in FRACS for s in DECISION[(73, fr)]]
     okd = dict(A=bool((ga.get("A1") or {}).get("pass_") is True and (ga.get("A2") or {}).get("pass_") is True),
                decision=bool(all(ok_(kk) for kk in dec)), controls=bool(all(v.get("pass_") is True for v in idents.values()) and len(idents) == 4),
-               premise=bool(prem["holds"]))
+               premise=bool(prem["holds"] is True))
     rd = reading(adm, {tw: der[f"73 {tw}"] for tw in TWINS}, okd, cost, chain_conditional=prem["chain_conditional"])
     rep = {}
     for r_ in recs:
@@ -1424,8 +1437,18 @@ def stage_EX(out, log=print):
                n_registered=len(cells()), package=dict(line=line), wall_s=time.perf_counter() - t0,
                note="archive only; the meter and the norm gate establish the numerical consistency of these prescribed-input solves, not coupled "
                     "admissibility or solution accuracy (§4.3); every reading is local to chunks 73 and 74 and the two archived input contexts (§13-6)")
+    return rec
+
+
+def stage_EX(out, log=print):
+    """§4-§6, §13-3-§13-7: EX's readings, written once."""
+    j._refuse(out, STAGE_JSON["EX"])
+    X = j._need(out, STAGE_JSON["X"], "X has not run: no reading (§3)")
+    A = j._need(out, STAGE_JSON["A"], "A has not run: no reading (§3)")
+    rec = ex_compute(X, A)
     _save(out, STAGE_JSON["EX"], rec)
-    log(f"  EX: {line}; ok {okd}; identity {[(lab, v.get('pass_')) for lab, v in idents.items()]}; premise {prem['holds']}; {rec['wall_s']:.1f} s")
+    log(f"  EX: {rec['package']['line']}; ok {rec['ok']}; identity {[(lab, v.get('pass_')) for lab, v in rec['identity'].items()]}; "
+        f"premise {rec['premise']['holds']}; {rec['wall_s']:.1f} s")
 
 
 def stage_summary(out, log=print):
@@ -1439,7 +1462,88 @@ def stage_summary(out, log=print):
     log(f"  summary: {rec['package']}; hits {rec['hits']}; misses {rec['misses']}; not scoreable {rec['not_scoreable']}")
 
 
-STAGES = dict(A=stage_A, EX=stage_EX, summary=stage_summary)
+# ==== the review stage (Codex's landed review 2026-11-09; post hoc, archive only, gating nothing) ==================================
+REVIEW = "validation/sanity/W4b-2y_critical_review__2026-11-09.md (untracked)"
+FLOORS = (2e-06, 8e-06)                                            # review §10: carry floors, arithmetic only
+
+
+def _floor_diag(dts):
+    """Review §10: R0's chain with its carry raised to a floor before the clamps, at /32, /64 and /128, against the unfloored R0 chain:
+    the stall, the summary, and the chunks whose written seed changes."""
+    base = {fr: chain(dts, fr, "R0") for fr in ADM_FRACS}
+    out = {}
+    for fl_ in FLOORS:
+        for fr in ADM_FRACS:
+            ch = chain(dts, fr, "R0", floor=fl_)
+            b = {c["chunk"]: c.get("seed") for c in base[fr]["chunks"] if not c["stall"]}
+            changed = sorted(c["chunk"] for c in ch["chunks"] if not c["stall"] and c["chunk"] in b and c["seed"] != b[c["chunk"]])
+            sm = chain_summary(ch)
+            out[f"{units(fl_)} /{fr}"] = dict(sm, seeds={str(kk): v for kk, v in sm["seeds"].items()}, changed_chunks=changed, n_changed=len(changed),
+                                              unfloored_stall=base[fr]["stall"])
+    return out
+
+
+def _review_quantities(X, EX):
+    """Review §4-§5: the finite-reference differences at chunk 73; at chunk 74 the base-unit far-pressure cap differences against the
+    largest same-cap seed difference, the adjacent seed changes of R's water at /32 and the failed-ordering improvements."""
+    by = {tuple(c["key"]): c for c in X.get("cells") or []}
+    q73 = {}
+    for tw in TWINS:
+        d = EX["derived"][f"73 {tw}"]
+        bs = d["base_seq"]
+        y64_r0 = by[(73, tw, 64, RULE_SEED["R0"][(73, 64)])]["pond_L"]
+        q73[tw] = dict(base_32_to_512_L=bs[4] - bs[0], base_64_to_512_L=bs[4] - bs[1], r0_64_minus_ref_L=y64_r0 - bs[4],
+                       phi_r3_minus_r0_L=d["phi"]["R3"] - d["phi"]["R0"])
+    q74 = {}
+    with tempfile.TemporaryDirectory() as td:
+        reader = FarReader(td)
+        for tw in TWINS:
+            f = {fr: reader.far(_end_state(by[(74, tw, fr, 1)])[0]) for fr in (32, 64, 512)}
+            cap = lambda a, b: float(np.abs(f[a] - f[b]).max())
+            seed = {fr: max(v["far_vs_base"]["max_abs_m"] for lab, v in EX["descriptive"].items()
+                            if lab.startswith(f"c74_{tw}_f{fr}_") and v.get("far_vs_base")) for fr in FRACS}
+            d = EX["derived"][f"74 {tw}"]
+            ys = d["curves"]["32"]["y"]
+            adj = max(abs(b - a) for a, b in zip(ys, ys[1:]))
+            yr = d["ref"]["y_ref"]
+            impr = {}
+            for fr in ("32", "64"):
+                c = d["curves"][fr]
+                if d["ordering"].get(fr) is False:
+                    vals = [abs(c["y"][0] - yr) - abs(v - yr) for v in c["y"][1:]]
+                    impr[fr] = [float(min(v for v in vals if v > 0)), float(max(vals))]
+            q74[tw] = dict(far_cap_32_512_m=cap(32, 512), far_cap_64_512_m=cap(64, 512), far_cap_32_64_m=cap(32, 64), far_seed_max_m=seed,
+                           ratio_32_512=cap(32, 512) / seed[32], ratio_64_512=cap(64, 512) / seed[64], ratio_32_64=cap(32, 64) / seed[32],
+                           water_adjacent_32_max_L=float(adj), failed_ordering_improvement_L=impr)
+    return dict(chunk73=q73, chunk74=q74)
+
+
+def stage_review(out, log=print):
+    """Codex's landed review (2026-11-09): the landed archive re-read with the integrated premise, reading and scoring (§6-§7); the
+    review's diagnostics from the archive (§4, §5, §10). Archive only, gating nothing; nothing is launched and the landed stage JSONs are
+    not rewritten."""
+    j._refuse(out, STAGE_JSON["review"])
+    t0 = time.perf_counter()
+    B, A, X, EX, Gs = (j._need(out, STAGE_JSON[v], f"{v} has not run") for v in ("B", "A", "X", "EX", "summary"))
+    again = ex_compute(X, A)
+    P = score_predictions(B, A, again)
+    hits, misses = [p for p in ORDER if P[p]["hit"] is True], [p for p in ORDER if P[p]["hit"] is False]
+    keys = ("state", "named", "reason", "qualifier", "label", "chain_conditional", "R0_screen", "R0_admissible")
+    same = {kk: bool(again["reading"].get(kk) == EX["reading"].get(kk)) for kk in keys}
+    landed = dict(reading={kk: again["reading"].get(kk) for kk in keys}, reading_same=same, premise=again["premise"],
+                  premise_landed=EX["premise"], ok=again["ok"], hits=hits, misses=misses,
+                  scores_same=bool(hits == Gs.get("hits") and misses == Gs.get("misses")),
+                  unchanged=bool(all(same.values()) and hits == Gs.get("hits") and misses == Gs.get("misses") and again["premise"]["holds"] is True))
+    rec = dict(prereg=PREREG, review=REVIEW, note="post hoc, archive only, gating nothing; nothing launched; the landed stage JSONs are not rewritten",
+               landed=landed, floors=_floor_diag(A.get("durations") or durations(os.path.join(SRC_K, "H32p"))),
+               quantities=_review_quantities(X, EX), provenance=provenance(), wall_s=time.perf_counter() - t0)
+    _save(out, STAGE_JSON["review"], rec)
+    fl2 = rec["floors"]
+    log(f"  review: landed unchanged {landed['unchanged']}; premise {again['premise']['holds']}; floors "
+        f"{ {kk: (v['stall'], v['n_changed']) for kk, v in fl2.items()} }; {rec['wall_s']:.1f} s")
+
+
+STAGES = dict(A=stage_A, EX=stage_EX, summary=stage_summary, review=stage_review)
 
 
 def main():
