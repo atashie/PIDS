@@ -18,6 +18,9 @@ untracked; §13). Where §13 and §0–§12 differ, §13 governs.
 A-II and A-III pass; all 104 cells complete; the four identity controls and the premise hold. The state is **"change the rule"**,
 naming **R3**, for the reason "R0 not admissible" (R0 passes the chunk-73 screen: ε −0.0114 / −0.0072 L, Φ +0.0043 L), with the
 qualifier "at the rule's predicted seeds". P1–P11 all hit.
+**Codex review of the landed package integrated 2026-11-09** (record §9): accept with corrections, the reading and the eleven hits
+kept; the premise's missing-evidence bug, the qualifier's early return and nonfinite scoring fixed (tests U11–U15 first); claims
+narrowed; next = K′ with M41′ unchanged at /64, as the confirmation of the existing candidate (record §9.5).
 
 **Label.** W4b-2y ("the seed-rule test").
 
