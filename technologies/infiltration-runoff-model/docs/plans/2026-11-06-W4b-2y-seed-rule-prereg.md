@@ -447,7 +447,33 @@ Chunk 74 was examined before the cases were chosen (F7, F8, F9).
 
 ## 12. Deviations
 
-None.
+**12-1. Build readings of unstated numbers and terms (logged 2026-11-09 during the build, before B and before any run).** The amended
+registration leaves these open. The build (`d69f9c4` tests, `d7123d3` driver) reads them as follows:
+- **(a) A-III's sump-soil identity.** The host's `column_storage` over its 19 sump cells, from each twin's booked end saturation of chunks
+  73 and 74, equals the ledger's `sump_soil` within 1e-12 m³. This identity gates the sump-soil response only, as ψ_far's gates ψ_far.
+- **(b) "At the cap".** A first step is at the cap when the unprinted first step equals the cap's float. A seed is at the cap when the
+  written seed equals it.
+- **(c) The cell directories** are `~/parflow-runs/w4b2y/X/<label>`, with the label `c<chunk>_<twin>_f<N>_s<n>` (n base units).
+- **(d) The decision cells** (§13-8) hold each rule's seed. I73-32 is H32′'s R0 cell at chunk 73 /32, and I74-32 at chunk 74 /32. They
+  run once, as controls, first.
+- **(e) The labels.** The seed qualifier depends only on M, so it is reported beside every read state; it is attached to "keep" and
+  "change". When a twin's chunk-73 reference is readable but an ordering check is unread (an incomplete curve), the reference label is
+  "unread".
+- **(f) P8's clauses.** "Named R3" is read whenever the state is read; another rule or none is a miss. "R0 passes the screen" is R0's
+  screen result. The qualifier clause is read whenever the chunk-73 curves are complete.
+- **(g) The far reader's coupler.** It is `coupler_for` with the V4 construction's keywords (`mapping`, `elevation`, `profile`, `contact`,
+  `submodel_dt_frac`, `refine`, `feedback`, `capacity_law`, `min_chunk_frac`) and the twins' `water_limited`, `correction_wall`,
+  `contact_override` and rain schedule, on a host in a temporary directory. A-III checks it against the archive.
+- **(h) ψ_far and the end pressure differences** are reported for every complete cell at /32 to /512, chunk 73 included. The two /16
+  controls enter no curve.
+- **(i) The cost** of a rule is its booked steps in stage A's /64 and /32 chains (A's summaries).
+- **(j) The controls' booked-log reconciliation** (`booked=True`, `logs.equal`) is reported and gates nothing.
+- **(k) The premise's clock** uses `MinStep` = rnd(seed × 1e-3), 1e-06 d for every cell (the deck gate holds it unchanged), and each
+  cell's deck `StopTime`.
+- **(l) X refuses** when A-I or A-II has not passed, A-I included: a failed A-I means the model does not reproduce the archive.
+- **(m) The tests.** Two expectations of mine were wrong in the tests commit and were corrected before the code passed: U8's deadline
+  ticks (a second read at 1,799 s leaves 1 s, so that cell would launch) and U9's missing I73-32 clause (`w4b2x_pond` is registered in
+  §4.3). U10, a run of EX and summary on a synthetic archive, was written after the code, as coverage of behaviour. It passed at once.
 
 ## 13. Amendments before the build (the Codex prereg review, 2026-11-06)
 
