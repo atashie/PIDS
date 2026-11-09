@@ -5,7 +5,11 @@ integration tests on the archive (the ungated chunk-74 meter; A-III's reader).
 
 The expected values come from the ParFlow source reasoning of §13-1 and from Codex's prereg review (2026-11-06, §1-§2), given here; they
 are not computed by the code under test or by the registration's scratch models. Synthetic inputs, fake children and synthetic stage
-records; no ParFlow run. Written before the code (§3, §13-11)."""
+records; no ParFlow run. U1-U9 and the two integration tests were written before the code (§3, §13-11); U10 after it (§12-1 (m)).
+
+U11-U15 (the integration of Codex's landed review, 2026-11-09) were written before their code: the premise needs every clock and every
+equivalence read (U11, also on the synthetic archive), the qualifier and nonfinite evidence (U12), a failed gate and a deadline-capped
+child through the new loop (U13), the inside neighbour at each reading boundary (U14), and A's start time (U15)."""
 import json
 import os
 import sys
@@ -469,7 +473,7 @@ def test_U5_the_premise_a_clock_difference_an_equivalence_difference_and_a_faile
     P = np.ones((2, 2, 2))
     eq = m.equivalent(dict(rows=rows), P, dict(rows=[list(x) for x in rows]), P.copy())
     assert eq is True and m.equivalent(dict(rows=rows), P, dict(rows=r2), P) is False and m.equivalent(dict(rows=rows), P, dict(rows=rows), P + 1e-14) is False
-    pr_ = m.premise(dict(a=dict(state="equal"), b=dict(state="failed solve")), dict(p1=True, p2=None))
+    pr_ = m.premise(dict(a=dict(state="equal"), b=dict(state="failed solve")), dict(p1=True, p2=True))
     assert pr_["holds"] is True and pr_["chain_conditional"] is True
     assert m.premise(dict(a=dict(state="differs")), dict(p1=True))["holds"] is False
     assert m.premise(dict(a=dict(state="equal")), dict(p1=False))["holds"] is False
@@ -904,11 +908,10 @@ def test_integration_A3_the_far_reader_and_the_sump_soil_reproduce_the_archive(t
 
 
 # ---- U10 (written after the code, coverage of EX's wiring; prereg §12-1 (f)) -----------------------------------------------------------
-def test_U10_EX_reads_a_synthetic_archive_into_the_registered_reading_and_summary_scores_it(tmp_path, monkeypatch):
-    """A synthetic X archive of 104 complete cells whose steps are stage A's clock, whose end states depend only on the first step (so the
-    equivalence pairs hold) and whose responses follow a known seed curve; the booked end states equal the controls'. EX must read the
-    controls, the premise, the offsets and the state 'change the rule' (R3, 'R0 not admissible'); summary scores P1-P11 as hits."""
-    m = _m()
+def _synthetic_archive(m, tmp_path, monkeypatch, with_x_pair=True):
+    """U10's synthetic archive: 104 complete cells whose steps are stage A's clock, whose end states depend only on the first step (so the
+    equivalence pairs hold) and whose responses follow a known seed curve; the booked end states equal the controls'; B and A records.
+    `with_x_pair`: whether W4b-2x's C32 S16F16I16 comparator is archived. Returns the out directory."""
     import w4b2q as q
     from pids_network.sidecar.pfb import write_pfb
     out, srck, srcx = tmp_path / "o", tmp_path / "k", tmp_path / "x"
@@ -947,14 +950,25 @@ def test_U10_EX_reads_a_synthetic_archive_into_the_registered_reading_and_summar
     pond17 = next(r_["pond_L"] for r_ in recs if r_["key"] == (73, "H32p", 32, 17))
     wx = srcx / "C32" / "S16F16I16"
     rows_x, _f = write_dir(wx, NAMES[73], 0.0001025, 127 * U, 0.004066)
-    I._jw(str(srcx), "W4b2x_X", dict(cells=[dict(cap="C32", label="S32F32I32", pond_L=pond17),
-                                            dict(cap="C32", label="S16F16I16", rows=rows_x, dir=str(wx), name=NAMES[73])]))
+    xcells = [dict(cap="C32", label="S32F32I32", pond_L=pond17)]
+    if with_x_pair:
+        xcells.append(dict(cap="C32", label="S16F16I16", rows=rows_x, dir=str(wx), name=NAMES[73]))
+    I._jw(str(srcx), "W4b2x_X", dict(cells=xcells))
     summ = {f"{r_} /{fr}": dict(booked=COST[r_][0 if fr == 32 else 1]) for r_ in SEEDS for fr in (32, 64)}
     I._jw(str(out), "W4b2y_A", dict(gates=dict(A1=dict(pass_=True), A2=dict(pass_=True), A3=dict(pass_=False, sump_soil_pass=False)),
                                     admissible=ADM, summaries=summ))
     I._jw(str(out), "W4b2y_B", dict(all_pass=True))
     monkeypatch.setattr(m, "SRC_K", str(srck))
     monkeypatch.setattr(m, "SRC_X", str(srcx))
+    return out
+
+
+def test_U10_EX_reads_a_synthetic_archive_into_the_registered_reading_and_summary_scores_it(tmp_path, monkeypatch):
+    """A synthetic X archive of 104 complete cells whose steps are stage A's clock, whose end states depend only on the first step (so the
+    equivalence pairs hold) and whose responses follow a known seed curve; the booked end states equal the controls'. EX must read the
+    controls, the premise, the offsets and the state 'change the rule' (R3, 'R0 not admissible'); summary scores P1-P11 as hits."""
+    m = _m()
+    out = _synthetic_archive(m, tmp_path, monkeypatch)
     m.stage_EX(str(out), log=quiet)
     EX = json.load(open(out / "W4b2y_EX.json"))
     assert EX["check"] == [] and all(v["complete"] for v in EX["cells"].values()) and len(EX["cells"]) == 104
@@ -973,3 +987,120 @@ def test_U10_EX_reads_a_synthetic_archive_into_the_registered_reading_and_summar
     assert G["hits"] == m.ORDER and G["misses"] == [] and G["not_scoreable"] == []
     with pytest.raises(SystemExit, match="exists"):
         m.stage_EX(str(out), log=quiet)
+
+
+# ---- U11-U15: the integration of Codex's landed review (2026-11-09), written before their code -----------------------------------------
+def test_U11_the_premise_needs_every_clock_and_every_equivalence_read(tmp_path, monkeypatch):
+    """Review §6: an unread clock or an unread equivalence does not establish the premise; an explicit contradiction refutes it; a failed
+    solve keeps it and sets 'chain conditional'. On the synthetic archive, a missing W4b-2x comparator or an unreadable decision-cell
+    deck makes the state 'incomplete', while the seed qualifier (complete curves) stays read (review §7)."""
+    m = _m()
+    assert m.premise(dict(a=dict(state="equal")), dict(p1=True))["holds"] is True
+    x = m.premise(dict(a=dict(state="equal"), b=dict(state="unread")), dict(p1=True))
+    assert x["holds"] is None and x["clock_unread"] == ["b"]
+    x = m.premise(dict(a=dict(state="equal")), dict(p1=True, p2=None))
+    assert x["holds"] is None and x["pairs_unread"] == ["p2"]
+    assert m.premise(dict(a=dict(state="differs"), b=dict(state="unread")), dict(p1=None))["holds"] is False
+    x = m.premise(dict(a=dict(state="failed solve")), dict(p1=True))
+    assert x["holds"] is True and x["chain_conditional"] is True
+    assert m.premise({}, dict(p1=True))["holds"] is None                                       # no clock read at all
+    out = _synthetic_archive(m, tmp_path / "a", monkeypatch, with_x_pair=False)
+    m.stage_EX(str(out), log=quiet)
+    EX = json.load(open(out / "W4b2y_EX.json"))
+    assert EX["premise"]["holds"] is None and EX["ok"]["premise"] is False and EX["reading"]["state"] == "incomplete"
+    assert EX["reading"]["qualifier"] == "at the rule's predicted seeds"
+    m.stage_summary(str(out), log=quiet)
+    P8 = json.load(open(out / "W4b2y_gates.json"))["predictions"]["P8"]["clauses"]
+    assert P8["qualifier"] is True and P8["state"] is None and P8["named R3"] is None
+    out = _synthetic_archive(m, tmp_path / "b", monkeypatch)
+    os.remove(out / "X" / "c73_H32p_f64_s16" / f"{NAMES[73]}.pfidb")                          # a complete decision cell's deck unreadable
+    m.stage_EX(str(out), log=quiet)
+    EX = json.load(open(out / "W4b2y_EX.json"))
+    assert EX["clocks"]["c73_H32p_f64_s16"]["state"] == "unread" and EX["premise"]["holds"] is None
+    assert EX["reading"]["state"] == "incomplete" and EX["premise"]["clock_unread"] == ["c73_H32p_f64_s16"]
+
+
+def test_U12_the_qualifier_survives_an_unrelated_incomplete_and_nonfinite_evidence_is_unread():
+    m = _m()
+    D = {tw: _d73(EPS_P8) for tw in ("H32p", "H16p")}
+    for kk in OK:
+        r_ = m.reading(ADM, D, dict(OK, **{kk: False}), COST)
+        assert r_["state"] == "incomplete" and r_["qualifier"] == "at the rule's predicted seeds" and r_["label"] is None, kk
+    assert m.reading(ADM, {"H32p": D["H32p"]}, OK, COST)["qualifier"] is None                   # both twins needed for the qualifier
+    B, A = dict(all_pass=True), dict(gates=dict(A1=dict(pass_=True), A2=dict(pass_=True)))
+    for path, v in ((("73 H32p", "curves", 32, "E"), float("nan")), (("74 H16p", "curves", 64, "E"), float("inf")),
+                    (("73 H16p", "eps", "R2", 32), float("nan"))):
+        ex = _ex(m)
+        d = ex["derived"][path[0]]
+        d[path[1]][path[2]][path[3]] = v
+        P = m.score_predictions(B, A, ex)
+        p = {"curves": ("P6" if path[0].startswith("73") else "P7"), "eps": "P9"}[path[1]]
+        assert P[p]["hit"] is None and any(c is None for c in P[p]["clauses"].values()), path
+    ex = _ex(m)
+    ex["derived"]["73 H32p"]["base_seq"] = [0.45, float("nan"), 0.454, 0.455, 0.456]
+    assert m.score_predictions(B, A, ex)["P10"]["hit"] is None
+
+
+def test_U13_a_failed_gate_and_a_deadline_capped_child_through_the_new_loop(tmp_path, monkeypatch):
+    m = _m()
+    import w4b2k as k
+    now, launches, reads = [0.0], [], []
+    _fakes(m, k, monkeypatch, now, launches)
+    monkeypatch.setattr(m, "power", lambda: reads.append(1) or dict(source="AC", text="", at="t"))
+    calls = []
+
+    def gates(c, src, d, refs):
+        calls.append(c["label"])
+        return (dict(pass_=False, why=["the deck differs"]), dict(pass_=True)) if len(calls) == 1 else (dict(pass_=True), dict(pass_=True))
+    monkeypatch.setattr(m, "cell_gates", gates)
+    recs, info = m.x_run(*_xargs(m, tmp_path, "a", 3), deadline=1800.0, clock=lambda: now[0], log=quiet)
+    assert recs[0]["why"] == "incomplete (D)" and recs[0]["launched"] is False and "launch" not in recs[0]
+    assert [x[0] for x in launches] == [recs[1]["label"], recs[2]["label"]] and len(reads) == 4   # no power read for the failed cell
+    assert m.cell_complete(recs[0])[0] is False and m.cell_complete(recs[1])[0] is True
+    _fakes(m, k, monkeypatch, now, launches)                                                   # a child capped by the deadline
+    launches.clear()
+    recs, info = m.x_run(*_xargs(m, tmp_path, "b", 3), deadline=100.0, clock=lambda: now[0], log=quiet)
+    assert launches == [(recs[0]["label"], 100.0)] and recs[0]["why"] == "deadline" and info["deadline_hit"] is True
+    assert all(r_["why"] == "not launched (deadline)" and r_["launched"] is False for r_ in recs[1:])
+
+
+def test_U14_the_inside_neighbour_at_each_reading_boundary():
+    m = _m()
+    dn = lambda v: np.nextafter(v, -np.inf)
+    up = lambda v: np.nextafter(v, np.inf)
+    ok = lambda e32, e64, phi: m.screen_one(dict(eps={"R0": {32: e32, 64: e64}}, phi={"R0": phi}), "R0")
+    assert ok(-dn(THETA), 0.0, 0.0) is True and ok(0.0, dn(THETA), 0.0) is True and ok(0.0, 0.0, dn(THETA)) is True
+    assert ok(0.0, 0.0, -dn(THETA)) is True and ok(0.0, 0.0, -up(THETA)) is False
+    lim = THETA / 3.0
+    y = _y73(ref=(0.0, -dn(lim), 0.0), extra={(512, 8): 0.0})
+    assert m.derived(y, 73)["ref"]["readable"] is True
+    for M, q in ((dn(THETA), "within θ over the sampled seed curve"), (THETA, "within θ over the sampled seed curve"), (up(THETA), "at the rule's predicted seeds")):
+        assert m.reading(ADM, {tw: _d73(EPS_P8, M=M) for tw in ("H32p", "H16p")}, OK, COST)["qualifier"] == q
+    B, A = dict(all_pass=True), dict(gates=dict(A1=dict(pass_=True), A2=dict(pass_=True)))
+    for fr, v, hit in ((32, 0.030, True), (32, dn(0.030), False), (32, up(0.030), True), (32, 0.080, True), (32, up(0.080), False),
+                       (32, dn(0.080), True), (64, 0.010, True), (64, dn(0.010), False), (64, 0.040, True), (64, up(0.040), False)):
+        ex = _ex(m)
+        ex["derived"]["73 H32p"]["curves"][fr]["E"] = v
+        assert m.score_predictions(B, A, ex)["P6"]["hit"] is hit, (fr, v)
+    for v, hit in ((0.008, True), (dn(0.008), True), (up(0.008), False)):
+        ex = _ex(m)
+        ex["derived"]["74 H32p"]["curves"][32]["E"] = v
+        assert m.score_predictions(B, A, ex)["P7"]["hit"] is hit, v
+    for v, hit in ((-THETA, False), (dn(-THETA), True), (up(-THETA), False)):
+        ex = _ex(m)
+        ex["derived"]["73 H32p"]["eps"]["R2"][32] = v
+        assert m.score_predictions(B, A, ex)["P9"]["hit"] is hit, v
+
+
+def test_U15_A_records_its_start_before_it_computes(tmp_path, monkeypatch):
+    m = _m()
+    prov = dict(git_head="abc", run_path_status=[])
+    monkeypatch.setattr(m, "provenance", lambda: dict(prov))
+    ticks = iter(["2026-11-09T11:21:04", "2026-11-09T11:21:05", "2026-11-09T11:21:06"])
+    monkeypatch.setattr(m, "_now", lambda: next(ticks))
+    monkeypatch.setattr(m, "a_compute", lambda log=print: dict(A1=dict(pass_=True), A2=dict(pass_=True), A3=dict(pass_=True)))
+    out = str(tmp_path / "o")
+    I._jw(out, "W4b2y_B", dict(all_pass=True, provenance=prov))
+    m.stage_A(out, log=quiet)
+    A = json.load(open(os.path.join(out, "W4b2y_A.json")))
+    assert A["started_at"] == "2026-11-09T11:21:04" and A["ended_at"] == "2026-11-09T11:21:05"
