@@ -578,3 +578,17 @@ behavior can pass at once. The test commit lists which tests pass before the cod
 - **Power.** "Every launch" in §1 means the five stages B, K′, M_K′, K″ and M_K″. A meter's replays are inside its stage. Each stage
   reads `pmset -g batt` at its start and at its end. The end reading, the stop record and the outcome are written on every return,
   early returns and exceptions included.
+
+**8-2. The post-failure amendment (Arik's call 2026-11-10: "Correct D, then run K″"; logged before any affected build or stage).**
+- **The corrected key-set rule.** Each deck's key set must equal the key set of the reference run's booked deck at the same chunk (K′:
+  H32′'s; K″: K′'s). A deck at a chunk with no reference booked deck fails. Every other D check is unchanged, and it now applies to every
+  deck whose key set passes.
+- **Tests first.** U2 is amended to pass the reference key sets, with the chunk-0 / PFB / EvapTrans key pattern. A new U11 tests the rule
+  on that pattern, and an integration test reads K′'s archive. They fail before the code.
+- **Stages.** B2 (the six test files and a new manifest, `W4b2z_B2.json`) → E2 (E with the corrected D, labelled post hoc,
+  `W4b2z_E2.json`) → K″ only if E2's V-gated comparison reads "pass" → M_K″ → EK (K′'s V from E2) → summary. Every stage after B2 binds
+  to B2's manifest and provenance. The registered B stays the record for P1, and the registered E stays in the archive.
+- **Scoring and reading.** The summary reports the registered scoring (with E) and the post hoc scoring (with E2) apart. The decision row
+  comes from E2 and EK, labelled "after the post-failure amendment §8-2".
+- **What it can mean.** K″ runs on the same launch path, with its call gate unchanged; only the reader changed. A pass through E2 is
+  "pass after a post-failure correction of D's reader", not a registered pass.
