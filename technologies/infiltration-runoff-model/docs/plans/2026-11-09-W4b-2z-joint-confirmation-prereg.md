@@ -302,7 +302,25 @@ interval; any physics; a tolerance level beyond ×0.0001; any reading of the fro
 
 ## 8. Deviations
 
-None yet.
+**8-1. D's key-set rule is my build error; the registered E reads "incomplete" (logged 2026-11-10 after E, before the K″ decision and
+the summary).** E (`W4b2z_E.json`, written 15:16) reads D "fails" on K′: 265 of 268 decks fail with "the key set differs". So V fails,
+K′ − H32′ reads "incomplete", and K″ is not eligible. The cause is my implementation of §9-11 U2's "key sets": `deck_gate` requires each
+deck's key set to equal the run's first deck's. That is wrong. Chunk 0 starts from a constant pressure (`Geom.domain.ICPressure.Value`).
+Every later chunk starts from a PFB file (`ICPressure.FileName`, `RefPatch`). A chunk with a source field adds the `Solver.EvapTrans`
+keys. H32′'s decks have the same pattern. U2's synthetic decks had one key set, so the tests did not find the error. A deck that failed
+the key-set step was not checked further, so E did not apply the cap, seed, MinStep and tolerance checks to those 265 decks.
+
+Read only, in memory, after E (nothing written to the archive):
+- every K′ deck's key set equals the key set of H32′'s booked deck of the same chunk (0 mismatches of 268);
+- cap rnd(ΔK/64), M41′'s seed for the deck's name, MinStep and the rung tolerance pass on all 268 decks; the first decks differ exactly in
+  `TimeStep.InitialStep` and `TimeStep.MaxStep`;
+- with D passing, `k.coupled_valid` gives V with no reason;
+- E's screen numbers, as written: 1,640 rows; largest |d| 0.18908 b (depth row 0 at 0.29165 d); 0 items above b/3; 9 above b/6. With
+  D and V passing, K′ − H32′ would read "pass". This is a post hoc reading.
+
+The registered reading stays: E's comparison is "incomplete (D)", and under §1 K″ does not run. P2's D and V clauses are readable misses
+under the registered reader. Any continuation (a corrected reader, tests first, a new B, a post hoc E, then K″) is a post-failure
+amendment and waits for Arik's call.
 
 ## 9. Amendments before the build (the Codex prereg review, 2026-11-10)
 
