@@ -109,7 +109,7 @@ def test_U1_Kp_and_Kpp_calls_are_H32ps_apart_from_the_allowlist_checked_on_run_c
     monkeypatch.setattr(z, "power", lambda: dict(source="AC", text="Now drawing from 'AC Power'", at="t"))
     monkeypatch.setattr(z, "_require_manifest", lambda out_, stage: dict(pass_=True))
     monkeypatch.setattr(z, "_call_gate_now", lambda arm: dict(pass_=False, why=["kw.feedback differs"]))
-    launched = []
+    launched, guard_fn = [], z._guarded_arm_run
     monkeypatch.setattr(z, "_guarded_arm_run", lambda *a, **kw_: launched.append(a))
     with pytest.raises(SystemExit, match="refuses"):
         z.stage_run(out, "Kp", log=quiet)
@@ -121,7 +121,7 @@ def test_U1_Kp_and_Kpp_calls_are_H32ps_apart_from_the_allowlist_checked_on_run_c
     bad = copy.deepcopy(calls["Kp"])
     bad["kw"]["network_substeps"] = 40
     with pytest.raises(z.CallRefused):
-        z._guarded_arm_run(str(tmp_path / "g"), "Kp", bad, quiet)
+        guard_fn(str(tmp_path / "g"), "Kp", bad, quiet)
     assert not seen
 
 
@@ -279,7 +279,7 @@ def test_integration_stage_A_rebuilt_and_H32ps_80_booked_chunks_at_32_hold_and_a
     assert cp["ok"], cp["why"]
     cs = cp["chain"]["chunks"]
     assert sum(c["n"] for c in cs) == 5251 and len(cs) == 80
-    assert (cs[73]["seed"], cs[73]["cap"], cs[73]["n"]) == (1.6e-05, 6.4e-05, 66) and (cs[74]["seed"], cs[74]["cap"], cs[74]["n"]) == (3.8e-05, 3.26e-04, 69)
+    assert (y.units(cs[73]["seed"]), y.units(cs[73]["cap"]), cs[73]["n"]) == (16, 64, 66) and (y.units(cs[74]["seed"]), y.units(cs[74]["cap"]), cs[74]["n"]) == (38, 326, 69)
     assert cs[0]["n"] == 65 and cs[0]["steps"] == pytest.approx(CHUNK0_STEPS, rel=1e-6)
     wd = os.path.join(SRC_K, "H32p")
     recs = z.booked_records(wd)
@@ -648,7 +648,7 @@ def test_U10_the_meter_deadline_and_errors_are_recorded_and_the_child_group_is_k
 
     def rs(out, label, wd, rows, n, tm, g, reg, gates, deadline, clock=None, log=print, booked=False):
         seen.update(label=label, deadline=deadline - clock(), booked=booked, tm=tm)
-        return [], dict(deadline_hit=True, n=n, n_done=0, wall_s=900.0), {}
+        return [], {}, dict(deadline_hit=True, n=n, n_done=0, wall_s=900.0)              # (records, meters, info), as replay_set
     monkeypatch.setattr(k, "replay_set", rs)
     monkeypatch.setattr(z, "_geom", lambda: (None, None))
     monkeypatch.setattr(q, "_save_meters", lambda p, m: None)
