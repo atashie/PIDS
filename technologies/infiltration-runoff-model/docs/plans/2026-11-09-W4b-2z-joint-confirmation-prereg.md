@@ -16,7 +16,9 @@ prereg review first.
 before the build,** on Codex's prereg review (§9): F1 corrected; K′'s allowlist and its checked call; the chain read from a rebuilt
 chain; the clock in four parts; the roles of M40 and M43; the delivery; the clause dependencies; a manifest binding; a soft cap. **Built 2026-11-10**
 (`7372e86` tests U1–U10 first, all 14 failing before the code; `72164d5` the driver; `04537b0` the closure without the venv): all 14
-tests pass, and the six registered files pass. No shared code changed. Nothing run before B.
+tests pass, and the six registered files pass. No shared code changed. Nothing run before B. **LANDED 2026-11-10** (record
+`validation/sanity/W4b-2z_joint_confirmation__2026-11-10.md`): registered E "incomplete" (my D key-set error, §8-1); post hoc after §8-2
+(Arik's call) K′ − H32′ "pass" (0.189 b), tolK "pass" (0.0063 b), the clock as predicted, decision row "pass / pass" (post hoc).
 
 **Label.** W4b-2z ("K′").
 
