@@ -163,7 +163,7 @@ def test_U2_the_deck_gates_check_cap_seed_MinStep_and_tolerance_on_every_deck_of
     D2["c0001a0"]["Extra.Key"] = "1"                                                          # a key set that differs
     assert not z.deck_gate("Kp", D2["c0000a0"], ref, D2, carries, dts, ref_keys=rk)["pass_"]
     D2 = dict(copy.deepcopy(D), c0002a0=dict(D["c0001a0"]))                                  # a deck with no booked carry
-    assert not z.deck_gate("Kp", D2["c0000a0"], ref, D2, carries, dts, ref_keys=dict(rk, **{2: set(ref)}))["pass_"]
+    assert not z.deck_gate("Kp", D2["c0000a0"], ref, D2, carries, dts, ref_keys={**rk, 2: set(ref)})["pass_"]
     ref2 = dict(ref, **{"TimingInfo.StopTime": "0.001"})                                     # the first decks differ in another key
     assert not z.deck_gate("Kp", D["c0000a0"], ref2, D, carries, dts, ref_keys=rk)["pass_"]
     # K'': its first deck against K''s differs only in ResidualTol; rung 2 at 1e-09
@@ -738,7 +738,7 @@ def test_U11_the_key_set_is_the_reference_runs_same_chunk_deck_and_E2_governs_K2
     monkeypatch.setattr(z, "_summary_manifest", lambda out_: dict(pass_=True))
     z.stage_summary(out, log=quiet)
     S = json.load(open(os.path.join(out, "W4b2z_gates.json")))
-    assert S["predictions"]["P2"]["hit"] is None and "predictions_post_hoc" in S and S["decision"]["post_hoc"]
+    assert S["predictions"]["P2"]["hit"] is False and "predictions_post_hoc" in S and S["decision"]["post_hoc"]     # a recorded V failure misses
     assert S["registered_decision"]["row"] == "incomplete"
 
 

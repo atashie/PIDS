@@ -592,3 +592,8 @@ behavior can pass at once. The test commit lists which tests pass before the cod
   comes from E2 and EK, labelled "after the post-failure amendment §8-2".
 - **What it can mean.** K″ runs on the same launch path, with its call gate unchanged; only the reader changed. A pass through E2 is
   "pass after a post-failure correction of D's reader", not a registered pass.
+- **Built 2026-11-10** (`cd0b193` tests, 7 failing before the code; then the code): `deck_gate` needs the reference's same-chunk key sets
+  (`ref_keys`, read from the reference's ledger), stages B2 and E2, K″ and EK on E2, every later stage bound to B2, and the summary's two
+  scorings. All 16 W4b-2z tests pass, the integration on K′'s 268 decks among them. Two test expectations were corrected after the first
+  run of the code: U2's reference key sets were written with an integer `**` keyword, and U11 expected a recorded V failure to leave P2
+  unread, but §9-8 makes it a readable miss.

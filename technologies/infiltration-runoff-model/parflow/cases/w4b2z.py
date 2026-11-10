@@ -96,7 +96,10 @@ LITRE = k.LITRE
 N_CHUNKS = k.N_CHUNKS
 IS, MS, MN, TOLK = "TimeStep.InitialStep", "TimeStep.MaxStep", "TimeStep.MinStep", k.TOLK
 EXE_KEYS = ("parflow", "parflow_sha256", "python", "numpy", "pftools")
-STAGE_JSON = dict(B="W4b2z_B", Kp="W4b2z_Kp", E="W4b2z_E", Kpp="W4b2z_Kpp", EK="W4b2z_EK", summary="W4b2z_gates")
+STAGE_JSON = dict(B="W4b2z_B", Kp="W4b2z_Kp", E="W4b2z_E", Kpp="W4b2z_Kpp", EK="W4b2z_EK", summary="W4b2z_gates", B2="W4b2z_B2", E2="W4b2z_E2")
+B_KEY, AMEND_E = "B2", "E2"                                       # §8-2: every stage after B2 binds to B2; the second run follows E2
+POST_HOC = ("§8-2: D's key-set rule corrected after E (each deck against the reference's booked deck at the same chunk); a post hoc "
+            "reading beside the registered E, after a post-failure amendment")
 RUN_PATH = y.RUN_PATH + ("parflow/cases/w4b2y.py", "parflow/cases/w4b2z.py")
 TESTS = ("tests/test_w4b2z.py", "tests/test_w4b2y.py", "tests/test_w4b2m.py", "tests/test_w4b2k.py", "tests/test_w4b2h.py", "tests/test_w4b2j.py")
 REGISTERED_AT = "957e87a"                                           # the registration; the amendment 3d272bd
@@ -332,9 +335,10 @@ def carries(recs, dts):
     return out
 
 
-def deck_gate(arm, first, first_ref, decks, carries_, dts):
+def deck_gate(arm, first, first_ref, decks, carries_, dts, *, ref_keys):
     """§3.1 as extended §9-7: the first deck against the reference's (K': exactly InitialStep and MaxStep; K'': exactly ResidualTol); every
-    deck the run wrote: the first deck's key set, MaxStep = rnd(dK/64), InitialStep = M41''s seed for its name from the booked carry,
+    deck the run wrote: (§8-2) the key set of the reference's booked deck at the same chunk (`ref_keys`, chunk -> key set: chunk 0 starts
+    from a constant pressure, later chunks from a PFB file, a source chunk adds the EvapTrans keys), MaxStep = rnd(dK/64), InitialStep = M41''s seed for its name from the booked carry,
     MinStep = rnd(seed x 1e-3), and its rung's tolerance at the run's factor."""
     factor = SETTINGS[arm]["host_tol_factor"]
     first, first_ref, decks = dict(first or {}), dict(first_ref or {}), dict(decks or {})
@@ -349,7 +353,6 @@ def deck_gate(arm, first, first_ref, decks, carries_, dts):
         t_ref = k._tol_of(first_ref)
         if t_ref is None or not k._close(t_ref, k.expected_tol(0, SETTINGS[KP]["host_tol_factor"])):
             why.append(f"K''s first {TOLK} is {t_ref}, not {k.expected_tol(0, SETTINGS[KP]['host_tol_factor'])}")
-    keyset = set(first)
     bad = []
     for name, db in sorted(decks.items()):
         p_ = deck_name(name)
@@ -357,8 +360,12 @@ def deck_gate(arm, first, first_ref, decks, carries_, dts):
             bad.append(dict(name=name, why="the name does not parse"))
             continue
         kk, _r, a_, m_ = p_
-        if set(db) != keyset:
-            bad.append(dict(name=name, why=f"the key set differs: {sorted(set(db) ^ keyset)[:5]}"))
+        ks = (ref_keys or {}).get(kk)
+        if ks is None:
+            bad.append(dict(name=name, why="no reference booked deck for its chunk"))
+            continue
+        if set(db) != set(ks):
+            bad.append(dict(name=name, why=f"the key set differs from the reference's booked deck at chunk {kk}: {sorted(set(db) ^ set(ks))[:5]}"))
             continue
         if kk >= len(dts) or kk >= len(carries_) or carries_[kk] is None:
             bad.append(dict(name=name, why="no booked carry for its chunk"))
@@ -390,9 +397,11 @@ def deck_gate_dir(arm, wd, ref_dir, recs, dts):
         first = pf_logs.read_pfidb(os.path.join(wd, "c0000a0.pfidb"))
         ref = pf_logs.read_pfidb(os.path.join(ref_dir, "c0000a0.pfidb"))
         decks = {os.path.basename(p_)[:-len(".pfidb")]: pf_logs.read_pfidb(p_) for p_ in sorted(glob.glob(os.path.join(wd, "c*.pfidb")))}
-    except (OSError, ValueError, IndexError) as err:
+        _zr, rrows = q._ledger_rows(ref_dir)
+        ref_keys = {int(r_["chunk"]): set(pf_logs.read_pfidb(os.path.join(ref_dir, f"{r_['name']}.pfidb"))) for r_ in rrows}
+    except (OSError, ValueError, IndexError, KeyError) as err:
         return dict(pass_=False, why=[f"the decks are not read: {err!r}"], differ=None, n_decks=0, bad=[], n_bad=0)
-    return deck_gate(arm, first, ref, decks, carries(recs, dts), list(dts or []))
+    return deck_gate(arm, first, ref, decks, carries(recs, dts), list(dts or []), ref_keys=ref_keys)
 
 
 # ==== §9-3, §9-4 the clock in four parts (pure, except the readers) =========================================================================
@@ -1025,23 +1034,23 @@ def dry_read_paths():
 
 def _require_manifest(out, stage):
     """§9-10 and §1: B's manifest verifies, and git HEAD, the run path's status and the driver's sha256 equal B's; otherwise the stage refuses."""
-    B = fl._load_json(out, STAGE_JSON["B"]) or {}
+    B = fl._load_json(out, STAGE_JSON[B_KEY]) or {}
     Mf = B.get("manifest")
     if not Mf:
-        raise SystemExit(f"{stage} refuses: B recorded no manifest (§9-10)")
+        raise SystemExit(f"{stage} refuses: {B_KEY} recorded no manifest (§9-10, §8-2)")
     v_ = manifest_verify(Mf)
     if not v_["pass_"]:
         raise SystemExit(f"{stage} refuses: the manifest frozen at B does not verify (§9-10): {v_['why'][:3]}")
     b_, p_ = B.get("provenance") or {}, provenance()
     for kk in ("git_head", "run_path_status", "driver_sha256"):
         if b_.get(kk) != p_.get(kk):
-            raise SystemExit(f"{stage} refuses: {kk} differs from B's record (§1; the manifest verified): B {b_.get(kk)}, now {p_.get(kk)}")
+            raise SystemExit(f"{stage} refuses: {kk} differs from {B_KEY}'s record (§1; the manifest verified): {B_KEY} {b_.get(kk)}, now {p_.get(kk)}")
     return dict(pass_=True, n=v_["n"], at=v_["at"])
 
 
 def _summary_manifest(out):
-    Mf = (fl._load_json(out, STAGE_JSON["B"]) or {}).get("manifest")
-    return manifest_verify(Mf) if Mf else dict(pass_=None, why=["B recorded no manifest"])
+    Mf = (fl._load_json(out, STAGE_JSON[B_KEY]) or {}).get("manifest")
+    return manifest_verify(Mf) if Mf else dict(pass_=None, why=[f"{B_KEY} recorded no manifest"])
 
 
 # ==== the stages ==========================================================================================================================
@@ -1050,9 +1059,9 @@ def _save(out, key, rec):
 
 
 def _b_passed(out):
-    B = fl._load_json(out, STAGE_JSON["B"])
+    B = fl._load_json(out, STAGE_JSON[B_KEY])
     if B is None or not B.get("all_pass"):
-        raise SystemExit("B has not passed: nothing runs (prereg §1)")
+        raise SystemExit(f"{B_KEY} has not passed: nothing runs (prereg §1, §8-2)")
     return B
 
 
@@ -1080,10 +1089,11 @@ def shared_changes():
     return [x for x in h._git("diff", "--name-only", REGISTERED_AT, "--", *y.RUN_PATH).splitlines() if x.strip() and not x.endswith("w4b2z.py")]
 
 
-def stage_B(out, log=print, deviation=None):
+def stage_B(out, log=print, deviation=None, key="B"):
     """§2: the six test files (+ the network and cases suites if shared code changed); then §9-10's manifest. B passes only when both do."""
     import xml.etree.ElementTree as ET
-    j._refuse(out, STAGE_JSON["B"])
+    bkey = key                                                     # §8-2: B2 is the same stage under its own record
+    j._refuse(out, STAGE_JSON[bkey])
     os.makedirs(out, exist_ok=True)
     pw = _power_gate(deviation, log)
     prov, ch = provenance(), shared_changes()
@@ -1091,7 +1101,7 @@ def stage_B(out, log=print, deviation=None):
     t0 = time.perf_counter()
 
     def suite(key, cwd, args):
-        xml = os.path.join(out, f"B_{key}_junit.xml")
+        xml = os.path.join(out, f"{bkey}_{key}_junit.xml")
         if os.path.exists(xml):
             raise SystemExit(f"{xml} exists (immutable)")
         p_ = subprocess.run([sys.executable, "-m", "pytest", "-p", "no:cacheprovider", f"--junitxml={xml}"] + args, cwd=cwd, capture_output=True, text=True)
@@ -1131,12 +1141,12 @@ def stage_B(out, log=print, deviation=None):
         err = repr(e_)
     rec = dict(prereg=PREREG, power=pw, power_end=power(), provenance=prov, shared_changes=ch, wall_s=time.perf_counter() - t0, results=res,
                tests_pass=tests_pass, u_pass=bool(u["returncode"] == 0 and u["counts"]["failed"] == 0 and u["counts"]["skipped"] == 0 and u["cases"]),
-               manifest=mf, manifest_error=err, all_pass=bool(tests_pass and mf and mf.get("pass_")))
-    _save(out, STAGE_JSON["B"], rec)
-    log(f"  B: tests {tests_pass}; manifest {(mf or {}).get('pass_')} ({(mf or {}).get('n_source')} source, {(mf or {}).get('n_comparators')} comparator "
+               manifest=mf, manifest_error=err, all_pass=bool(tests_pass and mf and mf.get("pass_")), stage=bkey)
+    _save(out, STAGE_JSON[bkey], rec)
+    log(f"  {bkey}: tests {tests_pass}; manifest {(mf or {}).get('pass_')} ({(mf or {}).get('n_source')} source, {(mf or {}).get('n_comparators')} comparator "
         f"files; {(mf or {}).get('why')}; {err}); all pass {rec['all_pass']}; {rec['wall_s']:.0f} s")
     if not rec["all_pass"]:
-        raise SystemExit("B failed: nothing runs (prereg §1)")
+        raise SystemExit(f"{bkey} failed: nothing runs (prereg §1)")
 
 
 def _finish(rec, wd, log=print):
@@ -1152,9 +1162,10 @@ def stage_run(out, arm, log=print, deviation=None):
         raise SystemExit(f"{wd} exists: a run directory is fresh (§9-12)")
     _b_passed(out)
     if arm == KPP:
-        E = j._need(out, STAGE_JSON["E"], "E has not run: K'' needs E's 'pass' (§1)")
+        E = j._need(out, STAGE_JSON[AMEND_E], f"{AMEND_E} has not run: K'' needs {AMEND_E}'s gated 'pass' (§1, §8-2)")
         if not E.get("k2_eligible"):
-            raise SystemExit(f"E's comparison K' - H32' does not read 'pass' ({(E.get('comparison') or {}).get('state')}): K'' is not run (§1, §9-7)")
+            raise SystemExit(f"{AMEND_E}'s comparison K' - H32' does not read 'pass' ({(E.get('comparison') or {}).get('state')}): K'' is not run "
+                             "(§1, §9-7, §8-2)")
     mv = _require_manifest(out, arm)
     pw = _power_gate(deviation, log)
     g = _call_gate_now(arm)
@@ -1380,10 +1391,12 @@ def _events_b3(P, tw, arm, base):
         return dict(status=f"not read ({err!r})")
 
 
-def stage_E(out, log=print):
+def stage_E(out, log=print, key="E"):
     """§3.2-§3.9 as amended §9: K''s D, acceptance and V; K' - H32' at b/3 with V on both; the reported parts; the clock in four parts;
     the rain-off follow-through; the descriptive comparisons; the b/3 events; K'''s eligibility (the gated 'pass')."""
-    j._refuse(out, STAGE_JSON["E"])
+    j._refuse(out, STAGE_JSON[key])                                # §8-2: E2 is this reading with the corrected D, beside the registered E
+    if key == AMEND_E:
+        j._need(out, STAGE_JSON["E"], "the registered E has not run: E2 is written beside it (§8-2)")
     X = j._need(out, STAGE_JSON[KP], f"{KP} has not run")
     if X.get("reached") and fl._load_json(out, _m_key(KP)) is None:
         raise SystemExit(f"{KP} reached an endpoint but its meter has not run")
@@ -1410,9 +1423,10 @@ def stage_E(out, log=print):
     rec = dict(prereg=PREREG, run=_part_rec(P), facts=facts, D=D, V=dict(valid=ok, why=vwhy), twin_valid=tw.get("valid"),
                comparison=dict(gate, max_over_b=scr.get("max_over_b"), at=scr.get("at"), n_exceed=scr.get("n_exceed")), screen=scr, reported=rep,
                clock=clock, rain_off=rain, descriptive=desc, events_b3=evd, beyond=dict(Kp=beyond, H32p=tw.get("beyond"), equal=(beyond == tw.get("beyond"))),
-               k2_eligible=bool(gate["state"] == "pass"), decision=dec, manifest_check=mv, package=dict(lines=lines), wall_s=time.perf_counter() - t0)
-    _save(out, STAGE_JSON["E"], rec)
-    log(f"  E: {lines}; max {scr.get('max_over_b')} b at {scr.get('at')}; V {ok}; twin V {tw.get('valid')}; {rec['wall_s']:.0f} s")
+               k2_eligible=bool(gate["state"] == "pass"), decision=dec, manifest_check=mv, package=dict(lines=lines), wall_s=time.perf_counter() - t0,
+               stage=key, post_hoc=(POST_HOC if key == AMEND_E else None))
+    _save(out, STAGE_JSON[key], rec)
+    log(f"  {key}: {lines}; max {scr.get('max_over_b')} b at {scr.get('at')}; V {ok}; twin V {tw.get('valid')}; {rec['wall_s']:.0f} s")
 
 
 def stage_EK(out, log=print):
@@ -1422,7 +1436,7 @@ def stage_EK(out, log=print):
     X = j._need(out, STAGE_JSON[KPP], f"{KPP} has not run")
     if X.get("reached") and fl._load_json(out, _m_key(KPP)) is None:
         raise SystemExit(f"{KPP} reached an endpoint but its meter has not run")
-    E = j._need(out, STAGE_JSON["E"], "E has not run")
+    E = j._need(out, STAGE_JSON[AMEND_E], f"{AMEND_E} has not run")
     mv = _require_manifest(out, "EK")
     t0 = time.perf_counter()
     S = _shared()
@@ -1450,30 +1464,41 @@ def stage_EK(out, log=print):
 def stage_summary(out, log=print):
     """§3.9, §9-8, §9-9: the predictions clause by clause; the decision row with its qualifiers; the manifest read again and reported."""
     j._refuse(out, STAGE_JSON["summary"])
-    B, E, EK = (fl._load_json(out, STAGE_JSON[x]) for x in ("B", "E", "EK"))
+    B, E, E2, EK = (fl._load_json(out, STAGE_JSON[x]) for x in ("B", "E", AMEND_E, "EK"))
     mv = _summary_manifest(out)
-    P = score_predictions(B, E, EK)
-    dec = None
-    if E is not None:
-        fk, fq = (E.get("facts") or {}), ((EK or {}).get("facts") or {})
-        qual = dict(clock={KP: fk.get("clock"), KPP: (fq.get("clock") if EK else None)}, m40={KP: fk.get("M40"), KPP: (fq.get("M40") if EK else None)},
-                    m43={KP: fk.get("M43"), KPP: (fq.get("M43") if EK else None)}, events={KP: fk.get("events")})
-        dec = decision((E.get("comparison") or {}).get("state"), ((EK or {}).get("tolK") or {}).get("state"), qual)
-    lines = dict(((E or {}).get("package") or {}).get("lines") or {}, **(((EK or {}).get("package") or {}).get("lines") or {}))
+    P = score_predictions(B, E, None)                             # §8-2: registered -- the registered E (under it the second run does not run)
+    Pp = score_predictions(B, E2, EK) if E2 is not None else None  # post hoc -- E2 and EK
+    reg_dec = _decision_of(E, None)
+    dec = dict(_decision_of(E2, EK), post_hoc="after the post-failure amendment §8-2") if E2 is not None else reg_dec
+    lines = dict(((E2 or E or {}).get("package") or {}).get("lines") or {}, **(((EK or {}).get("package") or {}).get("lines") or {}))
     if dec:
-        lines["decision"] = dec["row"] + ("" if dec["complete_package"] else f" (open audit: {dec['open_audit']})")
-    rec = dict(prereg=PREREG, predictions=P, hits=[p_ for p_ in ORDER if P[p_]["hit"] is True], misses=[p_ for p_ in ORDER if P[p_]["hit"] is False],
-               not_scoreable=[p_ for p_ in ORDER if P[p_]["hit"] is None], decision=dec, manifest=mv, package=dict(lines=lines))
+        lines["decision"] = dec["row"] + ("" if dec["complete_package"] else f" (open audit: {dec['open_audit']})") + (" (post hoc, §8-2)" if E2 else "")
+    if reg_dec:
+        lines["registered_decision"] = reg_dec["row"]
+    sc = lambda Q: dict(hits=[p_ for p_ in ORDER if Q[p_]["hit"] is True], misses=[p_ for p_ in ORDER if Q[p_]["hit"] is False],   # noqa: E731
+                        not_scoreable=[p_ for p_ in ORDER if Q[p_]["hit"] is None])
+    rec = dict(prereg=PREREG, predictions=P, **sc(P), predictions_post_hoc=Pp, scores_post_hoc=(sc(Pp) if Pp else None), registered_decision=reg_dec,
+               decision=dec, manifest=mv, package=dict(lines=lines), note="the registered scoring reads the registered E; the post hoc scoring E2 and EK (§8-2)")
     _save(out, STAGE_JSON["summary"], rec)
-    log(f"  summary: {lines}; hits {rec['hits']}; misses {rec['misses']}; not scoreable {rec['not_scoreable']}; manifest {mv.get('pass_')}")
+    log(f"  summary: {lines}; registered hits {rec['hits']} misses {rec['misses']} not scoreable {rec['not_scoreable']}; post hoc "
+        f"{rec['scores_post_hoc']}; manifest {mv.get('pass_')}")
 
 
-STAGES = dict(E=stage_E, EK=stage_EK, summary=stage_summary)
+def _decision_of(E, EK):
+    if E is None:
+        return None
+    fk, fq = (E.get("facts") or {}), ((EK or {}).get("facts") or {})
+    qual = dict(clock={KP: fk.get("clock"), KPP: (fq.get("clock") if EK else None)}, m40={KP: fk.get("M40"), KPP: (fq.get("M40") if EK else None)},
+                m43={KP: fk.get("M43"), KPP: (fq.get("M43") if EK else None)}, events={KP: fk.get("events")})
+    return decision((E.get("comparison") or {}).get("state"), ((EK or {}).get("tolK") or {}).get("state"), qual)
+
+
+STAGES = dict(E=stage_E, E2=lambda out, log=print: stage_E(out, log, key=AMEND_E), EK=stage_EK, summary=stage_summary)
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--stage", required=True, choices=sorted(list(STAGES) + list(RUNS) + ["B", "M"]))
+    ap.add_argument("--stage", required=True, choices=sorted(list(STAGES) + list(RUNS) + ["B", "B2", "M"]))
     ap.add_argument("--arm", choices=RUNS, help="M only: the run to meter")
     ap.add_argument("--out", default=OUT)
     ap.add_argument("--battery-deviation", default=None, help="the W4b-2z prereg §8 deviation that permits a launch on battery (§1)")
@@ -1493,8 +1518,8 @@ def main():
         stage_M(args.out, args.arm, log, deviation=args.battery_deviation)
     elif args.stage in RUNS:
         stage_run(args.out, args.stage, log, deviation=args.battery_deviation)
-    elif args.stage == "B":
-        stage_B(args.out, log, deviation=args.battery_deviation)
+    elif args.stage in ("B", "B2"):
+        stage_B(args.out, log, deviation=args.battery_deviation, key=args.stage)
     else:
         STAGES[args.stage](args.out, log)
 
