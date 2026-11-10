@@ -105,7 +105,7 @@ def test_U1_Kp_and_Kpp_calls_are_H32ps_apart_from_the_allowlist_checked_on_run_c
     assert not z.call_gate("Kp", calls, r2, arch)["pass_"]
     # the refusal comes before any directory or launch
     out = str(tmp_path / "o")
-    I._jw(out, "W4b2z_B", dict(all_pass=True))
+    I._jw(out, "W4b2z_B2", dict(all_pass=True))
     monkeypatch.setattr(z, "power", lambda: dict(source="AC", text="Now drawing from 'AC Power'", at="t"))
     monkeypatch.setattr(z, "_require_manifest", lambda out_, stage: dict(pass_=True))
     monkeypatch.setattr(z, "_call_gate_now", lambda arm: dict(pass_=False, why=["kw.feedback differs"]))
@@ -146,35 +146,36 @@ def test_U2_the_deck_gates_check_cap_seed_MinStep_and_tolerance_on_every_deck_of
     dts, carries = [DT, DT], [DT / 5.0, 1.6e-05]
     ref = {IS: "0.000108", MS: "0.000108", MN: "1e-06", TOLK: "1e-09", "TimingInfo.StopTime": repr(DT)}
     D = _decks(ph)
+    rk = {0: set(ref), 1: set(ref)}                                                          # §8-2: the reference's same-chunk key sets
     assert D["c0000a0"][IS] == D["c0000a0"][MS] == "5.4e-05" and D["c0000a0"][MN] == "1e-06"
-    g = z.deck_gate("Kp", D["c0000a0"], ref, D, carries, dts)
+    g = z.deck_gate("Kp", D["c0000a0"], ref, D, carries, dts, ref_keys=rk)
     assert g["pass_"], g["why"]
     assert g["differ"] == [IS, MS] and g["n_decks"] == 7
     for name, key, val in (("c0001a0", MS, "0.000108"), ("c0001r1a0", IS, "5.4e-05"), ("c0001a0", MN, "2e-06"), ("c0001r1a2", TOLK, "1e-09"),
                            ("c0001r1a1", IS, "1.6e-05"), ("c0001r1a2d1", IS, "1.6e-05"), ("c0001r1a3", TOLK, "1e-08")):
         D2 = copy.deepcopy(D)
         D2[name][key] = val
-        g = z.deck_gate("Kp", D2["c0000a0"], ref, D2, carries, dts)
+        g = z.deck_gate("Kp", D2["c0000a0"], ref, D2, carries, dts, ref_keys=rk)
         assert not g["pass_"] and any(b["name"] == name for b in g["bad"]), (name, key, g)
     D2 = dict(copy.deepcopy(D), c01a0=dict(D["c0000a0"]))                                   # a malformed name
-    assert not z.deck_gate("Kp", D2["c0000a0"], ref, D2, carries, dts)["pass_"]
+    assert not z.deck_gate("Kp", D2["c0000a0"], ref, D2, carries, dts, ref_keys=rk)["pass_"]
     D2 = copy.deepcopy(D)
     D2["c0001a0"]["Extra.Key"] = "1"                                                          # a key set that differs
-    assert not z.deck_gate("Kp", D2["c0000a0"], ref, D2, carries, dts)["pass_"]
+    assert not z.deck_gate("Kp", D2["c0000a0"], ref, D2, carries, dts, ref_keys=rk)["pass_"]
     D2 = dict(copy.deepcopy(D), c0002a0=dict(D["c0001a0"]))                                  # a deck with no booked carry
-    assert not z.deck_gate("Kp", D2["c0000a0"], ref, D2, carries, dts)["pass_"]
+    assert not z.deck_gate("Kp", D2["c0000a0"], ref, D2, carries, dts, ref_keys=dict(rk, **{2: set(ref)}))["pass_"]
     ref2 = dict(ref, **{"TimingInfo.StopTime": "0.001"})                                     # the first decks differ in another key
-    assert not z.deck_gate("Kp", D["c0000a0"], ref2, D, carries, dts)["pass_"]
+    assert not z.deck_gate("Kp", D["c0000a0"], ref2, D, carries, dts, ref_keys=rk)["pass_"]
     # K'': its first deck against K''s differs only in ResidualTol; rung 2 at 1e-09
     DK = _decks(ph, tol=1e-10, tol2=1e-09)
-    g = z.deck_gate("Kpp", DK["c0000a0"], D["c0000a0"], DK, carries, dts)
+    g = z.deck_gate("Kpp", DK["c0000a0"], D["c0000a0"], DK, carries, dts, ref_keys=rk)
     assert g["pass_"] and g["differ"] == [TOLK], g["why"]
     DK2 = copy.deepcopy(DK)
     DK2["c0001a0"][TOLK] = "1e-09"
-    assert not z.deck_gate("Kpp", DK2["c0000a0"], D["c0000a0"], DK2, carries, dts)["pass_"]
+    assert not z.deck_gate("Kpp", DK2["c0000a0"], D["c0000a0"], DK2, carries, dts, ref_keys=rk)["pass_"]
     DK3 = copy.deepcopy(DK)
     DK3["c0001a0"][MS] = "0.000108"
-    assert not z.deck_gate("Kpp", DK3["c0000a0"], D["c0000a0"], DK3, carries, dts)["pass_"]
+    assert not z.deck_gate("Kpp", DK3["c0000a0"], D["c0000a0"], DK3, carries, dts, ref_keys=rk)["pass_"]
     assert z.carries([_rec(0)], [DT, DT]) == [DT / 5.0, 1.6e-05]
     assert z.carries([_rec(0, unread="log")], [DT, DT]) == [DT / 5.0, None]
 
@@ -314,7 +315,7 @@ def test_U4_V_on_both_members_gates_the_comparison_and_K2s_eligibility_through_s
     def run(vx, vy):
         n[0] += 1
         out = str(tmp_path / f"o{n[0]}")
-        I._jw(out, "W4b2z_B", dict(all_pass=True))
+        I._jw(out, "W4b2z_B2", dict(all_pass=True))
         I._jw(out, "W4b2z_Kp", dict(reached=[0.083328], arm="Kp"))
         I._jw(out, "W4b2z_M_Kp", dict(not_read="synthetic"))
         monkeypatch.setattr(z, "_require_manifest", lambda out_, stage: dict(pass_=True))
@@ -386,7 +387,7 @@ def test_U6_the_order_fresh_directories_and_no_second_launch(tmp_path, monkeypat
     os.makedirs(out)
     with pytest.raises(SystemExit, match="B"):
         z.stage_run(out, "Kp", log=quiet)
-    I._jw(out, "W4b2z_B", dict(all_pass=True))
+    I._jw(out, "W4b2z_B2", dict(all_pass=True))
     os.makedirs(os.path.join(out, "Kp"))
     with pytest.raises(SystemExit, match="exists"):                                          # a partial directory, no stage JSON
         z.stage_run(out, "Kp", log=quiet)
@@ -401,7 +402,7 @@ def test_U6_the_order_fresh_directories_and_no_second_launch(tmp_path, monkeypat
     with pytest.raises(SystemExit, match="E"):
         z.stage_run(out, "Kpp", log=quiet)
     o2 = str(tmp_path / "o2")
-    I._jw(o2, "W4b2z_B", dict(all_pass=True))
+    I._jw(o2, "W4b2z_B2", dict(all_pass=True))
     with pytest.raises(SystemExit, match="has not run"):
         z.stage_M(o2, "Kp", log=quiet)
     with pytest.raises(SystemExit, match="has not run"):
@@ -419,6 +420,7 @@ def test_U6_the_order_fresh_directories_and_no_second_launch(tmp_path, monkeypat
         z.stage_run(o2, "Kpp", log=quiet)
     o3 = str(tmp_path / "o3")
     I._jw(o3, "W4b2z_B", dict(all_pass=True))
+    I._jw(o3, "W4b2z_B2", dict(all_pass=True))
     monkeypatch.setattr(z, "_summary_manifest", lambda out_: dict(pass_=True))
     z.stage_summary(o3, log=quiet)                                                          # written with whatever exists
     S = json.load(open(os.path.join(o3, "W4b2z_gates.json")))
@@ -432,7 +434,7 @@ def test_U7_the_power_gate_main_and_the_manifest_refuse_through_the_launch_path(
     with pytest.raises(SystemExit, match="AC"):
         z.stage_B(str(tmp_path / "b"), log=quiet)
     out = str(tmp_path / "o")
-    I._jw(out, "W4b2z_B", dict(all_pass=True))
+    I._jw(out, "W4b2z_B2", dict(all_pass=True))
     monkeypatch.setattr(z, "_require_manifest", lambda out_, stage: dict(pass_=True))
     monkeypatch.setattr(z, "_call_gate_now", lambda arm: dict(pass_=True, why=[], expected={}))
     monkeypatch.setattr(z, "_guarded_arm_run", lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("launched")))
@@ -483,7 +485,7 @@ def test_U7_the_power_gate_main_and_the_manifest_refuse_through_the_launch_path(
     monkeypatch.setattr(z, "_guarded_arm_run", lambda *a, **kw: launched.append(1))
     monkeypatch.setattr(z, "_call_gate_now", lambda arm: dict(pass_=True, why=[], expected={}))
     o2 = str(tmp_path / "o2")
-    I._jw(o2, "W4b2z_B", dict(all_pass=True, manifest=Mf))
+    I._jw(o2, "W4b2z_B2", dict(all_pass=True, manifest=Mf))
     with pytest.raises(SystemExit, match="manifest"):
         z.stage_run(o2, "Kp", log=quiet)
     assert not launched and not os.path.exists(os.path.join(o2, "W4b2z_Kp.json"))
@@ -653,7 +655,7 @@ def test_U10_the_meter_deadline_and_errors_are_recorded_and_the_child_group_is_k
     monkeypatch.setattr(z, "_geom", lambda: (None, None))
     monkeypatch.setattr(q, "_save_meters", lambda p, m: None)
     out = str(tmp_path / "o")
-    I._jw(out, "W4b2z_B", dict(all_pass=True))
+    I._jw(out, "W4b2z_B2", dict(all_pass=True))
     I._jw(out, "W4b2z_Kp", dict(reached=[0.083328, 0.374982]))
     z.stage_M(out, "Kp", log=quiet)
     M = json.load(open(os.path.join(out, "W4b2z_M_Kp.json")))
@@ -663,7 +665,7 @@ def test_U10_the_meter_deadline_and_errors_are_recorded_and_the_child_group_is_k
     assert not ok and any("deadline" in x for x in why)
     monkeypatch.setattr(k, "replay_set", lambda *a, **kw: (_ for _ in ()).throw(OSError("disk")))
     o2 = str(tmp_path / "o2")
-    I._jw(o2, "W4b2z_B", dict(all_pass=True))
+    I._jw(o2, "W4b2z_B2", dict(all_pass=True))
     I._jw(o2, "W4b2z_Kp", dict(reached=[0.374982]))
     z.stage_M(o2, "Kp", log=quiet)
     M = json.load(open(os.path.join(o2, "W4b2z_M_Kp.json")))
@@ -678,3 +680,75 @@ def test_U10_the_meter_deadline_and_errors_are_recorded_and_the_child_group_is_k
     """))
     rr = k.run_child([sys.executable, str(script)], str(tmp_path), dict(os.environ), 1.5, str(tmp_path / "out.txt"))
     assert rr["capped"] is True and K._gone(int(pidf.read_text()))
+
+
+# ---- U11. §8-2: the key set of the reference's booked deck at the same chunk; E2 governs K'' ---------------------------------------------
+def test_U11_the_key_set_is_the_reference_runs_same_chunk_deck_and_E2_governs_K2(tmp_path, monkeypatch):
+    z = _z()
+    ph = _ph()
+    dts, carries = [DT, DT], [DT / 5.0, 1.6e-05]
+    D = _decks(ph)
+    for n_, d_ in D.items():                                                   # chunk 0: a constant pressure; later: a PFB start and a source
+        if z.deck_name(n_)[0] == 0:
+            d_["Geom.domain.ICPressure.Value"] = "-150.0"
+        else:
+            d_.update({"Geom.domain.ICPressure.FileName": "c0000a0.out.press.00001.pfb", "Geom.domain.ICPressure.RefPatch": "z_upper",
+                       "Solver.EvapTrans.FileName": "src0001.pfb", "Solver.EvapTransFile": "True"})
+    ref = dict(D["c0000a0"], **{IS: "0.000108", MS: "0.000108"})
+    rk = {0: set(D["c0000a0"]), 1: set(D["c0001a0"])}
+    assert rk[0] != rk[1]
+    g = z.deck_gate("Kp", D["c0000a0"], ref, D, carries, dts, ref_keys=rk)
+    assert g["pass_"], g["why"]
+    D2 = copy.deepcopy(D)
+    del D2["c0001r1a0"]["Solver.EvapTransFile"]
+    g = z.deck_gate("Kp", D2["c0000a0"], ref, D2, carries, dts, ref_keys=rk)
+    assert not g["pass_"] and [b_["name"] for b_ in g["bad"]] == ["c0001r1a0"]
+    g = z.deck_gate("Kp", D["c0000a0"], ref, D, carries, dts, ref_keys={0: rk[0]})          # no reference deck for chunk 1
+    assert not g["pass_"] and g["n_bad"] == 6
+    with pytest.raises(TypeError):
+        z.deck_gate("Kp", D["c0000a0"], ref, D, carries, dts)                                  # the reference key sets are required
+    # E2: written beside the registered E, labelled post hoc; K'' follows E2's gated reading
+    Y = H._items("H32p", {kk: 0.0 for kk in H.KEYS})
+    X = H._items("Kp", {kk: 0.01 * H.B_ for kk in H.KEYS})
+    out = str(tmp_path / "o")
+    I._jw(out, "W4b2z_B", dict(all_pass=True))
+    I._jw(out, "W4b2z_B2", dict(all_pass=True))
+    I._jw(out, "W4b2z_Kp", dict(reached=[0.083328], arm="Kp"))
+    I._jw(out, "W4b2z_M_Kp", dict(not_read="synthetic"))
+    monkeypatch.setattr(z, "_require_manifest", lambda out_, stage: dict(pass_=True))
+    monkeypatch.setattr(z, "_twin_side", lambda: dict(keys=H.KEYS, items=Y, acc=H._acc(), valid=True, m43=dict(pass_=True), at29=[], desc={}))
+    monkeypatch.setattr(z, "_k_part", lambda out_, arm: dict(P=dict(items=X, acc=H._acc(), m43=dict(pass_=True, chunks=80), event_status={},
+                                                                     events=dict(status="read", events=[]), line="accepted"),
+                                                             X=dict(M40=None), D=dict(pass_=True), M=None, V=(True, [])))
+    monkeypatch.setattr(z, "_clock_of", lambda out_, arm, acc: dict(state="as predicted", a=dict(state="agrees"), b=dict(state="holds")))
+    monkeypatch.setattr(z, "_rain_off", lambda out_, arm, tw: dict(read=False))
+    monkeypatch.setattr(z, "_facts", lambda P, X_, D, M, ok, clock: dict(valid=ok))
+    with pytest.raises(SystemExit, match="registered E"):
+        z.stage_E(out, log=quiet, key="E2")                                                  # the registered E first
+    I._jw(out, "W4b2z_E", dict(k2_eligible=False, comparison=dict(state="incomplete"), facts=dict(valid=False)))
+    z.stage_E(out, log=quiet, key="E2")
+    E2 = json.load(open(os.path.join(out, "W4b2z_E2.json")))
+    assert E2["k2_eligible"] is True and "8-2" in E2["post_hoc"] and E2["comparison"]["state"] == "pass"
+    monkeypatch.setattr(z, "power", lambda: dict(source="AC", text="AC", at="t"))
+    monkeypatch.setattr(z, "_call_gate_now", lambda arm: dict(pass_=True, why=[], expected={}))
+    monkeypatch.setattr(z, "_guarded_arm_run", lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("launched")))
+    with pytest.raises(RuntimeError, match="launched"):
+        z.stage_run(out, "Kpp", log=quiet)                                                  # E2's 'pass' governs K''
+    assert z.B_KEY == "B2" and z.AMEND_E == "E2"
+    monkeypatch.setattr(z, "_summary_manifest", lambda out_: dict(pass_=True))
+    z.stage_summary(out, log=quiet)
+    S = json.load(open(os.path.join(out, "W4b2z_gates.json")))
+    assert S["predictions"]["P2"]["hit"] is None and "predictions_post_hoc" in S and S["decision"]["post_hoc"]
+    assert S["registered_decision"]["row"] == "incomplete"
+
+
+OUT_Z = os.path.expanduser("~/parflow-runs/w4b2z")
+
+
+@pytest.mark.skipif(not (ARCH and os.path.exists(os.path.join(OUT_Z, "W4b2z_Kp.json"))), reason="K''s archive is not on this machine")
+def test_integration_Kps_268_decks_pass_the_corrected_D():
+    z = _z()
+    X = json.load(open(os.path.join(OUT_Z, "W4b2z_Kp.json")))
+    wd = os.path.join(OUT_Z, "Kp")
+    g = z.deck_gate_dir("Kp", wd, os.path.join(SRC_K, "H32p"), z.booked_records(wd), X["schedule"])
+    assert g["pass_"] and g["n_decks"] == 268 and g["differ"] == [IS, MS], g["why"]
