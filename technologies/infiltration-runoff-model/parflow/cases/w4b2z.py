@@ -976,12 +976,13 @@ def manifest_verify(Mf):
 def source_files():
     """The import closure in the repository (the network package and every parflow/cases module loaded) and the six test files."""
     root = os.path.realpath(REPO) + os.sep
+    venv = os.path.join(os.path.realpath(REPO), ".venv") + os.sep          # the interpreter's packages are not repository files
     fs = set()
     for mod in list(sys.modules.values()):
         f_ = getattr(mod, "__file__", None)
         if f_:
             f_ = os.path.realpath(f_)
-            if f_.startswith(root) and f_.endswith(".py"):
+            if f_.startswith(root) and not f_.startswith(venv) and f_.endswith(".py"):
                 fs.add(f_)
     fs |= {os.path.realpath(os.path.join(REPO, "network", t_)) for t_ in TESTS}
     return sorted(fs)
