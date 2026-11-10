@@ -12,7 +12,9 @@ the /128 stall stated, and a rule decision required before any /128 run. This pa
 the existing candidate, not a reinterpretation of W4b-2y's state. The build waits for Arik's call: build as registered, or a Codex
 prereg review first.
 
-**Status:** FINAL when committed. Deviations go in §8 before the affected gate or reading is evaluated.
+**Status:** FINAL when committed. Deviations go in §8 before the affected gate or reading is evaluated. **Amended 2026-11-10,
+before the build,** on Codex's prereg review (§9): F1 corrected; K′'s allowlist and its checked call; the chain read from a rebuilt
+chain; the clock in four parts; the roles of M40 and M43; the delivery; the clause dependencies; a manifest binding; a soft cap.
 
 **Label.** W4b-2z ("K′").
 
@@ -56,11 +58,11 @@ pair; a tolerance level beyond ×0.0001; any physics; the coupling-interval pack
 
 - **F1. The run path is unchanged since H32′.** `git diff 6c41a6f HEAD` is empty on W4b-2k's run path (`network/pids_network/`,
   `parflow/cases/w4b_ladder.py`, `w4b2i.py`, `w4b2v.py`, `w4b2q.py`, `w4b2s.py`, `w4b2r.py`, `pf_logs.py`, `w4b2j.py`, `w4b2h.py`,
-  `w4b2k.py`). W4b-2m's F1 found W4b-2k's run construction unchanged from H32′'s launch revision `ad47951` to `6c41a6f`.
+  `w4b2k.py`). W4b-2m's F1 found W4b-2k's run construction unchanged from H32′'s launch revision `ad47951` to `6c41a6f`. **[Replaced by §9-1.]**
 - **F2. The settings.** H32′ is (1/128, 1/32, 40, 0.001). J2′, (1/256, 1/16, 80, 0.001), is accepted (W4b-2k record §3): the radial
   fraction 1/256 and 80 network substeps have run at ×0.001 before, at host /16. The first decks of H16′ and J2′ are identical, so
   the radial and network settings are not host deck keys. The first decks of H16′ and H32′ differ only in `TimeStep.InitialStep` and
-  `TimeStep.MaxStep` (0.000217 against 0.000108 d, in both keys).
+  `TimeStep.MaxStep` (0.000217 against 0.000108 d, in both keys). **[MinStep: §9-1.]**
 - **F3. The clock prediction** (W4b-2y stage A, `W4b2y_A.json`, the chain "R0 /64" on H32′'s 80 chunk lengths, failure-free):
   5,251 booked steps, no dump retry, rung 0 on all 80 chunks, the first step at the cap in 37 chunks, the seed at the cap in 3. Chunk 0:
   seed and cap 5.4e-05 d. Chunk 73: seed 1.6e-05 d, cap 6.4e-05 d, 66 steps. Chunk 74: seed 3.8e-05 d, cap 3.26e-04 d, 69 steps.
@@ -70,10 +72,10 @@ pair; a tolerance level beyond ×0.0001; any physics; the coupling-interval pack
   accepted host steps, with one dump retry at chunk 76; 5,784 Newton iterations (2.12 per step; H16′ and J2′ 2.30); 73 one-iteration
   steps (2.68 %); the full residual at t_b −0.00955 L (J2′ −0.00730 L). Against W‴: within budget except 35 items (H16's 22, and V_F
   rows 6–18 at 0.167 d). Every event record within: 57 both-observed pairs within, 23 not both observed, no censoring change, the 15
-  named within. Process duration 1,236 s (with two other runs); meter 69 s.
+  named within. Process duration 1,236 s (with two other runs); meter 69 s. **[Narrowed by §9-1.]**
 - **F5. The earlier refinements at ×0.001** (W4b-2k record §4; W4b-2m). host′ = H32′ − H16′ exceeds: 37 items above b/3, all at
   0.29165 d (the largest 0.559 b, depth row 8). At the other seven endpoints its largest is 0.329 b (depth row 18, 0.333 d).
-  rn′ = J2′ − H16′ passes, at most 0.240 b over all keys. tol32 = H32″ − H32′ passes, at most 0.0058 b; tol16 and tolJ2 at most 0.011 b.
+  rn′ = J2′ − H16′ passes, at most 0.240 b over all keys. tol32 = H32″ − H32′ passes, at most 0.0058 b; tol16 and tolJ2 at most 0.011 b. **[Unrounded in §9-1.]**
 - **F6. The window** (W4b-2k record §9.5). The sump pond at the end of chunk 73 is 0.3289 L at /16 and 0.4369 L at /32. Chunk 74's 19
   dry-out cells remove it, and chunk 75 delivers it. At 0.29165 d, H32′ holds 0.093 L more trench water than H16′ (+0.419 b on V_F
   total).
@@ -83,7 +85,7 @@ pair; a tolerance level beyond ×0.0001; any physics; the coupling-interval pack
   None of them is an expectation here (§3.7).
 - **F8. The costs** (W4b-2k record §1; W4b-2m record). With the three runs together, H16′ took 1,163 s, H32′ 1,236 s and J2′
   1,775 s. H32″ took 19.3 min alone. So at /16 the radial and network refinement cost about 1.5 times, and the host cap /16 → /32
-  about 6 %. These durations are not a runtime estimate for K′. The meters took 45–69 s.
+  about 6 %. These durations are not a runtime estimate for K′. The meters took 45–69 s. **[Scoped by §9-1.]**
 
 ## 1. Stages and order
 
@@ -95,15 +97,16 @@ B → K′ → M_K′ (its meter) → E → [K″ → M_K″ → EK, only if E's
 - Each run directory is fresh. A JSON once written is never rewritten.
 - `pmset -g batt` is read before and after every launch (B, K′, M_K′, K″, M_K″), and each JSON stores the readings. A launch on
   battery needs `--battery-deviation` naming its W4b-2z §8 entry, logged before the launch, and Arik's explicit authorization. Long
-  stages run under `caffeinate -s -i`.
+  stages run under `caffeinate -s -i`. **[Scoped by §9-12.]**
 - **The binding** (W4b-2y second review §5). Every launching stage refuses unless git HEAD, the run path's status and the driver's
   sha256 equal B's record. E and EK record the sha256 of every archive file they read. The summary reads those files again and
-  reports any changed hash.
+  reports any changed hash. **[Extended by §9-10: a manifest frozen at B.]**
 
 ## 2. The runs, the driver and B
 
 - **K′:** W4b-2k's `_arm_record("H32p")` with `submodel_dt_frac` 1/256, `host_max_step_frac` 1/64, `network_substeps` 80 and its own
-  names; W4b-2j's `_arm_run` through W4b-2k's `_as_j`, unchanged. Wall cap 240 min.
+  names; W4b-2j's `_arm_run` through W4b-2k's `_as_j`, unchanged. Wall cap 240 min. **[The allowlist, the call, the adapter and
+  the cap: §9-2, §9-12.]**
 - **K″:** K′'s record with `host_tol_factor` 0.0001 and its own names. Wall cap 240 min.
 - **The meters:** as W4b-2k's `stage_M` (W4b-2m's copy): every booked chunk to t_b replayed, M-I1 and M-I2, each replay's log
   reconciled with the booked chunk's, and the norm gate. Deadline 15 min each.
@@ -111,7 +114,7 @@ B → K′ → M_K′ (its meter) → E → [K″ → M_K″ → EK, only if E's
   and meter loop; W4b-2m's tolerance gate; W4b-2y's clock model (`clock`, `rule_carry`, `seed_of`, `booked_chain`, `gate_A1`) and its
   input binding. Its own code: K′'s and K″'s records, the deck gates, the clock reading (§3.3), the rain-off follow-through (§3.5), the
   decision row (§5) and the scoring.
-- **The tests** `network/tests/test_w4b2z.py` are written before the code, and each fails before it:
+- **The tests** `network/tests/test_w4b2z.py` are written before the code, and each fails before it: **[Narrowed, and U1–U10 extended, by §9-11.]**
   - **U1** K′'s arguments equal H32′'s apart from the three registered fields and the names; K″'s equal K′'s apart from
     `host_tol_factor` and the names; a record with any other field changed is refused.
   - **U2** the deck gates (§3.1): K′'s first deck against H32′'s, K″'s against K′'s, every later deck's `MaxStep` and tolerance; each
@@ -140,7 +143,7 @@ B → K′ → M_K′ (its meter) → E → [K″ → M_K″ → EK, only if E's
   (5.4e-05 d each, against 0.000108 d; F2, F3). Every deck it writes has `TimeStep.MaxStep` = rnd(ΔK_k/64) for its chunk k, and the
   tolerance of `ladder_settings` at its rung with factor 0.001.
 - **K″:** its first deck equals K′'s in every key except `Solver.Nonlinear.ResidualTol` (1e-10 against 1e-09). Every deck has the
-  tolerance at its rung with factor 0.0001 (rung 2 at 1e-09, W4b-2m F2).
+  tolerance at its rung with factor 0.0001 (rung 2 at 1e-09, W4b-2m F2). **[Extended to every deck of both runs by §9-7.]**
 
 If D fails, every reading of that run is "incomplete (D)".
 
@@ -149,12 +152,14 @@ If D fails, every reading of that run is "incomplete (D)".
 As W4b-2k §3.2 and §9-1, with the readers as hardened at `6c41a6f`: A1–A10 with the rung rule; A6 at every endpoint (at most 2/3 L,
 never relaxed); M40 (3,040 records, 38 per chunk); strict M43 with the run's own substeps (80); and V (D; no rung-2 chunk; t_b
 reached; every booked chunk metered by distinct chunk records; M-I1 and M-I2; the logs reconciled; the norm gate). **Complete**
-means: ran; acceptance exactly "accepted"; t_b reached; no flagged chunk; no rung-2 chunk; all 8 endpoints read; D passes; V holds.
+means: ran; acceptance exactly "accepted"; t_b reached; no flagged chunk; no rung-2 chunk; all 8 endpoints read; D passes; V holds. **[The roles of M40 and M43: §9-5.]**
 
 Reported beside each run: the accepted host steps, the Newton iterations, the one-iteration share, the full residual at t_b and at
 each endpoint, the dump retries and the failed solves; OBS and events against W‴, with the exception set compared to H32′'s 35.
 
 ### 3.3 The clock reading (registered and reported; it gates no comparison)
+
+**[The chain prediction is read by §9-3. The states are replaced by §9-4.]**
 
 For each of K′'s 80 booked chunks, from its ledger, deck and log: the carry (the previous booked chunk's printed last step; for
 chunk 0, ΔK_0/5), the written seed, the cap, the first accepted step, the last full step, the terminal remainder, the steps, the rung,
@@ -185,7 +190,7 @@ are read, not assumed (W4b-2m record §8.5).
 
 **K′ − H32′** by W4b-2k's `screen` (W4b-2h's `compare` with D): "pass", "exceeds" or "incomplete" at b/3 on the 1,640 frozen keys,
 with V needed on both members (W4b-2m's `tol_gate`; H32′'s V from `W4b2k_review.json`, else `W4b2k_E.json`). Its state "pass" is
-**"confirmed at C′ (finite joint check)"**. b/3 is a chosen screen, not an error bound (W4b-2h §9-5).
+**"confirmed at C′ (finite joint check)"**. b/3 is a chosen screen, not an error bound (W4b-2h §9-5). **[V's source: §9-5.]**
 
 Reported beside, with no gate: the largest |d|/b and its item; the counts above b/6 and b/3; the signed d/b on the 8 settlement
 rows; the largest |d|/b at each endpoint; K′ − H32′ at each of the 37 host′ items (0.29165 d); the items above b/3, listed by endpoint
@@ -203,14 +208,14 @@ For K′ beside H32′ (and H16′ and J2′ from the archive), by W4b-2k's `win
   0.29165 d. It is read at H32′'s 40-substep times, which are K′'s even substeps. A time mismatch above 1e-12 d makes it unread;
 - the later coupled response: K′ − H32′ on the V_F total and on the depth mean at 0.29165, 0.333 and 0.375 d.
 
-F7's frozen values are printed beside these as context. They are not forecasts, and no reading compares them.
+**[The delivery, ψ_far and the dense times: §9-6.]** F7's frozen values are printed beside these as context. They are not forecasts, and no reading compares them.
 
 ### 3.6 The tolerance check at the finest setting (registered; only if K″ runs)
 
 **tolK = K″ − K′** by the same screen, with V needed on both members: "pass", "exceeds" or "incomplete". **K′'s tolerance status**
 is "pass (×0.001 against ×0.0001 at the finest setting)" on "pass", "exceeds" on "exceeds", and "untested" otherwise or when K″ does
 not run. It is a sensitivity screen. It does not show that ×0.001 or ×0.0001 is accurate. Reported beside: §3.4's items for tolK,
-and K″'s clock against K′'s (descriptive).
+and K″'s clock against K′'s (descriptive). **[K″'s clock: §9-7.]**
 
 ### 3.7 No expectation at 0.29165 d
 
@@ -235,7 +240,8 @@ K′'s tolerance status; the decision row of §5.
 ### 3.10 Predictions (registered; separate from the readings)
 
 Each prediction is scored clause by clause: a miss if any clause is a readable miss, a hit if every clause is a readable hit, else
-not scoreable. Missing, nonfinite or invalid evidence makes a clause unread (for example, an incomplete run or a failed V).
+not scoreable. Missing, nonfinite or invalid evidence makes a clause unread (for example, an incomplete run or a failed V). **[The general rule is
+narrowed, and P1–P8 get clause dependencies, by §9-8.]**
 
 - **P1.** B passes on its first reading (high).
 - **P2.** K′ is complete: D passes; it reaches t_b accepted, with no flag and rung 0 on all 80 chunks; M40 and strict M43 pass; V holds
@@ -260,7 +266,7 @@ The predictions overlap (P3's clauses; P2 and P5 both touch the acceptance). The
 ## 4. Costs, caps, conduct
 
 - B: about 3–4 min (the six test files).
-- K′: no archived duration is like for like (F8). Wall cap 240 min. Its meter: deadline 15 min.
+- K′: no archived duration is like for like (F8). Wall cap 240 min. **[The cap is soft: §9-12.]** Its meter: deadline 15 min.
 - K″, if it runs: wall cap 240 min. Its meter: deadline 15 min.
 - E, EK and the summary: archive only, seconds each.
 - A cap or deadline reached stops the stage with a record. The run is then read as incomplete, and it is not extended.
@@ -278,7 +284,7 @@ The predictions overlap (P3's clauses; P2 and P5 both touch the acceptance). The
 
 In every row, no /128 run under unchanged M41′ and no carry floor is permitted without a separately registered rule decision first
 (W4b-2y record §9.5 (7)). The clock reading qualifies every row: if it departs, stage A's chain premise is not confirmed, and the row
-rests on K′'s own acceptance. The 37 host′ exceedances stay historical exceedances in every row.
+rests on K′'s own acceptance. The 37 host′ exceedances stay historical exceedances in every row. **[Every row's qualifiers: §9-9.]**
 
 ## 6. Not done here
 
@@ -295,3 +301,260 @@ interval; any physics; a tolerance level beyond ×0.0001; any reading of the fro
 ## 8. Deviations
 
 None yet.
+
+## 9. Amendments before the build (the Codex prereg review, 2026-11-10)
+
+Codex reviewed this registration at `957e87a` (`validation/sanity/W4b-2z_prereg_critical_review__2026-11-10.md`, untracked). Its
+recommendation: "Amend before building. Retain the experiment." The review supports K′ as defined, one confirmation with M41′
+unchanged, and K″ only after a V-gated pass. It asks for corrections to the clock reader and its states, the binding, the roles of
+the instrumentation, the rain-off delivery, the scoring, the tests and the caps. It found no W4b-2z driver, test or archive, and no
+sign that a prediction used a result read in advance.
+
+**Arik's call:** "have code review then integrate their results", then "proceed". These amendments are that integration. They come
+before the build. Nothing was built or run for them. Where an amendment changes registered text, the old text stays, with a marker
+that points here. Where §9 and the earlier text differ, §9 governs.
+
+**Unchanged:** the three runs and their settings; M41′; the stages and their order; K′ − H32′ by `k.screen` at b/3 on the 1,640
+frozen keys, with V on both members; K″ only after a pass; tolK; no expectation at 0.29165 d; the numbers of P1–P8; the five
+numerical rows of §5; no /128 run and no carry floor without a registered rule decision.
+
+**Read before this amendment** (read only; no run):
+- Every W4b-2k launch JSON (B, L, the three runs and their meters) records `git_head` `7e8adb1`. H32′ was launched there. `ad47951` is the commit of W4b-2k's driver code.
+- From `7e8adb1` to `957e87a`, the run path (with `w4b2.py` and `w4b2c.py`) changes only in `w4b2k.py` (288 lines added, 55
+  removed: its later stages).
+- `TimeStep.MinStep = rnd(dt0 × 1e-3)` (`parflow_host.py:641`).
+- The host's snapshot holds `dt0` (`parflow_host.py:853`), so a restore resets the carry. Only the booked evaluation leaves
+  `dt0 = min(the last printed step, ΔK)` (`parflow_host.py:1022`).
+- H32′'s record has `cap_min` 180 (`w4b2k.py:72`).
+- H32′ wrote 8 decks at chunk 76: `c0076a0`, `c0076r1a0`, `c0076r2a0` and `c0076r3a0`, each with a `d1` retry. The booked name is
+  `c0076r3a0d1`.
+- The coupler reads `stop_when` only after a chunk commits (`coupler.py:2085`).
+- Stage A's `_strip` keeps no array of accepted steps (`w4b2y.py:1168`), and `gate_A1` reads it (`w4b2y.py:332`).
+- Stage A's /64 chunk 0: carry 0.0006944 d, seed and cap 5.4e-05 d, 65 steps, last step 1.6e-05 d (the terminal step), last full
+  step 5.4e-05 d. Chunk 1's carry is 1.6e-05 d.
+- H32″'s meter took 81.49 s (`W4b2m_M_H32pp.json`).
+- The iterate record holds `pending_delivered_m3` (`coupler.py:1737`).
+- `W4b2k_H32p.json` holds H32′'s run record field by field and `parflow_sha256` `546cca54…`.
+
+### 9-1 The facts, corrected (review §1)
+
+- **F1 replaced.** H32′'s numerical run construction is unchanged since its launch. H32′ was launched at `7e8adb1`. `ad47951` is
+  the commit of W4b-2k's driver. `git diff 6c41a6f 957e87a` is empty on the listed path. From `7e8adb1`, only `w4b2k.py` changed, and
+  the nine construction and launch functions that W4b-2m F1 names are AST-identical (Codex). I shortened W4b-2m's F1 wrongly. It
+  says "launch revision `ad47951` (launched at `7e8adb1`)". My path list also omitted `w4b2.py` and `w4b2c.py`. §9-10's manifest
+  includes them.
+- **F2, an addition.** `TimeStep.MinStep` depends on the seed: rnd(seed × 1e-3). Every K′ seed of stage A's chain is at most
+  0.000326 d, so MinStep rounds to the base unit, 1e-06 d. Every H16′ and H32′ deck has 1e-06 d. D reads it on every deck (§9-7).
+- **F4, narrowed.** "One dump retry at chunk 76" describes the booked chain. Each of H32′'s four evaluations of chunk 76 wrote a dump
+  retry. Inventories of retries and failures count the booked and the discarded evaluations apart (§9-4).
+- **F5, unrounded.** host′: largest 0.558500673 b; at the other endpoints 0.328860471 b. rn′: 0.239877924 b. tol32: 0.005811626 b.
+  "At most 0.0058 b" and "at most 0.011 b" are rounded values, not bounds. Read them as "about".
+- **F8, scoped.** The 45–69 s range is W4b-2k's three meters. H32″'s meter took 81.49 s. Scaled in proportion to 5,251 steps, the
+  H32′ and H32″ meters give about 134 s and 157 s. This shows the workload. It is not a runtime estimate.
+
+### 9-2 K′'s record, its call and U1 (review §2)
+
+- **The allowlist.** K′'s record is H32′'s record with three numerical fields changed: `submodel_dt_frac` 1/256,
+  `host_max_step_frac` 1/64 and `network_substeps` 80. Only these other fields can differ: the names (`tag`, `arm`), `prereg`,
+  `change`, `base`, the archive directory, and `cap_min` 240 (H32′'s is 180). K″'s record is K′'s with `host_tol_factor` 0.0001,
+  its own names, and nothing else changed. "Exactly three fields" (§0 and the header) means three numerical fields.
+- **The call.** The check reads the arguments that reach `run_coupled` (`w4b2j.py:523`), not only the record, because `_arm_run`
+  sets some arguments itself. The driver intercepts the call for H32′'s record and for K′'s. It compares the complete arguments with
+  their nested configuration. A difference outside the allowlist refuses the launch before any directory is made.
+- **The frozen baseline.** H32′'s record from the current constructor must equal the run record in `W4b2k_H32p.json`, field by
+  field. Thus a change to a shared constructor cannot move both sides of the check.
+- **The adapter.** `k._as_j` reads `k.CHANGE[arm]` and `k.PREREG`, so it does not accept new labels. The driver has its own adapter,
+  as W4b-2m's did, with W4b-2z's `PREREG` and `CHANGE` for K′ and K″.
+- **The records.** M40 stays 38 records per chunk (3,040). Strict M43 uses 80 substeps: 81 samples per chunk, with its allowance for
+  a truncated last substep. The 1,640 OBS keys do not change.
+- **U1, amended.** It intercepts `run_coupled` and compares the complete forwarded arguments of H32′, K′ and K″. It reads the archived
+  baseline. It shows each permitted difference. It shows a refusal before launch for each forbidden change: the feedback, the
+  schedule, the contact, the recording (M40, M43, the iterate archive), the checkpoints, K′'s tolerance and M41′'s carry.
+
+### 9-3 The chain prediction, from stage A's record (review §3)
+
+Stage A's JSON keeps the compact chain. `gate_A1` needs the accepted steps, so it cannot read A's JSON directly (Codex:
+`KeyError: 'steps'`). Also, `gate_A1` pairs records by position, and a NaN step passes it. The chain prediction is read in this
+order:
+1. Bind stage A: `W4b2y_A.json` has its manifest sha256 (§9-10), and `y.input_binding(A)` passes.
+2. Rebuild the chain: `chain(A["durations"], 64, "R0")`.
+3. `_strip` of the rebuilt chain must equal A's stored chain, and its summary must equal A's. Otherwise the chain prediction is
+   "unread".
+4. Validate K′'s booked chunks: chunks 0–79, each once, in order, each with its chunk identity; finite values; the deck fields read;
+   each log complete. A chunk that fails is "unread".
+5. Apply `gate_A1` to the rebuilt chain and the validated chunks. Compare each chunk length with A's (within 1e-12 d).
+
+U3 adds the compact-archive path, missing, duplicate and reordered chunks, nonfinite values and malformed logs. Its expected values
+are literals (§9-11), not outputs of the clock function.
+
+### 9-4 The clock: the carry, the parts of the reading and the causes (review §4)
+
+**The carry.** A rejected evaluation does not pass its last step to the next chunk. A restore resets `dt0` together with the
+pressure state. Only the booked evaluation leaves the carry. In a booked name `c<k>[r<rej>]a<rung>[d<m>]`, r counts the restores in
+the chunk. It is not a rung, not a dump retry and not a count of feedback iterations. a is the rung, and d is the dump retry.
+
+**The failures.** A failed solve in a discarded evaluation does not change the carry. A failed solve in the booked evaluation can
+change its last step, and so the later carries. The per-chunk arithmetic reads the booked evaluation's ordered KINSOL solve blocks.
+It gives `clock(fails=...)` their zero-based solve-attempt indices. W4b-2k's history parser (`w4b2k.py:245`) is the start. A short
+terminal step is not a failure.
+
+**The last full step** is the accepted step before the terminal step, with a flag for a clipped terminal step. It need not equal the
+cap. The carry is the printed last step, which is the terminal step (stage A's chunk 0: 1.6e-05 d).
+
+**§3.3's states are replaced by four separate parts:**
+- (a) **the chain:** "agrees" (every chunk passes §9-3), "departs at chunk n", or "unread";
+- (b) **the per-chunk arithmetic:** "holds" (at every chunk), "mismatch at chunk m, needs diagnosis", or "unread";
+- (c) **the failures and retries:** the failed solves, the dump retries and the rungs, listed for the booked and the discarded
+  evaluations apart;
+- (d) **the coupled acceptance:** §3.2, unchanged.
+
+"As predicted" is (a) "agrees" with (b) "holds". A failure in a discarded evaluation is listed in (c), and it does not change (a).
+But A1 needs zero native failures and the registered schedule (`w4b2v.py:810`), so it fails (d). The clock reading waives no
+acceptance requirement.
+
+**A departure.** If (a) departs at n and (b) holds, the reading is "a realized host-step sequence departure at chunk n". If a chunk
+length differs from A's, it is "a changed coupling schedule at chunk n", and A1 fails. Every antecedent at n is listed: the chunk
+length, the failed solves at n and before it, the dump retries, the rungs, and a carry that changed at n − 1. Their order is a
+display convention, not a cause. "(b) holds" shows consistency with the supplied carry, rung, retry and failures. It does not name the
+cause.
+
+**A mismatch** does not prove the clock model wrong. A wrong parse, a wrong choice of evaluation, a wrong seed construction or changed
+code gives the same result. It is reported as "an arithmetic mismatch, needs diagnosis", beside the first chain departure.
+
+U3 adds: a failure in a discarded evaluation; a clipped terminal step with no failure; a departure carried from a predecessor's
+retry; and mixed unread and mismatching evidence.
+
+### 9-5 The comparison and the roles of the instrumentation (review §5)
+
+- **The OBS screen** stays §3.4: `k.screen` with V on both members. H32′'s V comes from `W4b2k_review.json`. `W4b2k_E.json` is used
+  only when that value is absent. An explicit `False` never falls back (as W4b-2m's `_twin_valid`, `w4b2m.py:313`).
+- **M40 and strict M43 do not gate the OBS screen.** This is their inherited role: `h.run_complete` reads neither, and
+  `h.arm_acceptance` records both with `gates=False`.
+- **Their consequences.** Strict M43 on both members is necessary before the dense comparison (§3.5) and the event comparisons. If
+  M40 or strict M43 fails, the OBS state stays as `k.screen` gives it, with the note "instrumentation failed (M40 or M43)". The
+  hand-off is then qualified (§9-9).
+- **U4, amended.** E and EK fixtures with V false, and V absent, on each member. The stored state and K″'s launch decision follow the
+  gated result.
+
+### 9-6 The rain-off follow-through: the delivery and the times (review §6)
+
+- **Exchange is not delivery.** `source_in_L` is the requested exchange. `source_booked_L` includes the deviation field. §3.5 adds
+  chunk 74's capture (the deviation field) and chunk 75's pending delivery from the booked evaluation's iterate record
+  (`pending_delivered_m3`), with their difference and its sign. In the archive, chunk 75's delivery reproduces chunk 74's capture
+  (Codex).
+- **ψ_far.** Chunk 75's `Psi_in` at attempt 0, iterate 0 is the far pressure from booked chunk 74's end state, before feedback
+  relaxation. The reader needs exactly one record (k = 75, attempt 0, it 0), the 19 segments, and 19 × 4 finite values in m.
+  Otherwise it is "unread".
+- **The dense times.** Even substeps are common times in exact arithmetic, but not always the same floats. The reader matches samples
+  per chunk by their M43 offsets: K′'s sample 2j against H32′'s sample j. A shared chunk endpoint counts once. An extra terminal
+  sample with no partner is reported and not compared. A time difference of more than 1e-12 d makes the dense reading "unread".
+  (Codex: H32′'s 40-substep times and J2′'s even 80-substep times differ by at most 5.55e-17 d.)
+- **The units.** At 0.29165 d, the V_F b is 0.2222 L for the total and 0.01111 L for row 8.
+- **U8, amended.** The capture–delivery difference; the separate b and units; a truncated M43 substep; duplicate and missing iterate
+  records; invalid M43.
+
+### 9-7 K″: its decks and its clock (review §7)
+
+- K″ runs only after a V-gated K′ − H32′ "pass", as registered. After an exceedance, K″ is a separate diagnostic and not in this
+  package. That reading stays "a difference at ×0.001, with K′'s tolerance sensitivity untested".
+- **D, extended to every deck of both runs.** `MaxStep` = rnd(ΔK_k/64). `InitialStep` = M41′'s seed for the deck's name (its rung
+  and dump retry) from the booked carry. `MinStep` = rnd(seed × 1e-3). The tolerance is its rung's: for K′, 1e-09 at rungs 0, 1 and
+  3 and 1e-08 at rung 2; for K″, 1e-10 and 1e-09. A booked rung-2 chunk of K″ makes K″ not complete, although its tolerance equals
+  K′'s rung-0 tolerance.
+- **K″'s clock** is read by §9-4's method. Its difference from K′'s clock is reported apart. A clock difference from the tolerance is
+  part of the tolerance response. Alone, it is not a failed tolK.
+
+### 9-8 The predictions: the clause dependencies (review §8)
+
+§3.10's general rule is narrowed. Applied to every clause, "an incomplete run makes a clause unread" would make P2 unable to miss.
+The rule now: a clause is unread only when its evidence is missing, nonfinite or invalid. A recorded event that the clause predicts
+absent is a readable miss.
+
+- **P1.** "B" is the first formal B after the build commit. The planned failing runs of the tests before the code are not B.
+- **P2.** A recorded failure to reach t_b, a failed D, a flag, a rung other than 0, a failed M40 or strict M43, or a failed V is a
+  readable miss of its clause. A clause is unread only when its record is missing.
+- **P3.** Its first clause reads "(a) agrees and (b) holds" (§9-4). A readable departure or mismatch at any chunk is a readable miss,
+  even if a later chunk is unread. A hit needs all 80 chunks read. The step total needs all 80 chunks, and each seed needs its chunk.
+  Its basis is narrowed: given its seed, cap, stop, minimum step, dump behavior and solve history, the clock arithmetic has no direct
+  radial or network argument. The radial and network settings can change the sources, the feedback and the failures, and through
+  them the realized clock.
+- **P4.** Its clauses need valid comparison evidence (D, and V on both members). "Neither was measured at /32" is replaced by: "The
+  next host increment (/32 → /64) and the radial and network increment at a host setting finer than /16 are not measured." The
+  confidence stays low–moderate. 0.329 b is already near b/3.
+- **P5.** A recorded A6 failure is a readable miss of the A6 clause. Missing residual evidence is unread.
+- **P6.** The interval stays. Its two clauses are not independent. With no zero-iteration step and at most 10 % of steps at one
+  iteration, the total is at least 9,977 (5,251 × 1.9). Thus 8,000–9,976 needs zero-iteration steps or a miss of the second clause.
+  H32′'s and J2′'s exact averages on 5,251 steps give about 11,154 and 12,089 (Codex).
+- **P7.** Two parts. "K″ is complete" is read as P2. "tolK reads pass" and "the largest |d| at most 0.05 b" need valid comparison
+  evidence. P7 stays not scoreable if K″ does not run.
+- **P8.** Four clauses: every event record read; every both-observed pair within; no censoring change; the 15 named depletions within.
+  A failed strict M43 on K′ is a readable miss of the first clause, and the other three are then unread.
+
+### 9-9 The decision rows: the qualifiers (review §9)
+
+The five rows of §5 stay. Every row carries these qualifiers, each read apart:
+- K′'s clock (§9-4 (a)–(c)), and K″'s when K″ runs;
+- M40 and strict M43 of each run;
+- the events: the exceptions, censoring changes, unread events and the limits of localization.
+
+A stepping departure with (b) holding: the chain prediction is not confirmed, and the comparison stands on its own gates. An unread
+clock or an arithmetic mismatch: the readable numerical results stay, and the open audit is named. A row with an open required audit
+(the clock, M40 or M43) is not reported as a complete package. An OBS pass with event exceptions, changed censoring or unread events
+carries that limit (W4b-2h §9-9).
+
+The "pass / pass" hand-off keeps all of W4b-2h §9-9's coupling-package requirements: the physical inner controls on the common
+coarse intervals; the realized histories archived; an inner check on the finest intended schedule; one host tolerance across the
+arms, with its sensitivity checked on the fine configuration; a restart diagnostic; coarse → half → quarter for a trend claim; M43 on
+every arm, with validated event grids. The prohibition stays: no /128 run with M41′ unchanged, and no carry floor, without a separate
+rule decision.
+
+### 9-10 The binding: a manifest frozen at B (review §10)
+
+§1's binding (HEAD, the run path's status, the driver's sha256) stays, but it is not sufficient. The status cannot tell two versions
+of a modified file apart, and the driver's hash does not cover what the driver imports. B freezes a manifest:
+1. **The source:** the sha256 of every repository file in the import closure of `w4b2z.py` (the network package and every
+   `parflow/cases` module it imports, `w4b2.py` and `w4b2c.py` among them), and of the six test files. The closure must be clean in
+   git at B.
+2. **Stage A:** the sha256 of `W4b2y_A.json`, and `y.input_binding(A)` passing (its 324 inputs).
+3. **The comparators:** the sha256 of every regular file under `~/parflow-runs/w4b2k/` `H32p`, `H16p`, `J2p` and their meter
+   directories, and of the top-level `W4b2k_*.json` and `*_meter.npz`; under `~/parflow-runs/w4b2m/`, of `H32pp`, its meter and
+   `W4b2m_*.json`; and of every other file under `~/parflow-runs/` that E's readers open in a dry read at B (H32′ against itself,
+   with an `open` hook).
+4. **The executable:** the ParFlow binary's sha256 must equal H32′'s archived `parflow_sha256` (`546cca54…`). The launcher's
+   identity (the ParFlow path and the Python, numpy and pftools versions) must equal H32′'s provenance.
+
+Before each launch (K′, M_K′, K″, M_K″) and each reading stage (E, EK, the summary), the stage verifies the manifest. A changed or
+missing file refuses the stage, with a record: no launch, and no conclusion. U7 adds three cases, each through the real launch path:
+changed content of a shared file with the status unchanged, a changed archive input, and a changed executable.
+
+Codex found all 324 inputs of stage A unchanged, and the executable equal to H32′'s. The manifest closes a gap in enforcement. No
+substitution was seen.
+
+### 9-11 The tests: independent values and stage-level failures (review §11)
+
+U1, U3, U4, U7 and U8 add what §9-2 to §9-10 name. The others add:
+- **U2:** both runs' caps, seeds and MinStep on every deck; malformed names and key sets; the decks of rejected evaluations; the
+  literal rung tolerances.
+- **U5:** every numerical row of §5 with each run's clock, instrumentation and event qualifiers.
+- **U6:** a partial directory with no stage JSON; an incomplete run; a meter failure; no second launch.
+- **U9:** a readable failure against missing evidence; equality and the adjacent floats at each numerical boundary.
+- **U10:** a deadline crossed during staging, during a child, during the meter and after the last chunk, with the stop recorded.
+
+The clock fixtures are literals: stage A's chunk 0 (65 steps, first step 5.4e-05 d, last step 1.6e-05 d) and F3's chunk-73 and
+chunk-74 values. No expected value comes from the function under test.
+
+§2's "each fails before it" is narrowed. A test of new behavior fails before the code. A test that documents correct imported
+behavior can pass at once. The test commit lists which tests pass before the code.
+
+### 9-12 Caps, directories and power (review §12)
+
+- **The 240-min cap is soft.** The inherited `stop_when` is read after each chunk commits (`coupler.py:2085`). It cannot stop a hung
+  native solve or a long chunk, so a run can pass 240 min by up to one chunk. No hard deadline is added, because it would change the
+  launch path. A run stopped by the cap is incomplete and is not extended. If no chunk commits for 60 min, I report it to Arik, and
+  the stop is Arik's call.
+- **The meters** keep W4b-2k's enforced 15-min deadline with the process-group kill (U10).
+- **Fresh directories.** The driver refuses before it calls an inherited helper if the run's directory or its meter's directory
+  exists. The inherited `_arm_run` and `replay_set` can move an existing directory aside.
+- **Power.** "Every launch" in §1 means the five stages B, K′, M_K′, K″ and M_K″. A meter's replays are inside its stage. Each stage
+  reads `pmset -g batt` at its start and at its end. The end reading, the stop record and the outcome are written on every return,
+  early returns and exceptions included.
