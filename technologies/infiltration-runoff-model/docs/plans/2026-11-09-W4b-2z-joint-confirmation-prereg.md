@@ -14,7 +14,9 @@ prereg review first.
 
 **Status:** FINAL when committed. Deviations go in §8 before the affected gate or reading is evaluated. **Amended 2026-11-10,
 before the build,** on Codex's prereg review (§9): F1 corrected; K′'s allowlist and its checked call; the chain read from a rebuilt
-chain; the clock in four parts; the roles of M40 and M43; the delivery; the clause dependencies; a manifest binding; a soft cap.
+chain; the clock in four parts; the roles of M40 and M43; the delivery; the clause dependencies; a manifest binding; a soft cap. **Built 2026-11-10**
+(`7372e86` tests U1–U10 first, all 14 failing before the code; `72164d5` the driver; `04537b0` the closure without the venv): all 14
+tests pass, and the six registered files pass. No shared code changed. Nothing run before B.
 
 **Label.** W4b-2z ("K′").
 
