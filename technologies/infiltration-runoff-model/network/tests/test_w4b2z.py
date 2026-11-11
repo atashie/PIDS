@@ -325,7 +325,7 @@ def test_U4_V_on_both_members_gates_the_comparison_and_K2s_eligibility_through_s
                                                                          events=dict(status="read", events=[]), line="accepted"),
                                                                  X=dict(M40=None), D=dict(pass_=True), M=None, V=(vx, [] if vx else ["the norm gate"])))
         monkeypatch.setattr(z, "_clock_of", lambda out_, arm, acc: dict(state="as predicted", a=dict(state="agrees"), b=dict(state="holds")))
-        monkeypatch.setattr(z, "_rain_off", lambda out_, arm, tw: dict(read=False))
+        monkeypatch.setattr(z, "_rain_off", lambda *a, **kw: dict(read=False))
         monkeypatch.setattr(z, "_facts", lambda P, X_, D, M, ok, clock: dict(valid=ok))
         z.stage_E(out, log=quiet)
         return out, json.load(open(os.path.join(out, "W4b2z_E.json")))
@@ -342,7 +342,7 @@ def test_U4_V_on_both_members_gates_the_comparison_and_K2s_eligibility_through_s
 
 # ---- U5. the decision rows and their qualifiers (§5, §9-9) ----------------------------------------------------------------------------
 def _qual(**o):
-    q = dict(clock=dict(Kp="as predicted", Kpp=None), m40=dict(Kp=True, Kpp=None), m43=dict(Kp=True, Kpp=None),
+    q = dict(clock=dict(Kp="as predicted", Kpp="as predicted"), m40=dict(Kp=True, Kpp=True), m43=dict(Kp=True, Kpp=True),
              events=dict(Kp=dict(status="read", complete=True, all_ok=True, n_bad=0, n_not_read=0)))
     q.update(o)
     return q
@@ -355,19 +355,19 @@ def test_U5_every_row_carries_its_qualifiers_and_an_open_audit_is_not_a_complete
     for (c, t), row in rows.items():
         d = z.decision(c, t, _qual())
         assert d["row"] == row and d["qualifiers"] and d["next"]
-        assert d["complete_package"] is (c in ("pass", "exceeds"))
+        assert d["complete_package"] is ((c, t) in (("pass", "pass"), ("pass", "exceeds"), ("exceeds", None))), (c, t)   # review 2026-11-11 §6
     d = z.decision("pass", "pass", _qual())
     assert "coupling-interval" in d["next"] and "/128" in d["prohibition"] and "restart" in d["next"]
-    assert "untested" in z.decision("exceeds", None, _qual())["supports"]
-    for q in (_qual(clock=dict(Kp="unread", Kpp=None)), _qual(clock=dict(Kp="an arithmetic mismatch at chunk 3, needs diagnosis", Kpp=None)),
-              _qual(m40=dict(Kp=False, Kpp=None)), _qual(m43=dict(Kp=False, Kpp=None))):
+    assert "untested" in z.decision("exceeds", None, _qual(clock=dict(Kp="as predicted"), m40=dict(Kp=True), m43=dict(Kp=True)))["supports"]
+    for q in (_qual(clock=dict(Kp="unread", Kpp="as predicted")), _qual(clock=dict(Kp="an arithmetic mismatch at chunk 3, needs diagnosis", Kpp="as predicted")),
+              _qual(m40=dict(Kp=False, Kpp=True)), _qual(m43=dict(Kp=False, Kpp=True))):
         d = z.decision("pass", "pass", q)
         assert d["complete_package"] is False and d["open_audit"], q
-    d = z.decision("pass", "pass", _qual(clock=dict(Kp="a realized host-step sequence departure at chunk 9", Kpp=None)))
+    d = z.decision("pass", "pass", _qual(clock=dict(Kp="a realized host-step sequence departure at chunk 9", Kpp="as predicted")))
     assert d["complete_package"] is True and any("chain prediction is not confirmed" in x for x in d["qualifiers"])
     d = z.decision("pass", "pass", _qual(events=dict(Kp=dict(status="read", complete=True, all_ok=False, n_bad=2, n_not_read=0))))
     assert any("not a full-trajectory confirmation" in x for x in d["qualifiers"])
-    d = z.decision("pass", "pass", _qual(clock=dict(Kp="as predicted", Kpp="unread"), m40=dict(Kp=True, Kpp=True), m43=dict(Kp=True, Kpp=True)))
+    d = z.decision("pass", "pass", _qual(clock=dict(Kp="as predicted", Kpp="unread")))
     assert d["complete_package"] is False and any("Kpp" in x for x in d["open_audit"])
 
 
@@ -721,7 +721,7 @@ def test_U11_the_key_set_is_the_reference_runs_same_chunk_deck_and_E2_governs_K2
                                                                      events=dict(status="read", events=[]), line="accepted"),
                                                              X=dict(M40=None), D=dict(pass_=True), M=None, V=(True, [])))
     monkeypatch.setattr(z, "_clock_of", lambda out_, arm, acc: dict(state="as predicted", a=dict(state="agrees"), b=dict(state="holds")))
-    monkeypatch.setattr(z, "_rain_off", lambda out_, arm, tw: dict(read=False))
+    monkeypatch.setattr(z, "_rain_off", lambda *a, **kw: dict(read=False))
     monkeypatch.setattr(z, "_facts", lambda P, X_, D, M, ok, clock: dict(valid=ok))
     with pytest.raises(SystemExit, match="registered E"):
         z.stage_E(out, log=quiet, key="E2")                                                  # the registered E first
@@ -752,3 +752,171 @@ def test_integration_Kps_268_decks_pass_the_corrected_D():
     wd = os.path.join(OUT_Z, "Kp")
     g = z.deck_gate_dir("Kp", wd, os.path.join(SRC_K, "H32p"), z.booked_records(wd), X["schedule"])
     assert g["pass_"] and g["n_decks"] == 268 and g["differ"] == [IS, MS], g["why"]
+
+
+
+# ---- U12-U17: Codex's landed review (2026-11-11) -----------------------------------------------------------------------------------------
+def _pattern_decks(z, ph):
+    D = _decks(ph)
+    for n_, d_ in D.items():
+        d_["Solver.MaxConvergenceFailures"] = "9" if z.deck_name(n_)[2] == 3 else "3"
+        d_["Solver.MaxIter"] = "25000"
+        if z.deck_name(n_)[0] == 0:
+            d_["Geom.domain.ICPressure.Value"] = "-150.0"
+        else:
+            r_ = z.deck_name(n_)[1]
+            d_.update({"Geom.domain.ICPressure.FileName": "c0000a0.out.press.00001.pfb", "Geom.domain.ICPressure.RefPatch": "z_upper",
+                       "Solver.EvapTrans.FileName": ("src0001.pfb" if r_ == 0 else f"src0001r{r_}.pfb"), "Solver.EvapTransFile": "True",
+                       "Solver.PrintEvapTransSum": "True"})
+    return D
+
+
+def test_U12_D_checks_invariant_and_dynamic_values_against_the_reference_and_the_runs_own_history():
+    z = _z()
+    ph = _ph()
+    dts, carries = [DT, DT], [DT / 5.0, 1.6e-05]
+    D = _pattern_decks(z, ph)
+    refd = {0: dict(D["c0000a0"], **{IS: "0.000108", MS: "0.000108"}), 1: dict(D["c0001a0"], **{MS: "0.000108"})}
+    rk = {kk: set(v_) for kk, v_ in refd.items()}
+    srcs = {"src0001.pfb", "src0001r1.pfb"}
+    kw = dict(ref_keys=rk, ref_decks=refd, srcs=srcs, booked=["c0000a0", "c0001r1a0"])
+    g = z.deck_gate("Kp", D["c0000a0"], refd[0], D, carries, dts, **kw)
+    assert g["pass_"], g["bad"][:3]
+    for name, key, val in (("c0001a0", "Solver.MaxIter", "1"), ("c0001r1a0", "Geom.domain.ICPressure.FileName", "c0000r1a0.out.press.00001.pfb"),
+                           ("c0001a0", "Solver.EvapTrans.FileName", "src0001r1.pfb"), ("c0001r1a3", "Solver.MaxConvergenceFailures", "3"),
+                           ("c0001a0", "TimingInfo.StopTime", "0.001")):
+        D2 = copy.deepcopy(D)
+        D2[name][key] = val
+        g = z.deck_gate("Kp", D2["c0000a0"], refd[0], D2, carries, dts, **kw)
+        assert not g["pass_"] and any(b_["name"] == name for b_ in g["bad"]), (name, key)
+    g = z.deck_gate("Kp", D["c0000a0"], refd[0], D, carries, dts, **dict(kw, srcs={"src0001.pfb"}))   # the source keys without its source file
+    assert not g["pass_"] and {b_["name"] for b_ in g["bad"]} == {"c0001r1a0", "c0001r1a1", "c0001r1a2", "c0001r1a2d1", "c0001r1a3"}
+    D3 = copy.deepcopy(D)
+    for kk in ("Solver.EvapTrans.FileName", "Solver.EvapTransFile", "Solver.PrintEvapTransSum"):
+        del D3["c0001a0"][kk]
+    g = z.deck_gate("Kp", D3["c0000a0"], refd[0], D3, carries, dts, **kw)                            # a source file without its keys
+    assert not g["pass_"] and [b_["name"] for b_ in g["bad"]] == ["c0001a0"]
+    D4 = copy.deepcopy(D)                                                                            # no source in this run: the keys must be absent
+    for n_ in D4:
+        if z.deck_name(n_)[0] == 1:
+            for kk in ("Solver.EvapTrans.FileName", "Solver.EvapTransFile", "Solver.PrintEvapTransSum"):
+                del D4[n_][kk]
+    assert z.deck_gate("Kp", D4["c0000a0"], refd[0], D4, carries, dts, **dict(kw, srcs=set()))["pass_"]
+
+
+def test_U13_the_clock_readers_validate_identity_cardinality_terminal_steps_and_histories(tmp_path):
+    z = _z()
+    import w4b2y as y
+    model = dict(chunks=[y.chain([DT], 64, "R0")["chunks"][0]])
+    assert z.chain_part(model, [_rec(0, name="c0005a0")], [DT], n=1)["state"] == "unread"                 # the name's chunk is not the ledger's
+    assert z.arith_part([_rec(0, name="c0005a0")], frac=64, n=1)["state"] == "unread"
+    assert z.chain_part(model, [_rec(0), _rec(0)], [DT], n=1)["state"] == "unread"                         # an extra record
+    assert z.arith_part([_rec(0), _rec(0)], frac=64, n=1)["state"] == "unread"
+    assert z.chain_part(model, [_rec(0, last=5.4e-05)], [DT], n=1)["state"] == "unread"                    # the printed last is not the last step
+    a_, b_ = _rec(0), _rec(0, steps=CHUNK0_STEPS[:10] + [5.3e-05] + CHUNK0_STEPS[11:])
+    cd = z.clock_diff([a_], [b_])
+    assert len(cd["differ"]) == 1 and cd["differ"][0]["chunk"] == 0                                      # an interior step differs
+    d = tmp_path / "run"
+    d.mkdir()
+    (d / "c0000a0.pfidb").write_text("0\n")
+    (d / "c0000a0.out.kinsol.log").write_text("")
+    ev = z.evaluations(str(d), ["c0000a0"])
+    assert ev[0]["n_fail"] is None and ev[0].get("unread")                                                 # an empty history is unread
+    f = z.failures_part(ev)
+    assert f["booked"]["n_unread"] == 1
+    q = _qual(c_unread=dict(Kp=1, Kpp=0))
+    dd = z.decision("pass", "pass", q)
+    assert dd["complete_package"] is False and any("failure inventory" in x for x in dd["open_audit"])
+
+
+def test_U14_the_decision_carries_the_dense_excursion_and_the_direct_event_limits():
+    z = _z()
+    d = z.decision("pass", "pass", _qual(dense=dict(read=True, max_abs_total_over_b=0.287, max_abs_row_over_b=0.36, row=8),
+                                         events_b3=dict(Kp=dict(status="read", counts={"within the bracket-based budget": 42, "unresolved (localization)": 15, "None": 23}))))
+    assert d["complete_package"] is True
+    assert any("dense" in x and "b/3" in x and "endpoint" in x for x in d["qualifiers"])
+    assert any("15" in x and "localization" in x for x in d["qualifiers"])
+    d = z.decision("pass", "pass", _qual(dense=dict(read=False, why=["strict M43 fails on Kp"])))
+    assert d["complete_package"] is False and any("dense" in x for x in d["open_audit"])
+    d = z.decision("exceeds", None, dict(clock=dict(Kp="as predicted"), m40=dict(Kp=True), m43=dict(Kp=True)))
+    assert d["complete_package"] is True and not d["open_audit"]                                           # K'' not required after an exceedance
+    d = z.decision("pass", "pass", dict(clock=dict(Kp="as predicted"), m40=dict(Kp=True), m43=dict(Kp=True)))
+    assert d["complete_package"] is False and any("Kpp" in x for x in d["open_audit"])                     # required and missing
+
+
+def test_U15_the_summary_and_EK_enforce_their_bindings(tmp_path, monkeypatch):
+    z = _z()
+    out = str(tmp_path / "o")
+    prov = z.provenance()
+    I._jw(out, "W4b2z_B", dict(all_pass=True))
+    I._jw(out, "W4b2z_B2", dict(all_pass=True, provenance=prov))
+    g = tmp_path / "o" / "Kp"
+    g.mkdir(parents=True)
+    (g / "coupled.npz").write_bytes(b"x")
+    ins = z.generated_inputs(out, ["Kp"])
+    assert "Kp/coupled.npz" in ins
+    I._jw(out, "W4b2z_E", dict(comparison=dict(state="incomplete"), facts=dict(valid=False)))
+    I._jw(out, "W4b2z_E2", dict(comparison=dict(state="exceeds"), facts=dict(valid=True, clock="as predicted", M40=True, M43=True), inputs=ins))
+    monkeypatch.setattr(z, "_summary_manifest", lambda out_: dict(pass_=True))
+    z.stage_summary(out, log=quiet)
+    S = json.load(open(os.path.join(out, "W4b2z_gates.json")))
+    assert S["current"] is True and S["decision"]["row"] == "exceeds"
+    for bad in ("manifest", "input"):
+        o2 = str(tmp_path / f"o_{bad}")
+        I._jw(o2, "W4b2z_B", dict(all_pass=True))
+        I._jw(o2, "W4b2z_B2", dict(all_pass=True, provenance=prov))
+        (tmp_path / f"o_{bad}" / "Kp").mkdir()
+        (tmp_path / f"o_{bad}" / "Kp" / "coupled.npz").write_bytes(b"x")
+        I._jw(o2, "W4b2z_E", dict(comparison=dict(state="incomplete"), facts=dict(valid=False)))
+        I._jw(o2, "W4b2z_E2", dict(comparison=dict(state="exceeds"), facts=dict(valid=True, clock="as predicted", M40=True, M43=True),
+                                    inputs=z.generated_inputs(o2, ["Kp"])))
+        if bad == "manifest":
+            monkeypatch.setattr(z, "_summary_manifest", lambda out_: dict(pass_=False, why=["1 files changed"]))
+        else:
+            monkeypatch.setattr(z, "_summary_manifest", lambda out_: dict(pass_=True))
+            (tmp_path / f"o_{bad}" / "Kp" / "coupled.npz").write_bytes(b"y")
+        z.stage_summary(o2, log=quiet)
+        S = json.load(open(os.path.join(o2, "W4b2z_gates.json")))
+        assert S["current"] is False and S["decision"]["complete_package"] is False and S["decision"]["row"].startswith("not current"), bad
+        assert S["decision"]["historical"]["row"] == "exceeds"
+    # EK: K''s V recomputed must equal E2's stored V
+    o3 = str(tmp_path / "o3")
+    I._jw(o3, "W4b2z_B2", dict(all_pass=True))
+    I._jw(o3, "W4b2z_Kpp", dict(reached=[0.083328]))
+    I._jw(o3, "W4b2z_M_Kpp", dict(not_read="synthetic"))
+    I._jw(o3, "W4b2z_E2", dict(V=dict(valid=True)))
+    Y = H._items("Kp", {kk: 0.0 for kk in H.KEYS})
+    X = H._items("Kpp", {kk: 0.0 for kk in H.KEYS})
+    monkeypatch.setattr(z, "_require_manifest", lambda out_, stage: dict(pass_=True))
+    monkeypatch.setattr(z, "_shared", lambda: dict(keys=H.KEYS, R={}))
+    part = lambda items, v: dict(P=dict(items=items, acc=H._acc(), m43=dict(pass_=True)), X={}, D=dict(pass_=True), M=None, V=(v, []), recs=[])
+    monkeypatch.setattr(z, "_k_part", lambda out_, arm: part(X, True) if arm == "Kpp" else part(Y, False))
+    monkeypatch.setattr(z, "_clock_of", lambda out_, arm, acc: dict(state="as predicted"))
+    monkeypatch.setattr(z, "_facts", lambda *a, **kw: dict(valid=True))
+    monkeypatch.setattr(z, "_kpp_desc", lambda Pq, keys: None)
+    z.stage_EK(o3, log=quiet)
+    EK = json.load(open(os.path.join(o3, "W4b2z_EK.json")))
+    assert EK["tolK"]["state"] == "incomplete" and any("recomputed" in x for x in EK["tolK"]["why"])
+
+
+def test_U16_the_scorer_reads_nonfinite_or_nonintegral_counts_as_unread():
+    z = _z()
+    B = dict(all_pass=True)
+    for f in (dict(nni=float("nan")), dict(nni=10617.5), dict(nni="x")):
+        P = z.score_predictions(B, _E(facts=_facts(**f)), _EK())
+        assert P["P6"]["clauses"]["8,000-12,500"] is None
+    E = _E(clock=dict(a=dict(state="agrees"), b=dict(state="holds"), p3=dict(steps=float("nan"), seed73=float("inf"), seed74=38)))
+    P = z.score_predictions(B, E, _EK())
+    assert P["P3"]["clauses"]["5,251 steps"] is None and P["P3"]["clauses"]["chunk-73 seed"] is None
+    E = _E()
+    E["reported"]["n_exceed_at"]["0.333316"] = float("nan")
+    assert z.score_predictions(B, E, _EK())["P4"]["clauses"]["0.333316"] is None
+
+
+def test_U17_the_dense_reading_needs_strict_M43_on_both_members():
+    z = _z()
+    zz = dict(m43_off=np.array([0, 3]), m43_t=np.array([0.0, 0.5, 1.0]), m43_V=np.zeros((3, 2)))
+    assert z.dense_gated(zz, zz, (0,), 2, 2, True, True)["read"] is True
+    for mx, my in ((False, True), (True, False), (None, True), (True, None)):
+        r_ = z.dense_gated(zz, zz, (0,), 2, 2, mx, my)
+        assert r_["read"] is False and any("M43" in x for x in r_["why"])
