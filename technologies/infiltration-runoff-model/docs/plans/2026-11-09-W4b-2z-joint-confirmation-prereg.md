@@ -599,3 +599,8 @@ behavior can pass at once. The test commit lists which tests pass before the cod
   scorings. All 16 W4b-2z tests pass, the integration on K′'s 268 decks among them. Two test expectations were corrected after the first
   run of the code: U2's reference key sets were written with an integer `**` keyword, and U11 expected a recorded V failure to leave P2
   unread, but §9-8 makes it a readable miss.
+
+**Codex's landed review integrated 2026-11-11** (record §12; review `validation/sanity/W4b-2z_critical_review__2026-11-11.md`,
+untracked): "Accept with corrections." Every landed number and both scorings stay. Reader and binding defects fixed for reuse (tests
+`00fd13f`, code `9365784`); the re-read `W4b2z_review.json` changes nothing landed. The dense excursion above b/3 covers rows 0–8 (row 0
+−0.452 b). The decision row's qualifiers are corrected.
