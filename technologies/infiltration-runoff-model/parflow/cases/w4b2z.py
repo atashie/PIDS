@@ -95,6 +95,10 @@ M_DEADLINE_S = k.M_DEADLINE_S
 LITRE = k.LITRE
 N_CHUNKS = k.N_CHUNKS
 IS, MS, MN, TOLK = "TimeStep.InitialStep", "TimeStep.MaxStep", "TimeStep.MinStep", k.TOLK
+EVAP = ("Solver.EvapTrans.FileName", "Solver.EvapTransFile", "Solver.PrintEvapTransSum")   # present only when the evaluation has a source
+IC_FILE, MAXFAIL = "Geom.domain.ICPressure.FileName", "Solver.MaxConvergenceFailures"
+DYNAMIC = (IS, MS, MN, TOLK, IC_FILE, MAXFAIL) + EVAP                      # review 2026-11-11 §2: each checked by its own rule
+COMPLETE_ROWS = (("pass", "pass"), ("pass", "exceeds"), ("exceeds", None))   # review 2026-11-11 §6
 EXE_KEYS = ("parflow", "parflow_sha256", "python", "numpy", "pftools")
 STAGE_JSON = dict(B="W4b2z_B", Kp="W4b2z_Kp", E="W4b2z_E", Kpp="W4b2z_Kpp", EK="W4b2z_EK", summary="W4b2z_gates", B2="W4b2z_B2", E2="W4b2z_E2")
 B_KEY, AMEND_E = "B2", "E2"                                       # §8-2: every stage after B2 binds to B2; the second run follows E2
@@ -321,9 +325,12 @@ def deck_name(name):
 
 
 def _readable(rec, kk):
-    return bool(isinstance(rec, dict) and rec.get("unread") is None and rec.get("row_chunk") == kk and rec.get("complete") is True
-                and _finite(rec.get("seed")) and _finite(rec.get("dt")) and _finite(rec.get("last")) and rec.get("steps")
-                and all(_finite(v_) and float(v_) > 0.0 for v_ in rec["steps"]) and isinstance(rec.get("blocks"), list))
+    """A booked record that can be read at position kk: its ledger chunk and its name's chunk are kk (review 2026-11-11 §7), complete,
+    finite, and its printed last step is its last accepted step."""
+    ok = bool(isinstance(rec, dict) and rec.get("unread") is None and rec.get("row_chunk") == kk and (deck_name(rec.get("name")) or (None,))[0] == kk
+              and rec.get("complete") is True and _finite(rec.get("seed")) and _finite(rec.get("dt")) and _finite(rec.get("last")) and rec.get("steps")
+              and all(_finite(v_) and float(v_) > 0.0 for v_ in rec["steps"]) and isinstance(rec.get("blocks"), list))
+    return ok and abs(float(rec["last"]) - float(rec["steps"][-1])) <= y.REL_EQ * max(abs(float(rec["last"])), abs(float(rec["steps"][-1])))
 
 
 def carries(recs, dts):
@@ -335,11 +342,13 @@ def carries(recs, dts):
     return out
 
 
-def deck_gate(arm, first, first_ref, decks, carries_, dts, *, ref_keys):
+def deck_gate(arm, first, first_ref, decks, carries_, dts, *, ref_keys, ref_decks=None, srcs=None, booked=None):
     """§3.1 as extended §9-7: the first deck against the reference's (K': exactly InitialStep and MaxStep; K'': exactly ResidualTol); every
     deck the run wrote: (§8-2) the key set of the reference's booked deck at the same chunk (`ref_keys`, chunk -> key set: chunk 0 starts
     from a constant pressure, later chunks from a PFB file, a source chunk adds the EvapTrans keys), MaxStep = rnd(dK/64), InitialStep = M41''s seed for its name from the booked carry,
-    MinStep = rnd(seed x 1e-3), and its rung's tolerance at the run's factor."""
+    MinStep = rnd(seed x 1e-3), and its rung's tolerance at the run's factor. With `ref_decks` (review 2026-11-11 §2): the source keys present
+    exactly when the run wrote that evaluation's source file (`srcs`); every key outside DYNAMIC equal to the reference's same-chunk deck;
+    the initial pressure file the run's own previous booked chunk's (`booked`); the source file the evaluation's; the rung's maxfail."""
     factor = SETTINGS[arm]["host_tol_factor"]
     first, first_ref, decks = dict(first or {}), dict(first_ref or {}), dict(decks or {})
     why = []
@@ -360,7 +369,12 @@ def deck_gate(arm, first, first_ref, decks, carries_, dts, *, ref_keys):
             bad.append(dict(name=name, why="the name does not parse"))
             continue
         kk, _r, a_, m_ = p_
-        ks = (ref_keys or {}).get(kk)
+        if ref_decks is not None:
+            rd_ = ref_decks.get(kk)
+            src_nm = f"src{kk:04d}.pfb" if _r == 0 else f"src{kk:04d}r{_r}.pfb"
+            ks = None if rd_ is None else ((set(rd_) - set(EVAP)) | (set(EVAP) if src_nm in (srcs or set()) else set()))
+        else:
+            ks = (ref_keys or {}).get(kk)
         if ks is None:
             bad.append(dict(name=name, why="no reference booked deck for its chunk"))
             continue
@@ -381,6 +395,16 @@ def deck_gate(arm, first, first_ref, decks, carries_, dts, *, ref_keys):
         tol = k._tol_of(db)
         if tol is None or not k._close(tol, k.expected_tol(a_, factor)):
             wrong.append(TOLK)
+        if ref_decks is not None:
+            wrong += [x for x in sorted(set(db) - set(DYNAMIC)) if db.get(x) != rd_.get(x)]
+            if kk >= 1:
+                prev = (booked or [])[kk - 1] if kk - 1 < len(booked or []) else None
+                if prev is None or db.get(IC_FILE) != f"{prev}.out.press.00001.pfb":
+                    wrong.append(IC_FILE)
+            if EVAP[0] in db and (db.get(EVAP[0]) != src_nm or db.get(EVAP[1]) != "True" or db.get(EVAP[2]) != "True"):
+                wrong.append(EVAP[0])
+            if MAXFAIL in db and db.get(MAXFAIL) != str(ph.LADDER[a_].get("maxfail", ph.HostConfig.maxfail)):
+                wrong.append(MAXFAIL)
         if wrong:
             bad.append(dict(name=name, why=f"{wrong} differ", got={x: db.get(x) for x in wrong}, expected=dict(exp, **{TOLK: k.expected_tol(a_, factor)})))
     if not decks:
@@ -391,17 +415,24 @@ def deck_gate(arm, first, first_ref, decks, carries_, dts, *, ref_keys):
                 rungs=dict(Counter(str((deck_name(n_) or (None, None, None))[2]) for n_ in decks)))
 
 
-def deck_gate_dir(arm, wd, ref_dir, recs, dts):
-    """D on a run directory against its reference's first deck (every top-level c*.pfidb of the run)."""
+def deck_gate_dir(arm, wd, ref_dir, recs, dts, values=False):
+    """D on a run directory against its reference's first deck (every top-level c*.pfidb of the run); `values` adds review 2026-11-11 §2's
+    value checks against the reference's same-chunk booked decks and the run's own history."""
     try:
         first = pf_logs.read_pfidb(os.path.join(wd, "c0000a0.pfidb"))
         ref = pf_logs.read_pfidb(os.path.join(ref_dir, "c0000a0.pfidb"))
         decks = {os.path.basename(p_)[:-len(".pfidb")]: pf_logs.read_pfidb(p_) for p_ in sorted(glob.glob(os.path.join(wd, "c*.pfidb")))}
         _zr, rrows = q._ledger_rows(ref_dir)
-        ref_keys = {int(r_["chunk"]): set(pf_logs.read_pfidb(os.path.join(ref_dir, f"{r_['name']}.pfidb"))) for r_ in rrows}
+        ref_decks = {int(r_["chunk"]): pf_logs.read_pfidb(os.path.join(ref_dir, f"{r_['name']}.pfidb")) for r_ in rrows}
+        ref_keys = {kk: set(v_) for kk, v_ in ref_decks.items()}
+        extra = {}
+        if values:
+            _zw, wrows = q._ledger_rows(wd)
+            extra = dict(ref_decks=ref_decks, srcs={f_ for f_ in os.listdir(wd) if f_.startswith("src") and f_.endswith(".pfb")},
+                         booked=[str(r_["name"]) for r_ in wrows])
     except (OSError, ValueError, IndexError, KeyError) as err:
         return dict(pass_=False, why=[f"the decks are not read: {err!r}"], differ=None, n_decks=0, bad=[], n_bad=0)
-    return deck_gate(arm, first, ref, decks, carries(recs, dts), list(dts or []), ref_keys=ref_keys)
+    return deck_gate(arm, first, ref, decks, carries(recs, dts), list(dts or []), ref_keys=ref_keys, **extra)
 
 
 # ==== §9-3, §9-4 the clock in four parts (pure, except the readers) =========================================================================
@@ -475,7 +506,10 @@ def chain_part(model, recs, durations, n=N_CHUNKS):
     dep = [p_["chunk"] for p_ in per if p_["state"] == "depart"]
     unread = [p_["chunk"] for p_ in per if p_["state"] == "unread"]
     state = f"departs at chunk {dep[0]}" if dep else ("unread" if unread else "agrees")
-    return dict(state=state, first_departure=(dep[0] if dep else None), per_chunk=per, unread=unread, n=n)
+    extra = max(0, len(recs) - n)
+    if extra and state == "agrees":
+        state = "unread"                                           # review 2026-11-11 §7: records beyond the expected chunks
+    return dict(state=state, first_departure=(dep[0] if dep else None), per_chunk=per, unread=unread, n=n, extra=extra)
 
 
 def arith_part(recs, frac=FRAC, n=N_CHUNKS):
@@ -530,7 +564,10 @@ def arith_part(recs, frac=FRAC, n=N_CHUNKS):
     mis = [p_["chunk"] for p_ in per if p_["state"] == "mismatch"]
     unread = [p_["chunk"] for p_ in per if p_["state"] == "unread"]
     state = f"mismatch at chunk {mis[0]}, needs diagnosis" if mis else ("unread" if unread else "holds")
-    return dict(state=state, first_mismatch=(mis[0] if mis else None), per_chunk=per, unread=unread, n=n)
+    extra = max(0, len(recs) - n)
+    if extra and state == "holds":
+        state = "unread"                                           # review 2026-11-11 §7
+    return dict(state=state, first_mismatch=(mis[0] if mis else None), per_chunk=per, unread=unread, n=n, extra=extra)
 
 
 def evaluations(wd, booked_names):
@@ -545,7 +582,10 @@ def evaluations(wd, booked_names):
         try:
             with open(pf_logs.kinsol_log_for(os.path.join(wd, f"{nm}.out.log"))) as fh:
                 hh = k.history(fh.read())
-            rec.update(n_fail=sum(1 for b_ in hh["blocks"] if b_["kind"] == "failure"), n_bad=len(hh["bad"]))
+            if hh["blocks"]:
+                rec.update(n_fail=sum(1 for b_ in hh["blocks"] if b_["kind"] == "failure"), n_bad=len(hh["bad"]), n_blocks=len(hh["blocks"]))
+            else:
+                rec["unread"] = "no solve block (an empty history)"          # review 2026-11-11 §7
         except OSError as err:
             rec["unread"] = repr(err)
         out.append(rec)
@@ -612,14 +652,14 @@ def clock_reading(model, recs, durations, evals, acceptance, frac=FRAC, n=N_CHUN
 
 
 def clock_diff(recs_x, recs_y):
-    """§9-7: K'''s booked clock against K''s, chunk by chunk (descriptive): the seeds and the step counts that differ."""
+    """§9-7: K'''s booked clock against K''s, chunk by chunk (descriptive): the seeds, the names and the full printed step vectors (review 2026-11-11 §7)."""
     out = []
     for kk in range(max(len(recs_x or []), len(recs_y or []))):
         a_ = (recs_x or [])[kk] if kk < len(recs_x or []) else None
         b_ = (recs_y or [])[kk] if kk < len(recs_y or []) else None
         if not (_readable(a_, kk) and _readable(b_, kk)):
             out.append(dict(chunk=kk, read=False))
-        elif a_["seed"] != b_["seed"] or len(a_["steps"]) != len(b_["steps"]) or a_["name"] != b_["name"]:
+        elif (a_["seed"] != b_["seed"] or a_["name"] != b_["name"] or [float(v_) for v_ in a_["steps"]] != [float(v_) for v_ in b_["steps"]]):
             out.append(dict(chunk=kk, read=True, seeds=[a_["seed"], b_["seed"]], steps=[len(a_["steps"]), len(b_["steps"])], names=[a_["name"], b_["name"]]))
     return dict(differ=[x for x in out if x.get("read")], unread=[x["chunk"] for x in out if not x.get("read")],
                 steps=[int(sum(len(x.get("steps") or []) for x in (rr or []) if isinstance(x, dict))) for rr in (recs_x, recs_y)])
@@ -759,6 +799,12 @@ def dense_match(zx, zy, chunks, sx, sy):
     return dict(read=True, why=[], t=ts, dV=dV, extra=extra, n=len(ts))
 
 
+def dense_gated(zx, zy, chunks, sx, sy, m43_x, m43_y):
+    """Review 2026-11-11 §6: the dense comparison reads only behind strict M43 passing on both members."""
+    why = [f"strict M43 {'fails' if v_ is False else 'is not read'} on the {nm}" for nm, v_ in (("run", m43_x), ("reference", m43_y)) if v_ is not True]
+    return dict(read=False, why=why) if why else dense_match(zx, zy, chunks, sx, sy)
+
+
 def over_b(dV, b_total, b_row8):
     dV = np.asarray(dV, float)
     return dict(total=(dV.sum(axis=1) / float(b_total)).tolist(), row8=(dV[:, 8] / float(b_row8)).tolist())
@@ -788,8 +834,10 @@ _TABLE = {
 
 
 def decision(cmp_state, tol_state, qual):
-    """§5 with §9-9's qualifiers, each read apart: each run's clock, M40 and strict M43, and the events. An open required audit (an unread
-    clock or an arithmetic mismatch, a failed M40 or M43) keeps the readable results but is not a complete package."""
+    """§5 with §9-9's qualifiers, each read apart: each run's clock, M40 and strict M43, the failure inventory, the events, the dense
+    trench volume and the direct event comparison. A required piece that is missing or failed (an unread clock or an arithmetic mismatch,
+    a failed or missing M40 or M43, an unread failure inventory, an unread dense reading) keeps the readable results but opens an audit;
+    K'' is required only after a pass. 'pass / incomplete' is not a complete package (review 2026-11-11 §6)."""
     if cmp_state == "pass":
         key = ("pass", tol_state if tol_state in ("pass", "exceeds") else "incomplete")
     elif cmp_state == "exceeds":
@@ -798,10 +846,13 @@ def decision(cmp_state, tol_state, qual):
         key = ("incomplete", None)
     row, supports, nxt = _TABLE[key]
     qual = qual or {}
+    req = [KP] + ([KPP] if key[0] == "pass" else [])
     qualifiers, audit = [], []
     for arm in RUNS:
         ck = (qual.get("clock") or {}).get(arm)
         if ck is None:
+            if arm in req and key[0] != "incomplete":
+                audit.append(f"{arm} clock (required, missing)")
             continue
         if ck == "as predicted":
             qualifiers.append(f"{arm}'s clock: as predicted (stage A's /64 chain confirmed for {arm})")
@@ -816,14 +867,34 @@ def decision(cmp_state, tol_state, qual):
             if v_ is False:
                 qualifiers.append(f"{arm}: {nm.upper()} fails: instrumentation failed; the OBS state stays as the screen gives it")
                 audit.append(f"{arm} {nm.upper()}")
+            elif v_ is None and arm in req and key[0] != "incomplete":
+                audit.append(f"{arm} {nm.upper()} (required, missing)")
+    for arm, n_u in (qual.get("c_unread") or {}).items():
+        if n_u:
+            audit.append(f"{arm} failure inventory ({n_u} evaluations unread)")
     for arm, es in (qual.get("events") or {}).items():
         if es is None:
             continue
         if es.get("status") != "read" or not es.get("complete") or not es.get("all_ok"):
             qualifiers.append(f"{arm}'s events: status {es.get('status')}, {es.get('n_bad')} outside or censoring changed, {es.get('n_not_read')} "
                               "not read: not a full-trajectory confirmation (W4b-2h §9-9)")
+    dn = qual.get("dense")
+    if dn is not None:
+        if not dn.get("read"):
+            audit.append(f"the dense reading ({'; '.join(dn.get('why') or [])})")
+        else:
+            mt, mr = dn.get("max_abs_total_over_b"), dn.get("max_abs_row_over_b")
+            hi = [x for x in (mt, mr) if x is not None and x > h.SETTLED_FRAC]
+            qualifiers.append(("Endpoint OBS pass only: " if hi else "") + f"the dense trench volume between endpoints reaches {mt:.3g} b (total) and "
+                              f"{mr:.3g} b (row {dn.get('row')}) under the registered endpoint normalization"
+                              + (", above b/3; the registered screen reads only the endpoints" if hi else ", within b/3"))
+    for arm, eb in (qual.get("events_b3") or {}).items():
+        if eb and eb.get("status") == "read":
+            c_ = eb.get("counts") or {}
+            qualifiers.append(f"the direct {arm} event comparison at b/3: {c_.get('unresolved (localization)', 0)} unresolved by localization, "
+                              f"{c_.get('None', 0)} not both observed (localization and censoring limits)")
     return dict(row=row, supports=supports, next=nxt, prohibition=PROHIBITION, qualifiers=qualifiers, open_audit=audit,
-                complete_package=bool(key[0] in ("pass", "exceeds") and not audit))
+                complete_package=bool(key in COMPLETE_ROWS and not audit))
 
 
 # ==== §3.10, §9-8 the predictions (pure) ====================================================================================================
@@ -845,6 +916,15 @@ def _all(cl):
     if vals and all(x is True for x in vals):
         return True
     return None
+
+
+def _count(v_):
+    """A finite integral count, or None (review 2026-11-11 §9)."""
+    try:
+        x = float(v_)
+    except (TypeError, ValueError):
+        return None
+    return int(x) if (np.isfinite(x) and x == int(x)) else None
 
 
 def _b(v_):
@@ -884,16 +964,16 @@ def score_predictions(B, E, EK):
     else:
         pred = None
     p3 = ck.get("p3") or {}
-    C["P3"] = {"as predicted": pred, "5,251 steps": (None if p3.get("steps") is None else int(p3["steps"]) == STEPS_A),
-               "chunk-73 seed": (None if p3.get("seed73") is None else int(p3["seed73"]) == SEEDS_A[73]),
-               "chunk-74 seed": (None if p3.get("seed74") is None else int(p3["seed74"]) == SEEDS_A[74])}
+    cnt = lambda v_, ref: (None if _count(v_) is None else _count(v_) == ref)        # noqa: E731
+    C["P3"] = {"as predicted": pred, "5,251 steps": cnt(p3.get("steps"), STEPS_A), "chunk-73 seed": cnt(p3.get("seed73"), SEEDS_A[73]),
+               "chunk-74 seed": cnt(p3.get("seed74"), SEEDS_A[74])}
     st = ((E or {}).get("comparison") or {}).get("state")
     nx = ((E or {}).get("reported") or {}).get("n_exceed_at") or {}
-    C["P4"] = {e: ((None if e not in nx else int(nx[e]) == 0) if st in _GATED else None) for e in ENDPOINTS if e != E29}
+    C["P4"] = {e: ((None if _count(nx.get(e)) is None else _count(nx[e]) == 0) if st in _GATED else None) for e in ENDPOINTS if e != E29}
     R_L = f.get("R_L")
     C["P5"] = {"|R| <= 0.05 L": ((abs(float(R_L)) <= RESID_MAX_L) if (f.get("valid") is True and _finite(R_L)) else None), "A6": _b(f.get("A6"))}
     nni = f.get("nni")
-    C["P6"] = {"8,000-12,500": ((NNI_BAND[0] <= int(nni) <= NNI_BAND[1]) if (f.get("reached_t_b") and nni is not None) else None),
+    C["P6"] = {"8,000-12,500": ((NNI_BAND[0] <= _count(nni) <= NNI_BAND[1]) if (f.get("reached_t_b") and _count(nni) is not None) else None),
                "share <= 10 %": ((float(f["one_share"]) <= ONE_MAX) if _finite(f.get("one_share")) else None)}
     if EK and EK.get("launched"):
         fk = EK.get("facts") or None
@@ -1030,6 +1110,35 @@ def dry_read_paths():
     finally:
         builtins.open = real
     return sorted(seen)
+
+
+def generated_inputs(out, arms, extra=()):
+    """Review 2026-11-11 §5: the sha256 of this package's generated evidence a reader consumes (relative to `out`): each run's and meter's
+    records, its ledger, iterate archive and meter arrays, and every deck, log and KINSOL log; `extra`: stage records (E2, the eligibility)."""
+    rel = []
+    for a_ in arms:
+        rel += [f"{STAGE_JSON[a_]}.json", f"{_m_key(a_)}.json", f"M_{a_}_meter.npz", f"{a_}/coupled.npz", f"{a_}/iterates.json"]
+        rel += sorted(os.path.relpath(p_, out) for pat in ("c*.pfidb", "c*.out.log", "c*.out.kinsol.log") for p_ in glob.glob(os.path.join(out, a_, pat)))
+    rel += [f"{STAGE_JSON[x]}.json" for x in extra]
+    hs = hash_files([os.path.join(out, p_) for p_ in rel if os.path.isfile(os.path.join(out, p_))])
+    return {os.path.relpath(p_, out): s_ for p_, s_ in hs.items()}
+
+
+def _summary_binding(out, recs):
+    """Review 2026-11-11 §5: the summary's conclusions are current only when B2's manifest verifies, git HEAD, the run path's status and the
+    driver equal B2's, and every generated input the stage records name keeps its sha256."""
+    why = []
+    mv = _summary_manifest(out)
+    if mv.get("pass_") is not True:
+        why.append(f"the manifest: {(mv.get('why') or ['not verified'])[:2]}")
+    b_, p_ = (fl._load_json(out, STAGE_JSON[B_KEY]) or {}).get("provenance") or {}, provenance()
+    why += [f"{kk} differs from {B_KEY}'s" for kk in ("git_head", "run_path_status", "driver_sha256") if b_.get(kk) != p_.get(kk)]
+    for nm, R_ in recs.items():
+        ins = (R_ or {}).get("inputs") or {}
+        ch = [x for x, s_ in ins.items() if not os.path.isfile(os.path.join(out, x)) or _sha_file(os.path.join(out, x)) != s_]
+        if ch:
+            why.append(f"{nm}'s generated inputs changed or missing: {ch[:3]}")
+    return dict(pass_=not why, why=why, manifest=mv)
 
 
 def _require_manifest(out, stage):
@@ -1176,7 +1285,8 @@ def stage_run(out, arm, log=print, deviation=None):
     rec = None
     try:
         rec, wd_ = _guarded_arm_run(out, arm, g.get("expected"), log)
-        rec.update(power=pw, provenance=prov, call_gate=gs, manifest_check=mv)
+        rec.update(power=pw, provenance=prov, call_gate=gs, manifest_check=mv,
+                   eligibility_sha256=(_sha_file(os.path.join(out, STAGE_JSON[AMEND_E] + ".json")) if arm == KPP else None))
         _finish(rec, wd_, log)
         rec["outcome"] = "ran"
     except BaseException as err:                                   # noqa: BLE001 -- recorded, then raised
@@ -1331,7 +1441,7 @@ def _clock_of(out, arm, acceptance):
     return R_
 
 
-def _rain_off(out, arm, tw):
+def _rain_off(out, arm, tw, m43_x=None):
     """§3.5 as amended §9-6: K''s window rows beside H32''s (and H16''s and J2''s from the archive), the capture and the delivery, psi_far
     as K' - H32', the dense trench volume matched per chunk, normalised by the V_F b at 0.29165 d."""
     wd = os.path.join(out, arm)
@@ -1350,7 +1460,7 @@ def _rain_off(out, arm, tw):
         d_ = np.asarray(fx["psi"], float) - np.asarray(fy["psi"], float)
         ix = np.unravel_index(int(np.argmax(np.abs(d_))), d_.shape)
         far.update(diff=d_.tolist(), max_abs_m=float(np.abs(d_).max()), at=dict(segment=fx["sids"][ix[0]], band=int(ix[1])))
-    dense = dense_match(z_, tw.get("z") or {}, DENSE_CHUNKS, SETTINGS[arm]["network_substeps"], TWIN_SUBSTEPS)
+    dense = dense_gated(z_, tw.get("z") or {}, DENSE_CHUNKS, SETTINGS[arm]["network_substeps"], TWIN_SUBSTEPS, m43_x, (tw.get("m43") or {}).get("pass_"))
     if dense.get("read") and tw.get("b_total") and tw.get("b_row8"):
         dense.update(over_b(dense["dV"], tw["b_total"], tw["b_row8"]), b_total_m3=tw["b_total"], b_row8_m3=tw["b_row8"])
         dense.pop("dV", None)
@@ -1411,7 +1521,7 @@ def stage_E(out, log=print, key="E"):
     clock = _clock_of(out, KP, (P.get("acc") or {}).get("acceptance"))
     facts = _facts(P, kp["X"], D, M, ok, clock)
     rep = reported(scr, tw.get("at29"))
-    rain = _rain_off(out, KP, tw)
+    rain = _rain_off(out, KP, tw, (P.get("m43") or {}).get("pass_"))
     desc = {f"Kp-{nm}": desc_summary(h.signed(P["items"], KP, items, lab, tw["keys"])) for nm, (items, lab) in (tw.get("desc") or {}).items()}
     evd = _events_b3(P, tw, KP, tw) if tw.get("loc") is not None else dict(status="not read (no H32' brackets)")
     beyond = m.beyond(P["items"], KP) if P.get("items") else []
@@ -1424,7 +1534,7 @@ def stage_E(out, log=print, key="E"):
                comparison=dict(gate, max_over_b=scr.get("max_over_b"), at=scr.get("at"), n_exceed=scr.get("n_exceed")), screen=scr, reported=rep,
                clock=clock, rain_off=rain, descriptive=desc, events_b3=evd, beyond=dict(Kp=beyond, H32p=tw.get("beyond"), equal=(beyond == tw.get("beyond"))),
                k2_eligible=bool(gate["state"] == "pass"), decision=dec, manifest_check=mv, package=dict(lines=lines), wall_s=time.perf_counter() - t0,
-               stage=key, post_hoc=(POST_HOC if key == AMEND_E else None))
+               stage=key, post_hoc=(POST_HOC if key == AMEND_E else None), inputs=generated_inputs(out, [KP]))
     _save(out, STAGE_JSON[key], rec)
     log(f"  {key}: {lines}; max {scr.get('max_over_b')} b at {scr.get('at')}; V {ok}; twin V {tw.get('valid')}; {rec['wall_s']:.0f} s")
 
@@ -1443,22 +1553,31 @@ def stage_EK(out, log=print):
     kq, kp = _k_part(out, KPP), _k_part(out, KP)
     Pq, Pp = kq["P"], kp["P"]
     okq, vwhy = kq["V"]
-    okp = (E.get("V") or {}).get("valid")
+    okp_stored, okp_fresh = (E.get("V") or {}).get("valid"), kp["V"][0]
+    okp = okp_stored if okp_fresh is okp_stored else None          # review 2026-11-11 §5: the recomputed V must equal E2's
     scr = k.screen(Pq["items"], Pq["acc"], KPP, kq["D"], Pp["items"], Pp["acc"], KP, kp["D"], S["keys"])
     gate = v_gate(scr, okq, okp, KPP, KP)
+    if okp_fresh is not okp_stored:
+        gate["why"].append(f"{KP}'s V recomputed ({okp_fresh}) differs from {AMEND_E}'s ({okp_stored})")
     clock = _clock_of(out, KPP, (Pq.get("acc") or {}).get("acceptance"))
     facts = _facts(Pq, kq["X"], kq["D"], kq["M"], okq, clock)
     status = {"pass": "pass (x0.001 against x0.0001 at the finest setting)", "exceeds": "exceeds"}.get(gate["state"], "untested")
-    Em = json.load(open(os.path.join(SRC_M, "W4b2m_E.json")))
-    desc = {"Kpp-H32pp": desc_summary(h.signed(Pq["items"], KPP, Em["run"]["items"], "H32pp", S["keys"])) if Pq.get("items") else None}
+    desc = {"Kpp-H32pp": _kpp_desc(Pq, S["keys"])}
     lines = dict(Kpp=(Pq.get("line") or "") + ("" if okq else f"; V fails ({'; '.join(vwhy[:3])})"), clock=f"K''s clock: {clock.get('state')}",
                  tolK=f"tolK = K'' - K': {gate['state']}" + (f" ({'; '.join(gate['why'])})" if gate["why"] else ""), status=f"K''s tolerance status: {status}")
     rec = dict(prereg=PREREG, launched=True, run=_part_rec(Pq), facts=facts, D=kq["D"], V=dict(valid=okq, why=vwhy),
                tolK=dict(gate, max_over_b=scr.get("max_over_b"), at=scr.get("at"), n_exceed=scr.get("n_exceed")), screen=scr, reported=reported(scr, []),
                clock=clock, clock_vs_Kp=clock_diff(kp["recs"], kq["recs"]), status=status, descriptive=desc, manifest_check=mv,
-               package=dict(lines=lines), wall_s=time.perf_counter() - t0)
+               package=dict(lines=lines), wall_s=time.perf_counter() - t0, inputs=generated_inputs(out, [KP, KPP], extra=(AMEND_E,)))
     _save(out, STAGE_JSON["EK"], rec)
     log(f"  EK: {lines}; tolK max {scr.get('max_over_b')} b at {scr.get('at')}; {rec['wall_s']:.0f} s")
+
+
+def _kpp_desc(Pq, keys):
+    if not (Pq or {}).get("items"):
+        return None
+    Em = json.load(open(os.path.join(SRC_M, "W4b2m_E.json")))
+    return desc_summary(h.signed(Pq["items"], KPP, Em["run"]["items"], "H32pp", keys))
 
 
 def stage_summary(out, log=print):
@@ -1477,23 +1596,124 @@ def stage_summary(out, log=print):
         lines["registered_decision"] = reg_dec["row"]
     sc = lambda Q: dict(hits=[p_ for p_ in ORDER if Q[p_]["hit"] is True], misses=[p_ for p_ in ORDER if Q[p_]["hit"] is False],   # noqa: E731
                         not_scoreable=[p_ for p_ in ORDER if Q[p_]["hit"] is None])
+    bind = _summary_binding(out, {"E": E, AMEND_E: E2, "EK": EK})
+    if dec is not None and not bind["pass_"]:                      # review 2026-11-11 §5: a failed binding prevents a current conclusion
+        dec = dict(row=f"not current ({bind['why'][0]})", complete_package=False, open_audit=["the binding"] + list(bind["why"]), qualifiers=[],
+                   historical=dec, post_hoc=dec.get("post_hoc"))
+        lines["decision"] = dec["row"]
     rec = dict(prereg=PREREG, predictions=P, **sc(P), predictions_post_hoc=Pp, scores_post_hoc=(sc(Pp) if Pp else None), registered_decision=reg_dec,
-               decision=dec, manifest=mv, package=dict(lines=lines), note="the registered scoring reads the registered E; the post hoc scoring E2 and EK (§8-2)")
+               decision=dec, manifest=mv, binding=bind, current=bool(bind["pass_"]), package=dict(lines=lines),
+               note="the registered scoring reads the registered E; the post hoc scoring E2 and EK (§8-2); 'current' needs the binding (review 2026-11-11 §5)")
     _save(out, STAGE_JSON["summary"], rec)
     log(f"  summary: {lines}; registered hits {rec['hits']} misses {rec['misses']} not scoreable {rec['not_scoreable']}; post hoc "
         f"{rec['scores_post_hoc']}; manifest {mv.get('pass_')}")
 
 
-def _decision_of(E, EK):
+def _dense_qual(E):
+    d_ = ((E or {}).get("rain_off") or {}).get("dense")
+    if d_ is None:
+        return None
+    if not d_.get("read"):
+        return dict(read=False, why=d_.get("why"))
+    mx = lambda xs: max((abs(float(v_)) for v_ in (xs or [])), default=None)      # noqa: E731
+    return dict(read=True, max_abs_total_over_b=mx(d_.get("total")), max_abs_row_over_b=mx(d_.get("row8")), row=8)
+
+
+def _decision_of(E, EK, dense=None):
     if E is None:
         return None
     fk, fq = (E.get("facts") or {}), ((EK or {}).get("facts") or {})
+    cu = lambda R_: (None if R_ is None else sum(int(((((R_.get("clock") or {}).get("c") or {}).get(x) or {}).get("n_unread") or 0)) for x in ("booked", "discarded")))  # noqa: E731
     qual = dict(clock={KP: fk.get("clock"), KPP: (fq.get("clock") if EK else None)}, m40={KP: fk.get("M40"), KPP: (fq.get("M40") if EK else None)},
-                m43={KP: fk.get("M43"), KPP: (fq.get("M43") if EK else None)}, events={KP: fk.get("events")})
+                m43={KP: fk.get("M43"), KPP: (fq.get("M43") if EK else None)}, events={KP: fk.get("events"), KPP: (fq.get("events") if EK else None)},
+                c_unread={KP: cu(E), KPP: cu(EK)}, dense=(dense if dense is not None else _dense_qual(E)),
+                events_b3={KP: (E.get("events_b3") if isinstance(E.get("events_b3"), dict) else None)})
     return decision((E.get("comparison") or {}).get("state"), ((EK or {}).get("tolK") or {}).get("state"), qual)
 
 
-STAGES = dict(E=stage_E, E2=lambda out, log=print: stage_E(out, log, key=AMEND_E), EK=stage_EK, summary=stage_summary)
+def _dense_rows(dense, tw):
+    """Review 2026-11-11 §4: every V_F row and the total, each over its own V_F b at 0.29165 d; the samples above b/3 and their span."""
+    if not (dense or {}).get("read"):
+        return dict(read=False, why=(dense or {}).get("why"))
+    bmap = {tuple(j._key(x)): float(x["b"]) for x in tw["items"] if x.get("comparable")}
+    dV, t = np.asarray(dense["dV"], float), np.asarray(dense["t"], float)
+    out = {}
+    for lab, series, b_ in [("total", dV.sum(axis=1), bmap.get(("V_F", "total", None, E29)))] + \
+                           [(f"row {r_}", dV[:, r_], bmap.get(("V_F", "row", r_, E29))) for r_ in range(dV.shape[1])]:
+        if not b_:
+            out[lab] = dict(read=False)
+            continue
+        x = series / b_
+        hi = np.abs(x) > h.SETTLED_FRAC
+        ix = int(np.argmax(np.abs(x)))
+        out[lab] = dict(read=True, b_m3=b_, min_over_b=float(x.min()), max_over_b=float(x.max()), max_abs_at_t=float(t[ix]), final_over_b=float(x[-1]),
+                        n_above_third=int(hi.sum()), span=([float(t[hi].min()), float(t[hi].max())] if hi.any() else None),
+                        peak_d_L=float(series[ix]) / LITRE)
+    return dict(read=True, n=int(t.size), rows=out, above_third=[lab for lab, v_ in out.items() if v_.get("n_above_third")],
+                note="sampled differences over the fixed endpoint budget at 0.29165 d; not a registered screen")
+
+
+def stage_review(out, log=print):
+    """Codex's landed review (2026-11-11): the landed archive re-read with the corrected readers -- D with its value checks on both runs;
+    the clock readers with their identity, cardinality, terminal-step and history checks; K'' against K' on full step vectors; the dense
+    trench volume behind strict M43 on both members, every row and the total; the decision with the corrected qualifiers; the bindings
+    (B2's manifest, the generated inputs); both scorings with the hardened scorer. Post hoc, archive only; no landed JSON is rewritten."""
+    key = "W4b2z_review"
+    j._refuse(out, key)
+    S0 = j._need(out, STAGE_JSON["summary"], "the summary has not run")
+    B, E, E2, EK = (j._need(out, STAGE_JSON[x]) for x in ("B", "E", AMEND_E, "EK"))
+    t0 = time.perf_counter()
+    tw = _twin_side()
+    X = {a_: j._need(out, STAGE_JSON[a_]) for a_ in RUNS}
+    recs = {a_: booked_records(os.path.join(out, a_)) for a_ in RUNS}
+    ref = {KP: os.path.join(SRC_K, TWIN), KPP: os.path.join(out, KP)}
+    Dv = {a_: deck_gate_dir(a_, os.path.join(out, a_), ref[a_], recs[a_], X[a_]["schedule"], values=True) for a_ in RUNS}
+    acc = {KP: ((E2.get("run") or {}).get("acc") or {}).get("acceptance"), KPP: ((EK.get("run") or {}).get("acc") or {}).get("acceptance")}
+    clk = {a_: _clock_of(out, a_, acc[a_]) for a_ in RUNS}
+    cdiff = clock_diff(recs[KP], recs[KPP])
+    zk = dict(np.load(os.path.join(out, KP, "coupled.npz"), allow_pickle=True))
+    m43k = bool((E2.get("facts") or {}).get("M43") and (E2.get("facts") or {}).get("M43_chunks") == N_CHUNKS)
+    dense = dense_gated(zk, tw["z"], DENSE_CHUNKS, SETTINGS[KP]["network_substeps"], TWIN_SUBSTEPS, m43k, (tw.get("m43") or {}).get("pass_"))
+    drows = _dense_rows(dense, tw)
+    worst = max(((lab, max(abs(v_["min_over_b"]), abs(v_["max_over_b"]))) for lab, v_ in (drows.get("rows") or {}).items() if v_.get("read") and lab != "total"),
+                key=lambda x: x[1], default=(None, None))
+    dq = (dict(read=True, max_abs_total_over_b=max(abs(drows["rows"]["total"]["min_over_b"]), abs(drows["rows"]["total"]["max_over_b"])),
+               max_abs_row_over_b=worst[1], row=(worst[0] or "").replace("row ", "")) if drows.get("read") else dict(read=False, why=drows.get("why")))
+    E2c = dict(E2, clock=clk[KP])
+    EKc = dict(EK, clock=clk[KPP])
+    dec = dict(_decision_of(E2c, EKc, dense=dq), post_hoc="after the post-failure amendment §8-2; qualifiers as corrected by the 2026-11-11 review")
+    reg = _decision_of(E, None)
+    ev = ((E2.get("run") or {}).get("events")) or []
+    ev_counts = dict(both_observed=sum(1 for x in ev if x.get("kind") == "both observed"), other=sum(1 for x in ev if x.get("kind") != "both observed"),
+                     within=sum(1 for x in ev if x.get("located") == j.W_IN))
+    mv = manifest_verify((fl._load_json(out, STAGE_JSON[B_KEY]) or {}).get("manifest"))
+    Mf = (fl._load_json(out, STAGE_JSON[B_KEY]) or {}).get("manifest") or {}
+    changed = set(mv.get("changed") or [])
+    bind = dict(manifest=dict(source_changed=sorted(changed & set(Mf.get("source") or {})), comparators_changed=sorted(changed & set(Mf.get("comparators") or {})),
+                              stage_A_changed=bool((Mf.get("stage_A") or {}).get("path") in changed), missing=mv.get("missing"), exe=mv.get("exe"), n=mv.get("n")),
+                generated=dict(Kp_Kpp=generated_inputs(out, [KP, KPP]), records={x: _sha_file(os.path.join(out, STAGE_JSON[x] + ".json")) for x in ("E", AMEND_E, "EK", "summary")}),
+                eligibility_recorded=X[KPP].get("eligibility_sha256"),
+                note="the source closure changed by design (this integration's reader corrections); the comparators, stage A and the executable are the binding that matters for the landed evidence")
+    P_reg, P_post = score_predictions(B, E, None), score_predictions(B, E2, EK)
+    same = dict(registered=all(P_reg[p_]["hit"] == S0["predictions"][p_]["hit"] for p_ in ORDER),
+                post_hoc=all(P_post[p_]["hit"] == S0["predictions_post_hoc"][p_]["hit"] for p_ in ORDER))
+    rec = dict(prereg=PREREG, review="validation/sanity/W4b-2z_critical_review__2026-11-11.md (untracked)", provenance=provenance(),
+               D_values={a_: {kk: Dv[a_].get(kk) for kk in ("pass_", "n_decks", "n_bad", "bad", "differ", "why")} for a_ in RUNS},
+               clock={a_: dict(state=clk[a_]["state"], a=clk[a_]["a"]["state"], b=clk[a_]["b"]["state"], a_extra=clk[a_]["a"].get("extra"),
+                               c=clk[a_]["c"], p3=clk[a_]["p3"], evaluations=clk[a_].get("evaluations")) for a_ in RUNS},
+               clock_vs_Kp=dict(differ=cdiff["differ"], unread=cdiff["unread"], steps=cdiff["steps"]),
+               dense=dict(gate=dict(Kp_M43=m43k, H32p_M43=(tw.get("m43") or {}).get("pass_")), extra=dense.get("extra"), rows=drows),
+               events=dict(against_W3=ev_counts, direct_b3=(E2.get("events_b3") or {}).get("counts")),
+               decision=dec, registered_decision=reg, binding=bind, scores=dict(registered=P_reg, post_hoc=P_post, equal_to_landed=same),
+               wall_s=time.perf_counter() - t0)
+    _save(out, key, rec)
+    log(f"  review: D values {[(a_, Dv[a_]['pass_'], Dv[a_].get('n_bad')) for a_ in RUNS]}; clocks {[(a_, clk[a_]['state']) for a_ in RUNS]}; K'' vs K' differ "
+        f"{len(cdiff['differ'])}; dense above b/3 {drows.get('above_third')}; decision {dec['row']} complete {dec['complete_package']} audit {dec['open_audit']}; "
+        f"binding comparators changed {len(bind['manifest']['comparators_changed'])}, source changed {len(bind['manifest']['source_changed'])}; "
+        f"scores equal {same}; {rec['wall_s']:.0f} s")
+
+
+STAGES = dict(E=stage_E, E2=lambda out, log=print: stage_E(out, log, key=AMEND_E), EK=stage_EK, summary=stage_summary, review=stage_review)
 
 
 def main():
