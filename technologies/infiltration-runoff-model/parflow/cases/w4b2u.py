@@ -86,8 +86,10 @@ CHANGE = dict(Cid="H32' through M44 at m = 1 (chunk_controls equal to H32''s own
               QT="Q with host_tol_factor 0.0001")
 H32P_CALL_SHA = z.H32P_CALL_SHA
 STAGE_JSON = dict(B="W4b2u_B", A="W4b2u_A", N="W4b2u_N", I="W4b2u_I", E="W4b2u_E", summary="W4b2u_gates", B2="W4b2u_B2", I2="W4b2u_I2",
-                  **{a_: f"W4b2u_{a_}" for a_ in ARMS})
-B_KEY, I_KEY = "B2", "I2"                                          # §8-5: every stage after B2 binds to B2; the fine arms follow I2
+                  B3="W4b2u_B3", **{a_: f"W4b2u_{a_}" for a_ in ARMS})
+B_KEY, I_KEY = "B3", "I2"                                          # §8-5, §8-7: every stage after B3 binds to B3; the fine arms followed I2
+POST_HOC_7 = ("§8-7: the KINSOL parser's no-solve terminal-step rule and R_h's float aggregation, after the fine arms' meters (a post hoc "
+              "reading after a post-failure amendment, Arik's call)")
 POST_HOC = ("§8-5: gate I's stream rule corrected after I (the stream header's 'created' timestamp exempt); a post hoc reading beside the "
             "registered I, after a post-failure amendment (Arik's call)")
 TESTS = ("tests/test_w4b2u.py", "tests/test_w4b2z.py", "tests/test_w4b2y.py", "tests/test_w4b2m.py", "tests/test_w4b2k.py", "tests/test_w4b2h.py",
@@ -118,6 +120,20 @@ PIECES_F4 = dict(Cid=[(73, 17, 127, 36), (74, 121, 651, 35)],
 
 def _m_key(arm):
     return f"W4b2u_M_{arm}"
+
+
+def _m2_key(arm):
+    return f"W4b2u_M2_{arm}"
+
+
+def _meter_rec(out, arm):
+    """§8-7: the repaired meter M2 where it exists, else the registered meter."""
+    M2 = fl._load_json(out, _m2_key(arm))
+    return M2 if M2 is not None else fl._load_json(out, _m_key(arm))
+
+
+def _meter_npz(out, arm):
+    return os.path.join(out, f"M2_{arm}_meter.npz" if fl._load_json(out, _m2_key(arm)) is not None else f"M_{arm}_meter.npz")
 
 
 def _clock():
@@ -654,8 +670,9 @@ def booked_native(wd, arm, durs):
             db = pf_logs.read_pfidb(os.path.join(wd, f"{nm}.pfidb"))
             log = os.path.join(wd, f"{nm}.out.log")
             dt = float(r_["dt"])
+            steps = [float(b_) for _a, b_ in q.log_rows(log)]
             with open(pf_logs.kinsol_log_for(log)) as fh:
-                hist = k.history(fh.read())
+                hist = history_u(fh.read(), last_dt=(steps[-1] if steps else None))      # §8-7: the no-solve terminal step
             rec.update(name=nm, chunk=c, piece=(0 if p_["piece"] is None else p_["piece"]), parent=par, row_chunk=c, dt=dt,
                        cap=ph.rnd(float(durs[par]) * float(FH[arm])), r=p_["rej"], rung=p_["rung"], m=p_["m"], seed=float(db[IS]),
                        seed_str=db[IS], cap_str=db[MS], min_str=db[MN], steps=[float(b_) for _a, b_ in q.log_rows(log)],
@@ -1290,7 +1307,8 @@ def generated_inputs(out, arms):
     every checkpoint and every deck, log, KINSOL log, press output and source file."""
     rel = [f"{STAGE_JSON[x]}.json" for x in ("A", "N", "I") if os.path.exists(os.path.join(out, f"{STAGE_JSON[x]}.json"))]
     for a_ in arms:
-        rel += [f"{STAGE_JSON[a_]}.json", f"{_m_key(a_)}.json", f"M_{a_}_meter.npz", f"{a_}/coupled.npz", f"{a_}/iterates.json"]
+        rel += [f"{STAGE_JSON[a_]}.json", f"{_m_key(a_)}.json", f"M_{a_}_meter.npz", f"{_m2_key(a_)}.json", f"M2_{a_}_meter.npz",
+                f"{a_}/coupled.npz", f"{a_}/iterates.json"]
         rel += sorted(os.path.relpath(p_, out) for pat in ("c*.pfidb", "c*.out.log", "c*.out.kinsol.log", "c*.out.press.00001.pfb", "src*.pfb",
                                                            "checkpoints/c*.npz") for p_ in glob.glob(os.path.join(out, a_, pat)))
     return {os.path.relpath(p_, out): s_ for p_, s_ in z.hash_files([os.path.join(out, p_) for p_ in rel if os.path.isfile(os.path.join(out, p_))]).items()}
@@ -1347,13 +1365,13 @@ def stage_B(out, log=print, deviation=None, key="B"):
     j._refuse(out, STAGE_JSON[key])
     os.makedirs(out, exist_ok=True)
     shared = None
-    if key == "B2":
+    if key in ("B2", "B3"):
         B0 = fl._load_json(out, STAGE_JSON["B"])
         if B0 is None or not B0.get("all_pass"):
-            raise SystemExit("B has not passed: B2 needs the registered B (§8-5)")
+            raise SystemExit(f"B has not passed: {key} needs the registered B (§8-5, §8-7)")
         shared = _shared_since((B0.get("provenance") or {}).get("git_head"))
         if shared:
-            raise SystemExit(f"B2 refuses: shared code changed since B ({shared[:3]}): the network and cases suites must run again (§8-5)")
+            raise SystemExit(f"{key} refuses: shared code changed since B ({shared[:3]}): the network and cases suites must run again (§8-5)")
     prov = provenance()
     net_dir = os.path.join(REPO, "network")
     t0 = time.perf_counter()
@@ -1400,7 +1418,7 @@ def stage_B(out, log=print, deviation=None, key="B"):
         err = repr(e_)
     rec = dict(prereg=PREREG, power=pw, power_end=power(), provenance=prov, wall_s=time.perf_counter() - t0, results=res, tests_pass=tests_pass,
                manifest=mf, manifest_error=err, all_pass=bool(tests_pass and mf and mf.get("pass_")), stage=key, shared_since_B=shared,
-               post_hoc=(POST_HOC if key == "B2" else None))
+               post_hoc=(POST_HOC if key == "B2" else (POST_HOC_7 if key == "B3" else None)))
     _save(out, STAGE_JSON[key], rec)
     log(f"  {key}: tests {tests_pass}; manifest {(mf or {}).get('pass_')} ({(mf or {}).get('n_source')} source, {(mf or {}).get('n_comparators')} "
         f"comparator files; {(mf or {}).get('why')}; {err}); all pass {rec['all_pass']}; {rec['wall_s']:.0f} s")
@@ -1624,18 +1642,23 @@ def _aggregate_meters(rows, meters):
     return [None if x is None else {kk: w_ for kk, w_ in x.items() if not kk.startswith("_")} for x in out]
 
 
-def stage_M(out, arm, log=print, deviation=None):
+def stage_M(out, arm, log=print, deviation=None, key="M"):
     """§2.4: H1's meter on the run's booked native runs to its last endpoint (R_h: every piece, then each coupled chunk's two aggregated);
-    15 or 30 min; a fresh meter directory; the JSON written in every case."""
-    key = _m_key(arm)
-    j._refuse(out, key)
-    md = os.path.join(out, f"M_{arm}")
+    15 or 30 min; a fresh meter directory; the JSON written in every case. §8-7: M2 is the same meter under the no-solve terminal-step
+    rule, beside the registered meter."""
+    pre = "M2" if key == "M2" else "M"
+    jkey = _m2_key(arm) if key == "M2" else _m_key(arm)
+    j._refuse(out, jkey)
+    md = os.path.join(out, f"{pre}_{arm}")
     if os.path.exists(md):
         raise SystemExit(f"{md} exists: a meter directory is fresh (§1)")
     _b_passed(out)
     X = j._need(out, STAGE_JSON[arm], f"{arm} has not run")
-    mv = _require_manifest(out, f"M_{arm}")
-    rec = dict(prereg=PREREG, arm=arm, power=_power_gate(deviation, log), provenance=provenance(), deadline_s=M_DEADLINE_S[arm], manifest_check=mv)
+    if key == "M2" and fl._load_json(out, _m_key(arm)) is None:
+        raise SystemExit(f"{arm}'s registered meter has not run: M2 is written beside it (§8-7)")
+    mv = _require_manifest(out, f"{pre}_{arm}")
+    rec = dict(prereg=PREREG, arm=arm, power=_power_gate(deviation, log), provenance=provenance(), deadline_s=M_DEADLINE_S[arm], manifest_check=mv,
+               stage=key, post_hoc=(POST_HOC_7 if key == "M2" else None))
     wd = os.path.join(out, arm)
     try:
         if not X.get("reached"):
@@ -1654,25 +1677,28 @@ def stage_M(out, arm, log=print, deviation=None):
         deadline = _clock() + M_DEADLINE_S[arm]
         try:
             g, reg = _geom()
-            recs, meters, info = k.replay_set(out, f"M_{arm}", wd, rows, n, 1.0, g, reg, True, deadline=deadline, clock=_clock, log=log, booked=True)
+            with (_no_solve_patch() if key == "M2" else contextlib.nullcontext()):
+                recs, meters, info = k.replay_set(out, f"{pre}_{arm}", wd, rows, n, 1.0, g, reg, True, deadline=deadline, clock=_clock, log=log, booked=True)
         except Exception as err:                                   # noqa: BLE001 -- recorded; the JSON is written
             recs, meters, info = [], [], dict(deadline_hit=False, error=repr(err), n=n, n_done=0)
+        if key == "M2":
+            rec["no_solve"] = _no_solve_check(wd, os.path.join(out, f"{pre}_{arm}"), recs)
         pad = [None] * max(0, n - len(recs))
         per = [None if x.get("stalled") else x.get("resid_ss_meter") for x in recs] + pad
         cR = [None if x.get("stalled") else x.get("c_R") for x in recs] + pad
         if arm == "Rh":
-            q._save_meters(os.path.join(out, "M_Rh_pieces_meter.npz"), list(meters) + [None] * max(0, n - len(meters)))
-            q._save_meters(os.path.join(out, "M_Rh_meter.npz"), _aggregate_meters(rows[:n], list(meters) + [None] * max(0, n - len(meters))))
+            q._save_meters(os.path.join(out, f"{pre}_Rh_pieces_meter.npz"), list(meters) + [None] * max(0, n - len(meters)))
+            q._save_meters(os.path.join(out, f"{pre}_Rh_meter.npz"), _aggregate_meters(rows[:n], list(meters) + [None] * max(0, n - len(meters))))
             by, byc = {}, {}
             for r_, a_, c_ in zip(rows[:n], per, cR):
                 cc = int(r_["chunk"])
                 by.setdefault(cc, []).append(a_)
                 byc.setdefault(cc, []).append(c_)
             per = [None if any(x is None for x in by[cc]) else float(sum(by[cc])) for cc in sorted(by)]
-            cR = [None if any(x is None for x in byc[cc]) else [float(sum(w_)) for w_ in zip(*byc[cc])] for cc in sorted(byc)]
-            rec.update(n_coupled=len(by), resid_ss_coupled=per)
+            cR = [None if any(x is None for x in byc[cc]) else float(sum(byc[cc])) for cc in sorted(byc)]   # §8-7: c_R is a float per record
+            rec.update(n_coupled=len(by), resid_ss_coupled=per, c_R_coupled=cR)
         else:
-            q._save_meters(os.path.join(out, f"M_{arm}_meter.npz"), meters)
+            q._save_meters(os.path.join(out, f"{pre}_{arm}_meter.npz"), meters)
         eq = [bool((x.get("logs") or {}).get("equal")) for x in recs if not x.get("stalled")]
         rec.update(chunks=recs, info=info, n=n, metered=sum(1 for x in recs if not x.get("stalled")),
                    stalled=[x["k"] for x in recs if x.get("stalled")] + list(range(len(recs), n)), I1=q._gate_summary(recs, "I1"),
@@ -1685,7 +1711,130 @@ def stage_M(out, arm, log=print, deviation=None):
             f"{rec['logs']['all_equal']}; norms {rec['norms']['state']}; deadline hit {info.get('deadline_hit')}")
     finally:
         rec["power_end"] = power()
-        _save(out, key, rec)
+        _save(out, jkey, rec)
+
+
+# ==== §8-7 the no-solve terminal step (wrappers around W4b-2k's readers; W4b-2k's code unchanged) ===================================================
+_TIME = re.compile(r"KINSOL starting step for time\s+(\S+)")
+_FEV = re.compile(r"Func\. Evals\.:\s+(\d+)")
+_K_HISTORY, _K_NORMS_CORE = k.history, k._norms_core
+
+
+def history_u(text, last_dt=None):
+    """§8-7: W4b-2k's history, with the last block read as a no-solve terminal step when it prints no norm, its Iteration column shows
+    Nonlin. Its. 0 and Func. Evals 0, it prints its fnormtol, it is the last block, and the run's last step is below ParFlow's time epsilon
+    (`last_dt`; without it, the block's printed time equals the previous block's, and the caller checks the step table)."""
+    hh = _K_HISTORY(text)
+    parts = (text or "").split("KINSOL starting step")[1:]
+    last = len(parts) - 1
+    if last < 0 or last not in hh["bad"]:
+        return hh
+    blk = parts[last]
+    its, fev, tm = k._ITS.search(blk), _FEV.search(blk), k._FTOL.search(blk)
+    ok = bool(not k._NORM.findall(blk) and its is not None and int(its.group(1)) == 0 and fev is not None and int(fev.group(1)) == 0
+              and tm is not None)
+    if ok and last_dt is not None:
+        ok = bool(_finite(last_dt) and float(last_dt) < y.TIME_EPSILON)
+    elif ok:
+        t1 = _TIME.search("KINSOL starting step" + blk)
+        t0 = _TIME.search("KINSOL starting step" + parts[last - 1]) if last >= 1 else None
+        ok = bool(t1 is not None and t0 is not None and t1.group(1) == t0.group(1))
+    if not ok:
+        return hh
+    blocks = list(hh["blocks"])
+    blocks[last] = dict(kind="success", code="no solve", nni=0, initial=None, final=None, tol=k._f(tm.group(1)), tol_printed=True, norms=[],
+                        no_solve=True)
+    return dict(blocks=blocks, bad=[x for x in hh["bad"] if x != last], no_solve=[last])
+
+
+def norms_core_u(text, n_rows, seq, deck_tol, closures, shape):
+    """§8-7: W4b-2k's _norms_core with the history read by history_u; on a no-solve step the L2-against-print check does not apply (no
+    print), the max-norm check does. Without a no-solve block, the inherited reading itself."""
+    hu = history_u(text)
+    if not hu.get("no_solve"):
+        return _K_NORMS_CORE(text, n_rows, seq, deck_tol, closures, shape)
+    saved = k.history
+    k.history = lambda t_: history_u(t_)
+    try:
+        n_rows = int(n_rows)
+        mp = k.map_history(hu, (seq or {}).get("failures"), n_rows)
+        succ = mp["successes"]
+        base = dict(n=0, n_rows=n_rows, history_ok=mp["ok"], n_fail_blocks=mp["n_fail"], nni=[b["nni"] for b in succ],
+                    one=sum(1 for b in succ if b["nni"] == 1), n_blocks=len(hu["blocks"]), no_solve=len(hu["no_solve"]))
+        if not mp["ok"]:
+            return dict(base, state="incomplete (history)", why=mp["why"])
+        want = k._f(f"{float(deck_tol):g}")
+        tols = [b["tol"] for b in hu["blocks"]]
+        if any(not b["tol_printed"] for b in hu["blocks"]) or want is None or any(not (t_ is not None and t_ == want) for t_ in tols):
+            return dict(base, state="incomplete (tolerance)", why=["fnormtol"])
+        if not (seq or {}).get("ok"):
+            return dict(base, state="incomplete (clock)", why=["the clock falls back to the printed times (seq_ok False)"])
+        shape = tuple(int(x) for x in shape)
+        if n_rows < 1 or len(closures) != n_rows or len(succ) != n_rows or any(tuple(np.shape(c)) != shape for c in closures):
+            return dict(base, state="incomplete (coverage)", why=[f"{len(closures)} closures, {len(succ)} successes, {n_rows} rows"])
+        C = [np.asarray(c, float) for c in closures]
+        alln = [x for b in hu["blocks"] for x in (b.get("norms") or [])]
+        if not all(bool(np.isfinite(c).all()) for c in C) or not all(np.isfinite(p_) and p_ >= 0.0 for p_ in alln):
+            return dict(base, state="incomplete (nonfinite)", why=["a nonfinite closure or printed norm"])
+        rels, infs, bad_l2, bad_inf, bad_zero = [], [], [], [], []
+        for s_, (c, b) in enumerate(zip(C, succ)):
+            l2, inf = float(np.sqrt((c ** 2).sum())), float(np.abs(c).max())
+            p_, t_ = b["final"], b["tol"]
+            if p_ is None:                                          # a no-solve step: no print to compare
+                pass
+            elif p_ > 0.0:
+                rel = abs(l2 / p_ - 1.0)
+                rels.append(rel)
+                if rel > k.L2_REL:
+                    bad_l2.append(s_)
+            elif l2 != 0.0:
+                bad_zero.append(s_)
+            infs.append(inf / t_)
+            if inf > t_:
+                bad_inf.append(s_)
+        why = ([f"{len(bad_zero)} zero prints"] if bad_zero else []) + ([f"{len(bad_l2)} L2"] if bad_l2 else []) + \
+              ([f"{len(bad_inf)} steps with max |F| > fnormtol (first {bad_inf[0]})"] if bad_inf else [])
+        return dict(base, state=("fails" if why else "pass"), why=why, n=n_rows, max_rel_l2=(max(rels) if rels else None),
+                    max_inf_over_tol=(max(infs) if infs else None), n_l2_bad=len(bad_l2), n_inf_bad=len(bad_inf), n_zero_print=len(bad_zero),
+                    failed_steps=sorted(set(bad_l2) | set(bad_inf) | set(bad_zero))[:20], sum_c=float(sum(float(c.sum()) for c in C)))
+    finally:
+        k.history = saved
+
+
+@contextlib.contextmanager
+def _no_solve_patch():
+    """§8-7: W4b-2k's history and _norms_core wrapped inside the repaired meter (the module's functions restored after)."""
+    saved = (k.history, k._norms_core)
+    k.history = lambda t_: history_u(t_)
+    k._norms_core = norms_core_u
+    try:
+        yield
+    finally:
+        k.history, k._norms_core = saved
+
+
+def _no_solve_check(wd, md, recs):
+    """§8-7: every booked native run whose log the rule converted, checked against the booked and the replay step tables (the last step
+    below ParFlow's time epsilon); a failure makes that record's logs unequal and its norms incomplete."""
+    uses = []
+    for x in recs:
+        nm, kk = x.get("name"), x.get("k")
+        if not nm:
+            continue
+        try:
+            txt = open(os.path.join(wd, f"{nm}.out.kinsol.log")).read()
+        except OSError:
+            continue
+        if not history_u(txt).get("no_solve"):
+            continue
+        lb = (pf_logs.step_table(os.path.join(wd, f"{nm}.out.log"))[1] or [None])[-1]
+        lr = (pf_logs.step_table(os.path.join(md, f"c{int(kk):04d}", f"{nm}.out.log"))[1] or [None])[-1]
+        ok = bool(_finite(lb) and _finite(lr) and float(lb) < y.TIME_EPSILON and float(lr) < y.TIME_EPSILON)
+        uses.append(dict(k=kk, name=nm, last_dt_booked=lb, last_dt_replay=lr, ok=ok))
+        if not ok:
+            x["logs"] = dict(x.get("logs") or {}, equal=False, why=["the no-solve rule's step is not below the epsilon"])
+            x["norms"] = dict(x.get("norms") or {}, state="incomplete (no-solve rule: the step is not below the epsilon)")
+    return dict(n=len(uses), all_ok=all(u_["ok"] for u_ in uses), uses=uses)
 
 
 # ==== §3 the readings: each run's evidence, gate I, the comparisons ===================================================================================
@@ -1698,15 +1847,32 @@ SCHEDULE_CMP = ("S_HC", "S_QH", "R_RC", "R_HR")
 
 @contextlib.contextmanager
 def _as_h(arm):
-    saved_json, saved_m = dict(h.STAGE_JSON), h._m_key
+    """W4b-2h's readers under this package's names; v.arm_acceptance reads the selected meter (§8-7: M2 where it exists)."""
+    saved_json, saved_m, saved_as_v = dict(h.STAGE_JSON), h._m_key, h._as_v
     h.STAGE_JSON[arm] = STAGE_JSON[arm]
     h._m_key = lambda a_: _m_key(a_)
+
+    @contextlib.contextmanager
+    def as_v(a_):
+        had, prev, mo = a_ in v.STAGE_JSON, v.STAGE_JSON.get(a_), v._meter_of
+        v.STAGE_JSON[a_] = STAGE_JSON[a_]
+        v._meter_of = lambda o_, b_: (_meter_rec(o_, b_), _meter_npz(o_, b_))
+        try:
+            yield
+        finally:
+            v._meter_of = mo
+            if had:
+                v.STAGE_JSON[a_] = prev
+            else:
+                v.STAGE_JSON.pop(a_, None)
+    h._as_v = as_v
     try:
         yield
     finally:
         h.STAGE_JSON.clear()
         h.STAGE_JSON.update(saved_json)
         h._m_key = saved_m
+        h._as_v = saved_as_v
 
 
 def _rowkey(key):
@@ -1831,7 +1997,7 @@ def _part_u(out, arm):
         P = dict(items=[], acc=dict(ran=True, acceptance=f"not read ({err!r})"), m43=dict(pass_=False), events=dict(status="not read"), error=repr(err))
     recs = booked_native(wd, arm, durs)
     D = _deck_part(out, arm, recs, durs)
-    M = fl._load_json(out, _m_key(arm))
+    M = _meter_rec(out, arm)                                        # §8-7: M2 where it exists
     V = coupled_valid_u(D, X, M, len(recs))
     clock = clock_reading_u(arm_chain(arm, durs), recs, z.evaluations(wd, [r_.get("name") for r_ in recs if r_.get("name")]),
                             (P.get("acc") or {}).get("acceptance"))
@@ -1988,7 +2154,7 @@ def stage_E(out, log=print):
         X = fl._load_json(out, STAGE_JSON[a_])
         if X is None:
             continue
-        if X.get("reached") and fl._load_json(out, _m_key(a_)) is None:
+        if X.get("reached") and _meter_rec(out, a_) is None:
             raise SystemExit(f"{a_} reached an endpoint but its meter has not run")
         ran.append(a_)
     mv = _require_manifest(out, "E")
@@ -2040,7 +2206,8 @@ def stage_E(out, log=print):
               **{nm: C[nm]["state"] for nm in COMPARISONS}, env={nm: (C[nm].get("envelope") or {}).get("reading") for nm in ("S_HC", "S_QH")},
               trend=pops["package_trend"], dominance=pops["package_dominance"], audits=audits)
     dec = decision_u(st)
-    dec["label"] = "after the post-failure amendment §8-5 (gate I's stream rule)"
+    dec["label"] = "after the post-failure amendments §8-5 (gate I's stream rule) and §8-7 (the no-solve terminal step; R_h's meter)"
+    dec["meters"] = {a_: ("M2" if fl._load_json(out, _m2_key(a_)) is not None else "M") for a_ in ran}
     dec["registered_I"] = I0.get("pass_")
     slim_c = {nm: {kk: w_ for kk, w_ in c_.items() if kk not in ("rows", "dense_values", "exceed")} | dict(exceed=c_.get("exceed", [])[:300],
               n_exceed_total=len(c_.get("exceed") or [])) for nm, c_ in C.items()}
@@ -2217,14 +2384,14 @@ def stage_summary(out, log=print):
 # ==== the command line ===============================================================================================================================
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--stage", required=True, choices=["B", "B2", "A", "N", "M", "I", "I2", "E", "summary"] + list(ARMS))
+    ap.add_argument("--stage", required=True, choices=["B", "B2", "B3", "A", "N", "M", "M2", "I", "I2", "E", "summary"] + list(ARMS))
     ap.add_argument("--arm", choices=list(ARMS))
     ap.add_argument("--out", default=OUT)
     ap.add_argument("--battery-deviation", default=None)
     a = ap.parse_args()
     out = os.path.expanduser(a.out)
     dev = a.battery_deviation
-    if a.stage in ("B", "B2"):
+    if a.stage in ("B", "B2", "B3"):
         stage_B(out, deviation=dev, key=a.stage)
     elif a.stage == "A":
         stage_A(out)
@@ -2232,10 +2399,10 @@ def main():
         stage_N(out, deviation=dev)
     elif a.stage in ARMS:
         stage_run(out, a.stage, deviation=dev)
-    elif a.stage == "M":
+    elif a.stage in ("M", "M2"):
         if not a.arm:
-            raise SystemExit("--stage M needs --arm")
-        stage_M(out, a.arm, deviation=dev)
+            raise SystemExit(f"--stage {a.stage} needs --arm")
+        stage_M(out, a.arm, deviation=dev, key=a.stage)
     elif a.stage in ("I", "I2"):
         stage_I(out, key=a.stage)
     elif a.stage == "E":
