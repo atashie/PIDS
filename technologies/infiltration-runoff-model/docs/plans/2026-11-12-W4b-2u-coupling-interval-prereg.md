@@ -828,3 +828,19 @@ would be a post-failure amendment: "pass after a post-failure correction of gate
 - **Scoring and reading.** P3 is a readable miss under the registered I and is reported again under I2 (post hoc), apart. The decision row
   is labelled "after the post-failure amendment §8-5". A pass through I2 is "pass after a post-failure correction of gate I's stream
   rule", not a registered pass.
+
+**8-6. Two findings after the fine arms' meters, before E (logged 2026-11-12; the continuation waits for Arik's call).** All five fine arms
+ran complete: t_b reached, no flag, rung 0 on every chunk, no native failure, and every booked step count equal to stage A's (H 3,090,
+R_h 3,090 on its pieces, Q 3,485, Q_K 6,126, Q_T 3,485). The meters of H and Q_K pass.
+1. **A no-solve terminal step that the inherited parser reads as "bad" (Q and Q_T).** Fine chunk 294 (the third quarter of parent 73,
+   1,016 µd) books 9 steps: 8 × 127 µd to the dump at 0.001016 d, then a 9th step of 2.168404e-19 d, below ParFlow's time epsilon (the
+   float residue that stage A's clock model also produces: it predicted 9 steps here). Its KINSOL block has no norm line, Nonlin. Its. 0
+   and Func. Evals 0. W4b-2k's `history` accepts a zero-iteration block only with its printed initial norm (its §8-1), so it reads this
+   block "bad". The booked and replay KINSOL logs are byte-identical and the step tables equal. It occurs in the three evaluations of
+   chunk 294 on Q and on Q_T, and nowhere on C_id, H, R_h or Q_K. Under the registered readers the meters' log comparison and norm gate
+   read "incomplete (history)" on chunk 294, so V fails on Q and Q_T; S_QH, I_Q and T_Q then read "incomplete"; and the clocks of Q and
+   Q_T read an arithmetic mismatch there (8 solver blocks against 9 solve attempts), an open audit.
+2. **R_h's meter crashed after replaying all 160 pieces: my build defect.** The aggregation onto the coupled chunks treated each record's
+   `c_R` as a list; it is a float. My U16 fixture had the same wrong shape. `W4b2u_M_Rh.json` holds only its header; `M_Rh_meter.npz` and
+   `M_Rh_pieces_meter.npz` were written. Under §9-17 the failed stage keeps its record, and a repair is a separately named stage.
+Under the registered readers, V fails on Q and Q_T and is unread on R_h. Only S_HC is readable, and the decision would read "incomplete".
