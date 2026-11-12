@@ -942,7 +942,7 @@ def test_U13_the_order_fresh_directories_and_no_second_launch(tmp_path, monkeypa
         u.stage_A(out, log=quiet)
     with pytest.raises(SystemExit, match="B"):
         u.stage_run(out, "Cid", log=quiet)
-    I._jw(out, "W4b2u_B2", dict(all_pass=True))
+    I._jw(out, "W4b2u_B3", dict(all_pass=True))
     with pytest.raises(SystemExit, match="A"):
         u.stage_run(out, "Cid", log=quiet)
     with pytest.raises(SystemExit, match="A"):
@@ -972,7 +972,7 @@ def test_U13_the_order_fresh_directories_and_no_second_launch(tmp_path, monkeypa
     with pytest.raises(SystemExit, match="gate I2"):
         u.stage_run(out, "H", log=quiet)
     o2 = str(tmp_path / "o2")
-    for key, rec in (("W4b2u_B2", dict(all_pass=True)), ("W4b2u_A", dict(pass_=True)), ("W4b2u_I2", dict(pass_=True))):
+    for key, rec in (("W4b2u_B3", dict(all_pass=True)), ("W4b2u_A", dict(pass_=True)), ("W4b2u_I2", dict(pass_=True))):
         I._jw(o2, key, rec)
     with pytest.raises(SystemExit, match="N"):
         u.stage_run(o2, "Rh", log=quiet)                                                     # R_h waits for N
@@ -984,7 +984,7 @@ def test_U13_the_order_fresh_directories_and_no_second_launch(tmp_path, monkeypa
     assert launched == ["Cid", "H", "Rh"]
     # I needs C_id and its meter; E needs every launched run ended and every run with an endpoint metered
     o3 = str(tmp_path / "o3")
-    I._jw(o3, "W4b2u_B2", dict(all_pass=True))
+    I._jw(o3, "W4b2u_B3", dict(all_pass=True))
     with pytest.raises(SystemExit, match="has not run"):
         u.stage_I(o3, log=quiet)
     I._jw(o3, "W4b2u_Cid", dict(reached=[0.083328]))
@@ -1005,7 +1005,7 @@ def test_U14_the_power_gate_main_the_disk_check_and_the_binding(tmp_path, monkey
     with pytest.raises(SystemExit, match="AC"):
         u.stage_B(str(tmp_path / "b"), log=quiet)
     out = str(tmp_path / "o")
-    for key, rec in (("W4b2u_B2", dict(all_pass=True)), ("W4b2u_A", dict(pass_=True))):
+    for key, rec in (("W4b2u_B3", dict(all_pass=True)), ("W4b2u_A", dict(pass_=True))):
         I._jw(out, key, rec)
     monkeypatch.setattr(u, "_require_manifest", lambda out_, stage: dict(pass_=True))
     monkeypatch.setattr(u, "_call_gate_now", lambda arm: dict(pass_=True, why=[], expected={}))
@@ -1021,7 +1021,7 @@ def test_U14_the_power_gate_main_the_disk_check_and_the_binding(tmp_path, monkey
     monkeypatch.setattr(u, "power", lambda: dict(source="AC", text="AC", at="t"))
     monkeypatch.setattr(u, "_disk_ok", lambda out_: dict(pass_=False, free_gb=12.0))
     o2 = str(tmp_path / "o2")
-    for key, rec in (("W4b2u_B2", dict(all_pass=True)), ("W4b2u_A", dict(pass_=True))):
+    for key, rec in (("W4b2u_B3", dict(all_pass=True)), ("W4b2u_A", dict(pass_=True))):
         I._jw(o2, key, rec)
     with pytest.raises(SystemExit, match="disk"):
         u.stage_run(o2, "Cid", log=quiet)
@@ -1110,7 +1110,7 @@ def test_U16_the_meter_deadlines_and_R_hs_pieces_are_metered_and_aggregated(tmp_
 
     def rs(out, label, wd, rows, n, tm, g, reg, gates, deadline, clock=None, log=print, booked=False):
         seen.update(label=label, n=n, names=[r["name"] for r in rows[:n]], deadline=deadline - clock(), booked=booked)
-        recs = [dict(k=i, name=r["name"], complete=True, stalled=False, resid_ss_meter=1e-10 * (i + 1), c_R=[0.0] * 19, steps=3,
+        recs = [dict(k=i, name=r["name"], complete=True, stalled=False, resid_ss_meter=1e-10 * (i + 1), c_R=2e-11 * (i + 1), steps=3,
                      logs=dict(equal=True), norms=dict(state="pass"), I1=dict(pass_=True, exact=True, max_dp=0.0, steps_equal=True),
                      I2=dict(pass_=True, diffs={"x": 0.0}, closure_diff=0.0, sub_bnd_out=0.0)) for i, r in enumerate(rows[:n])]
         meters = [dict(dt=np.full(3, 1e-4), t=np.cumsum(np.full(3, 1e-4)), cmap=np.ones((2, 2)), vface=np.zeros((3, 2)),
@@ -1119,7 +1119,7 @@ def test_U16_the_meter_deadlines_and_R_hs_pieces_are_metered_and_aggregated(tmp_
     monkeypatch.setattr(k, "replay_set", rs)
     monkeypatch.setattr(u, "_geom", lambda: (None, None))
     out = str(tmp_path / "o")
-    I._jw(out, "W4b2u_B2", dict(all_pass=True))
+    I._jw(out, "W4b2u_B3", dict(all_pass=True))
     I._jw(out, "W4b2u_Q", dict(reached=[0.003472, 0.006944]))
     _syn_npz(os.path.join(out, "Q"))
     u.stage_M(out, "Q", log=quiet)
@@ -1131,6 +1131,7 @@ def test_U16_the_meter_deadlines_and_R_hs_pieces_are_metered_and_aggregated(tmp_
     M = json.load(open(os.path.join(out, "W4b2u_M_Rh.json")))
     assert M["n"] == 4 and M["metered"] == 4 and M["n_coupled"] == 2
     assert M["resid_ss_coupled"] == pytest.approx([1e-10 + 2e-10, 3e-10 + 4e-10])
+    assert M["c_R_coupled"] == pytest.approx([2e-11 + 4e-11, 6e-11 + 8e-11])                    # §8-7: c_R is a float per record
     zc = np.load(os.path.join(out, "M_Rh_meter.npz"))
     assert sorted({f.split("_")[0] for f in zc.files}) == ["c0000", "c0001"]
     assert zc["c0000_dt"].size == 6 and zc["c0000_t"].tolist() == pytest.approx([1e-4, 2e-4, 3e-4, 0.001736 + 1e-4, 0.001736 + 2e-4, 0.001736 + 3e-4])
@@ -1207,8 +1208,94 @@ def test_U18_B2_needs_B_and_unchanged_shared_code_and_I2_needs_the_registered_I(
     with pytest.raises(SystemExit, match="shared"):
         u.stage_B(out, log=quiet, key="B2")
     assert not os.path.exists(os.path.join(out, "W4b2u_B2.json"))
-    I._jw(out, "W4b2u_B2", dict(all_pass=True))
+    I._jw(out, "W4b2u_B3", dict(all_pass=True))
     with pytest.raises(SystemExit, match="registered I"):
         u.stage_I(out, log=quiet, key="I2")
-    assert u.B_KEY == "B2" and u.STAGE_JSON["I2"] == "W4b2u_I2" and u.STAGE_JSON["B2"] == "W4b2u_B2"
+    assert u.B_KEY == "B3" and u.STAGE_JSON["I2"] == "W4b2u_I2" and u.STAGE_JSON["B2"] == "W4b2u_B2"
     assert u._STREAM_HDR_FREE == ("created",)
+
+
+# ---- U19-U21. §8-7: the no-solve terminal step, the norm gate, M2 ------------------------------------------------------------------------------
+_BLK = """KINSOL starting step for time {t}
+scsteptol used:        1e-16 
+fnormtol  used:        1e-09 
+KINSolInit nni=    0  fnorm=      2.005601106488691e-05  nfe=     1 
+KINSol nni=    1 fnorm=      8.508519223967224e-08 nfe=     2
+KINSol nni=    2 fnorm=      {p} nfe=     3
+KINSol return value 1
+---KINSOL_SUCCESS
+
+-------------------------------------------------- 
+                    Iteration             Total
+Nonlin. Its.:               2                16
+Lin. Its.:                  4                38
+Func. Evals.:               3                24
+--------------------------------------------------
+
+"""
+_NOSOLVE = """KINSOL starting step for time {t}
+scsteptol used:        1e-16 
+fnormtol  used:        1e-09 
+
+-------------------------------------------------- 
+                    Iteration             Total
+Nonlin. Its.:               0                16
+Lin. Its.:                  4                42
+Func. Evals.:               {fe}                24
+--------------------------------------------------
+"""
+
+
+def test_U19_the_no_solve_terminal_step_is_read_only_under_its_five_conditions():
+    u = _u()
+    import w4b2k as k
+    good = _BLK.format(t="0.000889", p="7.386348151911494e-11") + _BLK.format(t="0.001016", p="7.4e-11") + _NOSOLVE.format(t="0.001016", fe=0)
+    assert k.history(good)["bad"] == [2]                                          # the inherited reader: bad
+    hh = u.history_u(good, last_dt=2.168404e-19)
+    assert hh["bad"] == [] and hh["blocks"][-1]["kind"] == "success" and hh["blocks"][-1]["code"] == "no solve" and hh["blocks"][-1]["nni"] == 0
+    assert hh["blocks"][-1]["final"] is None and hh["blocks"][-1]["tol"] == 1e-09 and hh["blocks"][:2] == k.history(good)["blocks"][:2]
+    assert u.history_u(good)["bad"] == []                                          # the text condition: the same printed time as before
+    assert u.history_u(good, last_dt=1e-5)["bad"] == [2]                           # a step above the epsilon
+    assert u.history_u(good, last_dt=2e-6)["bad"] == [2]
+    not_last = _BLK.format(t="0.000889", p="7e-11") + _NOSOLVE.format(t="0.000889", fe=0) + _BLK.format(t="0.001016", p="7e-11")
+    assert u.history_u(not_last, last_dt=2e-19)["bad"] == [1]
+    one_fe = _BLK.format(t="0.001016", p="7e-11") + _NOSOLVE.format(t="0.001016", fe=1)
+    assert u.history_u(one_fe, last_dt=2e-19)["bad"] == [1]
+    moved = _BLK.format(t="0.000889", p="7e-11") + _NOSOLVE.format(t="0.001016", fe=0)
+    assert u.history_u(moved)["bad"] == [1]                                        # the time advanced at print precision
+    no_tol = _BLK.format(t="0.001016", p="7e-11") + _NOSOLVE.format(t="0.001016", fe=0).replace("fnormtol  used:        1e-09 \n", "")
+    assert u.history_u(no_tol, last_dt=2e-19)["bad"] == [1]
+
+
+def test_U20_the_norm_gate_skips_only_the_print_check_on_a_no_solve_step():
+    u = _u()
+    text = _BLK.format(t="0.000889", p="1e-10") + _NOSOLVE.format(t="0.000889", fe=0)
+    seq = dict(ok=True, failures=[0, 0])
+    ok = u.norms_core_u(text, 2, seq, 1e-9, [np.array([1e-10]), np.array([5e-10])], (1,))
+    assert ok["state"] == "pass", ok
+    bad = u.norms_core_u(text, 2, seq, 1e-9, [np.array([1e-10]), np.array([2e-9])], (1,))
+    assert bad["state"] == "fails" and bad["n_inf_bad"] == 1
+    import w4b2k as k
+    assert k._norms_core(text, 2, seq, 1e-9, [np.array([1e-10]), np.array([5e-10])], (1,))["state"] == "incomplete (history)"
+    plain = _BLK.format(t="0.000889", p="1e-10")                                    # without a no-solve block: the inherited reading
+    assert u.norms_core_u(plain, 1, dict(ok=True, failures=[0]), 1e-9, [np.array([1e-10])], (1,)) == \
+        k._norms_core(plain, 1, dict(ok=True, failures=[0]), 1e-9, [np.array([1e-10])], (1,))
+
+
+def test_U21_M2_needs_the_registered_meter_a_fresh_directory_and_E_reads_it(tmp_path, monkeypatch):
+    u = _u()
+    monkeypatch.setattr(u, "power", lambda: dict(source="AC", text="AC", at="t"))
+    monkeypatch.setattr(u, "_require_manifest", lambda out_, stage: dict(pass_=True))
+    out = str(tmp_path / "o")
+    I._jw(out, "W4b2u_B3", dict(all_pass=True))
+    I._jw(out, "W4b2u_Q", dict(reached=[0.374982]))
+    with pytest.raises(SystemExit, match="registered meter"):
+        u.stage_M(out, "Q", log=quiet, key="M2")
+    I._jw(out, "W4b2u_M_Q", dict(n=1))
+    os.makedirs(os.path.join(out, "M2_Q"))
+    with pytest.raises(SystemExit, match="exists"):
+        u.stage_M(out, "Q", log=quiet, key="M2")
+    assert u._meter_rec(out, "Q") == dict(n=1) and u._meter_npz(out, "Q").endswith("M_Q_meter.npz")
+    I._jw(out, "W4b2u_M2_Q", dict(n=2))
+    assert u._meter_rec(out, "Q") == dict(n=2) and u._meter_npz(out, "Q").endswith("M2_Q_meter.npz")
+    assert u.B_KEY == "B3" and u.STAGE_JSON["B3"] == "W4b2u_B3"
