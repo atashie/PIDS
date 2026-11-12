@@ -10,7 +10,11 @@ W4b-2i record §9.6 items 3–5; the W4b-2j prereg §5 and Codex's W4b-2j review
 recommendation each, and "proceed" took all four: the restart-only arm R_h always runs; the fine-time (dense) reading is gated; the
 carry rule M41′ (R0) stays unchanged; and the order is this registration, then a Codex review of it, then the build and the runs.
 
-**Status:** FINAL when committed. Deviations go in §8 before the affected gate or reading is evaluated.
+**Status:** FINAL when committed. Deviations go in §8 before the affected gate or reading is evaluated. **Amended 2026-11-12, before
+the build,** on Codex's prereg review (§9): the facts scoped; M44 named as parent-based ceilings; M45's contract and the native check N;
+gate I's exact contract; D's start schema and predecessors; the reader identities and adapters; the dense canonical samples; the margin as
+an empirical envelope, not an attribution; the populations and thresholds of the split and the trend; H − R_h in the boundary diagnostic;
+the decision layers and precedence; the prediction clauses; the tests, the binding, the disk and the conduct.
 
 **Label.** W4b-2u ("the coupling interval").
 
@@ -73,7 +77,7 @@ reference; a change to b, τ or the frozen keys.
   only `w4b2k.py` (readers and gates, after the W4b-2k review) and the W4b-2z driver changed. This package changes shared code: the
   coupler (`network/pids_network/sidecar/coupler.py`), the host (`network/pids_network/sidecar/parflow_host.py`) and
   `parflow/cases/w4b_ladder.py` (§2.1–§2.2). Each change is off by default and bit-identical when off. Gate I tests M44 natively at
-  m = 1; M45 has no native identity arm (§3.1).
+  m = 1; M45 has no native identity arm (§3.1). **[Scoped by §9-1; stage N added by §9-3.]**
 - **F2. The schedules** (`w4b2v.halve` on the 80 K_fo chunk lengths of `W4b2y_A.json`: 71 × 3,472, 2 × 1,736 at chunks 62 and 68,
   4,066 at chunk 73, 20,833 at chunk 74, 16,767 at chunk 75, 20,833 at chunks 76–79; sum 374,982 = t_b). `halve` splits n units into
   floor(n/2) and n − floor(n/2), so every K_fo boundary and every forcing switch stays a boundary.
@@ -99,7 +103,7 @@ reference; a change to b, τ or the frozen keys.
     at the new boundaries. Equal caps do not give equal host histories (W4b-2i record §9.6 item 3).
   - On Q, the last quarter of chunk 73 starts from 1 µd. W4b-2x found chunk 73's pond seed-led (W4b-2x record §9.5).
   - I computed this table before the registration, to check for a stall, and showed it to Arik in the layout. Stage A (§1) recomputes it
-    in the build.
+    in the build. **[Tightened by §9-1.]**
 - **F5. H32′** (W4b-2k record §3; W4b-2z prereg §9-1): accepted; t_b reached; rung 0 on all 80 chunks; 2,723 booked host steps with one
   dump retry at chunk 76 (each of chunk 76's four evaluations wrote one); 275 decks; 5,784 Newton iterations; 73 one-iteration steps;
   full residual at t_b −0.00955 L; D, V, M40 (3,040) and strict M43 (80) pass. Process duration 1,236 s with two other runs.
@@ -108,19 +112,19 @@ reference; a change to b, τ or the frozen keys.
   0.167 d: W′ 27.91, S1 31.63, S2 33.60 L. (iv) out at 0.208 d: 28.33, 33.62, 36.43 L. The intake T_c passed the screen. S2's ratio
   |S2 − S1| / |S1 − W| on the 616: median 0.504; no sign reversal. S1 refined the coupling, the restarts and the inner caps together.
 - **F7. The inner steps one at a time** (W4b-2i record): R (radial), N (host cap) and Q (network substeps), each alone at W′'s
-  schedule, reproduce essentially none of S1's change (median ρ 1.025).
+  schedule, reproduce essentially none of S1's change (median ρ 1.025). **[Replaced by §9-1.]**
 - **F8. The inner checks at C** (W4b-2z record §2, §5, §12.4): K′ − H32′ endpoint largest 0.18908 b (depth row 0, 0.29165 d), 0 items
   above b/3; dense trench volume inside chunk 74, each row over its own b: rows 0–8 above b/3 (row 0 −0.452 b, row 8 −0.360 b), the total
-  −0.287 b. tolK = K″ − K′ 0.00626 b. K′ and K″: no failed solve in 268 evaluations each.
+  −0.287 b. tolK = K″ − K′ 0.00626 b. K′ and K″: no failed solve in 268 evaluations each. **[Extended by §9-1.]**
 - **F9. Costs** (not runtime estimates): H32′ 1,236 s (with two other runs), its meter 69 s; K′ 1,851 s, K″ 1,846 s (268 decks each);
   W4b-2v: W′ 656 s (271 evaluations), S1 1,035 s (488), S2 1,580 s (964). An 80-chunk run directory holds about 0.5 GB. The Mac has
-  10 cores and 16 GB of memory; 262 GB of disk are free.
+  10 cores and 16 GB of memory; 262 GB of disk are free. **[Separated by §9-1; the disk by §9-17.]**
 - **F10. The budgets** (W4b-2q `tau`): b = τ/9 with τ = max(0.10 |res|, floor). The floors give b = 0.01111 L on a V_F row, 0.2222 L on
   the V_F total and 0.5556 mm on a depth row or the mean; larger values at 0.208 and 0.250 d (for example V_F total 0.554 and 0.695 L).
 
 ## 1. Stages and order
 
-B → A → C_id → M_Cid → I → {H, R_h, Q, Q_K, Q_T} → their meters → E → summary → the record.
+B → A → C_id → M_Cid → I → {H, R_h, Q, Q_K, Q_T} → their meters → E → summary → the record. **[Amended by §9-18: stage N.]**
 
 - **B:** the tests (§2.6) and the manifest (§1, binding). **A:** the stage-A arithmetic (archive only, seconds) → `W4b2u_A.json`.
 - **C_id** launches only after A passes. **I** (gate I, §3.1) reads C_id and its meter against H32′. The five fine arms launch only
@@ -139,11 +143,11 @@ B → A → C_id → M_Cid → I → {H, R_h, Q, Q_K, Q_T} → their meters → 
   read at B); and the executable (the ParFlow binary's sha256 equal to H32′'s `546cca54…`, the launcher's ParFlow path and Python,
   numpy and pftools versions equal to H32′'s provenance). Every stage after B verifies the manifest first. A changed or missing file
   refuses the stage with a record. E and the summary also record the sha256 of every generated input they read (A's JSON, each run's
-  JSON, `coupled.npz`, `iterates.json`, the ledgers, the meters). A failed binding at the summary makes the decision "not current".
+  JSON, `coupled.npz`, `iterates.json`, the ledgers, the meters). A failed binding at the summary makes the decision "not current". **[Expanded by §9-16.]**
 
 ## 2. The mechanisms, the runs, the driver and the tests
 
-### 2.1 M44 — the per-chunk inner controls (coupler and host; off by default)
+### 2.1 M44 — the per-chunk inner controls (coupler and host; off by default) [named and scoped by §9-2]
 
 - `run_coupled(..., chunk_controls=None)` passes a list to `Coupler.run`, one entry per scheduled chunk: `radial_frac`, `host_cap` (in
   days, a multiple of the base unit) and `substeps` (an integer ≥ 1). It needs `schedule=` of the same length.
@@ -156,7 +160,7 @@ B → A → C_id → M_Cid → I → {H, R_h, Q, Q_K, Q_T} → their meters → 
 - Refused: a list whose length differs from the schedule's; a non-finite or non-positive value; a host cap off the base unit; a
   non-integer substep count.
 
-### 2.2 M45 — the host's restarts inside a chunk (host; off by default)
+### 2.2 M45 — the host's restarts inside a chunk (host; off by default) [the contract, atomicity and stage N: §9-3]
 
 - `ParFlowHost(..., restart_split=m)` with m = 1 (the default, today's path, bit-identical) or m = 2. With m = 2, `run_chunk(dt, top,
   src)` runs two native runs back to back: the pieces `halve([dt])`, each from the previous piece's pressure output, each with the same
@@ -196,7 +200,7 @@ H1's meter on each run's booked native runs, as W4b-2z's `stage_M` (M-I1, M-I2, 
 norm gate), under an enforced deadline with the process-group kill: 15 min for C_id, H and R_h, 30 min for Q, Q_K and Q_T. On R_h every
 piece is a booked native run.
 
-### 2.5 The driver
+### 2.5 The driver [the identities and adapters: §9-6]
 
 `parflow/cases/w4b2u.py`. It reuses by import, unchanged: W4b-2z's call gate, deck gate (with the value checks), clock readers
 (`chain_part`, `arith_part`, `evaluations`, `failures_part`, `clock_reading`, `clock_diff`), `dense_gated`, the manifest functions and the
@@ -206,7 +210,7 @@ per-chunk substeps, and the tests show the inherited and the generalized readers
 stage A, the arm records, the per-chunk controls, D's reference map for fine chunks, gate I, the dense gate (§3.6), the margin rule
 (§3.7), the split and the trend (§3.8), the boundary diagnostic (§3.9), the decision (§5) and the predictions.
 
-### 2.6 The tests (written before the code)
+### 2.6 The tests (written before the code) [additions: §9-15]
 
 `network/tests/test_w4b2u.py`. A test of new behavior fails before the code. A test that documents correct imported behavior can pass
 at once. The test commit lists which tests pass before the code. The expected values are literals, not outputs of the functions under
@@ -249,7 +253,7 @@ package before A.
 
 ## 3. Gates and readings
 
-### 3.1 Gate I: C_id against H32′ (registered; it gates every fine arm)
+### 3.1 Gate I: C_id against H32′ (registered; it gates every fine arm) [the exact contract: §9-4]
 
 C_id must reproduce H32′ bit for bit, as W″ reproduced W′ (W4b-2i): every series of `coupled.npz` apart from exactly the three added
 `m44_*` keys; `iterates.json` apart from the log header's names; every ledger row; every deck; every native log's step table; every
@@ -261,7 +265,7 @@ reference.
 M45 has no native identity arm. Its m = 1 path is today's path (U3). Its m = 2 path is checked by U3, by R_h's piece identities (§3.3)
 and by R_h's clock against H's chain (§3.4).
 
-### 3.2 The deck gate D (each arm, every deck)
+### 3.2 The deck gate D (each arm, every deck) [the start schema, predecessors and piece sources: §9-5]
 
 The value checks of W4b-2z (as corrected 2026-11-11), with the reference deck of a fine chunk or piece set to **H32′'s booked deck of
 its parent chunk**. Every key outside the dynamic set equals the reference deck's. The dynamic set and its rules:
@@ -292,7 +296,7 @@ output; and the host clock equals the coupler's at every chunk end within 1e-9 d
 Reported beside each run: the booked host steps, the Newton iterations, the one-iteration share, the full residual at t_b and at each
 endpoint, the dump retries and the failed solves (booked and discarded apart), the evaluations per chunk, the wall time.
 
-### 3.4 The clock (registered and reported; it gates no comparison)
+### 3.4 The clock (registered and reported; it gates no comparison) [the departure's name: §9-1; H against R_h: §9-6]
 
 W4b-2z's reading in four parts, per arm, against the arm's stage-A chain (F4; R_h against H's chain piece by piece, Q_T against Q's):
 (a) the chain against A; (b) the per-chunk arithmetic with the run's own carry, cap, stop, rung, dump retries and failed solves;
@@ -301,7 +305,7 @@ W4b-2z's reading in four parts, per arm, against the arm's stage-A chain (F4; R_
 only that arm's chain premise. Reported beside: the clock of H against R_h, run by run (they are predicted equal), and the pieces of
 chunks 73 and 74 in full for every arm.
 
-### 3.5 The registered comparisons
+### 3.5 The registered comparisons [the stored fields: §9-7]
 
 Each comparison X − Y is read on the 1,640 frozen keys (the OBS part) and on the fine-time storage (the dense part, §3.6), at a level
 frac × b, with V needed on both members:
@@ -324,7 +328,7 @@ frac × b, with V needed on both members:
   the largest |d|/b at each endpoint and in each K_fo chunk (dense); the exceedances listed by observable, row and time.
 - b is a chosen screen, not an error bound. A pass does not show convergence.
 
-### 3.6 The dense part (gated)
+### 3.6 The dense part (gated) [canonical samples, units and alignment: §9-8]
 
 - **The observables:** from M43's booked network volumes V (rows 0–18): V_F on each row and the total; depth on each row through W4b-2a's
   `rep_depth` (with the represented n_f), and the mean over rows.
@@ -339,7 +343,7 @@ frac × b, with V needed on both members:
   when strict M43 fails on a member or a sample is unread.
 - **The windows** reported: every K_fo chunk, with chunks 72–76 (the rain-off) in full.
 
-### 3.7 The margin rule: exceedances that the schedule can carry (registered)
+### 3.7 The margin rule: exceedances that the schedule can carry (registered) [renamed by §9-9: an empirical envelope, not an attribution]
 
 An exceedance of a schedule comparison (S_HC, S_QH, R_RC, R_HR) can come from the inner steps or the tolerance, not from the schedule.
 The margin m(o, r) is the largest |d|/b on observable o and row r (the total and mean count as rows), over the endpoints and, where a
@@ -351,7 +355,7 @@ separable". The margin is a proxy for the inner error at each schedule, not a bo
 Each schedule comparison then reads: "pass" (no exceedance); "exceeds" (at least one attributable exceedance); "exceeds, not
 separable" (exceedances, none attributable); or "incomplete".
 
-### 3.8 The split and the trend (registered labels)
+### 3.8 The split and the trend (registered labels) [replaced by §9-10]
 
 - **The attribution** (only if S_HC "exceeds"). On each OBS key where S_HC has an attributable exceedance, s_r = R_RC and s_c = R_HR.
   "coupling-led" if |s_c| ≥ 2 |s_r| on at least 2/3 of those keys; "restart-led" if |s_r| ≥ 2 |s_c| on at least 2/3; else "mixed". "Not
@@ -363,7 +367,7 @@ separable" (exceedances, none attributable); or "incomplete".
 - **Reported, gating nothing:** Q − C at b with its state, and the first-order reading (H − C)/(1 − r) on the decreasing keys. These
   are descriptions. No extrapolation becomes a reference.
 
-### 3.9 The boundary diagnostic (reported; the requirement of a restart diagnostic, W4b-2j prereg §5)
+### 3.9 The boundary diagnostic (reported; the requirement of a restart diagnostic, W4b-2j prereg §5) [completed by §9-11]
 
 At each of the 81 coarse boundaries (t = 0, the 79 inner K_fo boundaries and t_b), from each run's checkpoint at that boundary (M18;
 the final checkpoint M39 at t_b), for H − C, R_h − C, Q − H and Q − C:
@@ -375,7 +379,7 @@ The first boundary where each Δ exceeds the b of the nearest comparable OBS ite
 with W4b-2z's rain-off rows (the chunk-73 pond, chunk 74's dry-out cells and capture, chunk 75's delivery, ψ_far at chunk 75's start)
 on every arm.
 
-### 3.10 The events (registered and reported; they qualify the decision, not the OBS states)
+### 3.10 The events (registered and reported; they qualify the decision, not the OBS states) [corrected by §9-12]
 
 For each comparison of §3.5, W4b-2h's `events_between` and `events_desc` with the resolution check, at the comparison's frac, read only
 when strict M43 passes on both members and both are accepted: "within", "resolved beyond", "unresolved" or "not both observed", with the
@@ -387,7 +391,7 @@ on the same network times (within 1 µd). Each run is also read against W‴ (W4
 One line per part: gate I; each run's completeness; each clock; S_HC, S_QH, R_RC, R_HR (with §3.7's state); I_Q and T_Q; the attribution
 and the trend; the events; the decision row of §5 with its qualifiers.
 
-### 3.12 Predictions (registered; separate from the readings)
+### 3.12 Predictions (registered; separate from the readings) [clauses and dependencies: §9-14]
 
 Scored clause by clause: a miss if any clause is a readable miss, a hit if every clause is a readable hit, else not scoreable. Missing,
 nonfinite or invalid evidence makes a clause unread. Where a clause needs another prediction's evidence, the dependence is named.
@@ -427,10 +431,10 @@ The predictions overlap (P4 and P12 touch the acceptance; P6, P7 and P9 share S_
 - The meters: 15 or 30 min deadlines (§2.4). E: minutes. The summary: seconds.
 - A run stopped by its cap, or incomplete for any other reason, is incomplete evidence. It is not extended and not read as a numerical
   result.
-- Disk: about 7 GB in total (F9).
+- Disk: about 7 GB in total (F9). **[Replaced by §9-17: 20–25 GB.]**
 - Status lines during the runs; the battery reading before every launch.
 
-## 5. What comes out, and the decisions it feeds (each Arik's call)
+## 5. What comes out, and the decisions it feeds (each Arik's call) [replaced by §9-13]
 
 | the schedule reading (§3.7) | the checks at Q (I_Q, T_Q) | what it supports | next (Arik's call) |
 |---|---|---|---|
@@ -462,3 +466,303 @@ a tolerance level beyond ×0.0001; a reference or extrapolation; a new budget.
 ## 8. Deviations
 
 None at registration.
+
+## 9. Amendments before the build (Codex's prereg review, 2026-11-12)
+
+Codex reviewed this registration at `b67e64d` (`validation/sanity/W4b-2u_prereg_critical_review__2026-11-12.md`, untracked):
+"Amend before building. Retain the six coupled arms." F2–F6 and F10 reproduce, and the failure-free clock arithmetic (F4) reproduces in an
+independent reconstruction. Every finding is accepted. Nothing was built or run before these amendments. Where an amendment replaces
+text above, the text above is marked "[Amended by §9-n]", and the amendment governs.
+
+### 9-1 The facts, corrected (review §1, §2, §9)
+
+- **F1, scoped.** The statement covers the numerical construction path listed in W4b-2z §9-1, not the repository: from `7e8adb1` that
+  path is unchanged, and the changes since are in the readers and drivers.
+- **F4, two statements tightened.** (1) The added host steps are not only extra terminal steps. A new truncation changes the next carry
+  and its growth ramp, and a dump retry changes a seed. (2) A clock departure with the arithmetic holding is a **host-step-sequence
+  departure**: the native path differs from the failure-free chain. It is not a change of the prescribed coupling schedule (W4b-2z §9-4).
+  F4 stays a disclosed calculation made before the registration, conditional on its assumptions (no failed solve, the same lengths).
+- **F7, replaced.** One at a time at W′'s schedule, R, N and Q reproduce little of S1's change in typical items: ρ = 1 − s_R − s_N has
+  median 1.0253 [0.9956, 1.0370], and ρ₃ = ρ − s_Q has median 1.0143. "Essentially none" was narrowed in the W4b-2i review integration: N
+  reaches about −25 % and +24 % of S1's response on two P rows, and these one-change arms do not exclude schedule-dependent inner effects
+  or interactions (W4b-2i record §4, narrowed in place by its review integration).
+- **F8, extended (a review diagnostic, not a W4b-2u outcome).** With this registration's dense budget rule applied to the C-schedule
+  archives, K′ − H32′ reaches about 0.5715 b on depth row 0 at 0.26707 d. The trench-volume excursion of F8 is not the largest archived
+  dense excursion once depth is included. The archived tolK dense depth maximum is about 0.0070 b.
+- **F9, separated.** The durations and the coupled-directory sizes are historical facts. The Mac's cores, memory and free disk are
+  observations at registration. The disk estimate is replaced by §9-17.
+
+### 9-2 M44: parent-based ceilings, not identical inner histories (review §3, §5)
+
+- **The name.** M44 gives **"parent-based physical ceilings and nominal network steps"**. It does not give identical inner trajectories.
+  The carries, the truncations and the update cadence change with the schedule, and they are retained as part of the intervention:
+  - the radial cap is ((m.t + dt_k) − m.t) × f_r × ΔK_p / dt_k, computed by `advance_to` from the sub-model's own clock. The sub-model's
+    carried step `m.dt` persists across chunks. A truncated terminal step leaves it unchanged; failures and other accepted steps change it.
+    More boundaries therefore change the realized radial march under the same ceiling;
+  - the interface loop's `tol_p`, iteration limit, relaxation rule and first weight are fixed; its trial state and Aitken history restart
+    each chunk. `dt_h_min` is fixed and not active under a forced schedule. The M34 correction, the water-limited contact, the far field and
+    the contacts are re-evaluated at the chunk cadence with their laws fixed. The network solver uses the given fixed step with a terminal
+    clip. The drain requests (pond/dt and capacity/dt), the spill, the capture and the trip checks follow the chunk cadence. All of these
+    change legitimately in H and Q, and stay coarse in R_h.
+- **Arithmetic paths kept.** `RadialRichards.advance_to` is not changed; M44 passes the per-chunk fraction. At m = 1 the fraction
+  f_r × ΔK_p / dt_k evaluates to exactly 1/128 on all 80 parents (review diagnostic). The host cap is computed as `rnd(ΔK_p * f_h)` by the
+  same function and float path as M41′'s `rnd(dt * f)`. PlanarStack's paths (`h_total × dt_max_frac`) keep their behavior when M44 sets
+  the fraction.
+- **H − R_h** is the effect of the exchange-update cadence at matched host restarts. It does not isolate the pending-delivery lag or any
+  single coupling mechanism.
+- **"The realized histories archived"** means: the host's full booked and discarded native step tables (the logs); M40's per-march
+  summaries (caps, carried steps, truncations, failures, replay subdivisions) by coupled chunk and parent; the network's fixed steps and
+  M43's samples; M44's realized per-chunk controls. Full ordered radial step vectors are not archived. The comparison of realized inner
+  histories reads M40's caps, carries and truncations by parent.
+
+### 9-3 M45: the field-by-field contract, atomicity and a native equivalence check (review §4)
+
+**"Source fields fixed"** means fixed between the two pieces of one evaluation. R_h's coupled sources can differ from C's, because its
+host response changes the interface iterates.
+
+The host state after `run_chunk(dt, top, src)` with m = 2:
+
+| quantity | rule |
+|---|---|
+| `removed` | the two-piece integral (piece 0 + piece 1), cell by cell; `_readback` reads it unchanged |
+| `inflow` | the two-piece integral (whole-call semantics), cell by cell |
+| `press`, `satur`, `pond`, `vconv`, `ic` | piece 1's end state and output |
+| `runoff_out`, `source_total`, `source_booked`, `subsurf_out` | each piece accumulated once; `source_booked` includes the top deviation field, as today |
+| `dry_out` | the coupled (coarse-end) count, from piece 1's end state, as today's meaning; each row keeps its own piece-end count in `dry_out_piece` |
+| `t` | advanced by each piece; equal to the coupler's clock at the chunk end (1e-9 d) |
+| `k` | advanced once per coupled chunk, after piece 1 |
+| `rej`, `rej_chunk` | per coupled chunk and evaluation, as today; both pieces of one evaluation carry the same `r<rej>` |
+| `dt0` (the carry) | piece 0 starts from the carried step; piece 1 from piece 0's printed last step; after the chunk, piece 1's printed last step |
+| `rows` | one booked row per piece (`chunk` = k, `piece` = i, `name`, the piece's `t0`, `dt`, ledger terms) |
+| `attempts`, `dump_near_misses` | one entry per native run, with the piece index |
+| `ic_check` | from piece 0 of chunk 0 only |
+
+- **The policy trip check** reads the top pressures after piece 1 only. It is not applied at the midpoint.
+- **Atomicity.** A coupled chunk is booked only when both pieces succeed. If piece 1 stalls after piece 0 succeeded, `run_chunk` raises
+  as today (the run stalls), and piece 0 is not booked as a coupled chunk. A restore (a discarded iterate or a policy rejection) removes
+  both pieces' rows and restores every cumulative quantity; their files stay on disk as discarded evidence.
+- **The integrals, componentwise.** For each cell, the top flux of the two pieces is identical, and for each cell and layer the source
+  rate is identical (the two pieces' source PFBs have identical data). The booked volumes satisfy, per component,
+  |V₀ + V₁ − rate × dt| ≤ 1e-12 × |rate × dt| + 1e-15 m³, including cells with zero net source.
+- **The producer side.** With M45, `run_coupled` reports `chunks` as the coupled chunks and `native_runs` as the booked rows, and it
+  aggregates the lane quantities and every row-indexed series onto the coupled axis (the two pieces' sums per coupled chunk). The per-piece
+  rows are kept.
+- **Stage N, a native equivalence check (new; before R_h).** On two cases, M45's two-piece path is compared with two independently staged
+  native calls (`build_host_run` and a run each) given identical prescribed fields, the parent cap, the seeds and the predecessor pressure:
+  - N0: chunk 0 (3,472 µd, even; the constant start in piece 0, a PFB start in piece 1; rain on);
+  - N74: chunk 74 (20,833 µd, odd; from H32′'s checkpoint at chunk 74's start; a fixed top flux with a nonzero drain deviation and a
+    fixed nonzero subsurface source, taken from H32′'s booked chunk-74 evaluation where archived, else stated literals).
+  Each case must give bit-identical press outputs and equal step tables, and M45's `removed`, `inflow`, `source_total` and
+  `source_booked` must equal the sums of the two native runs' terms. The check establishes the wrapper's equivalence. It does not compare
+  one coarse native solve with two. If N fails, R_h does not launch, and R_RC, R_HR and the split read "incomplete (N)".
+
+### 9-4 Gate I: the exact contract (review §5)
+
+C_id passes I when all of these hold against H32′:
+- `coupled.npz`: the same keys plus exactly `m44_radial_frac`, `m44_host_cap` and `m44_substeps`; each added array equal to the expected
+  controls (1/128, rnd(ΔK/32), 40 per chunk). Every shared numerical array equal in dtype, shape and value bytes. Object and JSON records
+  compared after decoding, field by field. The inherited exemption is `ledger.wall_s` only (W4b-2v `w4b2v.py:153`, W4b-2j `w4b2j.py:361`).
+  Archive contents are compared, not container bytes.
+- **The checkpoints:** the same complete set (c0001–c0080 and the final c0081), each with equal numerical contents.
+- **The iterate records:** `iterates.json` equal entirely; the incremental stream `iterates.jsonl` equal record by record apart from its
+  caller header's `prereg`, `arm` and `change` fields.
+- **The ledgers:** every booked and discarded row and the evaluation inventory equal.
+- **The native evidence:** every deck equal key for key and value for value; every native log's step table equal; every press output
+  equal in values.
+- C_id's own acceptance, D, V, M40 (3,040) and strict M43 (40 substeps) pass.
+No numerical difference is exempt because a file name or a metadata field changed. Passing m = 1 does not show that the m = 2 and m = 4
+controls are applied. U2 and the realized `m44_*` arrays of H, Q, Q_K and Q_T show that.
+
+### 9-5 D: the start schema, the predecessor graph and the piece sources (review §6)
+
+- **The start schema.** The first native run of the whole run (coupled chunk 0's first fine chunk or piece 0, every evaluation and every
+  retry of it) starts from the constant pressure, with H32′'s chunk-0 deck's IC keys (`ICPressure.Type` constant, `Value`). Every other
+  native run starts from a PFB, with H32′'s chunk-1 deck's IC keys (`ICPressure.Type` PFB, `FileName`, `RefPatch`). This includes the later
+  daughters of parent 0 and R_h's piece 1 of chunk 0. The IC key set is checked as well as the file name.
+- **The predecessor graph.** H, Q, Q_K, Q_T: fine chunk j starts from fine chunk j − 1's booked output. R_h: piece 0 of chunk k starts from
+  chunk k − 1's booked piece 1 output; piece 1 of an evaluation starts from piece 0's accepted output **of the same evaluation** (also in a
+  rejected evaluation). A rung or dump retry keeps the initial state of its own run, never a failed attempt's output.
+- **The piece sources.** A piece with a source names its own `src<k>[r<rej>]p<i>.pfb`. The two pieces' source fields of one evaluation
+  have identical data (checked by content).
+- **Kept invariant:** the rain BC at the physical chunk start (a daughter keeps its parent's), the growth factor, the base unit, the native
+  `StartTime` 0, and every other solver setting, against H32′'s booked parent deck.
+- Tests: the later daughters of parent 0, a rejected piece pair, a retry inside a piece, and a forcing switch (§9-15).
+
+### 9-6 The identities and the reader interfaces (review §7, §2)
+
+- **Five identities**, recorded for every native run: the coupled chunk (the coupler's index), the parent (the K_fo index), the piece
+  (0 or 1 under M45; 0 otherwise), the evaluation (coupled chunk, rejection count) and the chronological native run. The name parser
+  accepts `c<k>[r<rej>]p<i>a<rung>[d<m>]`.
+- **Evidence is kept per native run and aggregated explicitly** onto the coupled axis for the OBS items, A6, the lane quantities and the
+  boundary books. M40 stays indexed by coupled chunk (R_h 3,040).
+- **The adapters** (the driver's own functions, with explicit arguments; no global replacement of 80): a `screen` that passes `frac` to
+  `h.compare` and keeps W4b-2k's D handling; V with the run's coupled chunk count and native-run count; strict M43 with per-chunk substeps;
+  D with the parent map, the arm's parent caps and §9-5's schema; the clock readers with the parent caps, the piece identities and the
+  coupled/native counts; the meter with the native-run count (R_h: 160 pieces); the OBS and A6 readers with piece aggregation; the window
+  rows by coupled chunk; the record adapter `_as_j` with this package's names; `_arm_run` forwarding `chunk_controls` and `restart_split`.
+  Each adapter is tested on H32′'s archive (equal to the inherited reader) and on synthetic fine and piece archives (§9-15).
+- **H against R_h's clock** is compared by physical identity (parent, piece, booked step vector), not by native names, which differ.
+
+### 9-7 The comparison fields (review §8)
+
+Each comparison stores apart: the OBS state, the dense state, the combined raw state (§3.5), the envelope labels (§9-9) and the
+eligibility (V on both members, gate I, N where needed). A measured difference above frac × b stays an exceedance in the raw state,
+whatever its envelope label. The same 1,640 keys and the inherited budgets are frozen on both members. An M40 failure, an unread or
+failing clock part, or an unread required diagnostic opens a package audit (the package is not complete). It does not change a readable
+OBS or dense state.
+
+### 9-8 The dense part: canonical samples, units and alignment (review §9)
+
+- **Canonical samples.** On C′'s network step (N = 40 per parent), a sample's ID is (p, j): parent p, j = 1..40, plus (0, 0) at t = 0. A
+  run's sample maps to its ID by its chunk's parent, the piece offset and its local index (H piece i, local l: j = 20 i + l; Q quarter i:
+  j = 10 i + l; R_h and C: j = l). Q_K maps to (p, j′) with j′ = 1..80; in I_Q, Q's (p, j) pairs with Q_K's (p, 2j), and Q_K's odd j′ are
+  not part of that screen. The pairing is one-to-one by construction. The time agreement |t_X − t_Y| ≤ 1e-06 d is a validation of the map,
+  not the matching rule.
+- **Extra samples.** A chunk whose M43 record has an extra terminal (truncated) substep keeps its nominal IDs. The extra sample is excluded
+  and counted. A missing nominal ID makes the dense part "incomplete".
+- **The budget** is assigned by the canonical time of the ID (the parent's start + j × ΔK_p / 40), the same for both members. An endpoint
+  is matched when the canonical time is within 1e-06 d of it. The budgets are the inherited frozen b (F10), not recomputed from any arm.
+- **Units.** `rep_depth` returns metres; depth is converted to millimetres before the depth budget is applied.
+- **Alignment.** The adjacent-sample slope × the time offset is an **alignment sensitivity estimate**, not a bound. A sample whose |d|
+  lies within that estimate of frac × b is flagged "alignment-sensitive" and reported; its classification stands.
+- The budget before 0.083328 d (the first endpoint's) is a chosen extension. The rule is a prospective convention, not a continuous-time
+  error budget.
+
+### 9-9 The envelope, not an attribution (review §10)
+
+§3.7's labels are renamed. For an exceedance of a schedule comparison on observable o and row r:
+- **"exceeds the registered empirical sensitivity envelope"** when |d|/b > 1 + m(o, r);
+- **"not separable under this screen"** when 1 < |d|/b ≤ 1 + m(o, r), or when a contributing difference is unreadable on (o, r).
+
+m(o, r) stays the largest |d|/b over all times of K′ − H32′, K″ − K′, I_Q and T_Q on (o, r): a deliberately conservative descriptive
+envelope. For every margin, the contributing check and its time are reported. The time-local envelope (per endpoint, and per K_fo chunk on
+the dense part) is reported beside it. The four differences are finite sensitivities at different configurations. They are not error
+estimates of C, H, Q or R_h, and they do not exclude cancellation or schedule-dependent amplification. The labels set priorities for
+investigation. They do not certify the absence of an inner contribution, and no causal attribution is claimed from them. Each schedule
+comparison's envelope reading is "beyond the envelope" (at least one exceedance beyond it), "within the envelope" (exceedances, none beyond
+it), "pass" or "incomplete".
+
+### 9-10 The split and the trend: populations, thresholds and dense-only cases (review §11)
+
+- **The populations.** The OBS population is the set of OBS keys where S_HC exceeds the envelope; the dense population is the set of dense
+  (observable, row, ID) samples where S_HC exceeds the envelope. Both are frozen when C, H, R_h, I_Q, T_Q and the archived envelope
+  checks are read, and before Q − H is computed.
+- **The dominance convention** (descriptive; not an error fraction), per population: s_r = R_h − C, s_c = H − R_h. "coupling-led" when
+  3 × #{|s_c| ≥ 2 |s_r|} ≥ 2 n; "restart-led" when 3 × #{|s_r| ≥ 2 |s_c|} ≥ 2 n; else "mixed"; "not read (empty)" when n = 0; "not read"
+  when R_RC or R_HR is incomplete. The package label: the two populations' labels when they agree; the readable one when the other is
+  empty; "mixed" when they disagree.
+- **The trend**, per population: sign(0) = 0. "decreasing" when |Q − H| < |H − C| and either sign(Q − H) = sign(H − C) or |Q − H| ≤ b/3;
+  "reversing" when sign(Q − H) = −sign(H − C) and |Q − H| > b/3; else "not decreasing". A population trends "decreasing" when
+  20 × #decreasing ≥ 19 n and no member reverses; else "not decreasing (counts)". "Not read (empty)" when n = 0, and "not read" when Q's
+  evidence is incomplete. The package trend is "decreasing" only when every nonempty population is decreasing.
+- Reported per population: counts, signs, the cancellation diagnostic (#{sign(s_r) ≠ sign(s_c)}), and the ratio |Q − H| / |H − C| by
+  observable (minimum, median, maximum).
+- **The split identity** is a reader check: |(R_RC + R_HR) − S_HC| ≤ 1e-12 × max(|C|, |H|, |R_h|) + 1e-15 × b per item and sample.
+- **The first-order reading (H − C)/(1 − r) is removed.** No extrapolation is computed.
+
+### 9-11 The boundary diagnostic, completed (review §12)
+
+- **The pairs:** H − C, R_h − C, **H − R_h**, Q − H and Q − C at every coarse boundary (81).
+- **The matched half boundaries:** H's checkpoint at each half boundary against R_h's booked piece-0 press output and its host totals. R_h
+  has no coupling update there; this compares host states only.
+- **The sources.** Host state (pressures, pond, saturation, storage), the pending transfers (`removed_prev`) and the host source totals
+  (`source_total`, `source_booked`, `runoff_out`) come from the checkpoints. The cumulative host residual (`resid_ss`) comes from the
+  ledger rows' prefix up to the boundary, with M45's pieces aggregated. The coupler's cumulative books (exchange, outlet, spill, return)
+  come from `coupled.npz` at the boundary's series index.
+- **Units:** ψ in m; volumes in L. **No threshold label** is applied. The quantities are reported, with the first boundary where each Δ is
+  nonzero beyond 1e-12 relative and its largest value and boundary.
+- Every checkpoint and file read is in the binding (§9-16).
+
+### 9-12 The events (review §13)
+
+- Corrected: Q_K's network grid is nested in the others (every second Q_K sample lies on the common times within 1 µd); it is not
+  identical. Equal nominal resolution does not guarantee resolved timing: the reader needs a bracket width ≤ 1/4 of the event's budget
+  (b/12 at frac 1/3, `w4b2j.py:191`), and the inherited resolution failures can remain.
+- Each event pair keeps its actual times and its paired brackets. The 15 named depletions and every censoring change are carried by name. A
+  changed censoring state or an absent pair is not a within-budget result, and "not both observed" is never pooled with "within".
+
+### 9-13 The decision: layers and precedence (review §14)
+
+The package reading has four layers, read in this order:
+1. **Validity:** the binding, B, A, N, gate I, each run's completeness. A failed binding makes every dependent decision "not current"
+   (the historical readings are kept). Gate I failing: the package is "incomplete (I)", with no fine-arm evidence.
+2. **The raw screens:** each comparison's OBS, dense and combined states (§3.5, §9-7).
+3. **The limits:** the envelope labels (§9-9), the trend and the dominance labels (§9-10), the events (§9-12), and the open audits
+   (clock, M40, diagnostics).
+4. **The next-step hypothesis**, by the first matching row:
+
+| condition (first match) | reading | next (Arik's call) |
+|---|---|---|
+| a validity failure | as layer 1 | resolve it |
+| S_HC or S_QH incomplete | no schedule reading | resolve the run, acceptance, meter or reader problem |
+| S_HC and S_QH pass; I_Q and T_Q pass | the 80-chunk interval passes the coupling screen at C′; C′'s inner steps and tolerance pass at Q. A screened working configuration, not a qualified one | an adequacy review of the named storage and exit decisions (W4b-2v record §15.5) before any physical construction change |
+| S_HC and S_QH pass; I_Q or T_Q exceeds | the schedule screens pass; the inner steps (I_Q) or the tolerance (T_Q) are unresolved at b/3 on Q | a registration for the one that exceeds: an inner-step package for I_Q, a tolerance package for T_Q |
+| S_HC beyond the envelope; trend decreasing | the 80-chunk interval is too coarse for the listed items; the change decreases | by the package dominance label: restart-led → a carry-rule package (R3 or a floor, with its own admissibility); coupling-led → a coupling-method package, or a finer schedule at the listed windows; mixed or not read → both named, no selection |
+| S_HC beyond the envelope; trend not decreasing or not read | no trend claim at the quarter | localize with §3.9/§9-11 first |
+| S_HC within the envelope only | raw exceedances within the envelope: "not separable under this screen" | the check whose margin contributes (§9-9) is registered first: inner steps or tolerance |
+| S_HC pass; S_QH exceeds | the coarse-to-half screen did not reveal the later sensitivity. This alone does not show non-monotonicity: same-sign differences can grow | localize; no schedule chosen |
+
+- R_h incomplete with S_HC readable: the schedule rows stand; the dominance label is "not read", and no dominance-selected next step.
+- A dense-only exceedance uses the dense population's trend and dominance; it never inherits an empty OBS label.
+- A clock departure with the arithmetic holding fails that chain prediction only; the screens stand on their own gates.
+- Every row keeps §5's qualifiers. §5's table is replaced by this one.
+
+### 9-14 The predictions: clauses and dependencies (review §15)
+
+An observed gate failure is a **readable miss** of the prediction about that gate. Missing evidence is "unread", not a miss.
+
+| P | clauses (each scored on its own evidence) | scoring dependency | note |
+|---|---|---|---|
+| P1 | the first formal B passes | none | the intentionally failing pre-implementation tests are not B |
+| P2 | A reproduces F4 | none | a reproduction of known arithmetic, not a confirmation |
+| P3 | gate I passes | C_id ran | |
+| P4 | per arm: D; acceptance; V; M40; strict M43; rung 0 on every native run (6 clauses × 5 arms) | the arm ran | |
+| P5 | per arm: the booked chain reads "as predicted" with the stated booked steps | the arm's clock is read | failed solves are reported apart; a discarded failure that leaves the booked chain unchanged does not miss P5 |
+| P6 | S_HC's raw state is "exceeds"; H − C on V_F total at 0.166656 d in [+1.5, +6.0] L | S_HC complete | the basis is heuristic: F6 and F7 (§9-1) at W′'s settings |
+| P7 | the package trend is "decreasing"; the median of |Q − H| / |H − C| over the OBS population in [0.35, 0.70] | the OBS population nonempty, Q read | dense-only: not scoreable |
+| P8 | R_RC's raw state is "pass" | R_RC complete | the rationale is an analogy (host-cap changes at fixed boundaries), not a restart bound |
+| P9 | the package dominance label is "coupling-led" | the label readable | P8 is a rationale, not a scoring dependency |
+| P10 | I_Q's OBS part passes; I_Q's dense part exceeds b/3 on V_F or depth, on at least one of rows 0–8, at a canonical time in [0.25405, 0.274883] d | I_Q complete | the failure carries its full decision consequence (§9-13) |
+| P11 | T_Q's largest |d|/b over both parts ≤ 0.05 | T_Q complete | basis: tolK 0.00626 b (endpoints), tolK dense depth ≈ 0.0070 b (§9-1) |
+| P12 | per arm: the full residual at t_b within ±0.05 L; A6 at every endpoint | the arm complete | a small global residual does not bound an observable's error |
+| P13 | on S_HC, for each of rows 4–16: the paired bracket (l, u) of t_H − t_C has u ≤ 1e-06 d (a hit); l > 1e-06 d on any row is a miss | all 13 rows both observed in both runs, M43 strict on both; else not scoreable | an unresolved bracket (l ≤ 1e-06 d < u) makes the clause unread |
+
+### 9-15 The tests: additions (review §16)
+
+- **U1–U4:** nonzero sub-model clocks and carried steps; Q's unequal pieces; the contact, flux, prepass and M34 correction paths and
+  PlanarStack under M44; the realized M40 caps and carries; M45's coarse counters; a piece-1 failure (atomicity); feedback and policy
+  rollback of both pieces; the trip check after piece 1 only; the componentwise integrals with a zero-net-source cell.
+- **U5–U8:** the forwarding of `chunk_controls` and `restart_split` through `_arm_run`; parent 0's PFB schema for later daughters;
+  per-evaluation piece predecessors; malformed, duplicate and missing native identities; H and R_h's clock equality by physical identity.
+- **U9–U12:** one-to-one canonical matching; endpoint budget discontinuities; an extra terminal sample; the depth units; a dense-only
+  exceedance; empty populations; cancellation; missing Q or R_h; a tolerance-only exceedance; open audits; the decision precedence.
+- **U13–U16:** an existing partial directory (refused before any inherited helper moves it aside); exceptions and early returns with their
+  records; a binding failure through the real summary path; deadlines during staging, during reading and after the last native child.
+- **N:** U17 tests stage N's comparison on fake native runs (equal and one-byte-different outputs).
+- **Integration:** synthetic fine and piece archives through the complete OBS, A6, meter and boundary paths; H32′'s archive through every
+  adapter (an H32′ archive cannot expose a one-row-per-chunk defect, so it is not enough alone).
+
+### 9-16 The binding, expanded (review §16)
+
+The manifest also binds: this prereg with its amendments; every test file and fixture; the complete comparator inventories (the file lists
+as well as their hashes); and every generated input that I, N, E and the summary read, including the checkpoints, the press and source files
+and the eligibility records. Expected inventories are frozen with the hashes, so a missing required file is detected (the inherited
+`generated_inputs` skips absent files). A failed or absent required binding makes the dependent evidence "not current".
+
+### 9-17 Costs and conduct, corrected (review §17)
+
+- **Disk:** about 7 GB for the new coupled directories and about 15 GB for the meters (review estimate, scaled from H32′'s 1.68 GB and
+  K′'s 3.09 GB meter directories); a planning allowance of 20–25 GB. Each launch checks at least 60 GB free.
+- **Workers:** at most five coupled or meter processes at a time; a meter takes its run's slot. The effective thread settings
+  (`OMP_NUM_THREADS` and the like) are recorded at each launch. A monitor samples memory pressure and swap (`vm_stat`, `sysctl
+  vm.swapusage`) every 5 min during the concurrent runs and records them. If swap grows past 2 GB, I report it to Arik.
+- **No-commit watch:** an external monitor reads each run's `iterates.jsonl` and reports any run with no chunk commit for 60 min. The soft
+  caps cannot stop a stuck native solve. A stop is Arik's call. The meter deadlines stay enforced.
+- **Records on every exit:** the power readings, the command, the caffeinate assertion and process group, and the outcome are written on
+  success, exceptions and early returns.
+- **Repairs:** a failed or interrupted stage keeps its own record. A repair is a separately named stage with a logged amendment; it never
+  overwrites the earlier evidence.
+
+### 9-18 The order, amended
+
+B → A → N → C_id → M_Cid → I → {H, Q, Q_K, Q_T, and R_h only if N passed} → their meters → E → summary → the record.
