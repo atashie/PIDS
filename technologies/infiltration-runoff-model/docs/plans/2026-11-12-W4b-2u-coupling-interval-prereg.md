@@ -787,3 +787,8 @@ and the eligibility records. Expected inventories are frozen with the hashes, so
 ### 9-18 The order, amended
 
 B → A → N → C_id → M_Cid → I → {H, Q, Q_K, Q_T, and R_h only if N passed} → their meters → E → summary → the record.
+
+**8-2. C_id's soft wall cap is H32′'s 180 min, not 120 (logged 2026-11-12 before the build).** The run writes its wall cap into the
+incremental stream's header (`iterates.jsonl`, `settings.stop.wall_cap_s`). With 120 min, §9-4's stream identity (equal apart from the
+caller header's `prereg`, `arm` and `change`) would fail by construction. The cap is soft and C_id takes about 20 min, so 180 min changes
+no reading. C_id's call then differs from H32′'s only in its directory name, the log header's names and `chunk_controls`.
