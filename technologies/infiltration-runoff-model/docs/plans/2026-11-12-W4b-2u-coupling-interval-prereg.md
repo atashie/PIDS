@@ -801,3 +801,17 @@ those partial runs: strict M43 passed with the per-chunk substeps; each booked c
 (§8-1), and its accepted steps were read on the pieces. One reader defect was found and fixed before the code commit: strict M43 refused a
 stopped run because it compared all registered substep counts with the booked chunks (it now reads the first n). These partial runs
 are not in `~/parflow-runs/w4b2u/` and no reading uses them.
+
+**8-4. Gate I fails on the stream header's creation timestamp: my registration error (logged 2026-11-12 after I, before any fine arm;
+any continuation is a post-failure amendment and waits for Arik's call).** `W4b2u_I.json` (written 17:33) reads I "fails", with one part
+failing: the incremental stream (`iterates.jsonl`). Every other part passes: iterates.json (records and header), coupled.npz with exactly
+the three M44 arrays and their expected values, the 81 checkpoints, every deck and press output, every step table; and C_id's own
+acceptance ("accepted"), D, V, M40 (3,040) and strict M43 (80) pass. Read only, after I (nothing written to the archive):
+- the two streams have 625 lines each; all 624 records after the header are identical;
+- the header differs in `caller.prereg`, `caller.arm` and `caller.change` (exempt under §9-4) and in `created`, the stream's creation
+  timestamp (2026-11-12T17:08:29 against 2026-11-03T09:41:49). That is a clock reading, like the host ledger's `wall_s`, which §9-4
+  exempts. §9-4 did not name it, and the tests' synthetic stream did not contain it;
+- with `created` exempt as well, the stream part passes, and so does every part of I.
+The registered reading stays: I "fails", the package reads "incomplete (I)", and under §3.1 no fine arm launches. P3 is a readable miss
+under the registered reader. A corrected stream rule (the header's `created` exempt, tests first), a post hoc I2, and the fine arms on I2
+would be a post-failure amendment: "pass after a post-failure correction of gate I's stream rule", not a registered pass.
