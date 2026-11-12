@@ -815,3 +815,16 @@ acceptance ("accepted"), D, V, M40 (3,040) and strict M43 (80) pass. Read only, 
 The registered reading stays: I "fails", the package reads "incomplete (I)", and under §3.1 no fine arm launches. P3 is a readable miss
 under the registered reader. A corrected stream rule (the header's `created` exempt, tests first), a post hoc I2, and the fine arms on I2
 would be a post-failure amendment: "pass after a post-failure correction of gate I's stream rule", not a registered pass.
+
+**8-5. The post-failure amendment (Arik's call 2026-11-12: "Correct the rule, go on"; logged before any affected build or stage).**
+- **The corrected stream rule.** In §9-4's stream part, the header's `created` timestamp is exempt as well as the caller's `prereg`, `arm`
+  and `change`. Every other header field and every record must still be equal. No other part of I changes.
+- **Tests first.** U6 is amended: a changed `created` passes; a changed `settings` field fails. U13 is amended for the new order. They fail
+  before the code.
+- **Stages.** B2 (the test files and a new manifest, `W4b2u_B2.json`; the shared code is unchanged since B, so B's network and cases suite
+  results stand, and B2 checks that the shared files are unchanged) → I2 (gate I with the corrected stream rule, labelled post hoc,
+  `W4b2u_I2.json`) → H, Q, Q_K, Q_T, and R_h (N passed), only if I2 passes → their meters → E → summary. Every stage after B2 binds to B2's
+  manifest and provenance. The registered B, A, N, C_id, M_Cid and I records stay in the archive unchanged.
+- **Scoring and reading.** P3 is a readable miss under the registered I and is reported again under I2 (post hoc), apart. The decision row
+  is labelled "after the post-failure amendment §8-5". A pass through I2 is "pass after a post-failure correction of gate I's stream
+  rule", not a registered pass.
