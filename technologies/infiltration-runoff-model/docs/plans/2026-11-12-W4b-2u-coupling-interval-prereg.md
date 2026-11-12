@@ -844,3 +844,21 @@ R_h 3,090 on its pieces, Q 3,485, Q_K 6,126, Q_T 3,485). The meters of H and Q_K
    `c_R` as a list; it is a float. My U16 fixture had the same wrong shape. `W4b2u_M_Rh.json` holds only its header; `M_Rh_meter.npz` and
    `M_Rh_pieces_meter.npz` were written. Under §9-17 the failed stage keeps its record, and a repair is a separately named stage.
 Under the registered readers, V fails on Q and Q_T and is unread on R_h. Only S_HC is readable, and the decision would read "incomplete".
+
+**8-7. The post-failure amendment (Arik's call 2026-11-12: "Fix both, then E"; logged before any affected build or stage).**
+- **The no-solve terminal step.** A KINSOL block is read as a no-solve terminal step, a success with no iteration and no printed norm, only
+  when all of these hold: it prints no norm line; its Iteration column shows Nonlin. Its. 0 and Func. Evals 0; it prints its fnormtol; it
+  is the last block of its log; and the run's last step-table step is below ParFlow's time epsilon (`y.TIME_EPSILON`, 1.19e-6 d). Every
+  other block keeps W4b-2k's reading. In the norm gate, the L2-against-print check does not apply to such a step (there is no print);
+  the max-norm check (max |F| <= fnormtol) still applies to its rebuilt closure. The rule is applied by wrapping W4b-2k's `history` and
+  `_norms_core` inside the repaired meters and in E's clock reader; W4b-2k's code is not changed.
+- **R_h's aggregation.** Each piece record's `c_R` and `resid_ss_meter` are floats, summed per coupled chunk.
+- **Tests first.** The rule on the real block pattern and on four near misses (a block that is not last, one function evaluation, a
+  step above the epsilon, a printed norm); the norm gate with a no-solve step (a pass and a failing max-norm); U16's fixture corrected to
+  float `c_R`; the meter selection and M2's refusals. They fail before the code.
+- **Stages.** B3 (the test files and a new manifest; the shared code unchanged since B) → M2 for Q, Q_T and R_h (fresh directories
+  `M2_<arm>`, records `W4b2u_M2_<arm>.json`; the same replays as the registered meters, with the rule and the fixed sum) → E (reading M2
+  where it exists, the registered meter elsewhere) → summary. Every stage after B3 binds to B3. The registered meter records stay in the
+  archive unchanged. H's, Q_K's and C_id's meters contain no such block, so the rule cannot change their reading.
+- **What it can mean.** The readings of Q, Q_T and R_h through M2 are "after a post-failure correction of the KINSOL parser (§8-7)", not
+  registered readings. The decision row carries §8-5's and §8-7's labels.
