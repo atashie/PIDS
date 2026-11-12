@@ -1134,7 +1134,8 @@ def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, ent
                 ic=None, capacity_law="registered", min_chunk_frac=None, contact="lumped", rain_schedule=None, extra_switches=(),
                 top_cells=None, chain_kw=None, incremental=False, stop_flagged=None, wall_cap_s=None, stop_t=None, log_header=None, probe=None,
                 water_limited=False, probe_attempt=0, correction_wall="mean", wet_gain_diag=False, contact_override="registered",
-                final_checkpoint=False, substep_record=False, host_max_step_frac=None, network_substeps=None, network_record=False):
+                final_checkpoint=False, substep_record=False, host_max_step_frac=None, network_substeps=None, network_record=False,
+                chunk_controls=None, host_restart_split=1):
     """One coupled run (prereg §2): the pond-only drain with the ladder, the adaptive chunk on the extrapolated
     inflow with the 5 % margin, snapped to the rain switch, one clock; the chain with the two-part wall and the
     exchange correction; the far-field option `far` (ring | kernel | ring_uniform | ring_1m). `refine` scales the
@@ -1160,10 +1161,17 @@ def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, ent
     `m40_proposal`, `m40_other`, `m40_names`); `host_max_step_frac` (M41') caps the host's native step at rnd(chunk * f), the
     start clamped (ParFlowHost max_step_frac); `network_substeps` (M42) sets the network's substeps. Each default is bit-identical.
     W4b-2j (prereg 2026-10-30 §2.1): `network_record` (M43) writes the booked network solves' within-chunk path to coupled.npz
-    (`m43_t`, `m43_V`, `m43_off`); off, no key."""
+    (`m43_t`, `m43_V`, `m43_off`); off, no key.
+    W4b-2u (prereg 2026-11-12 §2.1-§2.2, §8-1): `chunk_controls` (M44) passes one dict per scheduled chunk to Coupler.run (needs
+    `schedule`) and writes `m44_radial_frac`, `m44_host_cap`, `m44_substeps`; `host_restart_split` 2 (M45) runs each chunk as two native
+    runs (ParFlowHost restart_split) and writes the host's `piece_rows`. Each default is bit-identical (no key, no keyword passed)."""
     if network_substeps is not None and (isinstance(network_substeps, bool) or not isinstance(network_substeps, (int, np.integer))
                                          or int(network_substeps) < 1):
         raise ValueError(f"network_substeps must be None or an integer >= 1, not {network_substeps!r}")
+    if isinstance(host_restart_split, bool) or host_restart_split not in (1, 2):
+        raise ValueError(f"host_restart_split must be 1 or 2, not {host_restart_split!r}")
+    if chunk_controls is not None and schedule is None:
+        raise ValueError("chunk_controls (W4b-2u M44) needs schedule=")
     if final_checkpoint and (not checkpoints or top_cells is not None):
         raise ValueError("final_checkpoint needs checkpoints=True and no top_cells")
     if probe is not None and (incremental or checkpoints or top_cells is not None):
@@ -1173,7 +1181,8 @@ def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, ent
     if rain_schedule is not None and t_end is None:
         raise ValueError("a rain schedule needs t_end")
     host = ph.ParFlowHost(cfg, wd, ic=(("hydrostatic", Z_WT) if ic is None else ic), tol_factor=host_tol_factor,   # W4b-1f: `ic` for the contour twin
-                          **({} if host_max_step_frac is None else dict(max_step_frac=host_max_step_frac)))   # W4b-2i M41'
+                          **({} if host_max_step_frac is None else dict(max_step_frac=host_max_step_frac)),   # W4b-2i M41'
+                          **({} if host_restart_split == 1 else dict(restart_split=int(host_restart_split))))   # W4b-2u M45
     c, net, info, rain, dd = coupler_for(cfg, kind, S_drain, host, far=far, r_out=r_out, refine=refine, entry_gate=entry_gate, mapping=mapping,
                                          submodel_dt_frac=submodel_dt_frac, elevation=elevation, profile=profile, picard=picard,
                                          drain_down=drain_down, feedback=feedback, archive_iterates=archive_iterates, capacity_law=capacity_law,
@@ -1215,7 +1224,7 @@ def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, ent
         return dict(probe=got, wall_s=time.perf_counter() - t0), None, host
     res = run_logged(c, ilog, t_end=t_end, rain=rain, V0=(net.V_max() * float(drain_down) if (dd and start is None) else None),
                      start=start, src_dir=src_dir, schedule=schedule, on_chunk_start=on_start, stop_when=stop_when,
-                     final_checkpoint=final_checkpoint)
+                     final_checkpoint=final_checkpoint, **({} if chunk_controls is None else dict(chunk_controls=chunk_controls)))   # W4b-2u M44
     wall = time.perf_counter() - t0
     L, H = res.ledger, host.ledger()
     ln = lanes(cfg, kind)
@@ -1265,6 +1274,10 @@ def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, ent
                network_full_end=bool(res.network_full[-1]))
     out.update(substep_record=bool(substep_record), host_max_step_frac=host_max_step_frac, network_substeps=network_substeps,
                network_substeps_used=int(c.substeps), network_record=bool(network_record))   # W4b-2i: M40 / M41' / M42; W4b-2j M43 (provenance)
+    if chunk_controls is not None:                                # W4b-2u M44 (provenance; off: no key)
+        out["m44_chunks"] = len(chunk_controls)
+    if host_restart_split != 1:                                   # W4b-2u M45 (provenance; off: no key)
+        out.update(m45_restart_split=int(host_restart_split), native_runs=len(host.piece_rows))
     for lane, cols in ln.items():
         out[f"{lane}_m3"] = ph.lane_sum(rows, cols)
     out["over_not_edge_m3"] = float(sum(r["over_total"] for r in rows)) - out["all_m3"]
@@ -1309,7 +1322,8 @@ def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, ent
               lane_gap=np.array(ph.lane_series(rows, ln.get("gap", ln["all"]))), lane_all=np.array(ph.lane_series(rows, ln["all"])),
               part_dS=res.part_dS, part_Q=res.part_Q, part_F=res.part_F, part_src=res.part_src, part_names=np.array(c.part_names, dtype=object),
               **(c.m40_arrays() if substep_record else {}),                    # W4b-2i M40 (off: no key)
-              **(c.m43_arrays() if network_record else {}))                    # W4b-2j M43 (off: no key)
+              **(c.m43_arrays() if network_record else {}),                    # W4b-2j M43 (off: no key)
+              **((c.m44_arrays() or {}) if chunk_controls is not None else {}))   # W4b-2u M44 (off: no key)
     out["stopped"] = c.stopped
     if top_cells is not None:
         out["top_storage"] = [[float(a), float(b)] for a, b in top_series]

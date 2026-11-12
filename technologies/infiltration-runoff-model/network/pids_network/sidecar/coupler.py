@@ -57,6 +57,8 @@ from ..exchange.planar_stack import PlanarStack, HEAD as K_HEAD, SEEPAGE as K_SE
 from ..exchange.gate import H_AE_SAND
 from .interface_stability import aitken_omega
 
+BASE_UNIT = 1e-6                 # the host clock's base unit (parflow_host.BASE): W4b-2u M44's host caps lie on it
+
 
 def capped_wall(h, Q, scale, W):
     """W4b-2c M34 (prereg 2026-10-13 §2.2): the capped mean wall on columns sharing the steps `h`. Q[j, i] is column j's face flux on
@@ -268,6 +270,7 @@ class Coupler:
         self.substep_record = bool(substep_record)
         self._m40 = dict(booked=[], proposal=[], other=[])
         self.network_record = bool(network_record)                # W4b-2j M43
+        self._m44 = None                                          # W4b-2u M44: the realized per-chunk controls (run's chunk_controls)
         self._m43 = dict(t=[], V=[])
         if correction_wall not in ("mean", "capped"):
             raise ValueError(f"correction_wall must be mean|capped, not {correction_wall!r}")
@@ -1661,6 +1664,14 @@ class Coupler:
         return dict(m43_t=(np.concatenate(ts) if ts else np.zeros(0)), m43_V=(np.concatenate(Vs) if Vs else np.zeros((0, self.net.n))),
                     m43_off=off)
 
+    def m44_arrays(self):
+        """W4b-2u M44's three archive arrays: the realized radial fraction, host cap and network substeps of every booked chunk, or None
+        when the run had no chunk_controls."""
+        if self._m44 is None:
+            return None
+        return dict(m44_radial_frac=np.array(self._m44["radial_frac"], float), m44_host_cap=np.array(self._m44["host_cap"], float),
+                    m44_substeps=np.array(self._m44["substeps"], int))
+
     def m40_arrays(self):
         """M40's four archive arrays (prereg §9-3), or None when the record is off."""
         if not self.substep_record:
@@ -1792,7 +1803,7 @@ class Coupler:
         self._emit(dict(event="chunk_commit", k=int(k), t=float(t0), dt=float(dt), t_end=float(t1), flagged=bool(flagged)))
 
     def run(self, t_end, rain, V0=None, start=None, src_dir=None, schedule=None, on_chunk_start=None, stop_when=None, probe=None,
-            probe_attempt=0, final_checkpoint=False):
+            probe_attempt=0, final_checkpoint=False, chunk_controls=None):
         """V0: the segments' stored volumes at t = 0 (W4b-1c T2': a drain-down from a filled chain); default empty.
         W4b-1d-diag M18: `start` = a checkpoint() to resume from (the host restored through restore_from(snap, src_dir)
         when it has one, else restore(snap)); `schedule` = the chunk lengths forced (must tile [t_start, t_end] on the
@@ -1805,7 +1816,11 @@ class Coupler:
         attempts run as the loop runs them; default 0, bit-identical); not reached -> ValueError.
         W4b-2v M39 (prereg 2026-10-21 §2.1): `final_checkpoint` = True with `on_chunk_start` calls it once more after the last
         chunk run, `on_chunk_start(n, ck)` with n the chunks run and ck the end state (a stopped run's at its stop); default
-        False, bit-identical."""
+        False, bit-identical.
+        W4b-2u M44 (prereg 2026-11-12 §2.1, §9-2): `chunk_controls` = one dict per scheduled chunk (radial_frac, host_cap [d, on the
+        base unit], substeps [an integer >= 1]); needs `schedule` of the same length. At each chunk start the sub-models' fraction, the
+        network's substeps and the host's `max_step_abs` take the entry's values; the realized values of every booked chunk are kept
+        (`m44_arrays`). None (the default): nothing set, bit-identical."""
         self.stopped = None
         t_run0 = time.perf_counter()
         if probe is not None and (self.feedback is None or self.prescribed is not None):
@@ -1862,6 +1877,23 @@ class Coupler:
             if abs(sum(sched) - (t_end - t)) > 1e-9 or any(x <= 0 for x in sched) or \
                     (quantize is not None and any(abs(float(quantize(x)) - x) > 1e-12 for x in sched)):
                 raise ValueError("schedule= does not tile [t_start, t_end] on the host clock")
+        ctl = None
+        if chunk_controls is not None:                            # W4b-2u M44
+            if sched is None:
+                raise ValueError("chunk_controls (W4b-2u M44) needs schedule=")
+            ctl = [dict(x) for x in chunk_controls]
+            if len(ctl) != len(sched):
+                raise ValueError(f"chunk_controls has {len(ctl)} entries for {len(sched)} scheduled chunks")
+            for x in ctl:
+                rf, hc, ns = x.get("radial_frac"), x.get("host_cap"), x.get("substeps")
+                if isinstance(rf, bool) or not isinstance(rf, (int, float, np.floating)) or not np.isfinite(rf) or rf <= 0:
+                    raise ValueError(f"chunk_controls: radial_frac {rf!r} is not a positive number")
+                if (isinstance(hc, bool) or not isinstance(hc, (int, float, np.floating)) or not np.isfinite(hc) or hc <= 0
+                        or abs(round(float(hc) / BASE_UNIT) * BASE_UNIT - float(hc)) > 1e-12):
+                    raise ValueError(f"chunk_controls: host_cap {hc!r} is not a positive multiple of the base unit")
+                if isinstance(ns, bool) or not isinstance(ns, (int, np.integer)) or int(ns) < 1:
+                    raise ValueError(f"chunk_controls: substeps {ns!r} is not an integer >= 1")
+        self._m44 = None if ctl is None else dict(radial_frac=[], host_cap=[], substeps=[])
         S_host0, P0 = host.storage(), host.pond_volume()
         runoff0, subsurf0 = float(host.runoff_out), float(host.subsurf_out)   # a replay's host carries the original run's meters
         rain_cum = outlet_cum = 0.0
@@ -1903,6 +1935,10 @@ class Coupler:
                 if k_chunk >= len(sched):
                     raise RuntimeError("schedule= exhausted before t_end")
                 dt = sched[k_chunk]
+            if ctl is not None:                                   # W4b-2u M44: this chunk's parent-based ceilings
+                self.submodel_dt_frac = float(ctl[k_chunk]["radial_frac"])
+                self.substeps = int(ctl[k_chunk]["substeps"])
+                host.max_step_abs = float(ctl[k_chunk]["host_cap"])
             r = float(rain(t))
             hs = None
             n_pic, pic_change, pic_shift = 0, 0.0, 0.0
@@ -2080,6 +2116,10 @@ class Coupler:
             runoff_prev = host.runoff_out
             if self.substep_record:                               # W4b-2i M40: the booked chunk's record
                 self._m40_commit()
+            if self._m44 is not None:                             # W4b-2u M44: the booked chunk's realized controls
+                self._m44["radial_frac"].append(float(self.submodel_dt_frac))
+                self._m44["host_cap"].append(float(host.max_step_abs))
+                self._m44["substeps"].append(int(self.substeps))
             if self.archive_iterates:
                 self._chunk_commit(k_chunk, times[-2], dt, t, fb_flag)
             if stop_when is not None:                             # W4b-2n M29 (b)

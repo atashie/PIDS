@@ -739,18 +739,26 @@ def specific_storage_change(cfg, press0, satur0, press1, satur1):
 class ParFlowHost:
     """The W3 host contract on ParFlow (see the module docstring). One chunk = one ParFlow run."""
 
-    def __init__(self, cfg, work_dir, psi_i=-150.0, dt0=None, keep=True, ic=None, tol_factor=1.0, max_step_frac=None):
+    def __init__(self, cfg, work_dir, psi_i=-150.0, dt0=None, keep=True, ic=None, tol_factor=1.0, max_step_frac=None, restart_split=1):
         """ic = ('const', psi) [default: psi_i] | ('hydrostatic', z_wt) (W4b M1: the references' water table).
         tol_factor (W4b-1d-tol M19): a labelled diagnostic -- every ladder rung's Solver.Nonlinear.ResidualTol times
         this factor; the default 1.0 writes the registered values bit-identically.
         max_step_frac (W4b-2i M41', prereg 2026-10-29 §9-2): a labelled diagnostic -- on a chunk dt the native step is capped at
         h = rnd(dt * f) on every rung and dump retry (MaxStep = h), the starting step clamped to h once, before the ladder;
-        0 < f <= 1. None (the default) is MaxStep = dt with no clamp, bit for bit."""
+        0 < f <= 1. None (the default) is MaxStep = dt with no clamp, bit for bit.
+        W4b-2u M44 (prereg 2026-11-12 §2.1): `max_step_abs` (an attribute, None by default) is a cap in days set per chunk by the coupler
+        (`chunk_controls`); when set it replaces M41''s rnd(dt * f), with the same once-only clamp of the start step.
+        restart_split (W4b-2u M45, prereg 2026-11-12 §2.2, §9-3, §8-1): 1 (the default) is one native run per chunk, bit for bit; 2 runs
+        each chunk as two native runs back to back (`_run_split`)."""
         if max_step_frac is not None and not (isinstance(max_step_frac, (int, float)) and 0.0 < float(max_step_frac) <= 1.0):
             raise ValueError(f"max_step_frac must be None or in (0, 1], not {max_step_frac!r}")
+        if isinstance(restart_split, bool) or restart_split not in (1, 2):
+            raise ValueError(f"restart_split must be 1 or 2, not {restart_split!r}")
         self.cfg = cfg
         self.tol_factor = float(tol_factor)
         self.max_step_frac = None if max_step_frac is None else float(max_step_frac)
+        self.max_step_abs = None                                    # W4b-2u M44: set per chunk by the coupler
+        self.restart_split = int(restart_split)                     # W4b-2u M45
         self.nx, self.ny, self.dx, self.dy, self.area = cfg.nx, cfg.ny, cfg.dx, cfg.dy, cfg.area
         self.work_dir = work_dir
         os.makedirs(work_dir, exist_ok=True)
@@ -778,6 +786,7 @@ class ParFlowHost:
             self.ic = ("pfb", "ic_field.pfb")
         self.dt0 = dt0                      # None: first chunk uses dt/5 (the deck's SUBSTEPS rule)
         self.rows, self.attempts, self.dry_out, self.wall = [], [], 0, 0.0
+        self.piece_rows, self.rejected_piece_rows = [], []          # W4b-2u M45 (§8-1): one row per native piece
         self.dump_near_misses = []          # (chunk, run name, dump time, chunk length): the dump came before the last step
         self.rej, self.rej_chunk, self.rejected_rows = 0, -1, []   # rejections of chunk rej_chunk (drain policy); rows kept
         self.rejected_reasons, self.restores = [], {}               # W4b-1d: why each rejected row was discarded; restores per reason
@@ -850,12 +859,15 @@ class ParFlowHost:
         return rnd(dt)
 
     def snapshot(self):
-        return dict(ic=self.ic, t=self.t, k=self.k, dt0=self.dt0, press=self.press.copy(),
+        snap = dict(ic=self.ic, t=self.t, k=self.k, dt0=self.dt0, press=self.press.copy(),
                     satur=None if self.satur is None else self.satur.copy(), pond=self.pond.copy(),
                     removed=self.removed.copy(), inflow=self.inflow.copy(), runoff_out=self.runoff_out,
                     subsurf_out=self.subsurf_out, source_total=self.source_total, source_booked=self.source_booked,
                     n_rows=len(self.rows), n_attempts=len(self.attempts), dry_out=self.dry_out, n_near=len(self.dump_near_misses),
                     vconv=self.vconv.copy())
+        if self.restart_split > 1:                                  # W4b-2u M45 (m = 1: today's keys, bit for bit)
+            snap["n_piece_rows"] = len(self.piece_rows)
+        return snap
 
     def restore(self, snap, reason="policy"):
         """Roll the host back to `snap` (a rejected chunk; its run files stay on disk, its row goes to
@@ -866,6 +878,9 @@ class ParFlowHost:
         self.restores[reason] = self.restores.get(reason, 0) + 1
         self.rejected_rows.extend((snap["k"], r) for r in self.rows[snap["n_rows"]:])
         del self.rows[snap["n_rows"]:]
+        if "n_piece_rows" in snap:                                  # W4b-2u M45: a discarded evaluation's pieces
+            self.rejected_piece_rows.extend(self.piece_rows[snap["n_piece_rows"]:])
+            del self.piece_rows[snap["n_piece_rows"]:]
         del self.attempts[snap["n_attempts"]:]
         del self.dump_near_misses[snap.get("n_near", len(self.dump_near_misses)):]
         self.ic, self.t, self.k, self.dt0 = snap["ic"], snap["t"], snap["k"], snap["dt0"]
@@ -906,6 +921,14 @@ class ParFlowHost:
 
     # ---- one chunk ----
     def run_chunk(self, dt, top_flux, sub_source):
+        if self.restart_split == 1:
+            return self._run_native(dt, top_flux, sub_source)
+        return self._run_split(dt, top_flux, sub_source)
+
+    def _run_native(self, dt, top_flux, sub_source, piece=None, h_cap=None, advance=True):
+        """One native run of length dt (today's chunk; under M45 one piece: `piece` tags its names, `h_cap` is its whole chunk's cap,
+        `advance` False keeps the chunk index for piece 1)."""
+        tag = "" if piece is None else f"p{int(piece)}"
         if abs(rnd(dt) - dt) > 1e-12:
             raise ValueError(f"chunk length {dt!r} d is not a multiple of the base unit {BASE} (use host.quantize)")
         from parflow.tools.io import write_pfb
@@ -924,12 +947,18 @@ class ParFlowHost:
             sf = surface_deviation_field(cfg, dev)
             field = sf if field is None else field + sf
         if field is not None:
-            ev = f"src{self.k:04d}.pfb" if self.rej == 0 else f"src{self.k:04d}r{self.rej}.pfb"   # one input per rejection (provenance)
+            ev = f"src{self.k:04d}{tag}.pfb" if self.rej == 0 else f"src{self.k:04d}r{self.rej}{tag}.pfb"   # one input per rejection (provenance)
             write_pfb(os.path.join(wd, ev), field, dx=cfg.dx, dy=cfg.dy, dz=cfg.H / cfg.nz)
         dt0 = self.dt0 if self.dt0 is not None else dt / 5.0
         dt0 = min(dt0, dt)
         h_max = dt
-        if self.max_step_frac is not None:                # W4b-2i M41': the cap, and the start clamped once
+        if h_cap is not None:                             # W4b-2u M45: a piece runs at its whole chunk's cap, the start clamped once
+            h_max = float(h_cap)
+            dt0 = min(dt0, h_max)
+        elif self.max_step_abs is not None:               # W4b-2u M44: the parent's cap, the start clamped once
+            h_max = float(self.max_step_abs)
+            dt0 = min(dt0, h_max)
+        elif self.max_step_frac is not None:              # W4b-2i M41': the cap, and the start clamped once
             h_max = rnd(dt * self.max_step_frac)
             dt0 = min(dt0, h_max)
         S_before, P_before = self.storage(), self.pond_volume()
@@ -945,7 +974,7 @@ class ParFlowHost:
             d0, tol, mf = ladder_settings(a, dt0, cfg.tol, cfg.maxfail, self.tol_factor)
             for m in range(DUMP_RETRIES + 1):
                 # the same rung with the first step x 0.8 per retry when ParFlow dumped before its last step (deviation 8)
-                name = (f"c{self.k:04d}a{a}" if self.rej == 0 else f"c{self.k:04d}r{self.rej}a{a}") + (f"d{m}" if m else "")
+                name = (f"c{self.k:04d}{tag}a{a}" if self.rej == 0 else f"c{self.k:04d}r{self.rej}{tag}a{a}") + (f"d{m}" if m else "")
                 r = build_host_run(name, cfg, wd, ic=self.ic, stop=dt, dump=dt, dt0=max(rnd(d0 * 0.8 ** m), BASE), max_step=h_max,
                                    top=("const", -base), evap_pfb=ev, tol=tol, maxfail=mf,
                                    slopes="pfb" if cfg.uses_pfb_fields else "const", manning="pfb" if self.sump else "const",
@@ -1021,8 +1050,69 @@ class ParFlowHost:
         self.ic = ("pfb", f"{name}.out.press.00001.pfb")
         self.dt0 = min(pf_logs.last_dt(log), dt)
         self.t += dt
-        self.k += 1
+        if advance:
+            self.k += 1
         return row
+
+    _M45_ADD = ("net_top_in", "source_in", "dS", "dPond", "overland_out", "resid", "source_booked", "deviation_in", "dS_ss", "resid_ss",
+                "over_total", "dS_sump_soil")
+
+    def _run_split(self, dt, top_flux, sub_source):
+        """W4b-2u M45 (prereg 2026-11-12 §2.2, §9-3, §8-1): the chunk as two native runs back to back, the pieces halve([dt]) (n units into
+        floor(n/2) and the rest), each from the previous piece's pressure output with the same top flux and source rates, at the whole
+        chunk's cap; piece 1 starts from piece 0's printed last step. Booked only when both succeed (a stall in piece 1 rolls piece 0
+        back, then raises). `rows` gets one coupled row (the additive terms summed, the end state and the native identity of piece 1);
+        `piece_rows` gets both pieces; `removed` and `inflow` are the two-piece integrals; `dry_out` counts the coarse end only."""
+        if abs(rnd(dt) - dt) > 1e-12:
+            raise ValueError(f"chunk length {dt!r} d is not a multiple of the base unit {BASE} (use host.quantize)")
+        n = int(round(dt / BASE))
+        if n < 2:
+            raise ValueError(f"a chunk of {dt!r} d cannot be split into two native runs")
+        pieces = [rnd((n // 2) * BASE), rnd((n - n // 2) * BASE)]
+        if self.max_step_abs is not None:
+            cap = float(self.max_step_abs)
+        elif self.max_step_frac is not None:
+            cap = rnd(dt * self.max_step_frac)
+        else:
+            cap = dt
+        snap = self.snapshot()
+        n_rows0, n_att0, dry0 = len(self.rows), len(self.attempts), self.dry_out
+        removed, inflow = np.zeros_like(self.removed), np.zeros_like(self.inflow)
+        try:
+            for i, d in enumerate(pieces):
+                self._run_native(d, top_flux, sub_source, piece=i, h_cap=cap, advance=(i == len(pieces) - 1))
+                removed += self.removed
+                inflow += self.inflow
+        except BaseException:
+            if len(self.rows) > n_rows0:                  # piece 0 was booked: roll the chunk back before the error goes on
+                self.restore(snap, reason="m45_partial")
+            raise
+        prs = self.rows[n_rows0:]
+        del self.rows[n_rows0:]
+        att = self.attempts[n_att0:]
+        del self.attempts[n_att0:]
+        for i, r_ in enumerate(prs):
+            r_["piece"], r_["dry_out_piece"] = i, r_["dry_out"]
+        p0, p1 = prs
+        agg = {kk: v_ for kk, v_ in p1.items() if kk not in ("piece", "dry_out_piece")}
+        for f in self._M45_ADD:
+            agg[f] = p0[f] + p1[f]
+        agg["edge_out"] = [float(a_) + float(b_) for a_, b_ in zip(p0["edge_out"], p1["edge_out"])]
+        agg["t0"], agg["dt"], agg["pieces"] = p0["t0"], dt, [p0["name"], p1["name"]]
+        for f in ("store_top_before", "store_col_before"):
+            if f in p0:
+                agg[f] = p0[f]
+        for f in ("faces_top", "faces_col"):
+            if f in p0:
+                agg[f] = {c_: float(p0[f][c_]) + float(p1[f][c_]) for c_ in p0[f]}
+        self.removed[:] = removed
+        self.inflow[:] = inflow
+        self.dry_out = dry0 + int(p1["dry_out"])
+        rung = max(a_[1] for a_ in att)
+        self.attempts.append((att[0][0], rung, LADDER_NAMES[rung]))
+        self.rows.append(agg)
+        self.piece_rows.extend(prs)
+        return agg
 
     def ledger(self):
         rows = self.rows
@@ -1040,13 +1130,17 @@ class ParFlowHost:
         tot["dS_sump_soil"] = float(sum(r["dS_sump_soil"] for r in rows))
         tot["p_top_min_sump"] = float(min((r["p_top_min_sump"] for r in rows), default=float("nan")))
         tot["wall_s"] = self.wall
+        if self.restart_split > 1:                                  # W4b-2u M45 (m = 1: today's keys)
+            tot["native_runs"] = len(self.piece_rows)
         return tot
 
     def save(self, path, **extra):
         np.savez(path, rows=json.dumps(self.rows), attempts=json.dumps(self.attempts), ledger=json.dumps(self.ledger()),
                  rejected_rows=json.dumps(self.rejected_rows), rejected_reasons=json.dumps(self.rejected_reasons), press=self.press,
                  dump_near_misses=json.dumps(self.dump_near_misses),
-                 satur=self.satur if self.satur is not None else np.zeros(0), pond=self.pond, **extra)
+                 satur=self.satur if self.satur is not None else np.zeros(0), pond=self.pond,
+                 **({} if self.restart_split == 1 else dict(piece_rows=json.dumps(self.piece_rows),          # W4b-2u M45
+                                                            rejected_piece_rows=json.dumps(self.rejected_piece_rows))), **extra)
 
 
 # ---- W4b M1: matched featureless controls and lane meters ---------------------------------------------

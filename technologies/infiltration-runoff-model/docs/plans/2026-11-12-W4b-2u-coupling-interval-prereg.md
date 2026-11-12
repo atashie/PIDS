@@ -792,3 +792,12 @@ B → A → N → C_id → M_Cid → I → {H, Q, Q_K, Q_T, and R_h only if N pa
 incremental stream's header (`iterates.jsonl`, `settings.stop.wall_cap_s`). With 120 min, §9-4's stream identity (equal apart from the
 caller header's `prereg`, `arm` and `change`) would fail by construction. The cap is soft and C_id takes about 20 min, so 180 min changes
 no reading. C_id's call then differs from H32′'s only in its directory name, the log header's names and `chunk_controls`.
+
+**8-3. A build check outside the archive (logged 2026-11-12, before B; not evidence).** Before B, the real launch path of H, R_h and Q_K
+ran natively in the scratchpad, on AC under `caffeinate`, each stopped at the first chunk end at or after 0.0075 d (`stop_t`; 5, 3 and 9
+coupled chunks). Its purpose was to find build defects in M44 and M45 on native output before the long runs. E's per-run readers read
+those partial runs: strict M43 passed with the per-chunk substeps; each booked chain read "as predicted" against stage A's chain prefix
+(R_h's pieces against H's chain); D passed on 15, 18 and 25 decks; R_h booked one aggregated row and two piece rows per coupled chunk
+(§8-1), and its accepted steps were read on the pieces. One reader defect was found and fixed before the code commit: strict M43 refused a
+stopped run because it compared all registered substep counts with the booked chunks (it now reads the first n). These partial runs
+are not in `~/parflow-runs/w4b2u/` and no reading uses them.

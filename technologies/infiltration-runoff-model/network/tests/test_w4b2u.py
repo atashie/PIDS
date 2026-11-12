@@ -101,6 +101,7 @@ def _mock_run(controls=None, n=4, substep_record=True, schedule=None):
     import test_w4b2w as T
     from pids_network.exchange.radial import RadialRichards
     c, net = Tt._mk(substep_record=substep_record)
+    c.feedback = dict(c.feedback, on_limit="flag")                              # a forced schedule (as q.c_feedback does)
     rec = dict(frac=[], span=[], net_dt=[], host_cap=[])
     orig_adv = RadialRichards.advance_to
 
@@ -167,6 +168,7 @@ def test_U2_M44_off_is_bit_identical_and_on_applies_the_parent_ceilings_at_nonze
     for bad, why in ((ctl[:3], "chunk_controls"), ([dict(ctl[0], radial_frac=0.0)] * 4, "radial_frac"),
                      ([dict(ctl[0], host_cap=1.5e-6)] * 4, "host_cap"), ([dict(ctl[0], substeps=2.5)] * 4, "substeps")):
         c, net = Tt._mk()
+        c.feedback = dict(c.feedback, on_limit="flag")
         with pytest.raises(ValueError, match=why):
             c.run(t_end=sum(sched), rain=lambda t: 0.0, V0=net.V_max() * Tt.F0, schedule=sched, chunk_controls=bad)
     c, net = Tt._mk()
@@ -1061,9 +1063,9 @@ def test_U15_each_prediction_by_its_clauses_with_unread_evidence_and_readable_ga
     assert u.score_P("P11", dict(complete=True, max_over_b=float("nan")))["hit"] is None
     br = {r: (-0.01, -0.001) for r in range(4, 17)}
     assert u.score_P("P13", dict(covered=True, brackets=br))["hit"] is True
-    b2 = dict(br, **{9: (2e-6, 0.004)})
+    b2 = {**br, 9: (2e-6, 0.004)}
     assert u.score_P("P13", dict(covered=True, brackets=b2))["hit"] is False
-    b3 = dict(br, **{9: (-0.002, 0.002)})
+    b3 = {**br, 9: (-0.002, 0.002)}
     assert u.score_P("P13", dict(covered=True, brackets=b3))["hit"] is None
     assert u.score_P("P13", dict(covered=False, brackets=br))["hit"] is None
     assert sorted(u.PREDICTIONS) == [f"P{n}" for n in (1, 10, 11, 12, 13, 2, 3, 4, 5, 6, 7, 8, 9)]
@@ -1090,7 +1092,8 @@ def test_U16_the_meter_deadlines_and_R_hs_pieces_are_metered_and_aggregated(tmp_
     def rs(out, label, wd, rows, n, tm, g, reg, gates, deadline, clock=None, log=print, booked=False):
         seen.update(label=label, n=n, names=[r["name"] for r in rows[:n]], deadline=deadline - clock(), booked=booked)
         recs = [dict(k=i, name=r["name"], complete=True, stalled=False, resid_ss_meter=1e-10 * (i + 1), c_R=[0.0] * 19, steps=3,
-                     logs=dict(equal=True), norms=dict(state="pass"), I1=dict(pass_=True), I2=dict(pass_=True)) for i, r in enumerate(rows[:n])]
+                     logs=dict(equal=True), norms=dict(state="pass"), I1=dict(pass_=True, exact=True, max_dp=0.0, steps_equal=True),
+                     I2=dict(pass_=True, diffs={"x": 0.0}, closure_diff=0.0, sub_bnd_out=0.0)) for i, r in enumerate(rows[:n])]
         meters = [dict(dt=np.full(3, 1e-4), t=np.cumsum(np.full(3, 1e-4)), cmap=np.ones((2, 2)), vface=np.zeros((3, 2)),
                        dom={"c_sum": np.full(3, 1.0)}, cls={"c_R": np.full((3, 19), 0.5)}) for _ in rows[:n]]
         return recs, meters, dict(deadline_hit=False, n=n, n_done=n, wall_s=1.0)
