@@ -85,7 +85,11 @@ CHANGE = dict(Cid="H32' through M44 at m = 1 (chunk_controls equal to H32''s own
               QK="Q with radial dK_p/256, host rnd(dK_p/64) and dK_p/80 network steps (K''s refinement at Q)",
               QT="Q with host_tol_factor 0.0001")
 H32P_CALL_SHA = z.H32P_CALL_SHA
-STAGE_JSON = dict(B="W4b2u_B", A="W4b2u_A", N="W4b2u_N", I="W4b2u_I", E="W4b2u_E", summary="W4b2u_gates", **{a_: f"W4b2u_{a_}" for a_ in ARMS})
+STAGE_JSON = dict(B="W4b2u_B", A="W4b2u_A", N="W4b2u_N", I="W4b2u_I", E="W4b2u_E", summary="W4b2u_gates", B2="W4b2u_B2", I2="W4b2u_I2",
+                  **{a_: f"W4b2u_{a_}" for a_ in ARMS})
+B_KEY, I_KEY = "B2", "I2"                                          # §8-5: every stage after B2 binds to B2; the fine arms follow I2
+POST_HOC = ("§8-5: gate I's stream rule corrected after I (the stream header's 'created' timestamp exempt); a post hoc reading beside the "
+            "registered I, after a post-failure amendment (Arik's call)")
 TESTS = ("tests/test_w4b2u.py", "tests/test_w4b2z.py", "tests/test_w4b2y.py", "tests/test_w4b2m.py", "tests/test_w4b2k.py", "tests/test_w4b2h.py",
          "tests/test_w4b2j.py", "tests/test_w4b2i.py", "tests/test_w4b2v.py")
 RUN_PATH = z.RUN_PATH + ("parflow/cases/w4b2u.py",)
@@ -598,6 +602,7 @@ def _id_logs(dn, dr):
 
 
 _STREAM_FREE = ("prereg", "arm", "change")
+_STREAM_HDR_FREE = ("created",)                                    # §8-5: the stream's creation timestamp (a clock reading)
 
 
 def _id_stream(dn, dr):
@@ -612,6 +617,8 @@ def _id_stream(dn, dr):
     for hh in (hn, hr):
         for f in _STREAM_FREE:
             (hh.get("caller") or {}).pop(f, None)
+        for f in _STREAM_HDR_FREE:
+            hh.pop(f, None)
     bad = ([0] if json.dumps(hn, sort_keys=True) != json.dumps(hr, sort_keys=True) else [])
     bad += [n_ for n_ in range(1, len(lr)) if json.dumps(json.loads(ln[n_]), sort_keys=True) != json.dumps(json.loads(lr[n_]), sort_keys=True)]
     return dict(pass_=not bad, compared=len(lr), unequal=bad[:20], n_unequal=len(bad))
@@ -1290,8 +1297,9 @@ def generated_inputs(out, arms):
 
 
 def _require_manifest(out, stage):
-    """§1, §9-16: B's manifest verifies, and git HEAD, the run path's status and the driver's sha256 equal B's; otherwise the stage refuses."""
-    B = fl._load_json(out, STAGE_JSON["B"]) or {}
+    """§1, §9-16, §8-5: B2's manifest verifies, and git HEAD, the run path's status and the driver's sha256 equal B2's; otherwise the stage
+    refuses."""
+    B = fl._load_json(out, STAGE_JSON[B_KEY]) or {}
     Mf = B.get("manifest")
     if not Mf:
         raise SystemExit(f"{stage} refuses: B recorded no manifest (§1)")
@@ -1310,10 +1318,15 @@ def _save(out, key, rec):
 
 
 def _b_passed(out):
-    B = fl._load_json(out, STAGE_JSON["B"])
+    B = fl._load_json(out, STAGE_JSON[B_KEY])
     if B is None or not B.get("all_pass"):
-        raise SystemExit("B has not passed: nothing runs (prereg §1)")
+        raise SystemExit(f"{B_KEY} has not passed: nothing runs (prereg §1, §8-5)")
     return B
+
+
+def _shared_since(rev):
+    """§8-5: the shared run-path files changed since `rev` (this driver aside)."""
+    return [x for x in h._git("diff", "--name-only", str(rev), "--", *RUN_PATH).splitlines() if x.strip() and not x.endswith("w4b2u.py")]
 
 
 def _need_pass(out, key, label):
@@ -1324,20 +1337,31 @@ def _need_pass(out, key, label):
 
 
 # ==== the stages ==========================================================================================================================
-def stage_B(out, log=print, deviation=None):
-    """§2.6: the test files and the network and cases suites (shared code changed: coupler, host, w4b_ladder); then the manifest."""
+def stage_B(out, log=print, deviation=None, key="B"):
+    """§2.6: the test files and the network and cases suites (shared code changed: coupler, host, w4b_ladder); then the manifest.
+    §8-5: B2 runs the test files only, after checking that the shared run path is unchanged since B (B's suite results stand)."""
     import subprocess
     import xml.etree.ElementTree as ET
     import concurrent.futures as cf
     pw = _power_gate(deviation, log)
-    j._refuse(out, STAGE_JSON["B"])
+    j._refuse(out, STAGE_JSON[key])
     os.makedirs(out, exist_ok=True)
+    shared = None
+    if key == "B2":
+        B0 = fl._load_json(out, STAGE_JSON["B"])
+        if B0 is None or not B0.get("all_pass"):
+            raise SystemExit("B has not passed: B2 needs the registered B (§8-5)")
+        shared = _shared_since((B0.get("provenance") or {}).get("git_head"))
+        if shared:
+            raise SystemExit(f"B2 refuses: shared code changed since B ({shared[:3]}): the network and cases suites must run again (§8-5)")
     prov = provenance()
     net_dir = os.path.join(REPO, "network")
     t0 = time.perf_counter()
 
-    def suite(key, cwd, args):
-        xml = os.path.join(out, f"B_{key}_junit.xml")
+    bkey = key
+
+    def suite(key_, cwd, args):
+        xml = os.path.join(out, f"{bkey}_{key_}_junit.xml")
         if os.path.exists(xml):
             raise SystemExit(f"{xml} exists (immutable)")
         p_ = subprocess.run([sys.executable, "-m", "pytest", "-p", "no:cacheprovider", f"--junitxml={xml}"] + args, cwd=cwd, capture_output=True, text=True)
@@ -1346,10 +1370,11 @@ def stage_B(out, log=print, deviation=None):
             st = ("failed" if tc.find("failure") is not None or tc.find("error") is not None else ("skipped" if tc.find("skipped") is not None else "passed"))
             cases[f"{tc.get('classname')}::{tc.get('name')}"] = st
         counts = {x: sum(1 for w_ in cases.values() if w_ == x) for x in ("passed", "failed", "skipped")}
-        return key, dict(returncode=p_.returncode, counts=counts, failed=[x for x, w_ in cases.items() if w_ == "failed"], tail=p_.stdout.splitlines()[-3:],
-                         cases=(cases if key == "U" else None), wall_s=time.perf_counter() - t0)
-    jobs = [("U", net_dir, list(TESTS)), ("network", net_dir, ["tests", "--ignore=tests/test_w4b2u.py"] + [f"--ignore={t_}" for t_ in TESTS[1:]]),
-            ("cases", HERE, ["."])]
+        return key_, dict(returncode=p_.returncode, counts=counts, failed=[x for x, w_ in cases.items() if w_ == "failed"], tail=p_.stdout.splitlines()[-3:],
+                          cases=(cases if key_ == "U" else None), wall_s=time.perf_counter() - t0)
+    jobs = [("U", net_dir, list(TESTS))]
+    if key == "B":
+        jobs += [("network", net_dir, ["tests", "--ignore=tests/test_w4b2u.py"] + [f"--ignore={t_}" for t_ in TESTS[1:]]), ("cases", HERE, ["."])]
     with cf.ThreadPoolExecutor(max_workers=len(jobs)) as ex:
         res = dict(f_.result() for f_ in [ex.submit(suite, *jb) for jb in jobs])
     for x, w_ in res.items():
@@ -1374,12 +1399,13 @@ def stage_B(out, log=print, deviation=None):
     except Exception as e_:                                        # noqa: BLE001 -- recorded: B fails
         err = repr(e_)
     rec = dict(prereg=PREREG, power=pw, power_end=power(), provenance=prov, wall_s=time.perf_counter() - t0, results=res, tests_pass=tests_pass,
-               manifest=mf, manifest_error=err, all_pass=bool(tests_pass and mf and mf.get("pass_")))
-    _save(out, STAGE_JSON["B"], rec)
-    log(f"  B: tests {tests_pass}; manifest {(mf or {}).get('pass_')} ({(mf or {}).get('n_source')} source, {(mf or {}).get('n_comparators')} "
+               manifest=mf, manifest_error=err, all_pass=bool(tests_pass and mf and mf.get("pass_")), stage=key, shared_since_B=shared,
+               post_hoc=(POST_HOC if key == "B2" else None))
+    _save(out, STAGE_JSON[key], rec)
+    log(f"  {key}: tests {tests_pass}; manifest {(mf or {}).get('pass_')} ({(mf or {}).get('n_source')} source, {(mf or {}).get('n_comparators')} "
         f"comparator files; {(mf or {}).get('why')}; {err}); all pass {rec['all_pass']}; {rec['wall_s']:.0f} s")
     if not rec["all_pass"]:
-        raise SystemExit("B failed: nothing runs (prereg §1)")
+        raise SystemExit(f"{key} failed: nothing runs (prereg §1)")
 
 
 def stage_A(out, log=print):
@@ -1538,7 +1564,7 @@ def stage_run(out, arm, log=print, deviation=None):
     _b_passed(out)
     _need_pass(out, "A", "A")
     if arm != "Cid":
-        _need_pass(out, "I", "gate I")
+        _need_pass(out, I_KEY, "gate I2 (post hoc, §8-5)")
     if arm == "Rh":
         _need_pass(out, "N", "N")
     mv = _require_manifest(out, arm)
@@ -1817,10 +1843,13 @@ def _part_u(out, arm):
     return dict(arm=arm, X=X, P=P, D=D, M=M, V=V, recs=recs, clock=clock, dense=dense, complete=complete, complete_why=list(rc[1]))
 
 
-def stage_I(out, log=print):
-    """§3.1, §9-4: gate I -- C_id against H32' bit for bit, and C_id's own acceptance, D, V, M40 and strict M43."""
-    j._refuse(out, STAGE_JSON["I"])
+def stage_I(out, log=print, key="I"):
+    """§3.1, §9-4: gate I -- C_id against H32' bit for bit, and C_id's own acceptance, D, V, M40 and strict M43. §8-5: I2 is the same
+    reading with the stream header's 'created' exempt, written beside the registered I."""
+    j._refuse(out, STAGE_JSON[key])
     _b_passed(out)
+    if key == "I2" and fl._load_json(out, STAGE_JSON["I"]) is None:
+        raise SystemExit("the registered I has not run: I2 is written beside it (§8-5)")
     X = j._need(out, STAGE_JSON["Cid"], "Cid has not run")
     if X.get("reached") and fl._load_json(out, _m_key("Cid")) is None:
         raise SystemExit("Cid reached an endpoint but its meter has not run")
@@ -1835,9 +1864,9 @@ def stage_I(out, log=print):
                M40=bool(m40.get("pass_")), M43=bool((pt["P"].get("m43") or {}).get("pass_")), complete=pt["complete"])
     ok = bool(ident.get("pass_") and own["acceptance"] == "accepted" and own["D"] and own["V"] and own["M40"] and own["M43"] and own["complete"])
     rec = dict(prereg=PREREG, identity=ident, own=own, M40=m40, pass_=ok, manifest_check=mv, inputs=generated_inputs(out, ["Cid"]),
-               wall_s=time.perf_counter() - t0)
-    _save(out, STAGE_JSON["I"], rec)
-    log(f"  I: pass {ok}; identity {ident.get('pass_')} {ident.get('why')}; own {own}")
+               wall_s=time.perf_counter() - t0, stage=key, post_hoc=(POST_HOC if key == "I2" else None), stream_header_free=list(_STREAM_HDR_FREE))
+    _save(out, STAGE_JSON[key], rec)
+    log(f"  {key}: pass {ok}; identity {ident.get('pass_')} {ident.get('why')}; own {own}")
 
 
 def _compare(parts, x, y_, frac, pair):
@@ -2002,7 +2031,8 @@ def stage_E(out, log=print):
     for kk, b_ in bd.items():
         if isinstance(b_, dict) and b_.get("read") is False and b_.get("why"):
             audits.append(f"the boundary diagnostic {kk} unread")
-    I_ = fl._load_json(out, STAGE_JSON["I"]) or {}
+    I_ = fl._load_json(out, STAGE_JSON[I_KEY]) or {}                  # §8-5: the post hoc I2 governs; the registered I is reported
+    I0 = fl._load_json(out, STAGE_JSON["I"]) or {}
     N_ = fl._load_json(out, STAGE_JSON["N"]) or {}
     A_ = fl._load_json(out, STAGE_JSON["A"]) or {}
     st = dict(validity=dict(B=True, A=A_.get("pass_") is True, N=(N_.get("pass_") if N_ else None), I=(I_.get("pass_") if I_ else None)),
@@ -2010,6 +2040,8 @@ def stage_E(out, log=print):
               **{nm: C[nm]["state"] for nm in COMPARISONS}, env={nm: (C[nm].get("envelope") or {}).get("reading") for nm in ("S_HC", "S_QH")},
               trend=pops["package_trend"], dominance=pops["package_dominance"], audits=audits)
     dec = decision_u(st)
+    dec["label"] = "after the post-failure amendment §8-5 (gate I's stream rule)"
+    dec["registered_I"] = I0.get("pass_")
     slim_c = {nm: {kk: w_ for kk, w_ in c_.items() if kk not in ("rows", "dense_values", "exceed")} | dict(exceed=c_.get("exceed", [])[:300],
               n_exceed_total=len(c_.get("exceed") or [])) for nm, c_ in C.items()}
     for nm in SCHEDULE_CMP:
@@ -2115,6 +2147,8 @@ def _evidence(out):
     runs = E.get("runs") or {}
     C = E.get("comparisons") or {}
     ev = dict(P1=dict(B_pass=B.get("all_pass") if B else None), P2=dict(A_pass=A.get("pass_") if A else None), P3=dict(I_pass=I_.get("pass_") if I_ else None))
+    I2_ = fl._load_json(out, STAGE_JSON["I2"]) or {}
+    ev["P3_post_hoc"] = dict(I_pass=I2_.get("pass_") if I2_ else None)
     arms4, arms5, arms12 = {}, {}, {}
     for a_ in FINE:
         x = runs.get(a_)
@@ -2157,6 +2191,7 @@ def stage_summary(out, log=print):
     t0 = time.perf_counter()
     ev = _evidence(out)
     P = {pid: score_P(pid, ev.get(pid)) for pid in PREDICTIONS}
+    P_post = dict(P3=score_P("P3", ev.get("P3_post_hoc")), note=POST_HOC)
     E = fl._load_json(out, STAGE_JSON["E"]) or {}
     why = []
     Mf = B.get("manifest")
@@ -2165,7 +2200,7 @@ def stage_summary(out, log=print):
         why.append(f"the manifest: {mv.get('why')[:2]}")
     bp, pp = B.get("provenance") or {}, provenance()
     why += [f"{kk} differs from B's" for kk in ("git_head", "run_path_status", "driver_sha256") if bp.get(kk) != pp.get(kk)]
-    for nm in ("I", "E"):
+    for nm in ("I", "I2", "E"):
         R_ = fl._load_json(out, STAGE_JSON[nm]) or {}
         ch = [x for x, s_ in (R_.get("inputs") or {}).items() if not os.path.isfile(os.path.join(out, x)) or z._sha_file(os.path.join(out, x)) != s_]
         if ch:
@@ -2173,7 +2208,8 @@ def stage_summary(out, log=print):
     dec = dict(E.get("decision") or {})
     if why:
         dec = dict(row="not current", reading="the binding fails", historical=E.get("decision"), why=why)
-    rec = dict(prereg=PREREG, predictions=P, evidence=ev, decision=dec, binding=dict(pass_=not why, why=why, manifest=mv), wall_s=time.perf_counter() - t0)
+    rec = dict(prereg=PREREG, predictions=P, predictions_post_hoc=P_post, evidence=ev, decision=dec, binding=dict(pass_=not why, why=why, manifest=mv),
+               wall_s=time.perf_counter() - t0)
     _save(out, STAGE_JSON["summary"], rec)
     log(f"  summary: {', '.join(f'{pid} {x['hit']}' for pid, x in P.items())}; decision {dec.get('row')}")
 
@@ -2181,15 +2217,15 @@ def stage_summary(out, log=print):
 # ==== the command line ===============================================================================================================================
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--stage", required=True, choices=["B", "A", "N", "M", "I", "E", "summary"] + list(ARMS))
+    ap.add_argument("--stage", required=True, choices=["B", "B2", "A", "N", "M", "I", "I2", "E", "summary"] + list(ARMS))
     ap.add_argument("--arm", choices=list(ARMS))
     ap.add_argument("--out", default=OUT)
     ap.add_argument("--battery-deviation", default=None)
     a = ap.parse_args()
     out = os.path.expanduser(a.out)
     dev = a.battery_deviation
-    if a.stage == "B":
-        stage_B(out, deviation=dev)
+    if a.stage in ("B", "B2"):
+        stage_B(out, deviation=dev, key=a.stage)
     elif a.stage == "A":
         stage_A(out)
     elif a.stage == "N":
@@ -2200,8 +2236,8 @@ def main():
         if not a.arm:
             raise SystemExit("--stage M needs --arm")
         stage_M(out, a.arm, deviation=dev)
-    elif a.stage == "I":
-        stage_I(out)
+    elif a.stage in ("I", "I2"):
+        stage_I(out, key=a.stage)
     elif a.stage == "E":
         stage_E(out)
     else:
