@@ -467,6 +467,27 @@ a tolerance level beyond ×0.0001; a reference or extrapolation; a new budget.
 
 None at registration.
 
+**8-1. M45's rows: one coupled row per chunk, plus the per-piece rows (logged 2026-11-12 before the build; it changes §2.2's and §9-3's
+"one booked row per piece").** Many inherited readers key `coupled.npz["rows"]` by chunk (for example `{int(x["chunk"]): x for x in
+rows}`), and A1 compares the row count with the schedule. Two rows per coupled chunk would make those readers keep one piece silently.
+So, with M45:
+- `host.rows` keeps **one row per coupled chunk**, aggregated from its two pieces: the additive terms summed (`net_top_in`, `source_in`,
+  `dS`, `dPond`, `overland_out`, `resid`, `source_booked`, `deviation_in`, `dS_ss`, `resid_ss`, `over_total`, `dS_sump_soil`, and
+  `edge_out` element by element); `t0` from piece 0 and `dt` the chunk's; the end state from piece 1 (`pond_sump`, `sump_soil`,
+  `p_top_min_sump`, and `dry_out`, the coarse-end count); the native identity of piece 1 (`name`, `attempt`, `tol_used`, `native`,
+  `source_file`, `rejections`), with `pieces` naming both native runs. The next chunk starts from piece 1's output, which is this row's
+  `name`.
+- `host.piece_rows` keeps **one row per piece**, exactly as §9-3 registered (`chunk`, `piece`, its own terms and native identity, and its
+  piece-end `dry_out_piece`). A restore moves a discarded evaluation's piece rows to `rejected_piece_rows`. `coupled.npz` gets
+  `piece_rows` and `rejected_piece_rows` only when m = 2.
+- `host.attempts` keeps one entry per coupled chunk (the higher rung of the two pieces); each piece row has its own rung.
+  `dump_near_misses` keeps one entry per native run, with the piece in its name.
+- The native-level readers (D, the clock, the meter, the accepted steps and carries) read `piece_rows` on R_h. The coupled-axis readers
+  (A1–A10, the OBS items, A6, the lanes, the window rows, the boundary books) read `rows`, unchanged. R_h's meter replays every piece and
+  aggregates each coupled chunk's two piece meters (the per-step arrays concatenated with piece 1's times offset by piece 0's length; the
+  closure maps summed) before the OBS reader reads them.
+The registered per-piece evidence is kept in full. Nothing of the design changes. No gate or reading has been evaluated.
+
 ## 9. Amendments before the build (Codex's prereg review, 2026-11-12)
 
 Codex reviewed this registration at `b67e64d` (`validation/sanity/W4b-2u_prereg_critical_review__2026-11-12.md`, untracked):
