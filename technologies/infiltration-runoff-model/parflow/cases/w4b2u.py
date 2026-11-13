@@ -673,11 +673,46 @@ def booked_native(wd, arm, durs):
             steps = [float(b_) for _a, b_ in q.log_rows(log)]
             with open(pf_logs.kinsol_log_for(log)) as fh:
                 hist = history_u(fh.read(), last_dt=(steps[-1] if steps else None))      # §8-7: the no-solve terminal step
-            rec.update(name=nm, chunk=c, piece=(0 if p_["piece"] is None else p_["piece"]), parent=par, row_chunk=c, dt=dt,
+            rec.update(name=nm, chunk=c, piece=_piece_of(p_, fine, c), parent=par, row_chunk=c, dt=dt,
                        cap=ph.rnd(float(durs[par]) * float(FH[arm])), r=p_["rej"], rung=p_["rung"], m=p_["m"], seed=float(db[IS]),
                        seed_str=db[IS], cap_str=db[MS], min_str=db[MN], steps=[float(b_) for _a, b_ in q.log_rows(log)],
                        last=float(pf_logs.last_dt(log)), complete=bool(pf_logs.phase_complete(log, dt)), blocks=[b_["kind"] for b_ in hist["blocks"]])
         except Exception as err:                                   # noqa: BLE001 -- recorded: the native run is unread
+            rec["unread"] = repr(err)
+        out.append(rec)
+    return out
+
+
+def _piece_of(p_, fine, c):
+    """§8-8: a native run's physical piece: M45's piece, else the fine chunk's index within its parent."""
+    return int(p_["piece"]) if p_.get("piece") is not None else int(fine[c]["i"])
+
+
+def evaluations_u(wd, booked_names):
+    """Review 2026-11-12 §6: every native evaluation the run wrote, with this package's identities (native_name) and the no-solve rule
+    (history_u, the step table's last step): its chunk, rejections, piece, rung and dump retry, whether booked, its failed and bad blocks."""
+    booked = set(booked_names or [])
+    out = []
+    for p_ in sorted(glob.glob(os.path.join(wd, "c*.pfidb"))):
+        nm = os.path.basename(p_)[:-len(".pfidb")]
+        dn = native_name(nm) or {}
+        rec = dict(name=nm, k=dn.get("chunk"), r=dn.get("rej"), piece=dn.get("piece"), a=dn.get("rung"), m=dn.get("m"), booked=nm in booked,
+                   n_fail=None, n_bad=None)
+        if not dn:
+            rec["unread"] = "the name does not parse"
+            out.append(rec)
+            continue
+        try:
+            log = os.path.join(wd, f"{nm}.out.log")
+            st = [float(b_) for _a, b_ in q.log_rows(log)]
+            with open(pf_logs.kinsol_log_for(log)) as fh:
+                hh = history_u(fh.read(), last_dt=(st[-1] if st else None))
+            if hh["blocks"]:
+                rec.update(n_fail=sum(1 for b_ in hh["blocks"] if b_["kind"] == "failure"), n_bad=len(hh["bad"]), n_blocks=len(hh["blocks"]),
+                           no_solve=len(hh.get("no_solve") or []))
+            else:
+                rec["unread"] = "no solve block (an empty history)"
+        except OSError as err:
             rec["unread"] = repr(err)
         out.append(rec)
     return out
@@ -1010,16 +1045,23 @@ def combine(obs, dense):
     return "exceeds" if "exceeds" in (obs, dense) else "pass"
 
 
-def margin_map(sources):
-    """§9-9: m(o, r) = the largest |d|/b on observable o and row r over all times among the four checks; its contributor and time."""
-    out = {}
+def margin_map(sources, required=None):
+    """§9-9: m(o, r) = the largest |d|/b on observable o and row r over all times among the four checks; its contributor and time. With
+    `required` (review 2026-11-12 §2): a key on which a required contributor has no finite value has m None and lists it as missing."""
+    out, have = {}, {}
     for nm, rows in (sources or {}).items():
         for obs, rk, t, ob in rows or []:
             if not _finite(ob):
                 continue
             key = (obs, rk)
+            have.setdefault(key, set()).add(nm)
             if key not in out or float(ob) > out[key]["m"]:
                 out[key] = dict(m=float(ob), by=nm, t=t)
+    if required:
+        for key in list(out):
+            miss = [nm for nm in required if nm not in have.get(key, set())]
+            if miss:
+                out[key] = dict(m=None, by=None, t=None, missing=miss, partial=out[key])
     return out
 
 
@@ -1029,12 +1071,58 @@ def envelope(exceed, mm):
     beyond, within = [], []
     for x in exceed or []:
         m_ = (mm or {}).get((x["obs"], x["row"]))
-        if m_ is not None and float(x["over_b"]) > 1.0 + m_["m"]:
+        if m_ is not None and m_.get("m") is not None and float(x["over_b"]) > 1.0 + m_["m"]:
             beyond.append(dict(x, m=m_["m"], m_by=m_["by"], m_t=m_["t"]))
         else:
-            within.append(dict(x, m=(None if m_ is None else m_["m"]), m_by=(None if m_ is None else m_["by"]), m_t=(None if m_ is None else m_["t"])))
+            within.append(dict(x, m=(None if m_ is None else m_.get("m")), m_by=(None if m_ is None else m_.get("by")), m_t=(None if m_ is None else m_.get("t"))))
     reading = "pass" if not (beyond or within) else ("beyond the envelope" if beyond else "within the envelope")
     return dict(reading=reading, beyond=beyond, within=within, n_beyond=len(beyond), n_within=len(within))
+
+
+def local_margin(sources, required=("Kp", "Kpp", "IQ", "TQ")):
+    """Review 2026-11-12 §1 (§9-9's time-local envelope): per (observable, row, window), the largest |d|/b among the four checks in that
+    window; None when a required contributor has no value there."""
+    have, best = {}, {}
+    for nm, rows in (sources or {}).items():
+        for obs, rk, t, ob in rows or []:
+            if not _finite(ob):
+                continue
+            key = (obs, rk, t)
+            have.setdefault(key, set()).add(nm)
+            best[key] = max(best.get(key, float("-inf")), float(ob))
+    return {kk: (w_ if all(nm in have[kk] for nm in required) else None) for kk, w_ in best.items()}
+
+
+def ratios_by_obs(members):
+    """Review 2026-11-12 §11: |Q - H| / |H - C| by observable (members: (obs, row, hc, qh)): n, minimum, median, maximum."""
+    by = {}
+    for obs, _rk, hc, qh in members or []:
+        if hc:
+            by.setdefault(obs, []).append(abs(float(qh)) / abs(float(hc)))
+    return {o_: dict(n=len(v_), min=float(min(v_)), median=float(np.median(v_)), max=float(max(v_))) for o_, v_ in by.items()}
+
+
+def dense_split_check(hc_vals, rc_vals, hr_vals, vals):
+    """Review 2026-11-12 §1, §9-10: on every dense quantity and sample, |(R_RC + R_HR) - S_HC| <= 1e-12 x max(|C|, |H|, |R_h|) + 1e-15 x b."""
+    bad, worst, n = [], 0.0, 0
+    for key, (d_hc, b_) in (hc_vals or {}).items():
+        if key not in rc_vals or key not in hr_vals or key not in (vals or {}):
+            bad.append(dict(key=str(key), why="missing"))
+            continue
+        c_, h_, rh_ = vals[key]
+        err = abs((rc_vals[key][0] + hr_vals[key][0]) - d_hc)
+        worst, n = max(worst, err), n + 1
+        if err > 1e-12 * max(abs(c_), abs(h_), abs(rh_)) + 1e-15 * abs(b_):
+            bad.append(dict(key=str(key), err=err))
+    return dict(pass_=bool(n and not bad), n=n, max_abs=worst, bad=bad[:20], n_bad=len(bad))
+
+
+def first_nonzero(values, scale):
+    """Review 2026-11-12 §1 (§9-11): the first index whose |value| exceeds 1e-12 of its scale (relative), or None."""
+    for n_, (w_, sc) in enumerate(zip(values, scale)):
+        if _finite(w_) and abs(float(w_)) > 1e-12 * max(abs(float(sc)), 1e-300):
+            return n_
+    return None
 
 
 def dominance(pairs):
@@ -1139,13 +1227,20 @@ def decision_u(st):
         return row("not current", "the binding fails: no current decision; the earlier readings stay historical", "resolve the binding")
     if va.get("I") is False:
         return row("incomplete (I)", "gate I fails: no fine-arm evidence", "resolve gate I")
-    if any(va.get(x_) is False for x_ in ("B", "A")):
-        return row("incomplete", "a validity stage fails", "resolve it")
+    miss = [x_ for x_ in ("B", "A", "I") if va.get(x_) is not True]           # review 2026-11-12 §2: missing validity is not validity
+    if va.get("binding") is not None and va.get("binding") is not True:
+        miss.append("binding")
+    if miss:
+        return row(f"incomplete (validity: {', '.join(miss)})", "a validity stage fails or is unread", "resolve it")
     if "incomplete" in (q_["S_HC"], q_["S_QH"]) or None in (q_["S_HC"], q_["S_QH"]):
         return row("incomplete", "no schedule reading", "resolve the run, acceptance, meter or reader problem")
     ehc, eqh = env.get("S_HC"), env.get("S_QH")
     inner = [nm for nm in ("I_Q", "T_Q") if q_[nm] == "exceeds"]
+    unread = [nm for nm in ("I_Q", "T_Q") if q_[nm] not in ("pass", "exceeds")]
     if q_["S_HC"] == "pass" and q_["S_QH"] == "pass":
+        if unread:
+            return row("pass, inner steps or tolerance unread", f"the schedule screens pass; {', '.join(unread)} unread: the fine-schedule checks "
+                       "are not established", "resolve the unread check first")
         if not inner:
             return row("pass", "the 80-chunk interval passes the coupling screen at C'; C''s inner steps and tolerance pass at Q (a screened "
                        "working configuration, not a qualified one)",
@@ -1184,18 +1279,30 @@ RUNS_ROOT = os.path.realpath(os.path.expanduser("~/parflow-runs"))
 
 
 def inventory(paths):
-    """§9-16: the expected files with their sha256 (a missing file is detected at verification, never skipped)."""
-    return dict(files=z.hash_files([os.path.realpath(p_) for p_ in paths]), at=time.strftime("%Y-%m-%dT%H:%M:%S"))
+    """§9-16, review 2026-11-12 §2: the expected files with their sha256; a file absent when the inventory is made is recorded (None),
+    never skipped, so verification fails on it."""
+    ps = [os.path.realpath(p_) for p_ in paths]
+    have = z.hash_files([p_ for p_ in ps if os.path.isfile(p_)])
+    return dict(files={p_: have.get(p_) for p_ in ps}, at=time.strftime("%Y-%m-%dT%H:%M:%S"))
 
 
 def inventory_verify(inv):
     fs = dict((inv or {}).get("files") or {})
-    missing = sorted(p_ for p_ in fs if not os.path.isfile(p_))
+    missing = sorted(p_ for p_ in fs if fs[p_] is None or not os.path.isfile(p_))
     now = z.hash_files([p_ for p_ in fs if p_ not in missing])
     changed = sorted(p_ for p_, s_ in now.items() if s_ != fs[p_])
     why = (["the inventory is empty"] if not fs else []) + ([f"{len(changed)} changed (first {changed[0]})"] if changed else []) + \
           ([f"{len(missing)} missing (first {missing[0]})"] if missing else [])
     return dict(pass_=not why, why=why, changed=changed, missing=missing, n=len(fs))
+
+
+def reconcile_decision(dec, elig):
+    """Review 2026-11-12 §2: a decision is current only when every eligibility record it depends on reads True (B3, A, I2, N, E); else 'not
+    current', with the decision kept as historical."""
+    bad = sorted(kk for kk, w_ in (elig or {}).items() if w_ is not True)
+    if bad or not elig:
+        return dict(row="not current", reading=f"an eligibility record is not current: {bad}", complete=False, historical=dec, why=bad)
+    return dict(dec or {})
 
 
 def _disk_free_gb(path):
@@ -1232,10 +1339,20 @@ def provenance():
     return p_
 
 
+_ASSERT = re.compile(r"on behalf of '[^']*' \(pid (\d+)\)")
+
+
+def _assertion_for(pid, text):
+    """§8-8: macOS caffeinate runs as a child of the command and asserts "on behalf of" its pid (`pmset -g assertions`)."""
+    pids = [int(x) for x in _ASSERT.findall(text or "")]
+    return dict(asserted=bool(int(pid) in pids), pids=pids[:10])
+
+
 def _caffeinated():
-    """§1: the launcher's caffeinate assertion (the parent process chain), recorded with every launch."""
+    """§1, §8-8: the sleep assertion made on behalf of this process (pmset -g assertions), and the parent process chain."""
     try:
         import subprocess
+        pa = _assertion_for(os.getpid(), subprocess.run(["pmset", "-g", "assertions"], capture_output=True, text=True).stdout)
         pid, chain = os.getpid(), []
         for _ in range(6):
             o_ = subprocess.run(["ps", "-o", "ppid=,command=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
@@ -1246,9 +1363,18 @@ def _caffeinated():
             pid = int(ppid)
             if pid <= 1:
                 break
-        return dict(asserted=any(c_.startswith("caffeinate") for c_ in chain), chain=chain[:6])
+        return dict(asserted=pa["asserted"], assertion_pids=pa["pids"], chain=chain[:6], numpy_config=_numpy_threads(), cpu_count=os.cpu_count())
     except Exception as err:                                       # noqa: BLE001 -- recorded
         return dict(asserted=None, error=repr(err))
+
+
+def _numpy_threads():
+    """Review 2026-11-12 §13: numpy's BLAS build (its thread settings are not otherwise controlled here)."""
+    try:
+        cfg = np.show_config(mode="dicts")
+        return {kk: cfg.get("Build Dependencies", {}).get(kk, {}).get("name") for kk in ("blas", "lapack")}
+    except Exception as err:                                       # noqa: BLE001 -- recorded
+        return dict(error=repr(err))
 
 
 def source_files():
@@ -1617,29 +1743,39 @@ def _geom():
 
 
 def _aggregate_meters(rows, meters):
-    """§8-1: each coupled chunk's two piece meters as one: the per-step arrays concatenated (piece 1's times offset by piece 0's length),
-    the closure maps summed; a chunk with a missing piece meter is None."""
-    out, cur = [], None
+    """§8-1, review 2026-11-12 §5: each coupled chunk's two piece meters as one, by (chunk, piece) identity: the per-step arrays
+    concatenated (piece 1's times offset by piece 0's length), the closure maps summed. A chunk with a missing piece meter stays in place as
+    None. A duplicate, out-of-order or missing piece row is refused."""
+    if len(rows) != len(meters):
+        raise ValueError(f"{len(rows)} piece rows against {len(meters)} piece meters")
+    by, dt0, order = {}, {}, []
     for r_, m_ in zip(rows, meters):
-        if int(r_.get("piece", 0)) == 0:
-            if cur is not None:
-                out.append(cur)
-            cur = None if m_ is None else dict(dt=np.asarray(m_["dt"], float), t=np.asarray(m_["t"], float), cmap=np.asarray(m_["cmap"], float),
-                                               vface=np.asarray(m_["vface"], float), dom={kk: np.asarray(w_, float) for kk, w_ in m_["dom"].items()},
-                                               cls={kk: np.asarray(w_, float) for kk, w_ in m_["cls"].items()}, _off=float(r_["dt"]), _ok=True)
-        else:
-            if cur is None or m_ is None:
-                cur = None
-                continue
-            cur["dt"] = np.concatenate([cur["dt"], np.asarray(m_["dt"], float)])
-            cur["t"] = np.concatenate([cur["t"], np.asarray(m_["t"], float) + cur["_off"]])
-            cur["cmap"] = cur["cmap"] + np.asarray(m_["cmap"], float)
-            cur["vface"] = np.concatenate([cur["vface"], np.asarray(m_["vface"], float)])
-            cur["dom"] = {kk: np.concatenate([w_, np.asarray(m_["dom"][kk], float)]) for kk, w_ in cur["dom"].items()}
-            cur["cls"] = {kk: np.concatenate([w_, np.asarray(m_["cls"][kk], float)]) for kk, w_ in cur["cls"].items()}
-    if cur is not None or (rows and int(rows[-1].get("piece", 0)) == 1):
-        out.append(cur)
-    return [None if x is None else {kk: w_ for kk, w_ in x.items() if not kk.startswith("_")} for x in out]
+        c, p = int(r_["chunk"]), int(r_.get("piece", 0))
+        if (c, p) in by:
+            raise ValueError(f"a duplicate piece ({c}, {p})")
+        if order and (c, p) <= order[-1]:
+            raise ValueError(f"piece ({c}, {p}) out of order")
+        by[(c, p)], order = m_, order + [(c, p)]
+        if p == 0:
+            dt0[c] = float(r_["dt"])
+    chunks = sorted({c for c, _p in by})
+    out = []
+    for c in chunks:
+        if (c, 0) not in by or (c, 1) not in by:
+            raise ValueError(f"chunk {c}: a missing piece row")
+        m0, m1 = by[(c, 0)], by[(c, 1)]
+        if m0 is None or m1 is None:
+            out.append(None)
+            continue
+        out.append(dict(dt=np.concatenate([np.asarray(m0["dt"], float), np.asarray(m1["dt"], float)]),
+                        t=np.concatenate([np.asarray(m0["t"], float), np.asarray(m1["t"], float) + dt0[c]]),
+                        cmap=np.asarray(m0["cmap"], float) + np.asarray(m1["cmap"], float),
+                        vface=np.concatenate([np.asarray(m0["vface"], float), np.asarray(m1["vface"], float)]),
+                        dom={kk: np.concatenate([np.asarray(w_, float), np.asarray(m1["dom"][kk], float)]) for kk, w_ in m0["dom"].items()},
+                        cls={kk: np.concatenate([np.asarray(w_, float), np.asarray(m1["cls"][kk], float)]) for kk, w_ in m0["cls"].items()}))
+    if chunks != list(range(chunks[0], chunks[0] + len(chunks))) if chunks else False:
+        raise ValueError("a missing piece row: the chunks are not contiguous")
+    return out
 
 
 def stage_M(out, arm, log=print, deviation=None, key="M"):
@@ -1717,6 +1853,7 @@ def stage_M(out, arm, log=print, deviation=None, key="M"):
 # ==== §8-7 the no-solve terminal step (wrappers around W4b-2k's readers; W4b-2k's code unchanged) ===================================================
 _TIME = re.compile(r"KINSOL starting step for time\s+(\S+)")
 _FEV = re.compile(r"Func\. Evals\.:\s+(\d+)")
+_ERR = re.compile(r"\berror\b", re.I)
 _K_HISTORY, _K_NORMS_CORE = k.history, k._norms_core
 
 
@@ -1731,10 +1868,12 @@ def history_u(text, last_dt=None):
         return hh
     blk = parts[last]
     its, fev, tm = k._ITS.search(blk), _FEV.search(blk), k._FTOL.search(blk)
+    tol = k._f(tm.group(1)) if tm is not None else None
     ok = bool(not k._NORM.findall(blk) and its is not None and int(its.group(1)) == 0 and fev is not None and int(fev.group(1)) == 0
-              and tm is not None)
+              and tm is not None and _finite(tol) and float(tol) > 0.0
+              and not k._RET.search(blk) and "---KINSOL_" not in blk and not _ERR.search(blk))      # review 2026-11-12 §3: no failure evidence
     if ok and last_dt is not None:
-        ok = bool(_finite(last_dt) and float(last_dt) < y.TIME_EPSILON)
+        ok = bool(_finite(last_dt) and 0.0 < float(last_dt) < y.TIME_EPSILON)
     elif ok:
         t1 = _TIME.search("KINSOL starting step" + blk)
         t0 = _TIME.search("KINSOL starting step" + parts[last - 1]) if last >= 1 else None
@@ -1829,7 +1968,7 @@ def _no_solve_check(wd, md, recs):
             continue
         lb = (pf_logs.step_table(os.path.join(wd, f"{nm}.out.log"))[1] or [None])[-1]
         lr = (pf_logs.step_table(os.path.join(md, f"c{int(kk):04d}", f"{nm}.out.log"))[1] or [None])[-1]
-        ok = bool(_finite(lb) and _finite(lr) and float(lb) < y.TIME_EPSILON and float(lr) < y.TIME_EPSILON)
+        ok = bool(_finite(lb) and _finite(lr) and 0.0 < float(lb) < y.TIME_EPSILON and 0.0 < float(lr) < y.TIME_EPSILON)
         uses.append(dict(k=kk, name=nm, last_dt_booked=lb, last_dt_replay=lr, ok=ok))
         if not ok:
             x["logs"] = dict(x.get("logs") or {}, equal=False, why=["the no-solve rule's step is not below the epsilon"])
@@ -1999,7 +2138,7 @@ def _part_u(out, arm):
     D = _deck_part(out, arm, recs, durs)
     M = _meter_rec(out, arm)                                        # §8-7: M2 where it exists
     V = coupled_valid_u(D, X, M, len(recs))
-    clock = clock_reading_u(arm_chain(arm, durs), recs, z.evaluations(wd, [r_.get("name") for r_ in recs if r_.get("name")]),
+    clock = clock_reading_u(arm_chain(arm, durs), recs, evaluations_u(wd, [r_.get("name") for r_ in recs if r_.get("name")]),
                             (P.get("acc") or {}).get("acceptance"))
     dense = None
     if all(kk in zz.files for kk in j.M43_KEYS):

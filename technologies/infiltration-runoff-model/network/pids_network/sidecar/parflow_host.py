@@ -1057,6 +1057,21 @@ class ParFlowHost:
     _M45_ADD = ("net_top_in", "source_in", "dS", "dPond", "overland_out", "resid", "source_booked", "deviation_in", "dS_ss", "resid_ss",
                 "over_total", "dS_sump_soil")
 
+    @staticmethod
+    def _aggregate_pieces(p0, p1, dt):
+        """§8-1: the coupled row of a two-piece chunk: the additive terms summed; t0 from piece 0 and dt the chunk's; the end state, the
+        terminal face rates (`faces_top`, `faces_col`: rates at the chunk end, not integrals) and the native identity from piece 1; the
+        before-storages from piece 0."""
+        agg = {kk: v_ for kk, v_ in p1.items() if kk not in ("piece", "dry_out_piece")}
+        for f in ParFlowHost._M45_ADD:
+            agg[f] = p0[f] + p1[f]
+        agg["edge_out"] = [float(a_) + float(b_) for a_, b_ in zip(p0["edge_out"], p1["edge_out"])]
+        agg["t0"], agg["dt"], agg["pieces"] = p0["t0"], dt, [p0["name"], p1["name"]]
+        for f in ("store_top_before", "store_col_before"):
+            if f in p0:
+                agg[f] = p0[f]
+        return agg
+
     def _run_split(self, dt, top_flux, sub_source):
         """W4b-2u M45 (prereg 2026-11-12 §2.2, §9-3, §8-1): the chunk as two native runs back to back, the pieces halve([dt]) (n units into
         floor(n/2) and the rest), each from the previous piece's pressure output with the same top flux and source rates, at the whole
@@ -1078,37 +1093,28 @@ class ParFlowHost:
         snap = self.snapshot()
         n_rows0, n_att0, dry0 = len(self.rows), len(self.attempts), self.dry_out
         removed, inflow = np.zeros_like(self.removed), np.zeros_like(self.inflow)
-        try:
+        try:                                              # the pieces, the aggregation and the booking are atomic (review 2026-11-12 §4)
             for i, d in enumerate(pieces):
                 self._run_native(d, top_flux, sub_source, piece=i, h_cap=cap, advance=(i == len(pieces) - 1))
                 removed += self.removed
                 inflow += self.inflow
+            prs = self.rows[n_rows0:]
+            att = self.attempts[n_att0:]
+            if len(prs) != 2 or len(att) != 2:
+                raise RuntimeError(f"M45: {len(prs)} piece rows and {len(att)} attempts for one chunk")
+            for i, r_ in enumerate(prs):
+                r_["piece"], r_["dry_out_piece"] = i, r_["dry_out"]
+            agg = self._aggregate_pieces(prs[0], prs[1], dt)
+            rung = max(a_[1] for a_ in att)
         except BaseException:
-            if len(self.rows) > n_rows0:                  # piece 0 was booked: roll the chunk back before the error goes on
+            if len(self.rows) > n_rows0 or len(self.attempts) > n_att0:   # piece 0 (or both) was booked: roll the chunk back
                 self.restore(snap, reason="m45_partial")
             raise
-        prs = self.rows[n_rows0:]
         del self.rows[n_rows0:]
-        att = self.attempts[n_att0:]
         del self.attempts[n_att0:]
-        for i, r_ in enumerate(prs):
-            r_["piece"], r_["dry_out_piece"] = i, r_["dry_out"]
-        p0, p1 = prs
-        agg = {kk: v_ for kk, v_ in p1.items() if kk not in ("piece", "dry_out_piece")}
-        for f in self._M45_ADD:
-            agg[f] = p0[f] + p1[f]
-        agg["edge_out"] = [float(a_) + float(b_) for a_, b_ in zip(p0["edge_out"], p1["edge_out"])]
-        agg["t0"], agg["dt"], agg["pieces"] = p0["t0"], dt, [p0["name"], p1["name"]]
-        for f in ("store_top_before", "store_col_before"):
-            if f in p0:
-                agg[f] = p0[f]
-        for f in ("faces_top", "faces_col"):
-            if f in p0:
-                agg[f] = {c_: float(p0[f][c_]) + float(p1[f][c_]) for c_ in p0[f]}
         self.removed[:] = removed
         self.inflow[:] = inflow
-        self.dry_out = dry0 + int(p1["dry_out"])
-        rung = max(a_[1] for a_ in att)
+        self.dry_out = dry0 + int(prs[1]["dry_out"])
         self.attempts.append((att[0][0], rung, LADDER_NAMES[rung]))
         self.rows.append(agg)
         self.piece_rows.extend(prs)
