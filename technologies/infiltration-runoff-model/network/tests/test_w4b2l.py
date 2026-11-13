@@ -781,3 +781,60 @@ def test_TI_the_real_archive_closes_on_every_arm_and_the_supplement_hash_is_the_
         A = l_.load_arm(os.path.join(SRC_U, a_), a_, cfg)
         z = l_.z_arm(A, cfg)
         assert z["pass_"] is True and z["z4"]["pass_"] is True and z["z5"]["pass_"] is True, (a_, z["why"])
+
+
+# ==== T21-T23. prereg §11-2 (Arik's call 2026-11-13: "Fix, rerun as attempt 2") =========================================================
+def test_T21_a_file_outside_the_archive_root_is_not_an_input_but_an_unbound_archive_file_still_refuses(monkeypatch, tmp_path, base_src):
+    """§11-2: the read registry binds the files under the archive root only (the parent of the W4b-2u archive, §12-9's archive inputs);
+    a library's own file (here a stand-in outside the root) is not an input. A file inside the root that G did not bind still refuses."""
+    src = _copy(base_src, tmp_path)
+    l_, out = _setup(monkeypatch, tmp_path, src)
+    outside = tmp_path / "system_file.txt"
+    outside.write_text("a library's file")
+    later = os.path.join(src, "created_after_B.txt")
+
+    def obs_open(s_):
+        with open(str(outside)) as f_:
+            f_.read()
+        if os.path.exists(later):
+            with open(later) as f_:
+                f_.read()
+        return obs_fixture(s_)
+    monkeypatch.setattr(l_, "OBS_FN", obs_open)
+    R = _run(l_, out, src, upto="L")
+    assert R["L"]["comparisons"]["L_HC"]["state"] == "read"
+    out2 = str(tmp_path / "w4b2l_b")
+    os.makedirs(out2)
+    l_.make_B_record(out2, dict(all_pass=True, results={}), [str(tmp_path / "closure.py")], l_.read_inventory(src, toy_cfg()), log=quiet)
+    l_.stage_G(out2, src, log=quiet)
+    l_.stage_Z(out2, src, log=quiet)
+    with open(later, "w") as f_:
+        f_.write("an archive file that G never bound")
+    with pytest.raises(SystemExit, match="not bound at G"):
+        l_.stage_L(out2, src, log=quiet)
+
+
+def test_T22_attempt_2_has_its_own_records_and_the_first_attempts_records_do_not_bind(monkeypatch, tmp_path, base_src):
+    l_ = _l()
+    assert l_.STAGE_JSON == dict(B="W4b2l_B2", G="W4b2l_G2", Z="W4b2l_Z2", L="W4b2l_L", S="W4b2l_summary")
+    src = _copy(base_src, tmp_path)
+    monkeypatch.setattr(l_, "CONFIG", toy_cfg())
+    monkeypatch.setattr(l_, "OBS_FN", obs_fixture)
+    monkeypatch.setattr(l_, "SUPPLEMENT_SHA", _supplement(src, l_))
+    out = str(tmp_path / "w4b2l")
+    os.makedirs(out)
+    for nm in ("W4b2l_B", "W4b2l_G", "W4b2l_Z"):                              # the first attempt's records, as they stand in the archive
+        json.dump(dict(all_pass=True, pass_=True, manifest=dict(source={}, inputs={}, git_head="x")), open(os.path.join(out, f"{nm}.json"), "w"))
+    with pytest.raises(SystemExit, match="B has not passed"):
+        l_.stage_G(out, src, log=quiet)
+
+
+def test_T23_a_refused_stage_leaves_a_structured_attempt_record(monkeypatch, tmp_path, base_src):
+    src = _copy(base_src, tmp_path)
+    l_, out = _setup(monkeypatch, tmp_path, src)
+    with pytest.raises(SystemExit, match="L refuses"):
+        l_.run_stage("L", out, src, log=quiet)                              # G has not run: L refuses
+    att = [f_ for f_ in os.listdir(out) if f_.startswith("W4b2l_L_attempt_")]
+    assert len(att) == 1
+    rec = json.load(open(os.path.join(out, att[0])))
+    assert rec["outcome"] == "refused" and "refuses" in rec["error"] and rec["stage"] == "L"

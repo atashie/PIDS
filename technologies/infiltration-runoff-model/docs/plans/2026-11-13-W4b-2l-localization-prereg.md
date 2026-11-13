@@ -305,6 +305,30 @@ boundaries' read flag and reasons; the lists' match; the depth check's pass and 
 and no decision (`read_comparison` and `obs_mapping` do not run). A reader defect that it finds is fixed with a test first, before B. No
 reading uses its output.
 
+**11-2. L refuses on an input that G did not bind: my implementation defect (logged 2026-11-13 after L refused, before any
+continuation; a continuation is a post-failure amendment and waits for Arik's call).**
+- **What ran.** B (12:03–12:05, on AC: 79 tests pass, the manifest clean, 58 source files, 14,489 inputs), G (pass: 32 inputs checked by
+  the supplement's inventory, 14,179 by the directory digests, 277 by B5's manifest; one bound at G only, the supplement itself, which
+  holds no hash of itself and is bound by §12-9's frozen sha256) and Z (all six arms pass Z0–Z3, Z4 and Z5; all seven pairs pass) are
+  written.
+- **What failed.** L refused before it wrote any record: "1 not bound at G (/usr/share/zoneinfo/UTC)". No L output exists, and I read no
+  term and no label.
+- **The cause.** The half-boundary reader imports `parflow.tools.io`. Its `dateutil` dependency opens the system timezone file when it is
+  imported. B's dry read noted R_h's piece-0 files but did not read them, so the import did not happen under its hook. My read registry
+  records every file that any library opens. §12-9 registers the archive inputs only: the arm directories, the W4b-2u records, the
+  meters, and the archive inputs of `_compare` and `_twin_side`.
+- **Arik's call (2026-11-13): "Fix, rerun as attempt 2".** A post-failure amendment of the implementation, not of a registered rule:
+  1. The read registry binds only files under the archive root (the parent directory of the W4b-2u archive, `~/parflow-runs/`), as §12-9
+     registers. A file outside the root that a library opens is not an input. A file inside the root that G did not bind still makes the
+     stage refuse.
+  2. B's dry read reads R_h's piece-0 files through the half-boundary reader, not only notes them.
+  3. A stage that refuses or fails leaves a structured attempt record (`<record>_attempt_<time>.json`, §12-14).
+  4. Attempt 2 writes new records: `W4b2l_B2`, `W4b2l_G2`, `W4b2l_Z2`, then `W4b2l_L` and `W4b2l_summary`. The first attempt's
+     `W4b2l_B`, `W4b2l_G` and `W4b2l_Z` stay in the archive as historical records; no later stage reads them. The refused L's log is
+     kept as `W4b2l_L_attempt1_refused.log`.
+  Tests first: T21 (the root rule, both branches), T22 (attempt 2's records; the first attempt's records do not bind), T23 (the attempt
+  record). The record of the package reports both attempts.
+
 ## 12. Amendments before the build (Codex's prereg review, 2026-11-13)
 
 Codex reviewed this registration at `2a3ec45` (`validation/sanity/W4b-2l_prereg_critical_review__2026-11-13.md`, untracked): "Amend
