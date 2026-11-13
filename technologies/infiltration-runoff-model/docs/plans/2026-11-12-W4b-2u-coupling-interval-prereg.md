@@ -10,7 +10,10 @@ W4b-2i record §9.6 items 3–5; the W4b-2j prereg §5 and Codex's W4b-2j review
 recommendation each, and "proceed" took all four: the restart-only arm R_h always runs; the fine-time (dense) reading is gated; the
 carry rule M41′ (R0) stays unchanged; and the order is this registration, then a Codex review of it, then the build and the runs.
 
-**Status:** FINAL when committed. Deviations go in §8 before the affected gate or reading is evaluated. **Amended 2026-11-12, before
+**Status:** FINAL when committed. Deviations go in §8 before the affected gate or reading is evaluated. **LANDED 2026-11-12** (record
+`validation/sanity/W4b-2u_coupling_interval__2026-11-12.md`): registered "incomplete (I)" (gate I's stream rule, §8-4, my error); post hoc
+after §8-5 and §8-7 (Arik's calls) "too coarse, no trend": S_HC 24.9 b, coupling-led (R_RC 0.033 b), not decreasing at the forcing
+switches and the rain-off; localize first. **Amended 2026-11-12, before
 the build,** on Codex's prereg review (§9): the facts scoped; M44 named as parent-based ceilings; M45's contract and the native check N;
 gate I's exact contract; D's start schema and predecessors; the reader identities and adapters; the dense canonical samples; the margin as
 an empirical envelope, not an attribution; the populations and thresholds of the split and the trend; H − R_h in the boundary diagnostic;
