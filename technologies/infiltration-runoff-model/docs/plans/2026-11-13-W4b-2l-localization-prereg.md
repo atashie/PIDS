@@ -296,7 +296,14 @@ boundaries and the common fine boundaries; the OBS mapping; the predictions. Ari
 
 ## 11. Deviations
 
-(None yet.)
+**11-1. A scratch build check of the real reader paths before B (logged 2026-11-13, before it runs).** The toy archive of the tests cannot
+exercise three real reader paths: W4b-2u's own comparison path for the OBS lists, R_h's real piece-0 output files, and E's real depth
+values. Before B, I run on the real archive, into the session scratchpad (not `~/parflow-runs/w4b2l/`): `load_arm` and `z_arm` on the six
+arms, `pair_check` on the seven comparisons, `half_boundaries`, `obs_lists_real` with `depth_check`, and the comparison of the recomputed
+exceedance summaries with the supplement's. The check prints only completion and gate flags (each arm's Z, Z4 and Z5; each pair; the half
+boundaries' read flag and reasons; the lists' match; the depth check's pass and largest error). It computes no comparison term, no label
+and no decision (`read_comparison` and `obs_mapping` do not run). A reader defect that it finds is fixed with a test first, before B. No
+reading uses its output.
 
 ## 12. Amendments before the build (Codex's prereg review, 2026-11-13)
 
