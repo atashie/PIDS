@@ -10,7 +10,7 @@ untracked) §1–§4 and §12. The W4b-2l prereg §12, whose rules this package 
 into its own build. The order: this registration, then a Codex review of it, then the amendments, the build (tests first), the stages
 B, G, Z, L and S, the record, Codex's landed review, and Arik's call. This package chooses no schedule and no method.
 
-**Status:** FINAL when committed. Deviations go in §12 before the affected gate or reading is evaluated.
+**Status:** FINAL when committed. Deviations go in §12 before the affected gate or reading is evaluated. **Amended 2026-11-13, before the build,** on Codex's prereg review (§13): Z7 checks the interior sample times; the routing inside a chunk from the network's flow laws; the halves on one timestamp (the six odd halves unread); the class identities chunk by chunk, each directional item on its own; the decision renamed "the accounting support for a timing hypothesis", with phases, full denominators and a carry share of 1/3; the dense mapping over the whole dense population; the binding of external inputs, generated records and cross-record digests; the applicability gate Z11; the predictions relabelled.
 
 **Label.** W4b-2p ("the pathway").
 
@@ -28,7 +28,7 @@ and a within-chunk diagnostic. This package does both, and asks:
 
 1. **The interface classes.** 356 of S_HC's 618 OBS exceedances are P (156) and class (iii) (200). W4b-2l did not map them. What do
    these items measure on the represented arms, and which book carries their difference?
-2. **The path inside the chunks.** 69,658 of S_HC's 70,276 exceedances are dense: they are at network samples inside the chunks. Through
+2. **The path inside the chunks.** **[Amended 2026-11-13 by §13-6]** 69,658 of S_HC's 70,276 exceedances are dense: they are at network samples inside the chunks. Through
    which book does the difference pass inside a chunk: the supply, the wall exchange, the routing or the outlet? What does the sump pond
    do inside a chunk, on each arm?
 3. **Do the observables carry the timing?** The extra water of a timing-led supply goes into the storage, the wall exchange or the
@@ -58,7 +58,7 @@ meters), the inputs of W4b-2u's comparison reader that B discovers (§1), and th
 I read these on single arms, with scratch scripts in the session scratchpad (not archived). I computed no difference between arms, no
 fate, no label and no decision term. B's dry run reproduces each fact through the build's own code (§1).
 
-- **F1. The archive** (W4b-2l F1 as amended, and these fields):
+- **F1. The archive** (W4b-2l F1 as amended, and these fields): **[Amended 2026-11-13 by §13-14]**
   - each retained record (`iterates.json`, `retained`) holds per chunk and row `inflow` (m³/d), `E_proposal` (the exchange rate that
     the booked network solve was given), `E`, `accepted` (the solve's exchange total / dt, the archived `exchange_rate`) and `gap_m3`;
   - M43 holds N + 1 network samples per fine chunk (N = 40/m; Q_K 80/m), with `m43_off` the first index of each chunk. C_id, H, R_h, Q
@@ -75,7 +75,7 @@ fate, no label and no decision term. B's dry run reproduces each fact through th
   - the links against `link_vol`: 7.1e-14 m³; the outlet against `outlet_vol`: 6.0e-14 m³;
   - the cap binds on at least one substep in 327 of 1,520 row-chunks on C_id and R_h, 634 of 3,040 on H, and 1,264 of 6,080 on Q, Q_K
     and Q_T.
-- **F4. The first wetting is supply-limited** (C_id only, every chunk read). C_id delivers nothing before chunk 14. In each of chunks
+- **F4. The first wetting is supply-limited** **[Amended 2026-11-13 by §13-8]** (C_id only, every chunk read). C_id delivers nothing before chunk 14. In each of chunks
   14–30 all 19 rows are supplied and the cap binds on all 19 (323 row-chunks). In chunks 31 and 32 it binds on one row each, in chunks
   33–78 on none, and in chunk 79 on two rows. Chunk 30, row 5: I = 0.0245964 m³/d, E_proposal = 0.0248525 m³/d, accepted = 0.0245964
   m³/d, V = 0 at the chunk start. So in the first wetting the wall could take more than arrives, and the exchange equals the available
@@ -95,7 +95,7 @@ fate, no label and no decision term. B's dry run reproduces each fact through th
   storage and sealed is the sealed cells' storage, each from t = 0, with the specific storage. On C_id, P total minus (V + Pend + W) is
   20.31, 20.33, 20.35 and 20.38 L at boundaries 24, 36, 48 and 60. So P includes the waiting water and the water in transit, and its
   difference has no delivery-timing term (§2.6).
-- **F7. Class (iii) on the represented arms** (`w4b2q.common_rep`, `contact_alloc`):
+- **F7. Class (iii) on the represented arms** **[Amended 2026-11-13 by §13-4]** (`w4b2q.common_rep`, `contact_alloc`):
   - iii_out_r = (1 − sh_r) × the contact's gross outflow (`wet_in`) + the liners' outflow (R's (iii) host faces, the meter's
     `cls_iii_out`); iii_in_r = (1 − sh_r) × (`wet_out` + G) + the liners' inflow. On C_id, E's iii_out rows equal this exactly at
     0.1667 d and 0.2916 d;
@@ -108,12 +108,12 @@ fate, no label and no decision term. B's dry run reproduces each fact through th
 - **F9. What W4b-2l already shows** (record §3–§9 and §13): the parent-boundary terms and labels of L_HC, L_QH, L_HR, L_RC and L_QC. For
   example: on L_HC the supply is timing-led at 49 of 49 read boundaries, and the storage is consistent at 31 (at the other 31 of S it is
   below the floor). The parent-boundary clauses of §6 read the same terms, so their outcome is informed (§7).
-- **F10. What I did not read** before this registration: any difference between arms inside a chunk (at a dense sample, a half or a host
+- **F10. What I did not read** **[Amended 2026-11-13 by §13-11]** before this registration: any difference between arms inside a chunk (at a dense sample, a half or a host
   step); any fate of Ex or Out, apart from the signs in W4b-2l's tables; any difference of P or of a class item; the exchange regime of
   any arm except C_id; L_HR's decomposition at the halves.
 - **F11. Inherited facts:** W4b-2l F2–F8 as amended (the drain law, the forcing, the supplement, the endpoints, the floors; no spill, no
   return and no full network on any arm).
-- **F12. Frozen hashes** (sha256), checked by G and by every later stage:
+- **F12. Frozen hashes** **[Amended 2026-11-13 by §13-7]** (sha256), checked by G and by every later stage:
 
   | file | sha256 |
   |---|---|
@@ -124,7 +124,7 @@ fate, no label and no decision term. B's dry run reproduces each fact through th
   | `w4b2l/W4b2l_summary.json` | `f45429fca35de691814228f7e0c766844e72919b04c34a68f6052caed4977f74` |
   | `w4b2l/W4b2l_Z2.json` | `b6760ce899d96ac0f73e365b171ff2a4091d934a8d703e85fe797633a40bdb2a` |
 
-## 1. Stages and order
+## 1. Stages and order **[Amended 2026-11-13 by §13-7, §13-14]**
 
 1. **B** (`W4b2p_B.json`):
    - **The cold discovery.** A fresh interpreter installs the read hook before it imports any project module. It then runs the dry read
@@ -165,7 +165,7 @@ no commit between B and S. A failed stage is followed by a deviation (§12) and 
 W4b-2l §2 as amended by its §12-3, §12-4 and §12-6: Pend, Cap, Del, W, Ex, L and Out per row and in total; the host books; the terms u,
 c, e = −ΔEx, o = −ΔOut, l_r and D; the arrival sources. The code is new (§8.1), but the rules are unchanged.
 
-### 2.2 M46: the network inside a chunk (new)
+### 2.2 M46: the network inside a chunk (new) **[Amended 2026-11-13 by §13-1, §13-2]**
 
 For arm A and fine chunk k, with the M43 samples (t_n, V_n), n = 0, …, N, and the retained record's `inflow` I and `E_proposal` E_p:
 - δt_n = t_{n+1} − t_n;
@@ -178,7 +178,7 @@ For arm A and fine chunk k, with the M43 samples (t_n, V_n), n = 0, …, N, and 
 The routing per substep is defined by the network's identity. It includes the solver's Newton residual and its clip of V at zero. Its
 sums are checked against the chunk's archived links and outlet (Z7).
 
-### 2.3 The supply inside a chunk (new)
+### 2.3 The supply inside a chunk (new) **[Amended 2026-11-13 by §13-8]**
 
 The delivery and the drain are uniform in a chunk (F2, F5). At a time t in fine chunk k, with f = (t − t_k) / dt_k:
 - Del(t) = Del(k) + f · Pend(k); Cap(t) = Cap(k) + f · Pend(k + 1); Pend(t) = (1 − f) · Pend(k) + f · Pend(k + 1);
@@ -186,13 +186,13 @@ The delivery and the drain are uniform in a chunk (F2, F5). At a time t in fine 
 - the sump pond W is known only at each arm's own host step ends (F5). So the supply split u / c is read only where both arms have a host
   state: at the common boundaries, and at L_HR's halves (§2.5).
 
-### 2.4 The host inside a chunk (new; per arm)
+### 2.4 The host inside a chunk (new; per arm) **[Amended 2026-11-13 by §13-10]**
 
 At each host step end τ of arm A, per row: the sump pond W_r(τ) = W_r(k) + Σ `dPond_R`; its rain, run-on and infiltration (F5); the drain
 (−`src_R`); the sump cell's soil storage (`dS_R`, `dSs_R`). The domain books per step: `dom_dS`, `dom_dSs`, `dom_dPond`, `dom_osum`,
 `dom_src`, `dom_rain`. These are per-arm paths, each on its own times. Between two arms they are compared only at common host step ends.
 
-### 2.5 L_HR at the halves, with the network balance (new)
+### 2.5 L_HR at the halves, with the network balance (new) **[Amended 2026-11-13 by §13-3]**
 
 W4b-2l §12-6 read the halves as states only, because the archive has no link or outlet sums per piece. M46 gives them. At parent p:
 - **H** at its fine boundary 2p + 1: the boundary books (§2.1);
@@ -205,7 +205,7 @@ W4b-2l §12-6 read the halves as states only, because the archive has no link or
 
 Then u, c, e, o and l_r, the labels of §4 and the arrival source are read at the half as at a boundary.
 
-### 2.6 The class identities (new)
+### 2.6 The class identities (new) **[Amended 2026-11-13 by §13-4]**
 
 Each OBS family is rebuilt from the books on each arm and compared with E's own value of the item (F8), at every endpoint, row and total:
 - **P:** P_r = V_r + Pend_r + W_r + τ_r, where τ_r is the soil storage change of the sump cell and the sealed cells of row r from
@@ -226,7 +226,7 @@ input is a failure, not a pass.
 
 - **Z0–Z6, Z3′, Z3c, Z4 and Z5:** as W4b-2l §3 with its §12-3 to §12-5, rules and tolerances unchanged. Z4 (scale index 0, no binding
   cap, the capture equal to the sump pond at the chunk start × A, |Sh| ≤ 1e-12 m³) stays an interpretation gate.
-- **Z7, M46** (per arm and fine chunk):
+- **Z7, M46** **[Amended 2026-11-13 by §13-1, §13-2]** (per arm and fine chunk):
   - the samples: exactly N + 1, finite and strictly increasing in time; the first at the chunk start and the last at its end within
     1e-12 d; the first and last V equal `V_seg` at the two boundaries within 1e-15 m³;
   - I equals `removed_prev` / dt from the chunk-start checkpoint within 1e-12 m³ over the chunk; `E_proposal` is present and finite;
@@ -242,7 +242,7 @@ input is a failure, not a pass.
   - on R_h: for each additive field, the two pieces sum to the aggregated chunk.
 - **Z9, the class identities** (per arm and family): each family of §2.6 equals E's value at every endpoint, row and total, within
   1e-12 m³. A family that fails is "unread (identity)" on that arm, and so is every item of that family in a comparison with the arm.
-- **Z10, the halves** (per parent, for L_HR). Each of these conditions is operative: if it fails, that half is "unread (Z10: the
+- **Z10, the halves** **[Amended 2026-11-13 by §13-3]** (per parent, for L_HR). Each of these conditions is operative: if it fails, that half is "unread (Z10: the
   condition)":
   - piece 0's removal equals α · Pend(p + 1) within 1e-12 m³, in total and per row;
   - the M43 sample (p, N/2) exists, is finite, and lies within 0.6 µd of t_p + d0;
@@ -264,7 +264,7 @@ W4b-2l §4.1–§4.3 as amended (§12-1, §12-8, §12-10): the supply label (tim
 row supply label (with routing-led), the storage label (timing-, arrival-, exchange-, outlet- and, on rows, routing-carried),
 storage-consistent, and the arrival source. They are read where their terms exist: at the boundaries, and at L_HR's halves.
 
-### 4.2 The fate (new)
+### 4.2 The fate (new) **[Amended 2026-11-13 by §13-5, §13-9]**
 
 For an observable Q at a reading point, with its supply D (in total D = ΔDel; on row r D_r = ΔDel_r + l_r):
 - **"below the floor"** if |ΔQ| < the floor;
@@ -274,7 +274,7 @@ For an observable Q at a reading point, with its supply D (in total D = ΔDel; o
 The observables are V, Ex and Out in total, and V_r and Ex_r per row. For Ex and Out, ΔQ is X's cumulative loss minus Y's: "fed" means
 that the arm with more supply also lost more. On V, "fed" is W4b-2l's "storage-consistent".
 
-### 4.3 The exchange regime (new)
+### 4.3 The exchange regime (new) **[Amended 2026-11-13 by §13-9]**
 
 On each arm, Ex = Ex^cap + Ex^law: the sums over the substeps where the cap binds on that arm and row, and over the others (§2.2). For a
 comparison, ΔEx = ΔEx^cap + ΔEx^law exactly. The label of ΔEx:
@@ -286,17 +286,17 @@ comparison, ΔEx = ΔEx^cap + ΔEx^law exactly. The label of ΔEx:
 The record adds the count of row-substeps where the two arms' regimes differ. A supply-limited exchange takes the water that arrives.
 A law-led exchange follows the contact law, from the depth and the host's far pressure.
 
-### 4.4 The fill-water label of P (new)
+### 4.4 The fill-water label of P (new) **[Amended 2026-11-13 by §13-10]**
 
 With ΔP_r = c_r + l_r + e_r + o_r + Δτ_r (§2.6), on the same dominance rule (3|x| ≥ 2Σ|terms| and x · ΔP > 0): **"arrival-",
 "routing-", "exchange-", "outlet-"** or **"cell-storage-carried"**; else "mixed"; "below the floor" if |ΔP| < the floor.
 
-### 4.5 The in-chunk storage label (new)
+### 4.5 The in-chunk storage label (new) **[Amended 2026-11-13 by §13-9]**
 
 At a sample inside a chunk, ΔV = D + e + o (and + l_r on a row), with D undivided. On the same dominance rule: **"supply-carried",
 "exchange-carried", "outlet-carried"** or, on a row, **"routing-carried"**; else "mixed"; "below the floor".
 
-### 4.6 The OBS mapping, completed
+### 4.6 The OBS mapping, completed **[Amended 2026-11-13 by §13-4]**
 
 W4b-2l §4.5 and §12-8, extended to every family. L recomputes the exceedance lists of S_HC and S_QH through W4b-2u's own comparison path.
 The lists must equal the supplement's summaries and be unique, else the mapping is "unread (lists)". Each item gets its key, its family,
@@ -312,27 +312,27 @@ its identity's terms at its endpoint, and a label:
 Each item's b stays in the item's own unit (m³ for volumes, mm for depth). The floor is in L. The two are never compared. Each unmapped item
 is named with its reason.
 
-### 4.7 The dense mapping (new)
+### 4.7 The dense mapping (new) **[Amended 2026-11-13 by §13-6]**
 
 For each dense exceedance of S_HC and S_QH (a V_F or depth row at a canonical sample): the M46 terms at that sample (row r: D_r, e_r,
 l_r, and o on row 18), §4.5's label and the fate of V_r. The dense values of W4b-2u's comparison path must equal M46's V at the sample
 within 1e-15 m³, else that list is "unread (dense values)". Depth rows take the V_F row's labels when W4b-2l §12-8's depth relation holds
 on the dense values within 1e-9 mm.
 
-### 4.8 The windows, completed
+### 4.8 The windows, completed **[Amended 2026-11-13 by §13-9]**
 
 For each window and comparison (W4b-2l §12-2): the trajectory of every term through every common sample in the window (parent, fine,
 half and dense), with the rows; the extrema with their samples; the entry and exit inventories; the increments; and the window
 recomposition |ΔV − (D + e + o)| ≤ 2e-10 m³ at every sample, recorded. Where the supply split is read, the trajectory includes u, c and
 the arrival terms.
 
-### 4.9 The host path inside the chunks (reported, per arm)
+### 4.9 The host path inside the chunks (reported, per arm) **[Amended 2026-11-13 by §13-10]**
 
 In the first-wetting chunks (13–30), in the windows, and in the chunks that end at a named peak (43, 47 and 59): per host step and row,
 W_r, the rain, the run-on, the infiltration, the drain and the sump cell's soil storage, each arm on its own times. Between arms, only at
 the common host step ends.
 
-### 4.10 The quantities that are not available (stated in the record)
+### 4.10 The quantities that are not available (stated in the record) **[Amended 2026-11-13 by §13-2, §13-10]**
 
 - W at common times inside a chunk on L_HC, L_QH, L_RC and L_QC: the host step ends of the arms differ (F5). So the supply split u / c
   inside a chunk is read only at L_HR's halves.
@@ -342,7 +342,7 @@ the common host step ends.
 - The host's exchange source is uniform in a chunk at the chunk's `accepted` rate. Where the cap binds, the network's exchange inside the
   chunk is not uniform. The two agree at the chunk end only.
 
-## 5. The populations (registered exactly)
+## 5. The populations (registered exactly) **[Amended 2026-11-13 by §13-5, §13-9]**
 
 - **S**, the constant-rain boundary set: the 62 boundaries 1–72 without 32–33, 62–65 and 68–71 (W4b-2l §12-2).
 - **C_S**, the constant-rain chunks: the parent chunks p with p ∈ S ∪ {0} and p + 1 ∈ S. These are 0–30, 34–60 and 66: **59 chunks**.
@@ -361,7 +361,7 @@ the common host step ends.
   (S ∩ 50–72: 50–61, 66, 67 and 72).
 - A clause needs at least 10 read units (boundaries, halves or chunks). Otherwise it is "unread (too few)".
 
-## 6. The decision table (S)
+## 6. The decision table (S) **[Amended 2026-11-13 by §13-5]**
 
 ### 6.1 The clauses
 
@@ -396,7 +396,7 @@ Each share clause needs at least 10 read units (§5).
   findings (R); the unavailable quantities (§4.10).
 - **The carried fields** of §11.
 
-### 6.4 The next step for each decision (Arik's call; this package chooses none)
+### 6.4 The next step for each decision (Arik's call; this package chooses none) **[Amended 2026-11-13 by §13-5]**
 
 - **"Eligible":** the registration of a timing-intervention test at C's cadence, against H and against C (for example, the capture
   delivered inside its own chunk). It must meet the W4b-2u record §11.6: the time ownership, the conservative booking, a capture known
@@ -412,7 +412,7 @@ Each share clause needs at least 10 read units (§5).
 not an intervention result, and it does not show that a timing method improves the named observables (Codex's W4b-2l review §12). The
 shares are descriptive counts over correlated samples. The chunk clauses count chunks, not samples, to limit this.
 
-## 7. Predictions (registered; separate from the readings)
+## 7. Predictions (registered; separate from the readings) **[Amended 2026-11-13 by §13-11]**
 
 Each prediction is scored by its clauses. A clause whose gate or population is not read is "unscored", not a miss. An observed gate
 failure is a miss of the prediction about that gate, and the clauses that depend on it are unscored.
@@ -436,7 +436,7 @@ failure is a miss of the prediction about that gate, and the clauses that depend
 
 ## 8. The build
 
-### 8.1 W4b-2l's defects (record §13.3; Codex's review §1–§4, §7, §8, §10, §11), fixed in this build
+### 8.1 W4b-2l's defects (record §13.3; Codex's review §1–§4, §7, §8, §10, §11), fixed in this build **[Amended 2026-11-13 by §13-12]**
 
 | W4b-2l defect | this build's rule | test |
 |---|---|---|
@@ -458,7 +458,7 @@ failure is a miss of the prediction about that gate, and the clauses that depend
 The pure functions of `w4b2l.py` that Codex's review reproduced (the terms, the labels and the dominance rule) are imported unchanged.
 Its configuration, binding, half-boundary, completeness and stage code is not used.
 
-### 8.2 The tests (written before the code)
+### 8.2 The tests (written before the code) **[Amended 2026-11-13 by §13-12]**
 
 The tests use toy archives with the real schema (W4b-2l's `toy_arm` and `make_src`, extended with retained records, M43 samples built
 by the solver's rule, a per-step meter, a pieces meter and E-like items). They run the complete stage paths (B's discovery where it
@@ -502,7 +502,7 @@ applies, G, Z, L and S), except where a test names a unit.
 - **TI (the real archive, read only, all six arms):** Z0–Z10 pass; the closures of F3, F5 and F7; W4b-2u's comparison reader reproduces
   the supplement's summaries; the dense values equal M46's V.
 
-### 8.3 The required-output inventory (what S checks by content)
+### 8.3 The required-output inventory (what S checks by content) **[Amended 2026-11-13 by §13-13]**
 
 | output | required content |
 |---|---|
@@ -561,3 +561,271 @@ Arik decides the next package (§6.4).
 ## 12. Deviations
 
 None yet.
+
+## 13. Amendments before the build (Codex's prereg review, 2026-11-13)
+
+Codex reviewed this registration at `542542c` (`validation/sanity/W4b-2p_prereg_critical_review__2026-11-13.md`, untracked, sha256
+`bc84796f6a8431d7b1c63041811ef4c2a81c04c86ffddbc2e219cef2202be481`): **"Amend before building."** The central exchange rebuild reproduces
+on all six arms (capped row-chunks 327, 634, 327, 1,264, 1,264 and 1,264; exchange within 1.84e-18 m³), and so do F4–F6, the frozen hashes
+and the populations. Each amendment below is registered before any build. The original text stays, with dated markers. Where an amendment
+and the original text differ, the amendment governs. The review's diagnostics are information that I read before these amendments (§13-11).
+
+### 13-1 Z7 checks the interior sample times (review 1)
+
+- Z7 adds: every interior sample time follows the booked substep schedule. t_n equals t_k plus the solver's accumulated steps of
+  dt_k / N (the last step truncated) within 1e-12 d, as W4b-2u's strict M43 check (`w4b2u.py:849`). The retained record of chunk k has
+  `k`, `t` and `dt` equal to the coupled chunk's within 1e-12 d. Matched samples of two arms lie within 1e-6 d (§13-14).
+- A changed `E_proposal` that stays above the available water on every substep where the cap binds changes no book of M46: the exchange
+  there is the available water. Such a change cannot be detected by a closure, and it does not need to be. On the rows where the cap
+  never binds, Z7 adds |E_proposal − `accepted`| ≤ 1e-12 m³/d; on the other rows, E_proposal ≥ `accepted`. T1 is narrowed to these cases.
+
+### 13-2 The routing inside a chunk from the network's flow laws (review 2)
+
+- **The routing book** inside a chunk is the network's own flow laws, evaluated at the archived end state of each substep: the solver's
+  step is backward Euler, so its links and outlet use the head at the step's end (`solver.py:149`, `:165`). δlink_n and δOut_n are those
+  rates at V_{n+1} × δt_n, from the network that the W4b ladder builds for these arms (the builder used is named in the record and is in
+  B's closure). This needs zero clip and no full segment: each retained record's clip volume (`wl.books.clip`) is zero, and Z5 holds.
+- The routing of §2.2 by the identity is kept as a second book, and **the numerical residual** ε_n = δR_n − (the algebraic net routing)
+  is reported per substep and row.
+- Z7 adds: the algebraic links and outlet sum to `link_vol` and `outlet_vol` per chunk within 1e-12 m³ (review diagnostic: 3.0e-17
+  m³); the largest |prefix of ε| ≤ 1e-12 m³ (review diagnostic: 7.1e-14 m³). If a chunk fails, its routing inside the chunk is "unread
+  (flow laws)". §4.10's statement that the substep links and outlet are unavailable apart from the identity is withdrawn.
+
+### 13-3 The halves: one timestamp (review 3)
+
+- **All half books use one time, t_h = t_p + d0** (H's boundary 2p + 1 and the end of R_h's piece 0). R_h's network books at t_h come
+  from M46 only when t_h is an M43 sample: that is, when ΔK_p is even in µd, so that the sample (p, N/2) is at t_h within 1e-12 d.
+- ΔK_p is odd on parents 74–79. Those six halves are **"unread (odd half: no common time)"**. All 59 halves of C_S are even. §2.5's
+  offset rule and its slope estimate are withdrawn (an estimate is not a bound).
+- With f = d0 / ΔK_p = 1/2: Del, Cap and Pend at t_h by §2.3; W at t_h from both sources (agreement within 1e-12 m³: review diagnostic
+  1.09e-19 m³); the host books from piece 0's rows.
+- Z10 adds, each operative: H's boundary 2p + 1 at t_h within 1e-12 d; piece 0's identity and duration (d0 µd); the host-state prefixes at
+  the half (the cumulative Σ(`dS` + `dS_ss`) of piece 0 against the storage change from the chunk-start checkpoint to piece 0's output
+  state, within 1e-10 m³); the row and total recomposition at the half (Z6's storage and arrival-source identities, ≤ 2e-10 m³).
+- **The exchange timing discrepancy** at the half, δX = Ex_network(t_h) − X_host(t_h) per arm, is reported. It is not a term of either
+  identity: e uses the network's Ex, and the arrival source uses the host's books only. (Review diagnostic on R_h: −7.37e-7 m³ at parent
+  31 and +6.14e-5 m³ at parent 79.)
+
+### 13-4 The class identities, chunk by chunk, and each directional item on its own (review 4)
+
+- F7 and §2.6 are corrected. The share varies by chunk, so the allocation is made before the sum:
+  - iii_out_r = Σ_k (1 − sh_k,r) `wet_in`_k,r + Σ_k (the liners' outflow)_k,r;
+  - iii_in_r = Σ_k (1 − sh_k,r) (`wet_out` + G)_k,r + Σ_k (the liners' inflow)_k,r;
+  - ii_out_r = Σ_k sh_k,r `wet_in`_k,r + Σ_k (the top cells' x-face outflow)_k,r; ii_in_r = Σ_k sh_k,r (`wet_out` + G)_k,r + Σ_k (the top
+    cells' x-face inflow)_k,r.
+- F7's "the liners carry at most 9.8e-20 m³" is wrong for the inflow. On C_id the cumulative liners' outflow is about 1.7e-18 m³, but
+  their inflow is 3.58e-5 m³ (0.036 L) (review diagnostic).
+- **Each directional item is mapped on its own signed difference.** For iii_out, iii_in, iii_net, ii_out, ii_in, ii_net, iv_out, iv_in,
+  iv_net and X_c: the item's difference is split into its own components (the contact part, the host-face part and, for iv and X_c, the
+  outlet), each with its difference. The item's label is the dominant component (3|x| ≥ 2Σ|components| with sign agreement), else
+  "mixed", and "below the floor" if |Δitem| < the floor. Its fate is read on its own difference against D (§13-5). The fate of Ex is not
+  assigned to iii_in, iii_out or iii_net, and the fate of Out is not assigned to iv_in. §4.6's "exchange share not dominant" rule is
+  withdrawn.
+- X_c gets its full gross-out decomposition: the contact's gross outflow (Σ `wet_in`), the host faces' outflows ((ii), (iii) liners,
+  (iv)) and Out.
+
+### 13-5 The decision: explicit denominators, phases, a carry share, and an honest name (review 5)
+
+§6.1 and §6.2 are replaced. The review showed that, among the above-floor parent boundaries, every observable's "fed" share is already
+100 % from W4b-2l's terms (L_HC: V 31, Ex 49, Out 14 fed; 31, 13 and 48 below the floor of 62), and that a fed outlet clause could pass
+with 48 of 62 boundaries showing no detectable outlet difference.
+
+- **The name:** S writes **"the accounting support for a timing hypothesis"**: "supported", "not supported under this rule (the failing
+  clauses)", "not read (the clauses)", "incomplete (the missing or corrupt evidence)", "not current (binding)" or "not run".
+- **The carry test** at a unit (a boundary, a half or a sample), with D the supply (§13-9): if |D| < the floor, the unit is "undefined
+  (supply below the floor)". Else the observable Q **carries** the supply when ΔQ · D > 0 and ΔQ / D ≥ 1/3. The signed share
+  s_Q = ΔQ / D is reported at every unit. For Ex and Out, ΔQ is the loss difference.
+- **A chunk carries** when at least 2/3 of its 39 parent-interior samples carry. The 39 samples are the full denominator: undefined and
+  below-floor samples count against.
+- **The phases and their registered carriers** (the phases come from W4b-2l's record §3; they and their carriers are informed by it). Each
+  phase uses its full population. A chunk belongs to the phase of its end boundary:
+
+  | phase | boundaries (count) | chunks (count) | carriers |
+  |---|---|---|---|
+  | the first wetting (FW) | 14–31 (18) | 13–30 (18) | the wall exchange Ex |
+  | the filling | 34–49 (16) | 34–48 (15) | the storage V and the wall exchange Ex |
+  | the outlet phase | 50–61, 66, 67, 72 (15) | 49–60, 66 (13) | the outlet Out |
+
+  The other S boundaries (1–13) and C_S chunks (0–12) hold no delivery on C_id. They are reported, in no clause.
+- **The clauses** (each on its full population):
+
+  | clause | read on | rule |
+  |---|---|---|
+  | **E1** | all | B and G pass; Z0–Z8, Z10 on the 59 halves of C_S, and Z11 (§13-8) pass on every arm and pair, Z3c and Z6 included (operative, not only recorded); the required-output inventory (§8.3, §13-13) is complete by content |
+  | **E2** | C_id, H | Z4 holds on both |
+  | **E3** | L_HC, boundaries | in each phase, the supply is timing-led at ≥ 2/3 of the phase's boundaries; the total timing-led at 44 and at 48 |
+  | **E4** | L_HR, halves | in each phase, the supply is timing-led at ≥ 2/3 of the halves of the phase's chunks |
+  | **E5** | L_HC | in each phase, each carrier carries at ≥ 2/3 of the phase's boundaries and at ≥ 2/3 of its chunks; in FW, the difference of Ex is carried by capped substeps (§13-9) at ≥ 2/3 of the FW boundaries |
+  | **E6** | L_HC, peaks | row 18 fed at 44 and at 48 (row supply D_18, §13-9), its share reported; Out carries at 60 |
+  | **E7** | L_QH | E3 (with its total at 60 in place of 44 and 48), E5 and Out carries at 60 |
+  | **E8** | L_RC | as the original E9 |
+
+- **The precedence:** "not run"; "not current (binding)"; "incomplete" (missing or corrupt required evidence: E1); "not supported under this
+  rule" (a clause evaluated and failing); "not read" (a clause whose population cannot be evaluated); else "supported". Every unread or
+  failing clause is reported, whichever row matches.
+- **What it means:** "supported" says that, in each phase, the books hold a third or more of a timing-led supply difference in the
+  registered carrier, with its sign. It is an accounting consistency, not an intervention result. A timing-intervention registration can
+  follow on Arik's call; this package does not establish its efficacy. "Not supported" names the phase and the carrier where the carry
+  test fails; it does not show that the timing does not reach there (for example, an opposed storage can follow increased losses).
+  §6.4's "eligible" wording and its next steps are replaced by these.
+
+### 13-6 The dense mapping covers the whole dense population (review 6)
+
+- The dense exceedances are not all inside the chunks. Through the real comparison reader (review diagnostic):
+
+  | dense exceedances | S_HC | S_QH |
+  |---|---|---|
+  | V_F rows | 32,264 | 26,187 |
+  | depth rows | 33,659 | 28,132 |
+  | V_F totals | 1,845 | 1,389 |
+  | depth means | 1,890 | 1,467 |
+  | total | 69,658 | 57,175 |
+  | of which at parent endpoints | 1,769 | 1,462 |
+
+  The questions' "inside the chunks" is corrected to "at the dense samples, 1,769 of them at parent boundaries".
+- §4.7 maps every item: rows, totals and means, with its canonical key, the endpoint keys kept. The 3,120 parent-interior sample locations
+  per comparison are a different population from the dense exceedances.
+- `_compare`'s dense values are differences. The check compares the volume difference with M46's ΔV in m³ within 1e-15 m³, and the depth
+  difference with ΔV converted by the registered relation (W4b-2l §12-8) within 1e-9 mm.
+
+### 13-7 The binding: external inputs, generated records and cross-record digests (review 7)
+
+- **Files outside the archive root.** B lists every file opened outside the root, in classes: the repository's files (each must be in
+  B's source closure, clean in git, or B fails); the Python environment (the interpreter and its packages, bound by B's environment
+  record of versions); and named operating-system files (`/usr/share/zoneinfo/*`, `/System/*`, `/Library/*`, `/dev/*`), exempt by
+  name. Any other file outside the root fails B.
+- **Generated predecessor records.** The stage records of this package (`W4b2p_*.json`, their attempt records and junit files under
+  `~/parflow-runs/w4b2p/`) are declared paths. A later stage admits them by this declaration, not by B's inventory, and binds each by
+  its sha256 when it reads it. B does not list its own record.
+- **Cross-record digests.** Each record holds the digests of the records it read. S checks that the digests of B, G and Z held in L, of B
+  and G held in Z, and of B held in G equal the sha256 of the records that S itself reads. A mismatch makes S "incomplete (binding)".
+- **The hook** is a `sys.addaudithook` handler for the `open` event, so `builtins.open`, `io.open`, `os.open`, `numpy.load` and the pfb
+  reader are all seen. T17 tests each of these. A symbolic link anywhere in an input's path (a leaf or an ancestor) fails G.
+- **F12 is extended** with the W4b-2l conduct and binding records that S carries, and with the review documents:
+
+  | file | sha256 |
+  |---|---|
+  | `w4b2l/W4b2l_B2.json` | `e1aca5808daf0d7e377c4a2a1575dd0673784def3ac0b9e3914b1bb690187c18` |
+  | `w4b2l/W4b2l_G2.json` | `266e488f18ffb08d847941cd2cb9145566f3bc26e7208992ed7d45c1212ca545` |
+  | `w4b2l/W4b2l_B.json` | `e63dcdd27f581d74c3fd4617ec97d12483c001801425ff02fa6886966df066a9` |
+  | `w4b2l/W4b2l_G.json` | `40f4f944868dc7b8daa03f0439069fd556c777845422d66282ad123129bec7df` |
+  | `w4b2l/W4b2l_Z.json` | `7255ace0e9fbcae44918ac8bd222c62ddaa086ea30bb09faa87c59c33d7915af` |
+  | `w4b2l/W4b2l_L_attempt1_refused.log` | `25e59c4dc893c62a6b3393958474b4fb59bbe13cd71ac8fac40033e67a1e0847` |
+  | `validation/sanity/W4b-2l_critical_review__2026-11-13.md` (untracked) | `c2f6a9def41920ee686fb2e0b1e005d3f132680eca6a76de14180627dafbad39` |
+  | `validation/sanity/W4b-2l_prereg_critical_review__2026-11-13.md` (untracked) | `8eb7dab5162186b2129a0a5f60e1f43b1a115d12e0eb2a90faf8c5228d5e9d08` |
+  | `validation/sanity/W4b-2p_prereg_critical_review__2026-11-13.md` (untracked) | `bc84796f6a8431d7b1c63041811ef4c2a81c04c86ffddbc2e219cef2202be481` |
+
+  The W4b-2l prereg and record are tracked files in B's closure. A file bound at G only stays "bound at G only"; it is never called
+  historically verified.
+
+### 13-8 The applicability of the supply inside a chunk (review 8)
+
+- **Z11, applicability** (per arm): the ladder's `drain_q_hat_weight` = 0; the feedback's `on_limit` = "flag" and no `hold_rate` halving
+  (so no `hold_carry`); no supply term; the retained `inflow` × dt equals the chunk-start checkpoint's `removed_prev` within 1e-15 m³
+  (review diagnostic: 5.4e-20 m³); no feedback halving on any retained chunk; Z5. If Z11 fails on an arm, §2.3 and §13-3 are unread on
+  that arm. Z5's exclusion of spill and return stays: neither is added to the network books.
+- §2.3's formulas are an ownership convention (uniform booked rates), not a measurement of parcel transit or of the pond's depletion.
+- "Supply-limited" means limited by the substep's starting storage plus its prescribed inflow. It excludes the routed inflow of the same
+  step. (Review diagnostic: on C_id the cap binds on all 12,920 row-substeps of chunks 14–30.)
+
+### 13-9 The label definitions, completed (review 9)
+
+- **The names.** D = ΔDel in total. On a row, **D_r = Δdel_r + l_r** (W4b-2l's row supply, with Δdel_r = ΔDel_r the delivery alone). The
+  fate and the carry test of a row use D_r. §4.5's and §4.7's row terms are Δdel_r, l_r, e_r and o (row 18): routing is never added
+  twice.
+- **The regime split** is renamed: "the difference carried by capped substeps" (ΔEx^cap) and "by uncapped substeps" (ΔEx^unc). The
+  uncapped rate is the frozen chunk proposal, not a contact-law evaluation inside the chunk. The labels are "capped-carried",
+  "uncapped-carried", "mixed" and "below the floor". The regime of a row on a canonical interval (p, j − 1 → j) is "capped" if the cap
+  binds on any of its substeps there. The mismatch count is over rows and canonical intervals.
+- **The parent-interior samples** n = 1, …, 39 include fine boundaries: n = 20 on H; n = 10, 20 and 30 on Q, Q_K and Q_T. Q_K's sample
+  (p, 2n) matches Q's (p, n) (W4b-2u's alignment).
+- **The chunk states** for an observable: "carries", "opposed" (≥ 2/3 of its 39 samples opposed: ΔQ · D < 0 with |ΔQ| and |D| at least
+  the floor), "below the floor" (≥ 2/3), "undefined" (≥ 2/3), else "mixed".
+- **The windows:** the row recomposition includes the routing; both the storage and, where the split is read, the arrival-source
+  recompositions are recorded; the trajectories are given both as cumulative values and as increments since the window's entry.
+
+### 13-10 P, the host path and the unavailable quantities (review 10)
+
+- "P has no u term" means an explicit algebraic cancellation, not an absence of timing sensitivity: c, l, e, o and τ can all respond to
+  the cadence.
+- The comparison of the rebuilt P and class values with E is a regression and mapping check. It is not an independent physical validation:
+  E was produced from the same definitions and books. (Review diagnostic: with the chunkwise allocation, P, the (ii)/(iii)/(iv)
+  directional values and X_c reproduce E exactly on all six arms.)
+- `dS_R` and `dSs_R` cover R's row (the top cell and the sealed cells), not the sump cell alone. §2.4 and §4.9 report them as R's storage.
+- §4.10 is narrowed: what is not available is a common host state at a generic dense time. Available exceptions: L_QH has common host
+  states at H's 161 fine boundaries; C_id and H share host step ends in ten parents (F5), where W and the host books are compared (not the
+  network books, which are at the M43 samples); the outlet is on row 18 only; the substep routing comes from the flow laws (§13-2).
+- §4.9's chunks are parent chunks; on each refined arm they cover the fine chunks p·m, …, p·m + m − 1.
+
+### 13-11 F10, the information read before the amendments, and the predictions (review 11)
+
+- **F10 is narrowed.** My scratch scripts computed and displayed single-arm quantities only: the closures, the cap counts on all six arms
+  (single-arm regime information), C_id's chunk regimes, the meter closures, and C_id's P and class identities. I computed no difference
+  between two arms. No scratch transcript is archived, so this cannot be verified independently.
+- **Read before these amendments: the review's diagnostics**, among them: the parent-boundary fate counts of §13-5; L_HC's interior chunk
+  fates (V fed at 28 of 28 readable chunks, Ex 46 of 46, Out 12 of 12; 31, 13 and 47 of 59 below the floor); the dense composition of
+  §13-6; the half-74 discrepancy; the algebraic flux closures. The predictions below are labelled with this.
+- **§7 is replaced:**
+
+  | | prediction | clauses | dependencies | novelty |
+  |---|---|---|---|---|
+  | **P1** | the gates pass | each of Z0–Z8, Z11 per arm and Z3c, Z6 per pair; Z4's scale, cap, capture-against-W and Sh per arm; Z10 on the 74 even halves; the six odd halves unread | none | a reproduction (F3, F5, F7 and the review's diagnostics on all six arms) |
+  | **P2** | R reproduces W4b-2l | the terms and the labels of each of the five comparisons | Z0–Z6 on the arms | a reproduction |
+  | **P3** | E3 holds | the share in each phase; 44; 48 | Z0–Z6, Z11 on C_id and H | a reproduction (49 of 49 timing-led covers every phase boundary) |
+  | **P4** | E4 holds | the share in each phase | Z7, Z8, Z10, Z11 on H and R_h | new (u > 0 at the halves is informed by W4b-2l's P7) |
+  | **P5** | E5 holds in FW | Ex at the boundaries; Ex in the chunks; the capped-carried share | Z0–Z7, Z11 on C_id and H | the boundaries are informed (−e/u between 0.94 and 1.01); the chunk shares are new; the capped share is informed (F4) |
+  | **P6** | E5 holds in the filling | V and Ex at the boundaries; V and Ex in the chunks | as P5 | informed at 44 and 48 (shares 0.63/0.37 and 0.57/0.43); the rest new; the signs informed by the review |
+  | **P7** | E5 holds in the outlet phase | Out at the boundaries; Out in the chunks | as P5 | informed at 60 (share 0.54); the rest new |
+  | **P8** | E6 holds | row 18 at 44; at 48; Out at 60 | as P5 | informed |
+  | **P9** | E7 holds on L_QH | each sub-clause | Z0–Z7, Z11 on H and Q | the supply is a reproduction; the carry shares are new |
+  | **P10** | E8 holds | the parents; the samples | Z0–Z7 on C_id and R_h | the parents are a reproduction; the samples new |
+  | **P11** | the decision reads "supported" | the row | P1–P10 and E1's content | follows |
+  | **P12** | at ≥ 2/3 of S_HC's P items above the floor, the fill-water label is exchange-, outlet- or routing-carried | the share | Z9 on C_id and H | new |
+  | **P13** | at ≥ 2/3 of S_HC's dense exceedances, V's fate at the sample is "fed" (|D| ≥ the floor) | the share | Z7 on C_id and H; the dense values | the signs are informed by the review's chunk fates |
+
+  The original P11 (an opposed storage in a window) is already established by W4b-2l's boundaries 64, 70 and 75. It is withdrawn as a
+  prediction and kept as a reported qualifier. The original P14 is part of P1.
+
+### 13-12 The tests: unit, schema-contract and real-reader integration tests named apart (review 12)
+
+- **This amendment relaxes an inherited promise, and says so.** W4b-2l §12-12 promised complete stage paths with no mocked reader. W4b-2u's
+  OBS reader cannot run on a toy archive (it reads ParFlow logs, decks, meter records and the comparison context). So the toy-archive
+  stage-path tests (G, Z, L, S) replace that one reader with a fixture, and a schema-contract test checks the fixture's records against
+  the real reader's output keys and types. The real reader runs in the integration tests TI, on all six arms.
+- **Real-reader failure propagation (TI-F),** on the real archive with in-memory changes only: one exceedance removed from the real
+  reader's output gives "unread (lists)"; one dense value changed gives "unread (dense values)"; one interior M43 sample moved by 8.68 µd
+  gives a Z7 failure.
+- **Added cases:** an interior timestamp moved with the chunk closure unchanged; a changed proposal that stays capped (no book changes, and
+  none is flagged); varying shares and a nonzero inward liner flow; a gross item whose sign differs from the net; an odd half; dense
+  totals, means and endpoint keys; each denominator rule, with undefined and below-floor samples in a chunk; a generated predecessor
+  admitted by its declaration; a cross-record digest disagreement.
+- TI asserts the registered tolerances only. If TI fails before B, it is a finding and a deviation; no gate is loosened to pass it.
+
+### 13-13 The output and state contract, completed (review 13)
+
+- §8.3 adds: L_KQ's and L_TQ's books (unlabelled); S's parent-interval increments and the share of intervals where δu and δc are both
+  below the floor (W4b-2l §12-2); the capture split; each arm's capped and uncapped exchange books and the mismatch counts; the carry
+  shares s_Q; the phase table of §13-5; the prediction scores. P has no fate: §6.3's pathway table reports P's fill-water label only.
+- E1 requires Z3c and Z6 to pass on every pair, not only to be recorded.
+- **The states:** missing or corrupt required evidence gives "incomplete"; a clause whose population cannot be evaluated gives "not
+  read"; an evaluated clause that fails gives "not supported under this rule".
+- **Z9 is not part of E1.** A Z9 failure makes that family's items "unmapped (identity)" and is a P1 miss. The inventory requires every
+  OBS item to be mapped or named with a reason; the record reports the mapped share, and does not call the localization complete when
+  items stay unmapped.
+
+### 13-14 The details (review 14)
+
+- F1: `gap_m3` is a chunk scalar, not per row; the archived `exchange_rate` is the sum over the rows of `accepted`.
+- F1: Q − C_id matched by the canonical identity within 0.6 µd gives 3,159 samples, not 3,148, and the largest offset is 0.75 µd. Matched
+  samples use W4b-2u's convention: |t_X − t_Y| ≤ 1e-6 d (`TIME_TOL_D`), on the stored floating values.
+- B and every refusal before a stage starts (a preflight refusal) also write the start and end times and a structured attempt record.
+- **The power and the assertion control the launch.** Each stage reads the power source and its caffeinate assertion when it starts. If the
+  source is not "AC Power", is unknown, or no assertion holds for its process, the stage refuses with an attempt record, unless a logged
+  deviation with Arik's authorization names that launch.
+- B's hashes before and after its tests show an unchanged closure at the two ends only. They do not prove that no transient edit occurred;
+  the no-edit rule (§1) is separate conduct.
+
+### 13-15 The order
+
+This amended registration (committed) → the build (the tests of §8.2 and §13-12 first, then the code) → B → G → Z → L → S → the record →
+Codex's landed review → Arik's call.
