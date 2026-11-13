@@ -942,7 +942,7 @@ def test_U13_the_order_fresh_directories_and_no_second_launch(tmp_path, monkeypa
         u.stage_A(out, log=quiet)
     with pytest.raises(SystemExit, match="B"):
         u.stage_run(out, "Cid", log=quiet)
-    I._jw(out, "W4b2u_B4", dict(all_pass=True))
+    I._jw(out, "W4b2u_B5", dict(all_pass=True))
     with pytest.raises(SystemExit, match="A"):
         u.stage_run(out, "Cid", log=quiet)
     with pytest.raises(SystemExit, match="A"):
@@ -972,7 +972,7 @@ def test_U13_the_order_fresh_directories_and_no_second_launch(tmp_path, monkeypa
     with pytest.raises(SystemExit, match="gate I2"):
         u.stage_run(out, "H", log=quiet)
     o2 = str(tmp_path / "o2")
-    for key, rec in (("W4b2u_B4", dict(all_pass=True)), ("W4b2u_A", dict(pass_=True)), ("W4b2u_I2", dict(pass_=True))):
+    for key, rec in (("W4b2u_B5", dict(all_pass=True)), ("W4b2u_A", dict(pass_=True)), ("W4b2u_I2", dict(pass_=True))):
         I._jw(o2, key, rec)
     with pytest.raises(SystemExit, match="N"):
         u.stage_run(o2, "Rh", log=quiet)                                                     # R_h waits for N
@@ -984,7 +984,7 @@ def test_U13_the_order_fresh_directories_and_no_second_launch(tmp_path, monkeypa
     assert launched == ["Cid", "H", "Rh"]
     # I needs C_id and its meter; E needs every launched run ended and every run with an endpoint metered
     o3 = str(tmp_path / "o3")
-    I._jw(o3, "W4b2u_B4", dict(all_pass=True))
+    I._jw(o3, "W4b2u_B5", dict(all_pass=True))
     with pytest.raises(SystemExit, match="has not run"):
         u.stage_I(o3, log=quiet)
     I._jw(o3, "W4b2u_Cid", dict(reached=[0.083328]))
@@ -1005,7 +1005,7 @@ def test_U14_the_power_gate_main_the_disk_check_and_the_binding(tmp_path, monkey
     with pytest.raises(SystemExit, match="AC"):
         u.stage_B(str(tmp_path / "b"), log=quiet)
     out = str(tmp_path / "o")
-    for key, rec in (("W4b2u_B4", dict(all_pass=True)), ("W4b2u_A", dict(pass_=True))):
+    for key, rec in (("W4b2u_B5", dict(all_pass=True)), ("W4b2u_A", dict(pass_=True))):
         I._jw(out, key, rec)
     monkeypatch.setattr(u, "_require_manifest", lambda out_, stage: dict(pass_=True))
     monkeypatch.setattr(u, "_call_gate_now", lambda arm: dict(pass_=True, why=[], expected={}))
@@ -1021,7 +1021,7 @@ def test_U14_the_power_gate_main_the_disk_check_and_the_binding(tmp_path, monkey
     monkeypatch.setattr(u, "power", lambda: dict(source="AC", text="AC", at="t"))
     monkeypatch.setattr(u, "_disk_ok", lambda out_: dict(pass_=False, free_gb=12.0))
     o2 = str(tmp_path / "o2")
-    for key, rec in (("W4b2u_B4", dict(all_pass=True)), ("W4b2u_A", dict(pass_=True))):
+    for key, rec in (("W4b2u_B5", dict(all_pass=True)), ("W4b2u_A", dict(pass_=True))):
         I._jw(o2, key, rec)
     with pytest.raises(SystemExit, match="disk"):
         u.stage_run(o2, "Cid", log=quiet)
@@ -1119,7 +1119,7 @@ def test_U16_the_meter_deadlines_and_R_hs_pieces_are_metered_and_aggregated(tmp_
     monkeypatch.setattr(k, "replay_set", rs)
     monkeypatch.setattr(u, "_geom", lambda: (None, None))
     out = str(tmp_path / "o")
-    I._jw(out, "W4b2u_B4", dict(all_pass=True))
+    I._jw(out, "W4b2u_B5", dict(all_pass=True))
     I._jw(out, "W4b2u_Q", dict(reached=[0.003472, 0.006944]))
     _syn_npz(os.path.join(out, "Q"))
     u.stage_M(out, "Q", log=quiet)
@@ -1208,7 +1208,7 @@ def test_U18_B2_needs_B_and_unchanged_shared_code_and_I2_needs_the_registered_I(
     with pytest.raises(SystemExit, match="shared"):
         u.stage_B(out, log=quiet, key="B2")
     assert not os.path.exists(os.path.join(out, "W4b2u_B2.json"))
-    I._jw(out, "W4b2u_B4", dict(all_pass=True))
+    I._jw(out, "W4b2u_B5", dict(all_pass=True))
     with pytest.raises(SystemExit, match="registered I"):
         u.stage_I(out, log=quiet, key="I2")
     assert u.STAGE_JSON["I2"] == "W4b2u_I2" and u.STAGE_JSON["B2"] == "W4b2u_B2"
@@ -1287,7 +1287,7 @@ def test_U21_M2_needs_the_registered_meter_a_fresh_directory_and_E_reads_it(tmp_
     monkeypatch.setattr(u, "power", lambda: dict(source="AC", text="AC", at="t"))
     monkeypatch.setattr(u, "_require_manifest", lambda out_, stage: dict(pass_=True))
     out = str(tmp_path / "o")
-    I._jw(out, "W4b2u_B4", dict(all_pass=True))
+    I._jw(out, "W4b2u_B5", dict(all_pass=True))
     I._jw(out, "W4b2u_Q", dict(reached=[0.374982]))
     with pytest.raises(SystemExit, match="registered meter"):
         u.stage_M(out, "Q", log=quiet, key="M2")
@@ -1436,17 +1436,18 @@ def test_U30_the_supplements_time_local_envelope_ratios_by_observable_and_the_de
     assert rel == 2                                                                           # relative 1e-12, not absolute
 
 
-def test_U31_B4_runs_every_suite_and_the_review_stage_needs_B4_and_E(tmp_path, monkeypatch):
+def test_U31_B4_and_B5_run_every_suite_and_the_review_stage_needs_B5_and_E(tmp_path, monkeypatch):
     u = _u()
-    assert u.B_KEY == "B4" and u.STAGE_JSON["B4"] == "W4b2u_B4" and u.STAGE_JSON["review"] == "W4b2u_review"
-    assert [x[0] for x in u._b_jobs("B4")] == ["U", "network", "cases"] and [x[0] for x in u._b_jobs("B")] == ["U", "network", "cases"]
+    assert u.B_KEY == "B5" and u.STAGE_JSON["B5"] == "W4b2u_B5" and u.STAGE_JSON["B4"] == "W4b2u_B4" and u.STAGE_JSON["review"] == "W4b2u_review"
+    assert all([x[0] for x in u._b_jobs(k_)] == ["U", "network", "cases"] for k_ in ("B", "B4", "B5"))
     assert [x[0] for x in u._b_jobs("B3")] == ["U"]
+    assert "§8-9" in u.POST_HOC_9 and "§8-9" in u.REVIEW_LABEL                               # §8-9: B5 = B4 rerun, the review labelled
     out = str(tmp_path / "o")
     os.makedirs(out)
-    I._jw(out, "W4b2u_B3", dict(all_pass=True))
-    with pytest.raises(SystemExit, match="B4 has not passed"):
+    I._jw(out, "W4b2u_B4", dict(all_pass=False))                                              # §8-9: the failed B4 does not gate
+    with pytest.raises(SystemExit, match="B5 has not passed"):
         u.stage_review(out, log=quiet)
-    I._jw(out, "W4b2u_B4", dict(all_pass=True))
+    I._jw(out, "W4b2u_B5", dict(all_pass=True))
     with pytest.raises(SystemExit, match="E has not run"):
         u.stage_review(out, log=quiet)
     d = tmp_path / "dd"
