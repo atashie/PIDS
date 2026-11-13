@@ -86,8 +86,10 @@ CHANGE = dict(Cid="H32' through M44 at m = 1 (chunk_controls equal to H32''s own
               QT="Q with host_tol_factor 0.0001")
 H32P_CALL_SHA = z.H32P_CALL_SHA
 STAGE_JSON = dict(B="W4b2u_B", A="W4b2u_A", N="W4b2u_N", I="W4b2u_I", E="W4b2u_E", summary="W4b2u_gates", B2="W4b2u_B2", I2="W4b2u_I2",
-                  B3="W4b2u_B3", B4="W4b2u_B4", review="W4b2u_review", **{a_: f"W4b2u_{a_}" for a_ in ARMS})
-B_KEY, I_KEY = "B4", "I2"                                          # the landed-review integration binds to B4; the fine arms followed I2
+                  B3="W4b2u_B3", B4="W4b2u_B4", B5="W4b2u_B5", review="W4b2u_review", **{a_: f"W4b2u_{a_}" for a_ in ARMS})
+B_KEY, I_KEY = "B5", "I2"                                          # §8-9: the landed-review integration binds to B5 (B4 rerun); the fine arms followed I2
+POST_HOC_9 = "the landed-review integration; §8-9: B4 rerun unchanged from a clean tree (B4 failed its manifest on my edit of the prereg)"
+REVIEW_LABEL = "after the post-failure amendments §8-5 and §8-7, and the landed-review supplement (bound to B5 after §8-9)"
 POST_HOC_7 = ("§8-7: the KINSOL parser's no-solve terminal-step rule and R_h's float aggregation, after the fine arms' meters (a post hoc "
               "reading after a post-failure amendment, Arik's call)")
 POST_HOC = ("§8-5: gate I's stream rule corrected after I (the stream header's 'created' timestamp exempt); a post hoc reading beside the "
@@ -1482,10 +1484,10 @@ def _need_pass(out, key, label):
 
 # ==== the stages ==========================================================================================================================
 def _b_jobs(key):
-    """B and B4 (the shared host changed in the landed-review integration) run every suite; B2 and B3 the test files only."""
+    """B, B4 (the shared host changed in the landed-review integration) and B5 (§8-9) run every suite; B2 and B3 the test files only."""
     net_dir = os.path.join(REPO, "network")
     jobs = [("U", net_dir, list(TESTS))]
-    if key in ("B", "B4"):
+    if key in ("B", "B4", "B5"):
         jobs += [("network", net_dir, ["tests", "--ignore=tests/test_w4b2u.py"] + [f"--ignore={t_}" for t_ in TESTS[1:]]), ("cases", HERE, ["."])]
     return jobs
 
@@ -1551,7 +1553,7 @@ def stage_B(out, log=print, deviation=None, key="B"):
         err = repr(e_)
     rec = dict(prereg=PREREG, power=pw, power_end=power(), provenance=prov, wall_s=time.perf_counter() - t0, results=res, tests_pass=tests_pass,
                manifest=mf, manifest_error=err, all_pass=bool(tests_pass and mf and mf.get("pass_")), stage=key, shared_since_B=shared,
-               post_hoc=(POST_HOC if key == "B2" else (POST_HOC_7 if key == "B3" else ("the landed-review integration" if key == "B4" else None))))
+               post_hoc=(POST_HOC if key == "B2" else (POST_HOC_7 if key == "B3" else ("the landed-review integration" if key == "B4" else (POST_HOC_9 if key == "B5" else None)))))
     _save(out, STAGE_JSON[key], rec)
     log(f"  {key}: tests {tests_pass}; manifest {(mf or {}).get('pass_')} ({(mf or {}).get('n_source')} source, {(mf or {}).get('n_comparators')} "
         f"comparator files; {(mf or {}).get('why')}; {err}); all pass {rec['all_pass']}; {rec['wall_s']:.0f} s")
@@ -2803,7 +2805,7 @@ def stage_review(out, log=print):
         m40 = i.m40_check(p_["X"].get("M40"), i.M40_PER_CHUNK * len(arm_schedule(a_, durs)))
         if not m40.get("pass_"):
             audits.append(f"{a_}: M40")
-    keys = ["B", "B2", "B3", "B4", "A", "N", "I", "I2", "E", "summary"] + list(ARMS)
+    keys = ["B", "B2", "B3", "B4", "B5", "A", "N", "I", "I2", "E", "summary"] + list(ARMS)
     expected = [os.path.join(out, f"{STAGE_JSON[x]}.json") for x in keys]
     expected += [os.path.join(out, f"{_m_key(a_)}.json") for a_ in ARMS] + [os.path.join(out, f"{_m2_key(a_)}.json") for a_ in ("Q", "QT", "Rh")]
     expected += [os.path.join(out, f"M_{a_}_meter.npz") for a_ in ARMS] + [os.path.join(out, f"M2_{a_}_meter.npz") for a_ in ("Q", "QT", "Rh")]
@@ -2817,14 +2819,14 @@ def stage_review(out, log=print):
     if not ivv["pass_"]:
         audits.append(f"the binding: {ivv['why'][:2]}")
     rec_of = lambda x: fl._load_json(out, STAGE_JSON[x]) or {}                # noqa: E731
-    elig = dict(B4=rec_of("B4").get("all_pass") is True, A=rec_of("A").get("pass_") is True, I2=rec_of("I2").get("pass_") is True,
+    elig = dict(B5=rec_of(B_KEY).get("all_pass") is True, A=rec_of("A").get("pass_") is True, I2=rec_of("I2").get("pass_") is True,
                 N=rec_of("N").get("pass_") is True, E=bool(E), binding=bool(ivv["pass_"]))
-    st = dict(validity=dict(binding=elig["binding"], B=elig["B4"], A=elig["A"], N=elig["N"], I=elig["I2"]),
+    st = dict(validity=dict(binding=elig["binding"], B=elig["B5"], A=elig["A"], N=elig["N"], I=elig["I2"]),
               complete={a_: bool(parts[a_]["complete"]) if a_ in parts else False for a_ in ARMS},
               **{nm: C[nm]["state"] for nm in COMPARISONS}, env={nm: (env.get(nm) or {}).get("reading") for nm in ("S_HC", "S_QH")},
               trend=pkg_trend, dominance=pkg_dom, audits=audits)
     dec = reconcile_decision(decision_u(st), elig)
-    dec["label"] = "after the post-failure amendments §8-5 and §8-7, and the landed-review supplement"
+    dec["label"] = REVIEW_LABEL
     ev = _evidence(out)
     ev_reg = dict(P1=ev["P1"], P2=ev["P2"], P3=ev["P3"])
     reg = {pid_: (score_P(pid_, ev_reg[pid_]) if pid_ in ev_reg else dict(claim=PREDICTIONS[pid_], clauses={}, hit=None,
@@ -2854,14 +2856,14 @@ def stage_review(out, log=print):
 # ==== the command line ===============================================================================================================================
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--stage", required=True, choices=["B", "B2", "B3", "B4", "A", "N", "M", "M2", "I", "I2", "E", "summary", "review"] + list(ARMS))
+    ap.add_argument("--stage", required=True, choices=["B", "B2", "B3", "B4", "B5", "A", "N", "M", "M2", "I", "I2", "E", "summary", "review"] + list(ARMS))
     ap.add_argument("--arm", choices=list(ARMS))
     ap.add_argument("--out", default=OUT)
     ap.add_argument("--battery-deviation", default=None)
     a = ap.parse_args()
     out = os.path.expanduser(a.out)
     dev = a.battery_deviation
-    if a.stage in ("B", "B2", "B3", "B4"):
+    if a.stage in ("B", "B2", "B3", "B4", "B5"):
         stage_B(out, deviation=dev, key=a.stage)
     elif a.stage == "review":
         stage_review(out)
