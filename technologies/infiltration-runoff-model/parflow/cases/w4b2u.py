@@ -86,8 +86,8 @@ CHANGE = dict(Cid="H32' through M44 at m = 1 (chunk_controls equal to H32''s own
               QT="Q with host_tol_factor 0.0001")
 H32P_CALL_SHA = z.H32P_CALL_SHA
 STAGE_JSON = dict(B="W4b2u_B", A="W4b2u_A", N="W4b2u_N", I="W4b2u_I", E="W4b2u_E", summary="W4b2u_gates", B2="W4b2u_B2", I2="W4b2u_I2",
-                  B3="W4b2u_B3", **{a_: f"W4b2u_{a_}" for a_ in ARMS})
-B_KEY, I_KEY = "B3", "I2"                                          # §8-5, §8-7: every stage after B3 binds to B3; the fine arms followed I2
+                  B3="W4b2u_B3", B4="W4b2u_B4", review="W4b2u_review", **{a_: f"W4b2u_{a_}" for a_ in ARMS})
+B_KEY, I_KEY = "B4", "I2"                                          # the landed-review integration binds to B4; the fine arms followed I2
 POST_HOC_7 = ("§8-7: the KINSOL parser's no-solve terminal-step rule and R_h's float aggregation, after the fine arms' meters (a post hoc "
               "reading after a post-failure amendment, Arik's call)")
 POST_HOC = ("§8-5: gate I's stream rule corrected after I (the stream header's 'created' timestamp exempt); a post hoc reading beside the "
@@ -1481,6 +1481,15 @@ def _need_pass(out, key, label):
 
 
 # ==== the stages ==========================================================================================================================
+def _b_jobs(key):
+    """B and B4 (the shared host changed in the landed-review integration) run every suite; B2 and B3 the test files only."""
+    net_dir = os.path.join(REPO, "network")
+    jobs = [("U", net_dir, list(TESTS))]
+    if key in ("B", "B4"):
+        jobs += [("network", net_dir, ["tests", "--ignore=tests/test_w4b2u.py"] + [f"--ignore={t_}" for t_ in TESTS[1:]]), ("cases", HERE, ["."])]
+    return jobs
+
+
 def stage_B(out, log=print, deviation=None, key="B"):
     """§2.6: the test files and the network and cases suites (shared code changed: coupler, host, w4b_ladder); then the manifest.
     §8-5: B2 runs the test files only, after checking that the shared run path is unchanged since B (B's suite results stand)."""
@@ -1516,9 +1525,7 @@ def stage_B(out, log=print, deviation=None, key="B"):
         counts = {x: sum(1 for w_ in cases.values() if w_ == x) for x in ("passed", "failed", "skipped")}
         return key_, dict(returncode=p_.returncode, counts=counts, failed=[x for x, w_ in cases.items() if w_ == "failed"], tail=p_.stdout.splitlines()[-3:],
                           cases=(cases if key_ == "U" else None), wall_s=time.perf_counter() - t0)
-    jobs = [("U", net_dir, list(TESTS))]
-    if key == "B":
-        jobs += [("network", net_dir, ["tests", "--ignore=tests/test_w4b2u.py"] + [f"--ignore={t_}" for t_ in TESTS[1:]]), ("cases", HERE, ["."])]
+    jobs = _b_jobs(key)
     with cf.ThreadPoolExecutor(max_workers=len(jobs)) as ex:
         res = dict(f_.result() for f_ in [ex.submit(suite, *jb) for jb in jobs])
     for x, w_ in res.items():
@@ -1544,7 +1551,7 @@ def stage_B(out, log=print, deviation=None, key="B"):
         err = repr(e_)
     rec = dict(prereg=PREREG, power=pw, power_end=power(), provenance=prov, wall_s=time.perf_counter() - t0, results=res, tests_pass=tests_pass,
                manifest=mf, manifest_error=err, all_pass=bool(tests_pass and mf and mf.get("pass_")), stage=key, shared_since_B=shared,
-               post_hoc=(POST_HOC if key == "B2" else (POST_HOC_7 if key == "B3" else None)))
+               post_hoc=(POST_HOC if key == "B2" else (POST_HOC_7 if key == "B3" else ("the landed-review integration" if key == "B4" else None))))
     _save(out, STAGE_JSON[key], rec)
     log(f"  {key}: tests {tests_pass}; manifest {(mf or {}).get('pass_')} ({(mf or {}).get('n_source')} source, {(mf or {}).get('n_comparators')} "
         f"comparator files; {(mf or {}).get('why')}; {err}); all pass {rec['all_pass']}; {rec['wall_s']:.0f} s")
@@ -2520,18 +2527,344 @@ def stage_summary(out, log=print):
     log(f"  summary: {', '.join(f'{pid} {x['hit']}' for pid, x in P.items())}; decision {dec.get('row')}")
 
 
+
+# ==== the landed review (validation/sanity/W4b-2u_critical_review__2026-11-12.md): the archive-reading supplement ==========================
+def dir_digest(d):
+    """Review 2026-11-12 §2: a directory's file count, bytes and combined sha256 (every regular file, by relative path and content)."""
+    fs = sorted(os.path.join(dp, f_) for dp, _dn, fn in os.walk(d) for f_ in fn
+                if os.path.isfile(os.path.join(dp, f_)) and not os.path.islink(os.path.join(dp, f_)))
+    hs = z.hash_files(fs)
+    hh = hashlib.sha256()
+    for f_ in fs:
+        hh.update(f"{os.path.relpath(f_, d)} {hs[f_]}\n".encode())
+    return dict(n=len(fs), bytes=int(sum(os.path.getsize(f_) for f_ in fs)), sha256=hh.hexdigest())
+
+
+def _rh_piece_evs(wd, durs):
+    """§3.3: R_h's evaluations (booked and discarded), each with its two accepted pieces' source data, lengths and the chunk's length."""
+    decks = {os.path.basename(p_)[:-len(".pfidb")]: p_ for p_ in glob.glob(os.path.join(wd, "c*p*.pfidb"))}
+    acc = {}
+    for nm in decks:
+        p_ = native_name(nm)
+        if p_ is None or p_["piece"] is None:
+            continue
+        key = (p_["chunk"], p_["rej"], p_["piece"])
+        if key not in acc or (p_["rung"], p_["m"]) > acc[key][0]:
+            acc[key] = ((p_["rung"], p_["m"]), nm)
+    evs = []
+    for (c, rej) in sorted({(c, r_) for c, r_, _p in acc}):
+        n0, n1 = (acc.get((c, rej, 0)) or (None, None))[1], (acc.get((c, rej, 1)) or (None, None))[1]
+        if n0 is None or n1 is None:
+            continue                                             # a stalled piece 0 has no piece 1 (atomic): not an evaluation pair
+        d0, d1 = (pf_logs.read_pfidb(decks[n_]) for n_ in (n0, n1))
+        f_ = lambda db: (open(os.path.join(wd, db[EVAP[0]]), "rb").read()                # noqa: E731
+                         if EVAP[0] in db and os.path.exists(os.path.join(wd, db[EVAP[0]])) else None)
+        evs.append(dict(ev=(c, rej), f0=f_(d0), f1=f_(d1), d0=y.units(float(d0[STOP])), d1=y.units(float(d1[STOP])), dt=y.units(durs[c]),
+                        no_source=(EVAP[0] not in d0 and EVAP[0] not in d1), ic1_ok=(d1.get(IC_F) == f"{n0}.out.press.00001.pfb")))
+    return evs
+
+
+def _diag_values(ck, zz, rows, i, cfg):
+    """§9-11 at one coarse boundary of one run: the checkpoint's host state and totals, the pending, and the cumulative books from the
+    coupled series and the ledger rows up to coupled chunk i."""
+    hs = ck["host"]
+    S = np.asarray(hs["satur"], float) if hs.get("satur") is not None else None
+    t = np.asarray(zz["times"], float)
+    dt = np.diff(t)[:i]
+    return dict(press=np.asarray(hs["press"], float), satur=S, storage_L=(None if S is None else 1000.0 * float(ph.storage_of(cfg, S))),
+                pond_L=1000.0 * float(cfg.area) * float(sum(float(np.asarray(hs["pond"], float)[c_]) for c_ in cfg.sump_cells)),
+                pending_L=1000.0 * float(sum(ck["removed_prev"].values())), source_total_L=1000.0 * float(hs["source_total"]),
+                source_booked_L=1000.0 * float(hs["source_booked"]), runoff_L=1000.0 * float(hs["runoff_out"]),
+                resid_ss_cum_L=1000.0 * float(sum(float(r_["resid_ss"]) for r_ in rows[:i])),
+                outlet_cum_L=1000.0 * float(np.asarray(zz["outlet_vol"], float)[1:i + 1].sum()),
+                spill_cum_L=1000.0 * float(np.asarray(zz["spill"], float)[1:i + 1].sum()),
+                inflow_cum_L=1000.0 * float(np.asarray(zz["network_inflow"], float)[1:i + 1].sum()),
+                exchange_cum_L=1000.0 * float((np.asarray(zz["exchange_rate"], float)[1:i + 1] * dt).sum()),
+                return_cum_L=1000.0 * float((np.asarray(zz["return_seg"], float)[1:i + 1].sum(axis=1) * dt).sum()))
+
+
+_DQ = ("storage_L", "pond_L", "pending_L", "source_total_L", "source_booked_L", "runoff_L", "resid_ss_cum_L", "outlet_cum_L", "spill_cum_L",
+       "inflow_cum_L", "exchange_cum_L", "return_cum_L")
+
+
+def _boundary_ext(out, arms, cfg):
+    """Review 2026-11-12 §1, §12: every §9-11 quantity at the 81 coarse boundaries for the five pairs, with the relative first-nonzero;
+    H's half boundaries against R_h's booked piece-0 outputs (pressure, saturation, sump pond, the host totals)."""
+    import w4b1dd_diag as dd
+    from parflow.tools.io import read_pfb
+    Z = {a_: np.load(os.path.join(out, a_, "coupled.npz"), allow_pickle=True) for a_ in arms}
+    RW = {a_: json.loads(str(Z[a_]["rows"])) for a_ in arms}
+    res = {}
+    for x, y_ in (("H", "Cid"), ("Rh", "Cid"), ("H", "Rh"), ("Q", "H"), ("Q", "Cid")):
+        if x not in arms or y_ not in arms:
+            res[f"{x}-{y_}"] = dict(read=False, why="an arm did not run")
+            continue
+        per = []
+        try:
+            for p_ in range(81):
+                vx = _diag_values(dd.load_ck(_ck_path(out, x, p_)), Z[x], RW[x], p_ * SPLIT[x], cfg)
+                vy = _diag_values(dd.load_ck(_ck_path(out, y_, p_)), Z[y_], RW[y_], p_ * SPLIT[y_], cfg)
+                d_ = {qq: vx[qq] - vy[qq] for qq in _DQ if vx[qq] is not None and vy[qq] is not None}
+                d_["press_max_m"] = float(np.max(np.abs(vx["press"] - vy["press"])))
+                d_["sump_press_max_m"] = float(max(np.max(np.abs(vx["press"][:, jj, ii] - vy["press"][:, jj, ii])) for jj, ii in cfg.sump_cells))
+                d_["satur_max"] = (None if vx["satur"] is None or vy["satur"] is None else float(np.max(np.abs(vx["satur"] - vy["satur"]))))
+                d_["_scale"] = {qq: max(abs(vx[qq]), abs(vy[qq])) for qq in _DQ if vx[qq] is not None and vy[qq] is not None}
+                per.append(d_)
+        except Exception as err:                                   # noqa: BLE001 -- recorded: unread
+            res[f"{x}-{y_}"] = dict(read=False, why=repr(err), n=len(per))
+            continue
+        summ = {}
+        for qq in list(_DQ) + ["press_max_m", "sump_press_max_m", "satur_max"]:
+            vals = [d_.get(qq) for d_ in per]
+            ok = [(n_, w_) for n_, w_ in enumerate(vals) if w_ is not None]
+            if not ok:
+                continue
+            n_max = max(ok, key=lambda t_: abs(t_[1]))[0]
+            sc = [(d_.get("_scale") or {}).get(qq, 1.0) for d_ in per] if qq in _DQ else [1.0] * len(per)
+            summ[qq] = dict(max_abs=float(abs(vals[n_max])), at=n_max, signed_at_max=float(vals[n_max]),
+                            first_nonzero=first_nonzero([w_ if w_ is not None else 0.0 for w_ in vals], sc))
+        res[f"{x}-{y_}"] = dict(read=True, summary=summ,
+                                rows_72_77=[{kk: w_ for kk, w_ in d_.items() if kk != "_scale"} for n_, d_ in enumerate(per) if 72 <= n_ <= 77])
+    half = []
+    if "H" in arms and "Rh" in arms:
+        try:
+            pr = json.loads(str(Z["Rh"]["piece_rows"]))
+            for p_ in range(80):
+                p0 = [x for x in pr if int(x["chunk"]) == p_ and int(x["piece"]) == 0][0]
+                upto = [x for x in pr if (int(x["chunk"]), int(x["piece"])) <= (p_, 0)]
+                ckh = dd.load_ck(os.path.join(out, "H", "checkpoints", f"c{2 * p_ + 2:04d}.npz"))
+                P = np.asarray(read_pfb(os.path.join(out, "Rh", f"{p0['name']}.out.press.00001.pfb")), float)
+                sp_ = os.path.join(out, "Rh", f"{p0['name']}.out.satur.00001.pfb")
+                Sa = np.asarray(read_pfb(sp_), float) if os.path.exists(sp_) else None
+                hh = ckh["host"]
+                pond_h = 1000.0 * cfg.area * sum(float(np.asarray(hh["pond"], float)[c_]) for c_ in cfg.sump_cells)
+                pond_r = 1000.0 * cfg.area * sum(max(float(P[-1][c_]), 0.0) for c_ in cfg.sump_cells)
+                half.append(dict(parent=p_, press_max_m=float(np.max(np.abs(np.asarray(hh["press"], float) - P))),
+                                 satur_max=(None if Sa is None or hh.get("satur") is None else float(np.max(np.abs(np.asarray(hh["satur"], float) - Sa)))),
+                                 pond_L=pond_h - pond_r,
+                                 source_total_L=1000.0 * (float(hh["source_total"]) - float(sum(float(x["source_in"]) for x in upto))),
+                                 runoff_L=1000.0 * (float(hh["runoff_out"]) - float(sum(float(x["overland_out"]) for x in upto)))))
+        except Exception as err:                                   # noqa: BLE001 -- recorded
+            half.append(dict(error=repr(err)))
+    ok_h = [x for x in half if "error" not in x]
+    res["half_H-Rh"] = dict(n=len(ok_h), read=bool(len(ok_h) == 80), errors=[x for x in half if "error" in x][:3],
+                            max={qq: float(max((abs(x[qq]) for x in ok_h if x.get(qq) is not None), default=0.0))
+                                 for qq in ("press_max_m", "satur_max", "pond_L", "source_total_L", "runoff_L")},
+                            rows=ok_h)
+    return res
+
+
+def _loc_sources(C, dkp, dkk):
+    """§9-9's time-local envelope: the four checks' |d|/b by (observable, row, window): OBS windows are the endpoints, dense windows the
+    K_fo parent chunks."""
+    E2 = json.load(open(os.path.join(SRC_Z, "W4b2z_E2.json")))
+    EK = json.load(open(os.path.join(SRC_Z, "W4b2z_EK.json")))
+    dense = lambda vals: [(o_, r_, ("p", key[0]), abs(d_) / b_) for (o_, r_, key), (d_, b_) in (vals or {}).items() if b_]     # noqa: E731
+    return dict(Kp=_obs_rows(E2["screen"]["rows"]) + dense(dkp), Kpp=_obs_rows(EK["screen"]["rows"]) + dense(dkk),
+                IQ=_obs_rows(C["I_Q"].get("rows")) + dense(C["I_Q"].get("dense_values")),
+                TQ=_obs_rows(C["T_Q"].get("rows")) + dense(C["T_Q"].get("dense_values")))
+
+
+def _window(x):
+    return ("p", int(x["id"][0])) if x["part"] == "dense" else str(x["t"])
+
+
+def _exceed_summary(c_):
+    """From the complete exceedance list: counts, extrema, parents and time ranges, rows by observable (review 2026-11-12 §7)."""
+    ex = c_.get("exceed") or []
+    out = dict(n=len(ex), obs=sum(1 for x in ex if x["part"] == "obs"), dense=sum(1 for x in ex if x["part"] == "dense"))
+    dn = [x for x in ex if x["part"] == "dense"]
+    if dn:
+        byp = {}
+        for x in dn:
+            byp.setdefault(int(x["id"][0]), []).append(x)
+        out["dense_by_parent"] = {str(p_): dict(n=len(v_), t=[min(x["t"] for x in v_), max(x["t"] for x in v_)]) for p_, v_ in sorted(byp.items())}
+        out["dense_rows"] = {o_: sorted({x["row"] for x in dn if x["obs"] == o_}, key=str) for o_ in sorted({x["obs"] for x in dn})}
+        mx = max(dn, key=lambda x: x["over_b"])
+        out["dense_max"] = dict(over_b=mx["over_b"], obs=mx["obs"], row=mx["row"], t=mx["t"])
+    return out
+
+
+def stage_review(out, log=print):
+    """The landed review's supplement (archive only, post hoc; E and the summary are not rewritten): the corrected clock inventories and
+    H against R_h; R_h's piece contract in V; the full boundary diagnostic; the envelope with every contributor required and its time-local
+    form; the populations frozen before Q - H, with ratios by observable and full counts; the dense split identity; the events against
+    W‴ in full; the complete exceedance locations; two complete scorings; the binding (producer records and directory digests); the
+    decision reconciled with its eligibility."""
+    from collections import Counter
+    j._refuse(out, STAGE_JSON["review"])
+    _b_passed(out)
+    E = fl._load_json(out, STAGE_JSON["E"])
+    if E is None:
+        raise SystemExit("E has not run: the review supplement reads beside it")
+    mv = _require_manifest(out, "review")
+    t0 = time.perf_counter()
+    import w4b2 as w2
+    import w4b2c as c2
+    _psi, cfg, _S, _kw = w2.v4_kw("loam", "dry", c2._win("fo")["kind"], "L1")
+    tw = _twin_side()
+    durs = tw["durs"]
+    arms = [a_ for a_ in ARMS if fl._load_json(out, STAGE_JSON[a_]) is not None]
+    parts = {a_: _part_u(out, a_) for a_ in arms}
+    audits = []
+    clocks = {}
+    for a_, p_ in parts.items():
+        cl = p_["clock"] or {}
+        fp = cl.get("c") or {}
+        clocks[a_] = dict(label=cl.get("label"), steps=cl.get("steps"), failures=fp)
+        if cl.get("label") != "as predicted":
+            audits.append(f"{a_}: the clock {cl.get('label')}")
+        for part in ("booked", "discarded"):
+            if (fp.get(part) or {}).get("n_bad") or (fp.get(part) or {}).get("n_unread"):
+                audits.append(f"{a_}: {part} evaluations with bad or unread blocks")
+    hv = clock_vs(parts["H"]["recs"], parts["Rh"]["recs"], fine_schedule(durs, 2)) if "H" in parts and "Rh" in parts else None
+    if hv is not None and (hv["differ"] or hv["unread"]):
+        audits.append("H against R_h's clocks differ or are unread")
+    evs = _rh_piece_evs(os.path.join(out, "Rh"), durs) if "Rh" in parts else []
+    pid = piece_identities(evs) if evs else dict(pass_=False, n=0, why="no R_h evaluation pairs")
+    ic1 = bool(evs) and all(e_.get("ic1_ok") for e_ in evs)
+    if "Rh" in parts:
+        V0 = parts["Rh"]["V"]
+        parts["Rh"]["V"] = (bool(V0[0] and pid["pass_"] and ic1),
+                            list(V0[1]) + ([] if pid["pass_"] else ["the piece identities fail"]) + ([] if ic1 else ["a piece-1 start"]))
+    C = {nm: _compare(parts, *COMPARISONS[nm]) for nm in ("S_HC", "R_RC", "R_HR", "I_Q", "T_Q")}
+    f1 = fine_schedule(durs, 1)
+    ld = lambda p_: np.load(os.path.join(p_, "coupled.npz"), allow_pickle=True)       # noqa: E731
+    zH, zK, zKK = ld(os.path.join(SRC_K, TWIN)), ld(os.path.join(SRC_Z, "Kp")), ld(os.path.join(SRC_Z, "Kpp"))
+    m43 = dict(H32p=m43_check_u(zH, [40] * 80), Kp=m43_check_u(zK, [80] * 80), Kpp=m43_check_u(zKK, [80] * 80))
+    sH = dense_samples(zH["m43_t"], zH["m43_V"], zH["m43_off"], f1, [40] * 80, 40)
+    sK = dense_samples(zK["m43_t"], zK["m43_V"], zK["m43_off"], f1, [80] * 80, 80)
+    sKK = dense_samples(zKK["m43_t"], zKK["m43_V"], zKK["m43_off"], f1, [80] * 80, 80)
+    dkp = dense_part(sK, sH, durs, tw["bmap"], 1.0 / 3, tw["n_f"], ENDPOINTS, pair="QK", N=40, values=True,
+                     m43_ok=(m43["Kp"]["pass_"], m43["H32p"]["pass_"]))
+    dkk = dense_part(sKK, sK, durs, tw["bmap"], 1.0 / 3, tw["n_f"], ENDPOINTS, pair="same", N=80, values=True,
+                     m43_ok=(m43["Kpp"]["pass_"], m43["Kp"]["pass_"]))
+    E2 = json.load(open(os.path.join(SRC_Z, "W4b2z_E2.json")))
+    EK = json.load(open(os.path.join(SRC_Z, "W4b2z_EK.json")))
+    srcs = dict(Kp=_obs_rows(E2["screen"]["rows"]) + [tuple(x) for x in dkp.get("maxima") or []],
+                Kpp=_obs_rows(EK["screen"]["rows"]) + [tuple(x) for x in dkk.get("maxima") or []],
+                IQ=_obs_rows(C["I_Q"].get("rows")) + [tuple(x) for x in C["I_Q"].get("dense_maxima") or []],
+                TQ=_obs_rows(C["T_Q"].get("rows")) + [tuple(x) for x in C["T_Q"].get("dense_maxima") or []])
+    mm = margin_map(srcs, required=("Kp", "Kpp", "IQ", "TQ"))
+    loc = local_margin(_loc_sources(C, dkp.get("values"), dkk.get("values")))
+    env = {nm: (envelope(C[nm]["exceed"], mm) if C[nm]["state"] != "incomplete" else dict(reading="incomplete")) for nm in ("S_HC", "R_RC", "R_HR")}
+    pop_o = [tuple(x["key"]) for x in (env["S_HC"].get("beyond") or []) if x["part"] == "obs"]
+    pop_d = [(x["obs"], x["row"], tuple(x["id"])) for x in (env["S_HC"].get("beyond") or []) if x["part"] == "dense"]
+    frozen = dict(obs=len(pop_o), dense=len(pop_d), at=time.strftime("%Y-%m-%dT%H:%M:%S"))
+    C["S_QH"] = _compare(parts, *COMPARISONS["S_QH"])                 # computed only after the populations are frozen
+    env["S_QH"] = envelope(C["S_QH"]["exceed"], mm) if C["S_QH"]["state"] != "incomplete" else dict(reading="incomplete")
+    local = {}
+    for nm in ("S_HC", "S_QH"):
+        bl = wl = un = 0
+        for x in C[nm]["exceed"]:
+            m_ = loc.get((x["obs"], x["row"], _window(x)))
+            if m_ is None:
+                un += 1
+            elif x["over_b"] > 1.0 + m_:
+                bl += 1
+            else:
+                wl += 1
+        local[nm] = dict(beyond=bl, within=wl, unreadable=un)
+    by = {nm: {tuple(r_["key"]): r_ for r_ in C[nm].get("rows") or []} for nm in ("S_HC", "S_QH", "R_RC", "R_HR")}
+    pops = {}
+    for nm, pop, get, getb in (("obs", pop_o, lambda c_, kk: (by[c_].get(kk) or {}).get("d"), lambda kk: (by["S_HC"].get(kk) or {}).get("b")),
+                               ("dense", pop_d, lambda c_, kk: (C[c_].get("dense_values") or {}).get(kk, (None, None))[0],
+                                lambda kk: (C["S_HC"].get("dense_values") or {}).get(kk, (None, None))[1])):
+        pairs, labs, mem, sgn = [], [], [], 0
+        for kk in pop:
+            hc, sr, sc, qh, b_ = get("S_HC", kk), get("R_RC", kk), get("R_HR", kk), get("S_QH", kk), getb(kk)
+            if sr is not None and sc is not None:
+                pairs.append((float(sr), float(sc)))
+                sgn += int(sr != 0 and sc != 0 and (sr > 0) != (sc > 0))
+            if hc is not None and qh is not None and b_:
+                labs.append(trend_member(float(hc), float(qh), float(b_)))
+                mem.append((kk[0], kk[1] if nm == "dense" else _rowkey(kk), float(hc), float(qh)))
+        pops[nm] = dict(n=len(pop), dominance=dominance(pairs), trend=trend_pop(labs), counts=dict(Counter(labs)), cancellation=sgn,
+                        coupling_inequality=sum(1 for sr, sc in pairs if abs(sc) >= 2.0 * abs(sr)), ratios_by_obs=ratios_by_obs(mem),
+                        ratio_all=ratios_by_obs([("all", 0, h_, q_) for _o, _r, h_, q_ in mem]).get("all"))
+    trs = [pops[x]["trend"] for x in ("obs", "dense") if pops[x]["n"]]
+    pkg_trend = "not read (empty)" if not trs else ("decreasing" if all(x == "decreasing" for x in trs) else "not decreasing")
+    pkg_dom = package_label(pops["obs"]["dominance"], pops["dense"]["dominance"])
+    vals = {}
+    if all(a_ in parts and parts[a_]["dense"] for a_ in ("Cid", "H", "Rh")):
+        for key in parts["Cid"]["dense"]["ids"]:
+            ob = [_dense_obs(parts[a_]["dense"]["ids"][key][1], tw["n_f"]) for a_ in ("Cid", "H", "Rh")]
+            for ok_ in ob[0]:
+                vals[(ok_[0], ok_[1], key)] = (ob[0][ok_], ob[1][ok_], ob[2][ok_])
+    dsplit = dense_split_check(C["S_HC"].get("dense_values"), C["R_RC"].get("dense_values"), C["R_HR"].get("dense_values"), vals)
+    if not dsplit["pass_"]:
+        audits.append("the dense split identity fails")
+    bd = _boundary_ext(out, arms, cfg)
+    for kk, b_ in bd.items():
+        if isinstance(b_, dict) and b_.get("read") is False:
+            audits.append(f"the boundary diagnostic {kk} unread")
+    ev3 = {a_: ((p_["P"].get("events") or {}).get("events")) for a_, p_ in parts.items()}
+    for a_, p_ in parts.items():
+        m40 = i.m40_check(p_["X"].get("M40"), i.M40_PER_CHUNK * len(arm_schedule(a_, durs)))
+        if not m40.get("pass_"):
+            audits.append(f"{a_}: M40")
+    keys = ["B", "B2", "B3", "B4", "A", "N", "I", "I2", "E", "summary"] + list(ARMS)
+    expected = [os.path.join(out, f"{STAGE_JSON[x]}.json") for x in keys]
+    expected += [os.path.join(out, f"{_m_key(a_)}.json") for a_ in ARMS] + [os.path.join(out, f"{_m2_key(a_)}.json") for a_ in ("Q", "QT", "Rh")]
+    expected += [os.path.join(out, f"M_{a_}_meter.npz") for a_ in ARMS] + [os.path.join(out, f"M2_{a_}_meter.npz") for a_ in ("Q", "QT", "Rh")]
+    expected += [os.path.join(out, "M2_Rh_pieces_meter.npz")]
+    for a_ in ARMS:
+        expected += [os.path.join(out, a_, f_) for f_ in ("coupled.npz", "iterates.json", "iterates.jsonl")]
+    inv = inventory(expected)
+    ivv = inventory_verify(inv)
+    digests = {d_: dir_digest(os.path.join(out, d_)) for d_ in (list(ARMS) + [f"M_{a_}" for a_ in ARMS] + [f"M2_{a_}" for a_ in ("Q", "QT", "Rh")] + ["N"])
+               if os.path.isdir(os.path.join(out, d_))}
+    if not ivv["pass_"]:
+        audits.append(f"the binding: {ivv['why'][:2]}")
+    rec_of = lambda x: fl._load_json(out, STAGE_JSON[x]) or {}                # noqa: E731
+    elig = dict(B4=rec_of("B4").get("all_pass") is True, A=rec_of("A").get("pass_") is True, I2=rec_of("I2").get("pass_") is True,
+                N=rec_of("N").get("pass_") is True, E=bool(E), binding=bool(ivv["pass_"]))
+    st = dict(validity=dict(binding=elig["binding"], B=elig["B4"], A=elig["A"], N=elig["N"], I=elig["I2"]),
+              complete={a_: bool(parts[a_]["complete"]) if a_ in parts else False for a_ in ARMS},
+              **{nm: C[nm]["state"] for nm in COMPARISONS}, env={nm: (env.get(nm) or {}).get("reading") for nm in ("S_HC", "S_QH")},
+              trend=pkg_trend, dominance=pkg_dom, audits=audits)
+    dec = reconcile_decision(decision_u(st), elig)
+    dec["label"] = "after the post-failure amendments §8-5 and §8-7, and the landed-review supplement"
+    ev = _evidence(out)
+    ev_reg = dict(P1=ev["P1"], P2=ev["P2"], P3=ev["P3"])
+    reg = {pid_: (score_P(pid_, ev_reg[pid_]) if pid_ in ev_reg else dict(claim=PREDICTIONS[pid_], clauses={}, hit=None,
+                                                                         why="no fine-arm evidence under the registered gate I"))
+           for pid_ in PREDICTIONS}
+    ev_post = dict(ev, P3=dict(I_pass=(rec_of("I2").get("pass_") if rec_of("I2") else None)))
+    post = {pid_: score_P(pid_, ev_post.get(pid_)) for pid_ in PREDICTIONS}
+    slim = lambda c_: {kk: c_.get(kk) for kk in ("state", "obs", "dense")}                            # noqa: E731
+    rec = dict(prereg=PREREG, post_hoc="the landed review's supplement (archive only), after §8-5 and §8-7", manifest_check=mv,
+               clocks=clocks, clock_H_vs_Rh=(None if hv is None else dict(differ=len(hv["differ"]), unread=len(hv["unread"]), read=hv["read"])),
+               rh_pieces=dict(pid, ic1_ok=ic1), rh_V=parts.get("Rh", {}).get("V"), comparisons={nm: slim(c_) for nm, c_ in C.items()},
+               exceed_summary={nm: _exceed_summary(c_) for nm, c_ in C.items()},
+               envelope={nm: {kk: w_ for kk, w_ in (e_ or {}).items() if kk not in ("beyond", "within")} for nm, e_ in env.items()},
+               envelope_missing=sorted(f"{kk[0]}|{kk[1]}" for kk, w_ in mm.items() if w_.get("m") is None)[:50],
+               envelope_local=local,
+               twin_dense=dict(Kp=dict(state=dkp["state"], max=dkp["max_over_b"], at=dkp.get("at"), m43=m43["Kp"]["pass_"]),
+                               Kpp=dict(state=dkk["state"], max=dkk["max_over_b"], at=dkk.get("at"), m43=m43["Kpp"]["pass_"]),
+                               H32p_m43=m43["H32p"]["pass_"]),
+               populations=dict(frozen=frozen, **pops, package_trend=pkg_trend, package_dominance=pkg_dom), dense_split=dsplit,
+               boundary=bd, events_W3=ev3, scores=dict(registered=reg, post_hoc=post), binding=dict(inventory=ivv, digests=digests, files=inv),
+               eligibility=elig, audits=audits, decision=dec, wall_s=time.perf_counter() - t0)
+    _save(out, STAGE_JSON["review"], rec)
+    log(f"  review: decision {dec.get('row')} (complete {dec.get('complete')}); audits {audits[:4]}; H vs R_h {rec['clock_H_vs_Rh']}; R_h pieces "
+        f"{pid.get('pass_')} ({pid.get('n')}); dense split {dsplit['pass_']} ({dsplit['n']}); trend {pkg_trend}; dominance {pkg_dom}; {rec['wall_s']:.0f} s")
+
+
 # ==== the command line ===============================================================================================================================
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--stage", required=True, choices=["B", "B2", "B3", "A", "N", "M", "M2", "I", "I2", "E", "summary"] + list(ARMS))
+    ap.add_argument("--stage", required=True, choices=["B", "B2", "B3", "B4", "A", "N", "M", "M2", "I", "I2", "E", "summary", "review"] + list(ARMS))
     ap.add_argument("--arm", choices=list(ARMS))
     ap.add_argument("--out", default=OUT)
     ap.add_argument("--battery-deviation", default=None)
     a = ap.parse_args()
     out = os.path.expanduser(a.out)
     dev = a.battery_deviation
-    if a.stage in ("B", "B2", "B3"):
+    if a.stage in ("B", "B2", "B3", "B4"):
         stage_B(out, deviation=dev, key=a.stage)
+    elif a.stage == "review":
+        stage_review(out)
     elif a.stage == "A":
         stage_A(out)
     elif a.stage == "N":
