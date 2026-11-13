@@ -862,3 +862,13 @@ Under the registered readers, V fails on Q and Q_T and is unread on R_h. Only S_
   archive unchanged. H's, Q_K's and C_id's meters contain no such block, so the rule cannot change their reading.
 - **What it can mean.** The readings of Q, Q_T and R_h through M2 are "after a post-failure correction of the KINSOL parser (§8-7)", not
   registered readings. The decision row carries §8-5's and §8-7's labels.
+
+**8-8. Two reader defects found after E, in reported quantities (logged 2026-11-12 after E; neither gates a reading).**
+1. **H against R_h's clock.** E reports 80 of 160 native runs "differing". The cause is `booked_native`: on H (and Q's arms) it gives
+   every fine chunk piece 0, not its index within the parent, so the (parent, piece) identity of H's second halves differs from R_h's
+   piece 1. Read only, after E: all 160 booked native runs of H and R_h have equal seeds and equal step vectors, as F4 predicted.
+2. **The caffeinate assertion.** The provenance records "asserted: False" on every launch. Every launch command used `caffeinate -s -i`,
+   but on macOS caffeinate runs as a child of the command and asserts "on behalf of" its process ID (checked on 2026-11-12 with
+   `pmset -g assertions`). The detector looked at the parent processes only. The launch commands are in the launcher scripts and the
+   stage logs.
+Both are fixed for reuse with tests first in the landed-review integration. No reading changes.
