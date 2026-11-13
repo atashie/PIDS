@@ -806,7 +806,7 @@ stopped run because it compared all registered substep counts with the booked ch
 are not in `~/parflow-runs/w4b2u/` and no reading uses them.
 
 **8-4. Gate I fails on the stream header's creation timestamp: my registration error (logged 2026-11-12 after I, before any fine arm;
-any continuation is a post-failure amendment and waits for Arik's call).** `W4b2u_I.json` (written 17:33) reads I "fails", with one part
+any continuation is a post-failure amendment and waits for Arik's call).** `W4b2u_I.json` (written 17:33 **[corrected 2026-11-13: about 17:41:34, the archive's time]**) reads I "fails", with one part
 failing: the incremental stream (`iterates.jsonl`). Every other part passes: iterates.json (records and header), coupled.npz with exactly
 the three M44 arrays and their expected values, the 81 checkpoints, every deck and press output, every step table; and C_id's own
 acceptance ("accepted"), D, V, M40 (3,040) and strict M43 (80) pass. Read only, after I (nothing written to the archive):
@@ -875,3 +875,16 @@ Under the registered readers, V fails on Q and Q_T and is unread on R_h. Only S_
    `pmset -g assertions`). The detector looked at the parent processes only. The launch commands are in the launcher scripts and the
    stage logs.
 Both are fixed for reuse with tests first in the landed-review integration. No reading changes.
+
+**8-9. B4 fails its manifest because I edited this file while B4 ran: my conduct error (logged 2026-11-13 after B4, before B5 and before
+any later stage).** B4 (`W4b2u_B4.json`, on AC, 08:00:37 to 08:41:37) passes every test: U 212 passed, network 666 passed and 2
+skipped, cases 207 passed. Its manifest fails for one cause only: this file was modified in git. While B4 ran, I put the dated correction
+marker into §8-4. This file is in the source closure (§1), and B reads the git status of the closure at its end. The gate did its job.
+1. **B5 is B4 again, with no change to the rule:** the same three suites, the same manifest and the same closure, from a clean tree. It
+   writes a new file (`W4b2u_B5.json`), because a written record is never rewritten. The later stages and the review stage bind to B5
+   (`B_KEY`). B4 stays in the archive and in the binding inventory as a failed gate. No reading uses B4.
+2. **The code change is the key only,** with the test first (U31) and the fixtures that stand for a passed B moved to B5.
+3. **I take this as a rerun of an unchanged gate, not as a post-failure amendment,** because the rule, the suites and the closure do not
+   change. If Arik reads it as an amendment, the review stage's outputs carry the label "after §8-9" and can be withdrawn.
+4. **Conduct:** I do not edit a closure file while B5 runs, and I make no commit between B5 and the review stage (the review stage
+   requires B5's git HEAD).
