@@ -1299,3 +1299,138 @@ def test_U21_M2_needs_the_registered_meter_a_fresh_directory_and_E_reads_it(tmp_
     I._jw(out, "W4b2u_M2_Q", dict(n=2))
     assert u._meter_rec(out, "Q") == dict(n=2) and u._meter_npz(out, "Q").endswith("M2_Q_meter.npz")
     assert u.B_KEY == "B3" and u.STAGE_JSON["B3"] == "W4b2u_B3"
+
+
+# ==== the landed review (validation/sanity/W4b-2u_critical_review__2026-11-12.md): U22-U30, written before their code ==================
+def test_U22_the_no_solve_rule_rejects_contradictory_failure_evidence_and_nonpositive_steps():
+    u = _u()
+    good = _BLK.format(t="0.000889", p="7e-11") + _NOSOLVE.format(t="0.001016", fe=0).replace("0.001016", "0.000889")
+    assert u.history_u(good, last_dt=2e-19)["bad"] == []
+    failed = good.rstrip("\n") + "\nKINSol return value -1\n"                       # review §3: an explicit failure return
+    assert u.history_u(failed, last_dt=2e-19)["bad"] == [1]
+    err = good.rstrip("\n") + "\nERROR: KINSol failed\n"
+    assert u.history_u(err, last_dt=2e-19)["bad"] == [1]
+    for bad_dt in (0.0, -1e-20, float("nan")):
+        assert u.history_u(good, last_dt=bad_dt)["bad"] == [1], bad_dt
+    bad_tol = good.replace("fnormtol  used:        1e-09 \n", "fnormtol  used:        nan \n")
+    bad_tol = bad_tol[:bad_tol.rfind("fnormtol")] + bad_tol[bad_tol.rfind("fnormtol"):]
+    parts = good.split("KINSOL starting step")
+    nan_last = "KINSOL starting step".join(parts[:-1]) + "KINSOL starting step" + parts[-1].replace("1e-09", "nan")
+    assert u.history_u(nan_last, last_dt=2e-19)["bad"] == [1]
+
+
+def test_U23_M45_keeps_piece_1s_terminal_face_rates_and_rolls_back_an_aggregation_error(monkeypatch, tmp_path):
+    host, nv, cfg, top, src, ph = _split_host(monkeypatch, tmp_path / "a")
+    faces = lambda v: {"3,4": {"x_lo": v, "x_hi": -v, "z_lo": 2 * v}}          # noqa: E731 -- the nested schema (cell -> face -> rate)
+    p0 = dict(net_top_in=1.0, source_in=1.0, dS=1.0, dPond=0.0, overland_out=0.0, resid=0.0, source_booked=1.0, deviation_in=0.0, dS_ss=0.0,
+              resid_ss=0.0, over_total=0.0, dS_sump_soil=0.0, edge_out=[0.0], t0=0.1, dt=0.001, name="c0004p0a0", chunk=4, dry_out=0,
+              pond_sump=[0.0], sump_soil=1.0, p_top_min_sump=-0.1, faces_top=faces(1.0), faces_col=faces(3.0), store_top_before={"3,4": 5.0},
+              store_top={"3,4": 6.0}, piece=0, dry_out_piece=0)
+    p1 = dict(p0, t0=0.101, name="c0004p1a0", faces_top=faces(2.0), faces_col=faces(4.0), store_top_before={"3,4": 6.0}, store_top={"3,4": 7.0},
+              piece=1)
+    agg = ph.ParFlowHost._aggregate_pieces(p0, p1, 0.002)
+    assert agg["faces_top"] == faces(2.0) and agg["faces_col"] == faces(4.0)         # terminal rates: piece 1's
+    assert agg["store_top_before"] == {"3,4": 5.0} and agg["store_top"] == {"3,4": 7.0} and agg["source_in"] == 2.0 and agg["dt"] == 0.002
+    # an aggregation error after both pieces leaves the host as before the chunk (atomic)
+    before = dict(t=host.t, k=host.k, rows=len(host.rows), pr=len(host.piece_rows), att=len(host.attempts), dt0=host.dt0)
+    monkeypatch.setattr(ph.ParFlowHost, "_aggregate_pieces", staticmethod(lambda a, b, d: (_ for _ in ()).throw(TypeError("boom"))))
+    with pytest.raises(TypeError, match="boom"):
+        host.run_chunk(ph.rnd(3472e-6), top, src)
+    assert dict(t=host.t, k=host.k, rows=len(host.rows), pr=len(host.piece_rows), att=len(host.attempts), dt0=host.dt0) == before
+
+
+def test_U24_the_piece_meters_aggregate_by_identity_keeping_a_missing_chunk_in_place():
+    u = _u()
+    m = lambda v: dict(dt=np.full(2, 1e-4), t=np.array([1e-4, 2e-4]), cmap=np.full((1, 1), v), vface=np.zeros((2, 1)), dom={"c_sum": np.ones(2)},   # noqa: E731
+                       cls={"c_R": np.ones((2, 19))})
+    rows = [dict(chunk=c, piece=p, dt=0.001) for c in range(3) for p in range(2)]
+    agg = u._aggregate_meters(rows, [m(1.0), m(1.0), None, m(1.0), m(1.0), m(2.0)])
+    assert len(agg) == 3 and agg[1] is None and agg[0]["cmap"].tolist() == [[2.0]] and agg[2]["cmap"].tolist() == [[3.0]]
+    with pytest.raises(ValueError, match="piece"):
+        u._aggregate_meters(rows[:2] + [rows[1]] + rows[3:], [m(1.0)] * 6)              # a duplicate piece
+    with pytest.raises(ValueError, match="piece"):
+        u._aggregate_meters([rows[1], rows[0]] + rows[2:], [m(1.0)] * 6)                # out of order
+    with pytest.raises(ValueError, match="piece"):
+        u._aggregate_meters(rows[:3] + rows[4:], [m(1.0)] * 5)                          # a missing piece row
+
+
+def test_U25_the_evaluation_inventory_reads_piece_names_and_the_no_solve_rule(tmp_path):
+    u = _u()
+    d = tmp_path / "run"
+    d.mkdir()
+    tab = "Sequence #       Time         \\\\Delta t         Dumpfile #   Recompute?\n----------   ------------   ------------ -     ----------   ----------\n"
+    rows_ = "  000000     0.000000e+00   0.000000e+00 i       000000          n\n  000001     8.890000e-04   8.890000e-04 p       000001          y\n" \
+            "  000002     8.890000e-04   2.168404e-19 f                       y\n"
+    good = _BLK.format(t="0.000889", p="7e-11") + _NOSOLVE.format(t="0.000889", fe=0)
+    for nm, txt in (("c0294r2a0", good), ("c0065r2p0a0d1", _BLK.format(t="0.000889", p="7e-11"))):
+        (d / f"{nm}.pfidb").write_text("0\n")
+        (d / f"{nm}.out.kinsol.log").write_text(txt)
+        (d / f"{nm}.out.log").write_text(tab.replace("\\\\", "\\") + rows_)
+    ev = {x["name"]: x for x in u.evaluations_u(str(d), ["c0294r2a0"])}
+    assert ev["c0294r2a0"]["n_bad"] == 0 and ev["c0294r2a0"]["n_fail"] == 0 and ev["c0294r2a0"]["booked"] is True
+    assert (ev["c0065r2p0a0d1"]["k"], ev["c0065r2p0a0d1"]["piece"], ev["c0065r2p0a0d1"]["m"]) == (65, 0, 1)
+    fp = u.z.failures_part(list(ev.values()))
+    assert fp["dump_retries"]["discarded"] == ["c0065r2p0a0d1"] and fp["booked"]["n_bad"] == 0
+
+
+def test_U26_booked_native_gives_a_fine_chunk_its_index_within_the_parent():
+    u = _u()
+    durs = [0.003472, 0.003472]
+    fine = u.fine_schedule(durs, 2)
+    assert [u._piece_of(dict(piece=None), fine, c) for c in range(4)] == [0, 1, 0, 1]
+    assert u._piece_of(dict(piece=1), u.fine_schedule(durs, 1), 0) == 1
+
+
+def test_U27_the_caffeinate_detector_reads_the_assertion_made_on_behalf_of_this_process(monkeypatch):
+    u = _u()
+    pid = os.getpid()
+    out = f"""   pid 9(caffeinate): [0x1] 00:00:02 PreventSystemSleep named: "caffeinate command-line tool"
+\tDetails: caffeinate asserting on behalf of 'python' (pid {pid})"""
+    assert u._assertion_for(pid, out)["asserted"] is True
+    assert u._assertion_for(pid, out.replace(f"(pid {pid})", "(pid 1)"))["asserted"] is False
+
+
+def test_U28_the_binding_requires_every_expected_input_and_the_summary_reconciles_its_decision(tmp_path):
+    u = _u()
+    a = tmp_path / "a.json"
+    a.write_text("{}")
+    inv = u.inventory([str(a), str(tmp_path / "never_written.json")])
+    v = u.inventory_verify(inv)
+    assert not v["pass_"] and v["missing"] == [str(tmp_path / "never_written.json")]       # an absent file is recorded, never skipped
+    assert not u.inventory_verify(None)["pass_"] and not u.inventory_verify({})["pass_"]
+    dec = dict(row="too coarse, no trend", complete=True)
+    r = u.reconcile_decision(dec, dict(B3=True, A=True, I2=True, N=True, E=True))
+    assert r["row"] == "too coarse, no trend" and r["complete"] is True
+    r = u.reconcile_decision(dec, dict(B3=True, A=True, I2=False, N=True, E=True))
+    assert r["row"] == "not current" and r["complete"] is False and r["historical"] == dec
+    assert u.reconcile_decision(dec, dict(B3=True, A=True, I2=None, N=True, E=True))["row"] == "not current"
+
+
+def test_U29_the_decision_and_the_envelope_treat_missing_evidence_as_missing():
+    u = _u()
+    r = u.decision_u(_st(I_Q="incomplete"))
+    assert r["row"] != "pass" and "unread" in r["row"] and not r["complete"]
+    r = u.decision_u(_st(validity=dict(A=None)))
+    assert r["row"].startswith("incomplete")
+    mm = u.margin_map(dict(Kp=[("V_F", 0, "0.29", 0.10)], Kpp=[("V_F", 0, "0.29", 0.01)], IQ=[("V_F", 0, "0.26", 0.2)], TQ=[]),
+                      required=("Kp", "Kpp", "IQ", "TQ"))
+    assert mm[("V_F", 0)]["m"] is None and mm[("V_F", 0)]["missing"] == ["TQ"]
+    ev = u.envelope([dict(obs="V_F", row=0, t="0.17", over_b=5.0, part="obs")], mm)
+    assert ev["reading"] == "within the envelope" and ev["n_beyond"] == 0                 # an unreadable contributor: not separable
+
+
+def test_U30_the_supplements_time_local_envelope_ratios_by_observable_and_the_dense_split_identity():
+    u = _u()
+    loc = u.local_margin(dict(Kp=[("V_F", 0, "0.29", 0.45), ("V_F", 0, "0.17", 0.05)], Kpp=[("V_F", 0, "0.17", 0.0)], IQ=[("V_F", 0, "0.17", 0.1)],
+                              TQ=[("V_F", 0, "0.17", 0.0)]))
+    assert loc[("V_F", 0, "0.17")] == 0.1 and loc[("V_F", 0, "0.29")] is None              # a window without all four is unreadable
+    r = u.ratios_by_obs([("V_F", 0, 2.0, 1.0), ("V_F", 1, 4.0, 1.0), ("P", "total", 2.0, 1.5)])
+    assert r["V_F"] == dict(n=2, min=0.25, median=0.375, max=0.5) and r["P"]["median"] == 0.75
+    s = u.dense_split_check({("V_F", 0, (1, 2)): (0.5, 1.0)}, {("V_F", 0, (1, 2)): (0.1, 1.0)}, {("V_F", 0, (1, 2)): (0.4, 1.0)},
+                            vals={("V_F", 0, (1, 2)): (1.0, 1.5, 1.1)})
+    assert s["pass_"] and s["n"] == 1
+    s2 = u.dense_split_check({("V_F", 0, (1, 2)): (0.5, 1.0)}, {("V_F", 0, (1, 2)): (0.1, 1.0)}, {("V_F", 0, (1, 2)): (0.41, 1.0)},
+                             vals={("V_F", 0, (1, 2)): (1.0, 1.5, 1.1)})
+    assert not s2["pass_"]
+    rel = u.first_nonzero([0.0, 1e-20, 1e-6, 2.0], scale=[1.0, 1.0, 1.0, 1.0])
+    assert rel == 2                                                                           # relative 1e-12, not absolute
