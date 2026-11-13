@@ -56,7 +56,7 @@ PEAK_ROWS = dict(L_HC=[(44, 18), (48, 18)], L_QH=[(74, 8)])      # §12-10: the 
 OUTLET_PEAK = dict(L_QH=60)
 MIN_READ = 10
 SUPPLEMENT_SHA = "19ebf8ae3be4ca4bc1d327c4923ea68d3547f7876c08b8af4320f8a24c7c41cf"   # §12-9: W4b2u_review.json, frozen
-STAGE_JSON = dict(B="W4b2l_B", G="W4b2l_G", Z="W4b2l_Z", L="W4b2l_L", S="W4b2l_summary")
+STAGE_JSON = dict(B="W4b2l_B2", G="W4b2l_G2", Z="W4b2l_Z2", L="W4b2l_L", S="W4b2l_summary")   # §11-2: attempt 2 (W4b2l_B, _G, _Z historical)
 TESTS = ("tests/test_w4b2l.py", "tests/test_w4b2u.py")
 TEST_HELPERS = ("network/tests/test_w4b_extensions.py", "network/tests/test_w4b2i.py")
 ADD_FIELDS = ("net_top_in", "source_in", "dS", "dPond", "overland_out", "resid", "source_booked", "deviation_in", "dS_ss", "resid_ss")
@@ -134,13 +134,16 @@ class _Reads:
         _NOTED = self.prev
         return False
 
-    def paths(self):
+    def paths(self, root=None):
+        """§11-2: with `root`, only the files under the archive root are inputs (§12-9); a library's own file outside it is not."""
         keep = []
         venv = os.path.join(REPO, ".venv")
         for p_ in self.seen:
             if p_.startswith(REPO + os.sep) or p_.startswith(venv) or p_.startswith(sys.prefix) or p_.startswith("/dev"):
                 continue
             if p_.endswith(".py") or "__pycache__" in p_:
+                continue
+            if root is not None and not p_.startswith(os.path.abspath(root) + os.sep):
                 continue
             keep.append(p_)
         return sorted(keep)
@@ -840,6 +843,11 @@ def manifest_verify(mf):
     return dict(pass_=not why, why=why)
 
 
+def archive_root(src):
+    """§11-2: the archive root is the parent directory of the W4b-2u archive (~/parflow-runs/ for the real one)."""
+    return os.path.dirname(os.path.abspath(src))
+
+
 def read_inventory(src, cfg):
     """§12-9: the dry read through the actual reader paths: the six arms (coupled.npz, every checkpoint, iterates.json), R_h's piece-0
     outputs, the W4b-2u records, the supplement, and every input of the OBS path (W4b-2u's `_part_u` and `_compare` with their
@@ -849,15 +857,19 @@ def read_inventory(src, cfg):
             A = load_arm(os.path.join(src, a_), a_, cfg)
             if a_ == "Rh" and A.get("pieces"):
                 for x in A["pieces"]:
-                    if int(x["piece"]) == 0:
-                        _note(os.path.join(A["dir"], f"{x['name']}.out.press.00001.pfb"))
+                    if int(x["piece"]) == 0:                       # §11-2: read through the half-boundary reader, not only noted
+                        try:
+                            _pond_from_press(os.path.join(A["dir"], f"{x['name']}.out.press.00001.pfb"), [tuple(c_) for c_ in cfg["sump_cells"]],
+                                             float(cfg["area"]))
+                        except Exception:                          # noqa: BLE001 -- noted by the reader; L reports the failure
+                            pass
         for nm in ("W4b2u_B5.json", "W4b2u_review.json", "W4b2u_E.json"):
             _note(os.path.join(src, nm))
         try:
             (OBS_FN or obs_lists_real)(src)
         except Exception:                                          # noqa: BLE001 -- the inputs it opened are recorded; L reports the failure
             pass
-    return rd.paths()
+    return rd.paths(archive_root(src))
 
 
 def make_B_record(out, tests, src_files, inputs, log=print, deviation=None):
@@ -907,7 +919,7 @@ def stage_B(out, log=print, deviation=None):
     _refuse(out, "B")
     os.makedirs(out, exist_ok=True)
     t0 = time.perf_counter()
-    xml = os.path.join(out, "B_tests_junit.xml")
+    xml = os.path.join(out, f"{STAGE_JSON['B']}_tests_junit.xml")
     if os.path.exists(xml):
         raise SystemExit(f"{xml} exists (immutable)")
     p_ = subprocess.run([sys.executable, "-m", "pytest", "-p", "no:cacheprovider", f"--junitxml={xml}"] + list(TESTS),
@@ -1008,7 +1020,7 @@ def stage_G(out, src, log=print):
 def _arms_read(src, cfg):
     with _Reads() as rd:
         As = {a_: load_arm(os.path.join(src, a_), a_, cfg) for a_ in ARMS}
-    return As, rd.paths()
+    return As, rd.paths(archive_root(src))
 
 
 def stage_Z(out, src, log=print):
@@ -1052,7 +1064,7 @@ def stage_L(out, src, log=print):
             om = obs_mapping(ob, comps, sup, dep, cfg)
         except Exception as err:                                   # noqa: BLE001 -- recorded: the mapping is unread
             dep, om = dict(pass_=False, why=[repr(err)]), dict(read=False, why=[repr(err), traceback.format_exc()[-1500:]], lists_match={})
-    vg = _verify_since_G(G, rd.paths(), "L")
+    vg = _verify_since_G(G, rd.paths(archive_root(src)), "L")
     resid = {a_: dict(signed=[float(LITRE * A["host"]["Res"][p_ * A["m"]]) for p_ in range(N_PARENT + 1)],
                       absolute=[float(LITRE * A["host"]["Resabs"][p_ * A["m"]]) for p_ in range(N_PARENT + 1)])
              for a_, A in As.items() if A.get("ok") and A["n"] == A["n_exp"]}
@@ -1324,11 +1336,31 @@ def stage_S(out, src, log=print):
         f"predictions {{{', '.join(f'{k_}: {v_['hit']}' for k_, v_ in P.items())}}}")
 
 
-def _attempt(out, stage, err):
+def _attempt(out, stage, err, outcome):
+    """§12-14, §11-2: a stage that refuses, fails or raises leaves a structured attempt record under its own name."""
     os.makedirs(out, exist_ok=True)
-    p_ = os.path.join(out, f"{STAGE_JSON[stage]}_attempt_{time.strftime('%Y%m%dT%H%M%S')}.json")
+    base = os.path.join(out, f"{STAGE_JSON[stage]}_attempt_{time.strftime('%Y%m%dT%H%M%S')}")
+    p_, n_ = base + ".json", 1
+    while os.path.exists(p_):
+        n_ += 1
+        p_ = f"{base}_{n_}.json"
     with open(p_, "w") as f_:
-        json.dump(dict(stage=stage, outcome="exception", error=repr(err), traceback=traceback.format_exc(), provenance=provenance()), f_, default=_jd)
+        json.dump(dict(stage=stage, outcome=outcome, error=str(err), traceback=traceback.format_exc(), provenance=provenance()), f_, default=_jd)
+    return p_
+
+
+def run_stage(stage, out, src, log=print, deviation=None):
+    """One stage with its structured outcome: on a refusal or a failure (SystemExit) and on an exception, an attempt record, then raise."""
+    try:
+        if stage == "B":
+            return stage_B(out, log=log, deviation=deviation)
+        return getattr(sys.modules[__name__], f"stage_{stage}")(out, src, log=log)
+    except SystemExit as err:
+        _attempt(out, stage, err, "refused" if "refuses" in str(err) or "exists" in str(err) else "failed")
+        raise
+    except Exception as err:                                       # noqa: BLE001 -- recorded, then raised
+        _attempt(out, stage, err, "exception")
+        raise
 
 
 def main():
@@ -1343,16 +1375,7 @@ def main():
     print(f"  power: {pw['source']}")
     if pw["source"] != "AC" and not a.battery_deviation:
         raise SystemExit("not on AC power: a launch on battery needs a logged W4b-2l §11 deviation first (--battery-deviation, §8)")
-    try:
-        if a.stage == "B":
-            stage_B(out, deviation=a.battery_deviation)
-        else:
-            getattr(sys.modules[__name__], f"stage_{a.stage}")(out, src)
-    except SystemExit:
-        raise
-    except Exception as err:                                       # noqa: BLE001 -- a structured outcome, then fail loudly
-        _attempt(out, a.stage, err)
-        raise
+    run_stage(a.stage, out, src, deviation=a.battery_deviation)
 
 
 if __name__ == "__main__":
