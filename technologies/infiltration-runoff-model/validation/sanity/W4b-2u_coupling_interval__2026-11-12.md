@@ -363,10 +363,10 @@ The stage ran on 2026-11-13 at 09:44 (AC, under caffeinate, 74 s), bound to B5 (
   |---|---|---|---|---|---|
   | water in transit (pending), L | 9.426 (74) | 0.0022 (75) | 9.426 (74) | 2.505 (70) | 9.892 (74) |
   | delivered to the network (cumulative), L | 11.317 (74) | 0.0015 (74) | 11.315 (74) | 5.674 (73) | 16.871 (73) |
-  | the whole domain's pond, L | 5.027 (70) | 0.0022 (74) | 5.027 (70) | 2.480 (73) | 7.474 (70) |
+  | the sump pond, L **[corrected 2026-11-13, W4b-2l prereg §12-7: `pond_L` sums the sump cells only; I had written "the whole domain's pond"]** | 5.027 (70) | 0.0022 (74) | 5.027 (70) | 2.480 (73) | 7.474 (70) |
   | the outlet (cumulative), L | 7.109 (74) | 0.0003 (55) | 7.108 (74) | 3.553 (73) | 10.425 (73) |
   | the exchange source (cumulative), L | 3.958 (63) | 0.0035 (45) | 3.956 (63) | 1.984 (58) | 5.939 (59) |
-  | the host storage, L | 2.824 (52) | 0.0198 (74) | 2.810 (52) | 1.425 (51) | 4.248 (52) |
+  | the host storage without the specific storage, L **[corrected 2026-11-13, W4b-2l prereg §12-7]** | 2.824 (52) | 0.0198 (74) | 2.810 (52) | 1.425 (51) | 4.248 (52) |
   | the runoff (cumulative), L | 0.057 (63) | 0.0005 (73) | 0.056 (63) | 0.028 (62) | 0.085 (62) |
   | the residual (cumulative), L | 0.019 (80) | 0.019 (80) | 0.001 (64) | 0.018 (80) | 0.037 (80) |
   | pressure over the domain, m | 73.35 (14) | 0.098 (15) | 73.35 (14) | 35.47 (14) | 102.37 (14) |
@@ -387,8 +387,8 @@ The stage ran on 2026-11-13 at 09:44 (AC, under caffeinate, 74 s), bound to B5 (
 registered meaning: every registered output exists, every eligibility record is current, and no audit is open.
 
 The boundary diagnostic shows where the next package must look, but it does not show the pathway:
-- H − C's largest differences in the books are the water in transit (9.43 L at boundary 74), the delivered water (11.32 L), the pond
-  (5.03 L at boundary 70) and the outlet (7.11 L).
+- H − C's largest differences in the books are the water in transit (9.43 L at boundary 74), the delivered water (11.32 L), the sump pond
+  (5.03 L at boundary 70; **[corrected 2026-11-13, W4b-2l prereg §12-7: I had written "the pond"]**) and the outlet (7.11 L).
 - R_h − C stays below 0.02 L in every book.
 - Q − H's differences are about half of H − C's.
 
