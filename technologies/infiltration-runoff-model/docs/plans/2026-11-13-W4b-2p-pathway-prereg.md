@@ -906,3 +906,9 @@ continuation waits for Arik's call).**
   (its own unit). Attempt 3 runs B to S in `~/parflow-runs/w4b2p/attempt3/`, each record holding `attempt` = 3. Attempts 1 and 2 stay as
   historical records. Tests first: the toy's events carry the real event fields, and T28 checks that S carries them with their unit; T27
   names attempt 3.
+- **A scratch units check before attempt 3 (logged 2026-11-14, before it runs).** In memory, from attempt 2's records, I assemble S's
+  record with the amended units table and print only the list of numeric fields without a unit (and L's, from attempt 2's L). The decision,
+  the clauses, the shares and the predictions are computed in memory by the same code but are not printed or inspected. Nothing is written
+  to the archive.
+  *Result:* no field without a unit in S's record (with its pathway table and qualifiers) or in L's record. Nothing was printed but the two
+  empty lists.

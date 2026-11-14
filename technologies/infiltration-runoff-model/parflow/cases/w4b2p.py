@@ -123,7 +123,7 @@ def src_l():
     return os.path.join(ROOT, "w4b2l")
 
 
-ATTEMPT = 2                                                        # §12-3: attempt 2 (the first attempt's records stay in ~/parflow-runs/w4b2p/)
+ATTEMPT = 3                                                        # §12-3, §12-4: attempt 3 (attempts 1 and 2 stay as historical records)
 
 
 def out_dir():
@@ -1955,7 +1955,7 @@ UNITS = {
     'depth_mm mean': 'count (an entry of a count map keyed by its label)',
     'unread (samples)': 'count (an entry of a count map keyed by its label)',
     'd': "the item's own unit (d_unit: m3 or mm)",
-    'b': "the item's own unit (b_unit: m3 or mm)",
+    'b': "the item's own unit (an OBS item: b_unit, m3 or mm); d (an event's budget, in the carried events)",
     'max_diff_mm': 'mm',
     'max_mm': 'mm',
     't': 'd',
@@ -1968,6 +1968,14 @@ UNITS = {
     'assertion_pids': 'index (process ids)',
     'cpu_count': 'count',
     'attempt': 'index (the attempt number, §12-3)',
+    't_base': 'd (an event time, difference, sampling interval or bracket bound, from the supplement\'s events_W3)',
+    't_arm': 'd (an event time, difference, sampling interval or bracket bound, from the supplement\'s events_W3)',
+    'diff': 'd (an event time, difference, sampling interval or bracket bound, from the supplement\'s events_W3)',
+    'dt_arm': 'd (an event time, difference, sampling interval or bracket bound, from the supplement\'s events_W3)',
+    'dt_base': 'd (an event time, difference, sampling interval or bracket bound, from the supplement\'s events_W3)',
+    'lo': 'd (an event time, difference, sampling interval or bracket bound, from the supplement\'s events_W3)',
+    'hi': 'd (an event time, difference, sampling interval or bracket bound, from the supplement\'s events_W3)',
+    'width': 'd (an event time, difference, sampling interval or bracket bound, from the supplement\'s events_W3)',
 }
 
 
