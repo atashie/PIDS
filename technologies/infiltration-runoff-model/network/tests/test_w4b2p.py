@@ -220,6 +220,7 @@ def toy_arm(root, arm, J0=0.6, R0=0.6, E0=0.08, TW=0.11, kappa=0.4, lam=1.0, lam
         X = float(ex.sum())
         delta.append(delta[-1] + (rain - float(arr.sum()) - run + X) / (por * T_vol))
         ch.append(dict(dt=dt, on=on, arr=arr, cap=cap, rain=rain, run=run, X=X, R0=R0))
+    off.append(len(mt))
     states = [_state(W[j_], delta[j_]) for j_ in range(n + 1)]           # the real storage functions on these states
     rows, hosts, meter = [], [dict(X=0.0, B=0.0, R=0.0)], {}
     for k_, c_ in enumerate(ch):
@@ -689,6 +690,7 @@ def _perturb_json(path, fn):
 
 
 def _rerun_Z(monkeypatch, tmp_path, root, frozen=None):
+    _supplement(os.path.join(root, "w4b2u"))                             # a perturbed toy archive gets its own binding (G binds it)
     p_, out = _setup(monkeypatch, tmp_path, root, frozen=frozen)
     _run(p_, out, root, upto="Z")
     return p_, out, _recs(p_, out)
@@ -736,11 +738,18 @@ def test_T1b_Z7_fails_on_a_moved_interior_time_a_NaN_a_missing_sample_and_a_lowe
 def test_T1c_a_raised_proposal_on_a_capped_chunk_changes_no_book_and_is_not_flagged(monkeypatch, tmp_path, base_root):
     root = _copy(base_root, tmp_path)
     ip = os.path.join(root, "w4b2u", "Cid", "iterates.json")
-    k_ = 20                                                              # capped on every row in the toy's first wetting
+    k_ = 20
+    z = np.load(os.path.join(root, "w4b2u", "Cid", "coupled.npz"), allow_pickle=True)
+    o_ = z["m43_off"]
+    mt, mV = z["m43_t"][o_[k_]:o_[k_ + 1]], z["m43_V"][o_[k_]:o_[k_ + 1]]
+    r0 = [r for r in json.load(open(ip))["records"] if r["k"] == k_][0]
+    I, Ep = np.array(r0["inflow"]), np.array(r0["E_proposal"])
+    always = np.all([Ep > np.maximum(mV[s_] / (mt[s_ + 1] - mt[s_]) + I, 0.0) for s_ in range(len(mt) - 1)], axis=0)
+    assert always.sum() >= 10                                            # the toy's first wetting: most rows capped on every substep
 
     def g(x):
         r_ = [r for r in x["records"] if r["k"] == k_][0]
-        r_["E_proposal"] = [2.0 * v_ for v_ in r_["E_proposal"]]
+        r_["E_proposal"] = [2.0 * v_ if always[i_] else v_ for i_, v_ in enumerate(r_["E_proposal"])]
     _perturb_json(ip, g)
     p_, out, R = _rerun_Z(monkeypatch, tmp_path, root)
     assert R["Z"]["arms"]["Cid"]["z7"]["pass_"] is True
@@ -926,8 +935,8 @@ def test_T11b_a_dense_value_that_differs_from_M46_makes_the_list_unread(monkeypa
 
     def bent(src):
         ob = obs_fixture(src)
-        x = [x for x in ob["C"]["S_QH"]["exceed"] if x["part"] == "dense"][3]
-        x["d"] += 1e-9
+        x = [x for x in ob["C"]["S_QH"]["exceed"] if x["part"] == "dense" and x["obs"] == "V_F"][3]
+        x["d"] += 1e-9                                                   # a volume (m³): far above its 1e-15 m³ tolerance
         return ob
     monkeypatch.setattr(p_, "OBS_FN", bent)
     R = _run(p_, out, root, upto="L")
@@ -1263,7 +1272,7 @@ def test_TI_F_real_reader_failures_propagate():
                                  [x for x in ob1["C"]["S_HC"]["exceed"] if x["part"] == "obs"][1:]
     assert p_.lists_check(ob1, sup)["S_HC"] is False
     ob2 = copy.deepcopy(ob)
-    x = [x for x in ob2["C"]["S_QH"]["exceed"] if x["part"] == "dense"][100]
+    x = [x for x in ob2["C"]["S_QH"]["exceed"] if x["part"] == "dense" and x["obs"] == "V_F"][100]
     x["d"] += 1e-9
     assert p_.dense_values_check(ob2, arms, Z, cfg)["S_QH"]["match"] is False
     A = dict(arms["Cid"])

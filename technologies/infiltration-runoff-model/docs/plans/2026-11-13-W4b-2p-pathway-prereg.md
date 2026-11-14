@@ -560,7 +560,31 @@ Arik decides the next package (§6.4).
 
 ## 12. Deviations
 
-None yet.
+**12-1. Clarifications of the implementation, found during the build (logged 2026-11-14, before B).** None changes a registered rule,
+a population, a label, a threshold or a decision row.
+1. **G's binding reads.** G's directory digests of the six arm directories and its check of the supplement's producer inventory hash
+   every file in those directories (173,759 files). They are hashing reads for the binding, not inputs of a reading. They run with the
+   read registry paused, so §1's rule "refuses to read a file under the archive root that is not in B's inventory" applies to every
+   other read of G and to every read of Z, L and S. B's discovery still runs every reader path that opens an input.
+2. **Bytecode caches.** The import system opens the `__pycache__/*.pyc` file of a closure source. Such a file is classed with its source
+   (§13-7's classes), not as a repository file outside the closure.
+3. **A missing hash.** B records a discovered archive file that has no hash. G fails on it, as §1 and §13-7 register ("a missing hash
+   fails G"). B itself does not stop on it, so that G's rule is the one that acts.
+4. **W4b-2l's readers.** §8.1 names the pure functions imported unchanged from `w4b2l.py` (the terms, the labels, the dominance rule). The
+   build also imports `load_arm`, `z_arm`, `pair_check`, `book`, `read_comparison` (the parent boundaries), `depth_check`,
+   `obs_lists_real` and `real_config` (called inside the read hook by every stage, so its cached reads are recorded). These are the
+   readers and gates that Codex's landed review reproduced. W4b-2l's binding, half-boundary, completeness and stage code is not used. R
+   checks `read_comparison` against W4b-2l's landed record.
+5. **Z11's drain check.** The ladder sets `drain_q_hat_weight=0.0` in `w4b_ladder.coupler_for`, which `run_coupled` calls (the W4b-2u
+   arms ran through `run_coupled`). Z11 checks both sources, and the absence of a `supply` keyword in that `Coupler` call.
+6. **The read hook in a stage process.** A stage started from the command line records from the first line of the driver (before any
+   project import), not only from the stage's start.
+7. **The units of the count maps.** A count map (for example the labels of a population) is a dict from a label to its count. Each label
+   is listed in the units table with the unit "count". A label outside the table makes L or S fail, so a new label cannot pass silently.
+8. **Test fixtures corrected during the build** (no assertion relaxed): the toy's `m43_off` had lost its final entry; a perturbed toy
+   archive now gets its own toy supplement before G (else G fails first, correctly, and the Z gate under test is never reached); T1c
+   doubles the proposal only on the rows where the cap binds on every substep (the toy's chunk 20 has one row that it does not cap); T11b
+   and TI-F move a volume item (a depth item's tolerance, 1e-9 mm, equals the 1e-9 change they applied).
 
 ## 13. Amendments before the build (Codex's prereg review, 2026-11-13)
 
@@ -829,3 +853,10 @@ with 48 of 62 boundaries showing no detectable outlet difference.
 
 This amended registration (committed) → the build (the tests of §8.2 and §13-12 first, then the code) → B → G → Z → L → S → the record →
 Codex's landed review → Arik's call.
+
+**12-2. A scratch run of B's cold discovery before B (logged 2026-11-14, before it runs).** B fails if the cold discovery opens a file
+outside the archive root that is in none of §13-7's classes. Before B, I run the same discovery (`w4b2p.py --discover`, in a fresh
+interpreter with the hook on from its first line) on the real archive, into the session scratchpad, not into `~/parflow-runs/w4b2p/`. It
+loads every arm and runs W4b-2u's comparison reader, so differences between arms are computed inside that reader, as in TI (§13-12). I
+display only the counts of each class of opened files, the unclassified paths, and the errors. No fate, label, share or decision is
+computed. A finding is logged here before B, and a code change that it needs is made with a test first.
