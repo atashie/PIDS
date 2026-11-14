@@ -860,3 +860,8 @@ interpreter with the hook on from its first line) on the real archive, into the 
 loads every arm and runs W4b-2u's comparison reader, so differences between arms are computed inside that reader, as in TI (§13-12). I
 display only the counts of each class of opened files, the unclassified paths, and the errors. No fate, label, share or decision is
 computed. A finding is logged here before B, and a code change that it needs is made with a test first.
+
+*Result (2026-11-14, before B):* no finding. The discovery opened 14,682 archive files (none without a hash; 14,293 under `w4b2u`, 277 under
+`w4b2k`, 84 under `w4b2v`, 9 under `w4b2l`, and 4, 4, 3, 3, 2, 2 and 1 under `w4b2n`, `w4b2z`, `w4b2j`, `w4b2s`, `w4b2c`, `w4b2q` and `w4b2w`),
+912 files of the Python environment, 53 bytecode caches of closure sources, one closure file, and two named system files
+(`/usr/share/zoneinfo/UTC`, `/System/Library/CoreServices/SystemVersion.plist`); no other file and no error.
