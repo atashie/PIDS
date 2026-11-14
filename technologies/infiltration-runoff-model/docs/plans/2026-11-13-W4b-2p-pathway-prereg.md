@@ -865,3 +865,26 @@ computed. A finding is logged here before B, and a code change that it needs is 
 `w4b2k`, 84 under `w4b2v`, 9 under `w4b2l`, and 4, 4, 3, 3, 2, 2 and 1 under `w4b2n`, `w4b2z`, `w4b2j`, `w4b2s`, `w4b2c`, `w4b2q` and `w4b2w`),
 912 files of the Python environment, 53 bytecode caches of closure sources, one closure file, and two named system files
 (`/usr/share/zoneinfo/UTC`, `/System/Library/CoreServices/SystemVersion.plist`); no other file and no error.
+
+**12-3. L failed at its units check: my implementation defect (logged 2026-11-14 after L failed, before any continuation; a continuation
+is a post-failure amendment and waits for Arik's call).**
+- **What ran.** B (07:25–07:30, on AC; 138 tests pass; the closure unchanged and clean; 14,682 archive inputs), G (pass: 14,259 inputs by the
+  directory digests, 375 by B5's manifest, 31 by the supplement's inventory, 12 by the frozen hashes; 5 bound at G only, the five files that
+  Codex's W4b-2l review named) and Z (all six arms pass; 74 halves read) are written.
+- **What failed.** L ran its readings and stopped at its own check that every numeric field carries a unit (§13-13): "numeric fields without
+  a unit: ['assertion_pids', 'cpu_count']". These two fields are in the power record that each stage carries (W4b-2u's caffeinate helper
+  writes the asserting process ids and the CPU count). The toy's power fixture lacks them, so the tests did not exercise them. L wrote no
+  record. It had already written its arrays file (`W4b2p_L_arrays.npz`, 311 MB), because it writes the arrays before the check, and it
+  left a failure attempt record. I have not opened the arrays and have read no reading: the log shows only each comparison's read state.
+- **The cause.** My units table omits the conduct fields of the power record, and L writes its arrays before its last check.
+- **Arik's call (2026-11-14): "Fix, rerun as attempt 2".** A post-failure amendment of the implementation, not of a registered rule:
+  1. The units table lists the power record's conduct fields (`assertion_pids`: process ids; `cpu_count`: a count). The rule "every
+     numeric field carries its unit" is unchanged.
+  2. L writes its arrays only after every check has passed (the units check and the read check), so a refusal or a failure leaves no
+     output but its attempt record.
+  3. Attempt 2 runs in a fresh directory, `~/parflow-runs/w4b2p/attempt2/`, with the same record names (`W4b2p_B`, `W4b2p_G`, `W4b2p_Z`,
+     `W4b2p_L`, `W4b2p_summary`); every record holds `attempt` = 2. The driver changes, so attempt 2 starts with a new B bound to the
+     new git HEAD. The first attempt's B, G and Z, its orphan `W4b2p_L_arrays.npz` and its attempt record stay in `~/parflow-runs/w4b2p/`
+     as historical records; no stage of attempt 2 reads them.
+  Tests first: T25 (a power fixture with the real helper's fields passes L's and S's units checks), T26 (a units failure leaves no arrays
+  file and no L record), T27 (attempt 2's directory and the attempt field). The record of the package reports both attempts.

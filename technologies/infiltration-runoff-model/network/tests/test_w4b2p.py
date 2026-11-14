@@ -1283,3 +1283,40 @@ def test_TI_F_real_reader_failures_propagate():
     A["Z"] = Zz
     M = p_.m46_arm(A, A["extras"], cfg)
     assert M["z7"]["pass_"] is False and any("schedule" in w_ for w_ in M["z7"]["why"])
+
+
+# ==== §12-3 (Arik's call: "Fix, rerun as attempt 2") ========================================================================================
+def _real_like_power():
+    return dict(source="AC Power", asserted=True, why=[], pmset=["Now drawing from 'AC Power'"],
+                caffeinate=dict(asserted=True, assertion_pids=[1234, 1234], chain=["python w4b2p.py --stage L", "zsh"],
+                                numpy_config=dict(blas="accelerate", lapack="accelerate"), cpu_count=10))
+
+
+def test_T25_the_real_power_record_s_fields_carry_units_in_L_and_S(monkeypatch, tmp_path, base_root):
+    root = _copy(base_root, tmp_path)
+    p_, out = _setup(monkeypatch, tmp_path, root)
+    monkeypatch.setattr(p_, "POWER_FN", _real_like_power)
+    R = _run(p_, out, root)
+    assert R["L"]["power"]["caffeinate"]["cpu_count"] == 10 and R["S"]["power"]["caffeinate"]["assertion_pids"] == [1234, 1234]
+    assert "assertion_pids" in R["L"]["units"] and "cpu_count" in R["S"]["units"]
+
+
+def test_T26_a_units_failure_leaves_no_arrays_file_and_no_L_record(monkeypatch, tmp_path, base_root):
+    root = _copy(base_root, tmp_path)
+    p_, out = _setup(monkeypatch, tmp_path, root)
+    _run(p_, out, root, upto="Z")
+    monkeypatch.setattr(p_, "POWER_FN", lambda: dict(source="AC Power", asserted=True, why=[], mystery_n=7))
+    with pytest.raises(SystemExit):
+        p_.run_stage("L", out, os.path.join(root, "w4b2u"), log=quiet)
+    assert not os.path.exists(os.path.join(out, "W4b2p_L.json"))
+    assert not os.path.exists(os.path.join(out, p_.ARRAYS))
+    att = [json.load(open(os.path.join(out, f_))) for f_ in os.listdir(out) if f_.startswith("W4b2p_L_attempt_")]
+    assert att and att[0]["outcome"] == "failure" and any("mystery_n" in w_ for w_ in att[0]["why"])
+
+
+def test_T27_attempt_2_has_its_own_directory_and_every_record_says_so(base_run):
+    p_ = _p()
+    assert p_.ATTEMPT == 2
+    assert p_.out_dir() == os.path.join(p_.ROOT, "w4b2p", "attempt2")
+    for st in ("B", "G", "Z", "L", "S"):
+        assert base_run[st]["attempt"] == 2, st
