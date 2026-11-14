@@ -423,7 +423,9 @@ def _supplement(src, events=None):
                                        files=u.inventory(files)),
                exceed_summary={nm: u._exceed_summary(c_) for nm, c_ in ob["C"].items()},
                events_W3=(events if events is not None else
-                          {a_: [dict(id="E1_onset", row=0, category="within budget", kind="both observed", state_differs=False, read=True),
+                          {a_: [dict(id="E1_onset", row=0, category="within budget", kind="both observed", state_differs=False, read=True,
+                                     b=0.007, located="within the bracket-based budget", t_base=0.1212, t_arm=0.1211, diff=-8.68e-05,
+                                     dt_arm=8.68e-05, dt_base=1.736e-04, lo=-1.736e-04, hi=8.68e-05, width=2.604e-04),
                                 dict(id="E3_depletion", row=2, category="censoring changes", kind="arm censored", state_differs=True, read=True)]
                            for a_ in arms}))
     with open(os.path.join(src, "W4b2u_review.json"), "w") as f_:
@@ -1316,7 +1318,17 @@ def test_T26_a_units_failure_leaves_no_arrays_file_and_no_L_record(monkeypatch, 
 
 def test_T27_attempt_2_has_its_own_directory_and_every_record_says_so(base_run):
     p_ = _p()
-    assert p_.ATTEMPT == 2
-    assert p_.out_dir() == os.path.join(p_.ROOT, "w4b2p", "attempt2")
+    assert p_.ATTEMPT == 3                                               # §12-4: attempt 3
+    assert p_.out_dir() == os.path.join(p_.ROOT, "w4b2p", "attempt3")
     for st in ("B", "G", "Z", "L", "S"):
-        assert base_run[st]["attempt"] == 2, st
+        assert base_run[st]["attempt"] == 3, st
+
+
+# ==== §12-4 (Arik's call: "Fix, rerun as attempt 3") ========================================================================================
+def test_T28_S_carries_the_events_with_their_fields_in_days(base_run):
+    S = base_run["S"]
+    ev = S["carried"]["events"]["Cid"][0]
+    assert set(ev) >= {"t_base", "t_arm", "diff", "dt_arm", "dt_base", "lo", "hi", "width", "b"}
+    for kk in ("t_base", "t_arm", "diff", "dt_arm", "dt_base", "lo", "hi", "width"):
+        assert S["units"][kk].startswith("d"), kk
+    assert "d (an event" in S["units"]["b"]

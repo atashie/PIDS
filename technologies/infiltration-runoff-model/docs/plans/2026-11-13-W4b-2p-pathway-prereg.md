@@ -888,3 +888,21 @@ is a post-failure amendment and waits for Arik's call).**
      as historical records; no stage of attempt 2 reads them.
   Tests first: T25 (a power fixture with the real helper's fields passes L's and S's units checks), T26 (a units failure leaves no arrays
   file and no L record), T27 (attempt 2's directory and the attempt field). The record of the package reports both attempts.
+
+**12-4. Attempt 2's S failed at its units check: my implementation defect (logged 2026-11-14 after S failed, before any continuation; a
+continuation waits for Arik's call).**
+- **What ran (attempt 2, `~/parflow-runs/w4b2p/attempt2/`).** B (141 tests pass; the closure unchanged and clean), G (pass; the same binding
+  counts as attempt 1), Z (all six arms pass; 74 halves read) and L (written: R reproduces W4b-2l, both OBS lists match the supplement, both
+  dense mappings read) are written.
+- **What failed.** S stopped at its own units check: "numeric fields without a unit: ['diff', 'dt_arm', 'dt_base', 'hi', 'lo', 't_arm',
+  't_base', 'width']". These are the fields of the carried events (the supplement's `events_W3`, §11): the event times on the base and on
+  the arm, their difference, the two arms' sampling intervals, the bracket's bounds and its width, all in d. The toy's events lack them, so
+  the tests did not exercise them. S wrote no record and left a failure attempt record. Its decision was computed in memory only; I have not
+  seen it (the log holds only the failure).
+- **The cause.** My units table omits the carried events' fields (and the events' budget `b` is in d, while an OBS item's `b` is in its own
+  unit).
+- **Arik's call (2026-11-14): "Fix, rerun as attempt 3".** A post-failure amendment of the implementation, not of a registered rule: the
+  units table lists the eight event fields with the unit d, and the description of `b` covers an event's budget (d) beside an OBS item's
+  (its own unit). Attempt 3 runs B to S in `~/parflow-runs/w4b2p/attempt3/`, each record holding `attempt` = 3. Attempts 1 and 2 stay as
+  historical records. Tests first: the toy's events carry the real event fields, and T28 checks that S carries them with their unit; T27
+  names attempt 3.
