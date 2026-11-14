@@ -123,8 +123,11 @@ def src_l():
     return os.path.join(ROOT, "w4b2l")
 
 
+ATTEMPT = 2                                                        # §12-3: attempt 2 (the first attempt's records stay in ~/parflow-runs/w4b2p/)
+
+
 def out_dir():
-    return os.path.join(ROOT, "w4b2p")
+    return os.path.join(ROOT, "w4b2p", f"attempt{ATTEMPT}")
 
 
 # ==== the configuration ===================================================================================================================
@@ -1962,6 +1965,9 @@ UNITS = {
     'offset_max_d': 'd',
     'units_us': 'µd (1e-6 d)',
     'wall_s': 's',
+    'assertion_pids': 'index (process ids)',
+    'cpu_count': 'count',
+    'attempt': 'index (the attempt number, §12-3)',
 }
 
 
@@ -2119,7 +2125,7 @@ def make_B_record(out, tests, closure_files, discovery, log=print, closure_check
         why.append(f"files opened outside the classes: {(cls['other'] + cls['repo_not_in_closure'])[:3]}")
     if discovery.get("errors"):
         why.append(f"the discovery's errors: {discovery['errors'][:2]}")
-    rec = dict(prereg=PREREG, stage="B", tests=tests, closure=dict(files=clos, sha=shas, check=cc), discovery=dict(archive=discovery["archive"],
+    rec = dict(prereg=PREREG, stage="B", attempt=ATTEMPT, tests=tests, closure=dict(files=clos, sha=shas, check=cc), discovery=dict(archive=discovery["archive"],
                classes={kk: v_ for kk, v_ in cls.items() if kk != "archive"}, modules=discovery.get("modules"), errors=discovery.get("errors"),
                root=discovery.get("root"), seen_n=len(discovery.get("seen") or [])),
                all_pass=not why, why=why, provenance=provenance(), start=start or _now(), end=_now(), power=power_rec, deviation=deviation,
@@ -2243,7 +2249,7 @@ def stage_G(out, src, log=print, rec=None, start=None, power_rec=None, deviation
                 why.append(f"differs from its historical hash (B5's manifest): {p_}")
         else:
             at_g.append(p_)
-    G = dict(prereg=PREREG, stage="G", pass_=not why, why=why[:40], n_why=len(why), hashes=now_all, historical=_counts(by), bound_at_G_only=at_g,
+    G = dict(prereg=PREREG, stage="G", attempt=ATTEMPT, pass_=not why, why=why[:40], n_why=len(why), hashes=now_all, historical=_counts(by), bound_at_G_only=at_g,
              consumed={STAGE_JSON["B"]: shB}, provenance=provenance(), start=start or _now(), end=_now(), power=power_rec, outcome="complete")
     _check_reads(rec, B, out, "G")
     _save(out, "G", G)
@@ -2280,7 +2286,7 @@ def stage_Z(out, src, log=print, rec=None, start=None, power_rec=None, deviation
     cfg = config()
     arms = load(src, cfg)
     Z = gates(arms, cfg, src)
-    R_ = dict(prereg=PREREG, stage="Z", **_z_record(Z), consumed={STAGE_JSON[k_]: v_ for k_, v_ in sha.items()}, provenance=provenance(),
+    R_ = dict(prereg=PREREG, stage="Z", attempt=ATTEMPT, **_z_record(Z), consumed={STAGE_JSON[k_]: v_ for k_, v_ in sha.items()}, provenance=provenance(),
               start=start or _now(), end=_now(), power=power_rec, outcome="complete")
     _check_reads(rec, got["B"], out, "Z")
     _save(out, "Z", R_)
@@ -2345,10 +2351,9 @@ def stage_L(out, src, log=print, rec=None, start=None, power_rec=None, deviation
     residual = {a_: dict(signed_L=[float(LITRE * arms[a_]["host"]["Res"][p_ * arms[a_]["m"]]) for p_ in range(N_PARENT + 1)],
                          abs_L=[float(LITRE * arms[a_]["host"]["Resabs"][p_ * arms[a_]["m"]]) for p_ in range(N_PARENT + 1)]) for a_ in ARMS}
     ap = os.path.join(out, ARRAYS)
-    np.savez(ap, **arrays)
-    L = dict(prereg=PREREG, stage="L", comparisons=comps, halves=dict(rows=halves_rows, n_read=sum(1 for r_ in halves_rows if r_["state"] == "read")),
+    L = dict(prereg=PREREG, stage="L", attempt=ATTEMPT, comparisons=comps, halves=dict(rows=halves_rows, n_read=sum(1 for r_ in halves_rows if r_["state"] == "read")),
              obs=om, depth=dep, dense_map=dm, host_paths=hp, regime={a_: regime_arm(arms[a_]) for a_ in ARMS}, R=reproduction(comps),
-             residual=residual, rc_dense_max_L=float(LITRE * rcm), arrays=dict(path=ARRAYS, sha256=_sha(ap), n=len(arrays)),
+             residual=residual, rc_dense_max_L=float(LITRE * rcm), arrays=dict(path=ARRAYS, sha256=None, n=len(arrays)),
              unavailable=["W at common times inside a chunk on L_HC, L_QH, L_RC and L_QC (each arm's host steps differ)",
                           "the supply split u/c inside a chunk, except at L_HR's halves", "the host state between host step ends",
                           "the host's exchange source is uniform in a chunk; where the cap binds the network's is not (they agree at the chunk end)"],
@@ -2359,6 +2364,8 @@ def stage_L(out, src, log=print, rec=None, start=None, power_rec=None, deviation
     if miss:
         raise Fail(f"L: numeric fields without a unit: {miss[:20]}")
     _check_reads(rec, got["B"], out, "L")
+    np.savez(ap, **arrays)                                         # §12-3: the arrays only after every check has passed
+    L["arrays"]["sha256"] = _sha(ap)
     _save(out, "L", L)
     log(f"  L: written; R {L['R']['state']}; OBS {om['lists_match']}; dense {[(nm, dm[nm]['state']) for nm in dm]}")
 
@@ -2406,7 +2413,7 @@ def stage_S(out, src, log=print, rec=None, start=None, power_rec=None, deviation
                           for nm in ("L_HC", "L_QH") if (got["L"]["comparisons"].get(nm) or {}).get("state") == "read"},
                  L_QH_row8_at_74=((got["L"]["comparisons"].get("L_QH") or {}).get("boundaries") or [{}] * 81)[74].get("row_fates", {}).get("V", [None] * 19)[8],
                  Z4={a_: got["Z"]["arms"][a_]["z4"]["pass_"] for a_ in ARMS}, R=got["L"]["R"]["state"], unavailable=got["L"]["unavailable"])
-    S = dict(prereg=PREREG, stage="S", decision=dict(dec, clauses={kk: v_ for kk, v_ in cl.items() if kk.startswith("E")}), predictions=pr,
+    S = dict(prereg=PREREG, stage="S", attempt=ATTEMPT, decision=dict(dec, clauses={kk: v_ for kk, v_ in cl.items() if kk.startswith("E")}), predictions=pr,
              inventory=inv, binding=dict(pass_=not bwhy, why=bwhy), carried=car, pathway=pw, qualifiers=quals,
              consumed={STAGE_JSON[k_]: v_ for k_, v_ in sha.items()}, provenance=provenance(), start=start or _now(), end=_now(), power=power_rec,
              outcome="complete")
@@ -2429,7 +2436,7 @@ def _attempt(out, stage, outcome, why, start, tb=None):
     os.makedirs(out, exist_ok=True)
     p_ = os.path.join(out, f"{STAGE_JSON[stage]}_attempt_{time.strftime('%Y%m%dT%H%M%S')}_{os.getpid()}_{int(time.time() * 1e6) % 1000000}.json")
     with open(p_, "w") as f_:
-        json.dump(dict(stage=stage, outcome=outcome, why=list(why), start=start, end=_now(), traceback=tb, provenance=provenance()), f_, default=_jd)
+        json.dump(dict(stage=stage, attempt=ATTEMPT, outcome=outcome, why=list(why), start=start, end=_now(), traceback=tb, provenance=provenance()), f_, default=_jd)
     return p_
 
 
