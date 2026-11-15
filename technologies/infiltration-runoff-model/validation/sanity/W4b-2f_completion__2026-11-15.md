@@ -11,15 +11,23 @@ Every number below is read from attempt 1's records: `W4b2f_B.json`, `W4b2f_G.js
 
 ## 0. The reading
 
-- **The registered decision row (W4b-2p §13-5, unchanged): "supported".** All eight clauses E1–E8 pass. No clause is unread, and no
+- **The registered decision row (W4b-2p §13-5, unchanged): "supported".** *Review 2026-11-15:* **after Codex's landed review the reading is "incomplete (E1)"**
+  (§10). The landed outputs omit O14's tolerance for Z6's recompositions and Z10's halves, and E1's check did not see it. E1's check is
+  narrower than O1–O16 (nine corruptions passed it), and Z6 and the required Z10 halves are not E1 gates. S's record stays as written; the
+  numbers reproduce independently. All eight clauses E1–E8 pass. No clause is unread, and no
   output is missing. E1 now checks the fixed output contract O1–O16 (§9-1) by content, in S, against L's arrays as S opens them. The
   binding passes (every digest edge present and current), and the reads of every stage are inside the registered classes.
 - **This is W4b-2f's row, not a rewrite of W4b-2p's.** W4b-2p's records stay as written. Its registered row stays "incomplete" (E1),
   W4b-2p record §13.4.
 - **The values reproduce.** R2 compares every value that W4b-2p's attempt 3 wrote and W4b-2f also writes: "no unexpected difference".
+  *Review 2026-11-15:* R2 does not compare every value (§10.2 item 3): it omits boundary row fates, capture splits, dense mapping records, half labels,
+  per-arm regimes and most gate maxima, and it cannot see a deleted boundary. Codex's independent comparison finds the shared numeric
+  arrays exactly equal.
   The two expected classes of difference are the corrections that §9-3 permits:
   - (b) the fate rule restored to W4b-2p §4.2: 4,274 values;
-  - (a) L_KQ and L_TQ lose their classifications: 2 values.
+  - (a) L_KQ and L_TQ lose their classifications: 2 values. *Review 2026-11-15:* "2" counts the two comparison groups, not individual values. The 4,274
+    are R2's selected population (4,176 dense row fates of V and 98 OBS fates); R2 omits 236 changed L_QH boundary row fates (118 V, 118 Ex)
+    and 8,166 changed dense-mapping fate occurrences (88 S_HC, 8,078 S_QH). All are consistent with the restored rule.
 - **The predictions:** Q1–Q6 all hit (Q7 was withdrawn, §9-7). Q2, Q4 and Q5 are reproductions, so their hits are expected (F1).
 - **What "supported" is.** As in W4b-2p §10 and §9-12: an accounting consistency between the timing difference and the storage, the
   wall exchange and the outlet. It is not an intervention result. The margins of W4b-2p stand, unchanged (§4 below): the outlet chunk
@@ -40,6 +48,8 @@ Every number below is read from attempt 1's records: `W4b2f_B.json`, `W4b2f_G.js
 - `pmset -g batt` read "AC Power" before every launch. Every stage ran under `caffeinate -s -i`, and each record holds its power record.
 - No closure file changed during B, and nothing was committed between B and S. The four-hour gap between B and G was a wait for Arik's
   "proceed". G and every later stage checked git HEAD (`bd0ef70`) and the closure's hashes against B.
+- *Review 2026-11-15:* B has no `cost` (its stamp omits the recorder), and "bytes read" sums each recorded file's size once: it is not the actual I/O
+  and excludes the paused directory digests (857,063 files, 29.2 GB). L's cost and end stamp come before its array serialization.
 - **Costs (each record's `cost`: wall time, bytes read, peak memory):** G 57 s, 1.27 GB, 0.38 GB; Z 7.5 s, 1.17 GB, 0.99 GB; L 16 s,
   1.29 GB, 1.49 GB; S 10 s, 1.60 GB, 0.90 GB. L's arrays are 337 MB.
 - **The read check (§9-5):** each stage's archive reads are in G's hashes, its generated reads have declared names, and its external reads
@@ -48,7 +58,9 @@ Every number below is read from attempt 1's records: `W4b2f_B.json`, `W4b2f_G.js
 
 ## 2. The gates (Q1)
 
-Q1's 76 clauses all hit. C3's stricter gates pass on all six arms (F3 predicted this):
+Q1's 76 clauses all hit. C3's stricter gates pass on all six arms (F3 predicted this). *Review 2026-11-15:* on this archive's data; under other data
+several fail-closed rules are incomplete (§10.2 item 4). The unit table gives `arms.*.z4.sh_max` as a ratio; it is in m³ (a
+removal-to-capture booking discrepancy).
 
 | arm | Z7: ε, ε's prefix (m³) | Z7: flow law (m³) | capped row chunks / row substeps | Z8 balance (m³) | Z9 largest (m³) | Z4 capture − W (m³) |
 |---|---|---|---|---|---|---|
@@ -66,7 +78,9 @@ Q1's 76 clauses all hit. C3's stricter gates pass on all six arms (F3 predicted 
 
 ## 3. The contract (E1, Q3)
 
-S's contract check finds O1–O16 complete. It recomputes, from L's arrays as S opens them: M46's arrays per arm (the sample times, offsets,
+*Review 2026-11-15:* **this section overstates the implementation.** The check trusts declarations and stored maxima in several places, has no check
+for O12 and O16, does not check the comparison part of O13, and checks row shares by shape only (§10.2 item 1). Codex's independent
+reconstruction of the outputs themselves agrees (§10.1). S's contract check finds O1–O16 complete. It recomputes, from L's arrays as S opens them: M46's arrays per arm (the sample times, offsets,
 ε per substep and its prefix, the capped and uncapped exchange, which sum to Ex within 1e-15 m³); the 3,201 unique canonical samples per
 comparison and the recomposition from dV, D, e and o; the shares and the fates against the permitted states; the windows' trajectories,
 samples, extrema and recompositions; L_QH's 161 fine readings; the 80 halves; the OBS and dense mappings against the recomputed lists; the
@@ -100,7 +114,8 @@ its key (§9-11).
 
 **The fates, under the restored rule (§9-3 (b)).** W4b-2p §4.2 registered: below the floor first, then "undefined" only where D == 0,
 then fed or opposed by sign. W4b-2p's attempt 3 marked a fate "undefined (supply below the floor)" wherever |D| < b_f. W4b-2f follows the
-registered rule. All 4,274 changed values move from that state to "fed" or "opposed". Of these, 4,176 are dense row fates of V: L_QH
+registered rule. All 4,274 changed values move from that state to "fed" or "opposed" (*Review 2026-11-15:* R2's selected population only; with the omitted boundary row
+fates and dense-mapping occurrences the changed fates are more, §0). Of these, 4,176 are dense row fates of V: L_QH
 4,039 (2,118 opposed, 1,921 fed), L_QC 49, L_HC 44, L_HR 44. The carry test is unchanged: it keeps the |D| < b_f floor, so no carry
 state, chunk state or clause changes.
 
@@ -136,7 +151,9 @@ It is weak evidence: on S_QH it is about 8,000 of 57,175 dense items, split near
 ## 6. What this does and does not establish
 
 - **It establishes** that W4b-2p's registered contract, implemented and enforced, reads "supported", with W4b-2p's values reproduced
-  except for the two permitted corrections. W4b-2p's E1 defect is closed for this package's records.
+  except for the two permitted corrections. W4b-2p's E1 defect is closed for this package's records. *Review 2026-11-15:* **withdrawn.** The contract is
+  not yet enforced (§10.2 items 1–2), and the landed outputs omit O14's Z6 and Z10 tolerances. What stands is narrower: the accounting
+  numbers reproduce, independently (§10.1), with the restored fate rule.
 - **It does not establish** more than W4b-2p §10 and its §13.4 qualifiers say. The row is an accounting consistency. The phases and
   populations were chosen after W4b-2l, the populations are correlated, the parent-boundary clauses were informed before the build, and
   the outlet chunk clause sits at its threshold (9 of 13). It does not show that a timing method improves any observable, and it does not
@@ -144,13 +161,16 @@ It is weak evidence: on S_QH it is about 8,000 of 57,175 dense items, split near
 - **The predictions are mostly reproductions.** Q1, Q2, Q4 and Q5 were expected to hit from W4b-2p's records (F1). Q3 and Q6 test this
   package's implementation.
 - **The real-archive dry run (§8-1)** computed S's decision once during B's test run, before the registered S. Its outputs were removed
-  unread. The predictions and the rules were fixed before it.
+  unread. The predictions and the rules were fixed before it. *Review 2026-11-15:* "removed unread" is not exact: the test opens its JSON outputs to check
+  units, completeness and binding. The defensible claim is that the decision was not displayed and not asserted; this cannot be shown
+  independently.
 
 ## 7. Deviations
 
 - **§8-1 (logged before B):** a test added (TI_F3, the real-archive dry run of G to S for units, binding and completeness); T20 moved to
   `contract_check` and W4b-2p's unused `inventory_check` removed; the OBS fixture writes Python floats; S records R2, the pathway and the
-  qualifiers as "unread (error)" on a malformed L. No rule, population, threshold, label or prediction changed.
+  qualifiers as "unread (error)" on a malformed L. No rule, population, threshold, label or prediction changed. *Review 2026-11-15:* the assurance that
+  a malformed L then fails E1 is not true in every case (a missing R can pass the contract and become an unread qualifier).
 - No stage failed, and no stage was repeated.
 
 ## 8. My errors in this package
@@ -167,9 +187,99 @@ It is weak evidence: on S_QH it is about 8,000 of 57,175 dense items, split near
 5. **The first unit table used ambiguous patterns** (`R2.by_*.*` did not reach `R2.by_comparison.*.n`). A toy run found it; the
    real-archive dry run then passed with no unmatched field.
 
+6. *Review 2026-11-15:* **I did not replace the inherited tautology** `b >= floor or b < floor` in `test_w4b2l.py:689`, although prereg
+   §5 registered its replacement.
+7. *Review 2026-11-15:* **I claimed that E1 enforces O1–O16 by content** (§0, §3, §6). The check is narrower, Z6 and the Z10 halves are
+   not E1 gates, and the outputs omit O14's tolerances for Z6 and Z10. My F2 corruption tests covered eight cases; the review found nine
+   more that pass.
+8. *Review 2026-11-15:* **I overstated R2** ("every value") and miscounted its scope ("2 values" are two comparison groups).
+9. *Review 2026-11-15:* **I gave `sh_max` the wrong unit** (a ratio; it is m³), and **B has no cost record** although §9-12 says every
+   stage.
+
 ## 9. The next step (Arik's call)
+
+*Review 2026-11-15:* superseded by §10.4.
 
 1. **Codex's landed review of this package** (launched by its process, awaited with `pgrep`).
 2. Then, as prereg §7 and W4b-2p record §13.5 item 2 say: Arik's call on a **timing-intervention registration**, with W4b-2p's carry list
    (its §11 and §13.5) and this record's qualifiers: the 9/13 outlet margin, the weak sub-floor fates (§5), and the P items that are
    mixed after the filling.
+
+## 10. Codex's landed review (2026-11-15), integrated
+
+Review: `validation/sanity/W4b-2f_critical_review__2026-11-15.md` (untracked; sha256
+`a4b4b641780f9a286d4d252244676ca89834812681d0de06d879a7e44f565b87`), on HEAD `d8ba404`, read from disk at integration. Its
+recommendation: **"Do not accept"** as the claimed completion and enforcement of the registered contract. Keep attempt 1 as historical
+evidence. The disposition is **"incomplete (E1)"**, pending a corrected, newly bound archive-only result. The corrections are made above
+with dated markers; S's record stays as written.
+
+### 10.1 What the review confirms (review diagnostics D3–D5, D9–D12, D16)
+
+- The restored fate rule and the share rule are implemented as registered; the carry floors are unchanged; L_KQ and L_TQ lose their
+  classifications.
+- The numeric arrays shared with W4b-2p's attempt 3 are exactly equal.
+- M46's residuals and prefixes reconstruct exactly (largest prefix 4.49e-14 m³); the capped and uncapped exchange within 1.23e-16 m³
+  (C_id 24.301652 of 187.537619 L, H 23.553958 of 186.371963 L).
+- The twenty windows (trajectories, increments, samples, signed extrema) match; the arrival recompositions are about 1e-14 m³.
+- The host paths (six arms × 31 parents) match the raw meters and checkpoints; the 162 common C/H host step ends in ten parents match
+  exactly.
+- T_c's 48 endpoint values agree with independent raw sums within 8.33e-16 m³; L_QH's 161 fine readings agree within 9.69e-14 L.
+- E3–E8's counts reproduce independently: E4 17/18, 15/15, 13/13; L_HC outlet 11/15 boundaries, 9/13 chunks; L_QH 12/15, 10/13; row 18's
+  shares 0.62488 and 0.52229; L_RC 0.00349450 L (boundaries) and 0.00346538 L (inside).
+- The dense and OBS fate totals and fed shares in §5 reproduce. The record's cautions (sub-floor fates, correlated populations, informed
+  phases, mixed P labels, the outlet margin) are appropriate.
+- Binding integrity (D11): all 14,688 input hashes, the 10 predecessor edges, L's array digest, the 65 closure hashes at `bd0ef70` and the
+  six frozen review documents match.
+- §8-1 is a legitimate disclosed build adaptation; TI_F3 does not by itself compromise the registration (its B invocation took 111 s).
+
+### 10.2 The defects (the scope of any repair)
+
+1. **[P1] E1 does not enforce O1–O16 by content.** In D1, nine in-memory corruptions passed `contract_check`: C_id's ε per substep all NaN;
+   an interior M46 offset set to zero; L_HC's row shares set to 123; a total share changed by 1e-7 (`np.allclose` without `rtol=0`); a
+   window trajectory changed by 100 L and its extremum to 999 L; C_id's host-chunk list emptied; the common-step domain books removed; all
+   comparison T_c outputs removed; an invalid half state inserted with R removed. O12 and O16 have no check. **An actual output omission:**
+   Z6's recomposition records and Z10's half records carry no tolerance (O14).
+2. **[P1] Z6 and the required Z10 population are not E1 gates.** E1 reads `Z["pass_"]` (arms and pairs only). In D8, a failing L_HC Z6
+   recomposition left E1 passing and the row "supported"; an unread required half 0 left E1 and E4 passing. 13 required C_S halves lie
+   outside E4's phase populations. This archive's halves and recompositions pass.
+3. **[P2] R2 does not implement §9-6** (the omissions in §0). In D2, R2 still read "no unexpected difference" after a deleted boundary, a
+   capture split changed by 1 L, an invented fate, a deleted baseline host array and a changed dense-mapping label. Any changed fate is
+   counted as expected without checking that the restored rule explains it.
+4. **[P2] The fail-closed rules are partly implemented:** retained vectors are accepted with at least 19 entries (not exactly 19), and
+   contact books need no one-dimensional shape; Z8's finiteness scan omits `dom_osum`, `dom_src` and `dom_rain`; `half_books` checks
+   piece 0's time and duration but not piece 1's; the Z11 source check does not establish that `Coupler.supply` defaults to None. This
+   archive's retained records are correct (D15).
+5. **[P2] Binding, §9-5 not fully met:** generated reads are admitted by basename anywhere below the output directory (one global list,
+   not stage-specific paths); B's discovery JSON and JUnit XML have no digest edges; later stages keep read counts, not their version
+   records or unmapped environment files; `_verify_B`'s pause around the closure hashing exceeds §9-5's pause scope.
+6. **[P2] Q scoring does not enforce §9-8's dependency table or the mixed rule.** In D6, with H's Z7 marked failed, Q4's E3/E5/E6/E7 and
+   Q6's 20 arrival clauses stayed hits; an evaluated FW failure with an unread filling half gave E4 "unscored" (§9-8: "miss").
+7. **[P2] The tests do not meet the registered matrix:** the tautology (my error 6); F8b deletes only G→B; the toy clears `FROZEN_REPO`;
+   F12 does not test each Q dependency; TI_F2 does not test the downstream effects of the mapping states; R2's tests lack deletions and the
+   toy baseline comes from the corrected driver itself; several required-field, overlong-array, Z11-row, `over_total`, output-omission,
+   residual-prefix and fine-boundary cases are absent; F9b's T_c check compares with E, not an independent construction.
+8. **[P2] One unit is wrong:** `sh_max` (m³, not a ratio).
+9. **[P3] Costs:** B has no cost; "bytes read" is not actual I/O; L's stamp precedes its array serialization.
+
+### 10.3 The reading after the integration
+
+- **W4b-2f's registered row: "incomplete (E1)"** (the O14 omission, and an E1 check that does not enforce the contract). W4b-2p's row
+  stays "incomplete (E1)".
+- **What stands:** the accounting numbers of W4b-2p, recomputed by the corrected driver with the restored fate rule, and reproduced
+  independently by the review (§10.1). This is the evidence for the timing hypothesis, with every qualifier of W4b-2p §10, §13.4 and this
+  record §5–§6. It is still an accounting consistency, not an intervention result.
+
+### 10.4 The next step (Arik's call)
+
+The review: repair E1 and the mandatory gates first (items 1–2), then R2, the fail-closed rules, binding and scoring (3–6), the tests,
+the unit and the costs (7–9); reconcile the record against a newly bound result, without rewriting attempt 1 and without changing a
+scientific rule. A timing-intervention registration must carry the list in the review's item 12 (with W4b-2p record §13.5): the frozen
+phases and denominators, the signed shares, the 1/3 carry threshold, the 2/9 L and 0.1/9 L floors and the 9/13 outlet margin; the
+complete OBS and dense populations and directional definitions, P11/P12's misses, the weak sub-floor fates and the mixed P items after
+the filling; explicit C/H controls, Q's and the restart arm's roles, C′'s inner-step ceilings, and timing changes kept apart from
+refinement, tolerance or floor changes; capture available only after the host solve, the ownership of time, pending and delivered water
+and booked sources, rowwise conservative accounting, and iteration, convergence, failure and rollback semantics; the first wetting, the
+cap transition 30–31, the onsets 34–37 and 50–53, the named peaks, the four windows, rain-off and dry-out and the odd halves; event
+censoring, residual growth, the I_Q, T_Q and restart limitations and W4b-2l's qualifiers; and success criteria on the named observables,
+not on reproducing an accounting class or on cost alone.
+
