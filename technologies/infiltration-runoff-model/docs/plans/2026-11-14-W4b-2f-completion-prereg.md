@@ -212,6 +212,46 @@ reads "supported", the next step is W4b-2p record §13.5 item 2: Arik's call on 
 - **Robustness in S (§9-1):** on a malformed L, R2's comparison, the pathway counts and the qualifiers are recorded as "unread (error)"
   and do not stop S; the contract then fails E1. On a well-formed L they are computed as registered.
 
+**8-2 (2026-11-15, after Codex's landed review of attempt 1; Arik's call "Full repair, attempt 2 (Recommended)").** Attempt 1
+(`~/parflow-runs/w4b2f/attempt1/`) stays as written and historical; its row reads "incomplete (E1)" (record §10). Attempt 2 repairs record
+§10.2 items 1–9 in the review's order. **No scientific rule, population, threshold, floor, label, clause, precedence or prediction
+changes.** The repairs implement §9 as registered:
+1. **E1's content check is written from §9-1's table** and does not trust L's own declarations or stored maxima:
+   - O1: every M46 array finite; the offsets equal M43's; the chunk-local prefix of ε recomputed from δε; Ex^cap + Ex^unc = Ex.
+   - O2: the total and the row recompositions recomputed from the stored volumes.
+   - O3: every share, total and row, recomputed from ΔQ and D with an absolute tolerance of 1e-12 only (no relative tolerance); NaN
+     exactly where D = 0.
+   - O4: every fate, carry state, label and regime label at the canonical samples recomputed from the stored volumes under the registered
+     rules (a stronger check than "permitted states only").
+   - O5: each window recomputed from L's boundaries and arrays and compared field by field.
+   - O6, O7, O8, O9, O13, O15: S loads the arms (the inputs bound by G) and recounts the host paths, the common C/H host step ends with
+     their books, L_QH's fine readings, the halves, T_c (with its identity against E's 48 T_c items, and each comparison's T_c as x − y)
+     and the regime; each is compared with L's record and arrays.
+   - O12: the pathway table recounted from L's arrays and records. O16: R and R2 present, each with its registered parts.
+   - S's descriptive outputs (the pathway and the qualifiers) that are unread make E1 incomplete.
+2. **E1 is operative on Z6** (every comparison's recomposition), **on Z10 for the 59 C_S halves** and on Z3c (W4b-2p §13-5's E1 text).
+   **O14:** Z6's and Z10's tolerances are recorded with them.
+3. **R2 implements §9-6:** every listed field by stable identity over the union of both records' identities (a deleted boundary, half,
+   item, array or gate is a finding); the expected class (b) is granted per value only where W4b-2p's state was "undefined (supply below
+   the floor)", the new state is "fed" or "opposed" and 0 < |D| < the floor; (a) and (c) likewise per value; counts per value.
+4. **Fail-closed:** retained vectors and contact books exactly 19 entries, one-dimensional; Z8's finiteness over all six domain books;
+   both pieces' time and duration in the halves; Z11's source check includes `Coupler`'s `supply` default None.
+5. **Binding (§9-5):** each stage admits exact generated paths only, its own list; B records the digests of its discovery JSON and JUnit
+   XML, and G verifies them; each stage records its environment's distribution versions and its unmapped environment files (allowed only
+   under `sys.prefix` or `sys.base_prefix`); no hashing pause outside G's directory digests and the producer inventory (the closure files
+   are read under the hook, as their registered class).
+6. **The scoring follows §9-8's dependency table and outcome rule:** Q4's clauses on the Z of their arms, E4 by phase subclause; Q6 on Z7
+   of every arm, with an unread window scored "unscored", not dropped.
+7. **The tests** add the matrix cases that the review lists (§10.2 item 7), replace the tautology in `test_w4b2l.py`, delete every digest
+   edge, perturb a frozen review document in the toy, and build the toy R2 baseline with W4b-2p's landed driver (`f194d5e`).
+8. **Units:** `sh_max` in m³.
+9. **Costs:** B records its cost; `bytes_read` is described as the sum of each recorded file's size once (not actual I/O; paused hashing
+   excluded); L's end and cost come after its arrays are written.
+
+Attempt 2 runs in a fresh `~/parflow-runs/w4b2f/attempt2/` (`ATTEMPT = 2`) and does not read attempt 1. The order: this entry
+(committed) → the tests (committed, failing) → the code → B → G → Z → L → S → the record (a new section) → Codex's landed review → Arik's
+call.
+
 ## 9. Amendments before the build (Codex's prereg review, 2026-11-14)
 
 Codex reviewed this registration at `61cf74b` (`validation/sanity/W4b-2f_prereg_critical_review__2026-11-14.md`, untracked, sha256
