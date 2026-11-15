@@ -686,7 +686,10 @@ def test_T18_the_OBS_mapping_covers_the_storage_items_and_names_the_rest(monkeyp
     assert om["read"] is True and om["lists_match"]["S_HC"] is True
     m_ = om["S_HC"]
     assert m_["n_mapped"] > 0 and m_["unmapped_by_obs"].get("P", 0) == 8
-    assert all(x["b"] >= x["floor"] or x["b"] < x["floor"] for x in m_["items"])     # each item keeps its own b beside the floor
+    # each item keeps its own budget, in its own unit (the fixture's: 1e-5 m³ for V_F, 1e-3 mm for depth), beside the floor in L
+    # (W4b-2f prereg §5: the inherited tautology `b >= floor or b < floor` replaced)
+    assert m_["items"] and all(x["b"] == (1e-5 if x["obs"] == "V_F" else 1e-3) for x in m_["items"])
+    assert all(x["floor"] == l_.LITRE * (l_.B_R if x["level"] == "row" else l_.B_F) for x in m_["items"])
     assert set(m_["by_obs"]) >= {"V_F", "depth_mm", "P"} and m_["n_keys"] == len(set(map(tuple, (x["key"] for x in m_["all"]))))
     src2 = _copy(base_src, tmp_path, "src2")
     _supplement(src2, l_)

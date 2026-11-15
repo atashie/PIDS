@@ -130,7 +130,7 @@ def toy_cfg(lam=1.0, lam_out=1.0):
     return dict(area=AREA, sump_cells=[(r, SC) for r in range(NR)], durs=list(DURS), storage_fn=toy_storage, nsub=dict(NSUB), n_f=N_F,
                 seg_w=SEG_W, seg_l=SEG_L, net=ToyNet(lam, lam_out), share_fn=toy_share, tau_fn=toy_tau, ic_satur_fn=toy_ic_satur,
                 meters=dict(METERS), pieces_meter="M2_Rh_pieces_meter.npz",
-                applicability=dict(drain_q_hat_weight=0.0, supply=False, on_limit="flag", hold_rate=False))
+                applicability=dict(drain_q_hat_weight=0.0, supply=False, supply_default_none=True, on_limit="flag", hold_rate=False))
 
 
 def _write_pfb(path, arr):
@@ -456,10 +456,38 @@ def toy_l2_records(root, src):
         f_.write("L refuses: 1 not bound at G (/usr/share/zoneinfo/UTC)\n")
 
 
+LANDED = "f194d5e"                                                       # W4b-2p's landed driver (W4b-2f prereg §8-2 item 7)
+_LANDED_MOD = {}
+
+
+def _landed():
+    """W4b-2p's landed driver, from git, as the module `w4b2p_landed` (in a temporary directory; its file is exempt as a named file and its
+    repository constant points at this repository)."""
+    if "m" not in _LANDED_MOD:
+        import importlib.util
+        import tempfile
+        repo = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+        src = subprocess.run(["git", "show", f"{LANDED}:technologies/infiltration-runoff-model/parflow/cases/w4b2p.py"], cwd=repo,
+                             capture_output=True, text=True, check=True).stdout
+        d = os.path.realpath(tempfile.mkdtemp(prefix="w4b2p_landed_"))
+        path = os.path.join(d, "w4b2p_landed.py")
+        with open(path, "w") as f_:
+            f_.write(src)
+        _p()                                                                 # the current driver first: the shared readers on the path
+        spec = importlib.util.spec_from_file_location("w4b2p_landed", path)
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules["w4b2p_landed"] = mod
+        spec.loader.exec_module(mod)
+        mod.REPO = repo
+        mod.OS_EXEMPT = tuple(mod.OS_EXEMPT) + (d + os.sep,)
+        _LANDED_MOD["m"] = mod
+    return _LANDED_MOD["m"]
+
+
 def make_baseline(root):
-    """A toy W4b-2p attempt-3 baseline for R2: the toy's own G, Z and L, run once outside the root and copied as `w4b2p/attempt3/W4b2p_*`
-    (with a summary that reads "supported", as W4b-2p's S wrote)."""
-    p_ = _p()
+    """The toy R2 baseline (W4b-2f prereg §8-2 item 7): W4b-2p's landed driver (f194d5e) runs its own B record, G, Z, L and S on the toy
+    archive outside the root, as its own tests did; the records are copied as `w4b2p/attempt3/W4b2p_*`."""
+    p_ = _landed()
     mp = pytest.MonkeyPatch()
     try:
         mp.setattr(p_, "CONFIG", toy_cfg())
@@ -470,18 +498,17 @@ def make_baseline(root):
         mp.setattr(p_, "POWER_FN", lambda: dict(source="AC Power", asserted=True, why=[]))
         out = root.rstrip("/") + "_baseline_out"
         os.makedirs(out, exist_ok=True)
-        clos = os.path.join(out, "closure.py")
+        clos = root.rstrip("/") + "_baseline_closure.py"
         open(clos, "w").write("# the toy source closure\n")
         p_.make_B_record(out, dict(all_pass=True, counts=dict(passed=1, failed=0, skipped=0)), [clos], p_.discover(os.path.join(root, "w4b2u")),
-                         log=quiet, closure_check=dict(pass_=True, changed=[], dirty=[], note="toy"))
-        for st in ("G", "Z", "L"):
+                         log=quiet)
+        for st in ("G", "Z", "L", "S"):
             p_.run_stage(st, out, os.path.join(root, "w4b2u"), log=quiet)
         dst = os.path.join(root, "w4b2p", "attempt3")
         os.makedirs(dst, exist_ok=True)
-        for st in ("B", "G", "Z", "L"):
-            shutil.copy(os.path.join(out, f"{p_.STAGE_JSON[st]}.json"), os.path.join(dst, f"W4b2p_{st}.json"))
+        for st in ("B", "G", "Z", "L", "S"):
+            shutil.copy(os.path.join(out, f"{p_.STAGE_JSON[st]}.json"), os.path.join(dst, f"{p_.STAGE_JSON[st]}.json"))
         shutil.copy(os.path.join(out, p_.ARRAYS), os.path.join(dst, "W4b2p_L_arrays.npz"))
-        json.dump(dict(decision=dict(row="supported")), open(os.path.join(dst, "W4b2p_summary.json"), "w"))
     finally:
         mp.undo()
 
@@ -538,15 +565,24 @@ def _setup(monkeypatch, tmp_path, root, p_=None, frozen=None, cfg=None):
     monkeypatch.setattr(p_, "OBS_FN", obs_fixture)
     monkeypatch.setattr(p_, "ROOT", root)
     monkeypatch.setattr(p_, "FROZEN_ARCHIVE", frozen if frozen is not None else _frozen(root))
-    monkeypatch.setattr(p_, "FROZEN_REPO", {})
+    docs = tmp_path / "frozen_docs"                                         # a frozen review document (W4b-2f §8-2 item 7)
+    docs.mkdir(exist_ok=True)
+    (docs / "review.md").write_text("# a toy review\n")
+    monkeypatch.setattr(p_, "FROZEN_REPO_ROOT", str(docs))
+    monkeypatch.setattr(p_, "FROZEN_REPO", {"review.md": _sha(str(docs / "review.md"))})
     monkeypatch.setattr(p_, "POWER_FN", lambda: dict(source="AC Power", asserted=True, why=[]))
     out = str(tmp_path / "w4b2p")
     os.makedirs(out, exist_ok=True)
     clos = tmp_path / "closure.py"
     clos.write_text("# the toy source closure\n")
     disc = p_.discover(os.path.join(root, "w4b2u"))
+    produced = {}                                                           # B's own generated records, bound by B (§9-5)
+    for nm, body in ((f"{p_.STAGE_JSON['B']}_discovery.json", json.dumps(disc, default=str)), (f"{p_.STAGE_JSON['B']}_tests_junit.xml", "<testsuites/>")):
+        with open(os.path.join(out, nm), "w") as f_:
+            f_.write(body)
+        produced[nm] = _sha(os.path.join(out, nm))
     p_.make_B_record(out, dict(all_pass=True, counts=dict(passed=1, failed=0, skipped=0)), [str(clos)], disc, log=quiet,
-                     closure_check=dict(pass_=True, changed=[], dirty=[], note="toy"))
+                     closure_check=dict(pass_=True, changed=[], dirty=[], note="toy"), produced=produced)
     return p_, out
 
 
@@ -1159,8 +1195,16 @@ def test_T20_the_required_output_inventory_names_each_missing_output(base_run, b
     import copy
     L, Z, car = base_run["L"], base_run["Z"], base_run["S"]["carried"]
     A = dict(np.load(os.path.join(base_run["_out"], p_.ARRAYS), allow_pickle=False))
-    lists, cfg = obs_fixture(os.path.join(base_root, "w4b2u")), toy_cfg()
-    ok = p_.contract_check(L, Z, car, A, lists, cfg)
+    src = os.path.join(base_root, "w4b2u")
+    lists, cfg = obs_fixture(src), toy_cfg()
+    was, p_.CONFIG = p_.CONFIG, cfg
+    try:
+        arms = p_.load(src, cfg)
+        p_.gates(arms, cfg, src)
+    finally:
+        p_.CONFIG = was
+    kw = dict(arms=arms, E=json.load(open(os.path.join(src, "W4b2u_E.json"))), pathway=base_run["S"]["pathway"], R2=base_run["S"]["R2"])
+    ok = p_.contract_check(L, Z, car, A, lists, cfg, **kw)
     assert ok["complete"] is True, ok["missing"][:5]
     assert not hasattr(p_, "inventory_check")
     for drop, name in ((("comparisons", "L_QC"), "comparison L_QC"), (("windows", "W_B"), "window W_B"), (("dense_map",), "dense mapping"),
@@ -1174,15 +1218,15 @@ def test_T20_the_required_output_inventory_names_each_missing_output(base_run, b
             del L2["dense_map"]
         else:
             del C2["events"][drop[1]]
-        r_ = p_.contract_check(L2, Z, C2, A, lists, cfg)
+        r_ = p_.contract_check(L2, Z, C2, A, lists, cfg, **kw)
         assert r_["complete"] is False and any(name in m_ for m_ in r_["missing"]), (name, r_["missing"][:5])
     L3 = copy.deepcopy(L)                                                   # a duplicated OBS item, found by content
     L3["obs"]["S_HC"]["items"].append(copy.deepcopy(L3["obs"]["S_HC"]["items"][0]))
-    assert p_.contract_check(L3, Z, car, A, lists, cfg)["complete"] is False
+    assert p_.contract_check(L3, Z, car, A, lists, cfg, **kw)["complete"] is False
     A4 = dict(A)                                                            # a recomposition above its tolerance, recomputed from the arrays
     A4["L_RC_dV"] = A4["L_RC_dV"].copy()
     A4["L_RC_dV"][5] += 1e-6
-    assert any("L_RC's recomposition" in m_ for m_ in p_.contract_check(L, Z, car, A4, lists, cfg)["missing"])
+    assert any("L_RC's recomposition" in m_ for m_ in p_.contract_check(L, Z, car, A4, lists, cfg, **kw)["missing"])
 
 
 def test_T20b_an_arm_without_carried_events_reaches_S_as_incomplete(monkeypatch, tmp_path, base_root):

@@ -652,3 +652,538 @@ def test_TI_F3_a_dry_run_on_the_real_archive_gives_every_field_and_array_a_unit_
         assert S["binding"]["pass_"] is True, S["binding"]["why"][:3]
     finally:
         shutil.rmtree(out, ignore_errors=True)
+
+
+# ==== attempt 2 (prereg §8-2): the repairs of the landed review (record §10.2), tests first ==================================================
+def _cargs(f_root, R, A=None):
+    """The contract's inputs as S builds them: the recomputed OBS lists, the configuration, the loaded arms, E, S's pathway table and R2."""
+    p_ = _p()
+    src = os.path.join(f_root, "w4b2u")
+    cfg = toy_cfg()
+    was = p_.CONFIG
+    p_.CONFIG = cfg
+    try:
+        arms = p_.load(src, cfg)
+        p_.gates(arms, cfg, src)
+    finally:
+        p_.CONFIG = was
+    return dict(lists=obs_fixture(src), cfg=cfg, arms=arms, E=json.load(open(os.path.join(src, "W4b2u_E.json"))),
+                pathway=copy.deepcopy(R["S"]["pathway"]), R2=copy.deepcopy(R["S"]["R2"]))
+
+
+def _contract(p_, L, Z, car, A, ca):
+    return p_.contract_check(L, Z, car, A, ca["lists"], ca["cfg"], arms=ca["arms"], E=ca["E"], pathway=ca["pathway"], R2=ca["R2"])
+
+
+def _first(A, key, pred):
+    a_ = A[key]
+    idx = [i_ for i_ in range(a_.shape[0]) if pred(a_[i_])]
+    assert idx, key
+    return idx[0]
+
+
+R1_CASES = ["eps_step_nan", "offset_zero", "eps_prefix_wrong", "row_shares", "total_share_1e7", "fate_swapped", "label_changed",
+            "row_volume", "window_traj", "host_chunks_empty", "host_value", "common_dom_removed", "common_at", "fine_changed", "half_state",
+            "pathway_count", "tc_comparisons_removed", "tc_arm_changed", "z6_tol_removed", "z10_tol_removed", "regime_changed",
+            "R_removed", "R2_missing"]
+R1_OID = dict(eps_step_nan="O1", offset_zero="O1", eps_prefix_wrong="O1", row_shares="O3", total_share_1e7="O3", fate_swapped="O4",
+              label_changed="O4", row_volume="O2", window_traj="O5", host_chunks_empty="O6", host_value="O6", common_dom_removed="O7",
+              common_at="O7", fine_changed="O8", half_state="O9", pathway_count="O12", tc_comparisons_removed="O13", tc_arm_changed="O13",
+              z6_tol_removed="O14", z10_tol_removed="O14", regime_changed="O15", R_removed="O16", R2_missing="O16")
+
+
+@pytest.mark.parametrize("how", R1_CASES)
+def test_R1_E1_finds_each_corruption_of_the_fixed_contract_by_content(f_run, f_root, how):
+    """§8-2 item 1 (review D1 and more): each corruption, in memory, makes the contract incomplete with its output id; the unchanged
+    outputs are complete."""
+    p_ = _p()
+    L, Z, car = copy.deepcopy(f_run["L"]), copy.deepcopy(f_run["Z"]), copy.deepcopy(f_run["S"]["carried"])
+    A = {k_: np.array(v_, copy=True) for k_, v_ in f_run["_arrays"].items()}
+    ca = _cargs(f_root, f_run)
+    assert _contract(p_, copy.deepcopy(L), Z, car, A, ca)["complete"] is True
+    if how == "eps_step_nan":
+        A["m46_Cid_eps_step"][:] = np.nan
+    elif how == "offset_zero":
+        A["m46_Cid_off"][5] = 0
+    elif how == "eps_prefix_wrong":
+        A["m46_Cid_eps_prefix"][3, 2] += 1e-13                               # within Z7's 1e-12, but not the prefix of δε
+    elif how == "row_shares":
+        A["L_HC_rows_share_V"][:] = 123.0
+    elif how == "total_share_1e7":
+        i_ = _first(A, "L_HC_share_V", lambda v_: np.isfinite(v_) and abs(v_) > 0.1)
+        A["L_HC_share_V"][i_] += 1e-7
+    elif how == "fate_swapped":
+        i_ = _first(A, "L_HC_fate_V", lambda v_: v_ in ("fed", "opposed"))
+        A["L_HC_fate_V"][i_] = "opposed" if A["L_HC_fate_V"][i_] == "fed" else "fed"
+    elif how == "label_changed":
+        i_ = _first(A, "L_HC_label_tot", lambda v_: v_ != "mixed")
+        A["L_HC_label_tot"][i_] = "mixed"
+    elif how == "row_volume":
+        A["L_HC_rows_dV"][100, 3] += 1e-6
+    elif how == "window_traj":
+        w_ = L["comparisons"]["L_HC"]["windows"]["W_A"]
+        w_["trajectory"]["dV_L"][3] += 100.0
+        w_["extrema"]["dV_L"]["cumulative"]["value_L"] = 999.0
+    elif how == "host_chunks_empty":
+        L["host_paths"]["Cid"]["chunks"] = []
+    elif how == "host_value":
+        A["host_Cid_13_W"][0, 0] += 1e-6
+    elif how == "common_dom_removed":
+        for k_ in [k_ for k_ in A if k_.startswith("host_common_dom_")]:
+            del A[k_]
+    elif how == "common_at":
+        L["host_common"]["at"][0]["dW_L"] += 1.0
+    elif how == "fine_changed":
+        L["comparisons"]["L_QH"]["fine"][5]["tot"]["dV"] += 1.0
+    elif how == "half_state":
+        L["halves"]["rows"][3]["state"] = "invented"
+    elif how == "pathway_count":
+        ph = ca["pathway"]["L_HC"]["filling"]["boundaries"]["V"]
+        k_ = next(iter(ph))
+        ph[k_] += 1
+    elif how == "tc_comparisons_removed":
+        L["T_c"]["comparisons"] = {}
+    elif how == "tc_arm_changed":
+        e_ = next(iter(L["T_c"]["arms"]["Cid"]))
+        L["T_c"]["arms"]["Cid"][e_] += 1e-9
+    elif how == "z6_tol_removed":
+        del L["comparisons"]["L_HC"]["recomposition"]["tol"]
+    elif how == "z10_tol_removed":
+        del Z["halves"]["tol"]
+    elif how == "regime_changed":
+        L["regime"]["Cid"]["Ex_cap_m3"] += 1e-9
+    elif how == "R_removed":
+        del L["R"]
+    elif how == "R2_missing":
+        ca["R2"] = None
+    r_ = _contract(p_, L, Z, car, A, ca)
+    assert r_["complete"] is False and any(m_.startswith(R1_OID[how]) for m_ in r_["missing"]), (how, r_["missing"][:5])
+
+
+@pytest.mark.parametrize("how,miss", [("z6", "Z6: L_HR"), ("half_cs", "Z10: half 0"), ("z3c", "Z3c: L_QC"), ("half_outside", None)])
+def test_R2_E1_is_operative_on_Z6_the_59_CS_halves_and_Z3c(f_run, how, miss):
+    """§8-2 item 2 (review D8): E1 reads Z6 on every comparison, Z10 on the 59 halves of C_S and Z3c on every pair."""
+    p_ = _p()
+    B, G, Z, L = (copy.deepcopy(f_run[k_]) for k_ in ("B", "G", "Z", "L"))
+    inv = dict(complete=True, missing=[])
+    if how == "z6":
+        L["comparisons"]["L_HR"]["recomposition"]["pass_"] = False
+    elif how == "half_cs":
+        r_ = [r_ for r_ in L["halves"]["rows"] if r_["parent"] == 0][0]
+        assert r_["state"] == "read"
+        r_["state"] = "unread (Z10: pieces)"
+    elif how == "z3c":
+        Z["pairs"]["L_QC"]["pass_"] = False
+    else:                                                                    # parent 31 is outside C_S and outside every phase
+        r_ = [r_ for r_ in L["halves"]["rows"] if r_["parent"] == 31][0]
+        r_["state"] = "unread (Z10: pieces)"
+    cl = p_.decision_clauses(B, G, Z, L, inv, True, [])
+    if miss is None:
+        assert cl["E1"]["state"] == "pass", cl["E1"]
+    else:
+        assert cl["E1"]["state"] == "fail" and any(miss in m_ for m_ in cl["E1"]["missing"]), cl["E1"]
+        assert p_.decide(cl)["row"] == "incomplete"
+
+
+def _r2(p_, R, A, bdir):
+    return p_.r2(R["L"], R["Z"], A, bdir=bdir)
+
+
+R3_CASES = ["delete_boundary", "capture_split", "invented_fate", "host_array_deleted", "dense_map_label", "half_label", "gate_max", "gate_state",
+            "obs_label", "regime_arm", "R_state", "boundary_share", "row_fate_unexplained", "fate_unexplained_by_rule"]
+
+
+def test_R3a_R2_reproduces_the_landed_driver_on_the_toy_with_only_the_registered_corrections(f_run, f_root):
+    """§8-2 items 3 and 7: the toy baseline is W4b-2p's landed driver (f194d5e); the corrected driver differs only by §9-3's classes,
+    each counted per value."""
+    p_ = _p()
+    bdir = os.path.join(f_root, "w4b2p", "attempt3")
+    r_ = _r2(p_, f_run, f_run["_arrays"], bdir)
+    assert r_["state"] == "no unexpected difference", (r_.get("where", [])[:5], r_.get("findings", [])[:3])
+    assert set(r_["expected"]) <= set(p_.R2_EXPECTED)
+    BA = np.load(os.path.join(bdir, "W4b2p_L_arrays.npz"))
+    n_a = sum(int(BA[k_].size) for k_ in BA.files if k_.split("_")[0] == "L" and k_[:4] in ("L_KQ", "L_TQ")
+              and any(w_ in k_ for w_ in ("fate", "carry", "label", "share", "regime")))
+    assert r_["expected"].get(p_.R2_EXPECTED[0], 0) >= n_a > 0                # (a) counted per value, not per comparison group
+
+
+@pytest.mark.parametrize("how", R3_CASES)
+def test_R3b_R2_finds_each_change_deletion_and_unexplained_fate(f_run, f_root, tmp_path, how):
+    """§8-2 item 3 (review D2): each change, in memory or in a copy of the baseline, is found."""
+    p_ = _p()
+    R = dict(L=copy.deepcopy(f_run["L"]), Z=copy.deepcopy(f_run["Z"]))
+    A = {k_: np.array(v_, copy=True) for k_, v_ in f_run["_arrays"].items()}
+    bdir = os.path.join(f_root, "w4b2p", "attempt3")
+    if how in ("fate_unexplained_by_rule",):
+        bdir = str(tmp_path / "baseline")
+        shutil.copytree(os.path.join(f_root, "w4b2p", "attempt3"), bdir)
+
+        def g(x):                                                            # a below-floor state where W4b-2f's D is above the floor
+            b_ = max(x["comparisons"]["L_HC"]["boundaries"], key=lambda b_: abs(b_["tot"]["D"]))
+            assert abs(b_["tot"]["D"]) > 1e3 * 2 / 9 * 1e-3
+            b_["fates"]["V"] = "undefined (supply below the floor)"
+        _perturb_json(os.path.join(bdir, "W4b2p_L.json"), g)
+    elif how == "delete_boundary":
+        R["L"]["comparisons"]["L_HC"]["boundaries"].pop(10)
+    elif how == "capture_split":
+        R["L"]["comparisons"]["L_HC"]["boundaries"][40]["capture_split"]["dCap_L"] += 1.0
+    elif how == "invented_fate":
+        R["L"]["comparisons"]["L_HC"]["boundaries"][40]["fates"]["V"] = "invented"
+    elif how == "host_array_deleted":
+        del A["host_Cid_13_W"]
+    elif how == "dense_map_label":
+        A["dense_map_S_HC"][0, -2] = "invented"                              # the in-chunk label column
+    elif how == "half_label":
+        r_ = [r_ for r_ in R["L"]["halves"]["rows"] if r_["state"] == "read"][0]
+        r_["labels"]["supply"] = "invented"
+    elif how == "gate_max":
+        R["Z"]["arms"]["Cid"]["gates"]["Z1"]["chunk"] += 1e-12
+    elif how == "gate_state":
+        R["Z"]["arms"]["Cid"]["z8"]["pass_"] = not R["Z"]["arms"]["Cid"]["z8"]["pass_"]
+    elif how == "obs_label":
+        it = [x for x in R["L"]["obs"]["S_HC"]["items"] if x.get("label")][0]
+        it["label"] = "invented"
+    elif how == "regime_arm":
+        R["L"]["regime"]["Cid"]["capped_rowchunks"] += 1
+    elif how == "R_state":
+        R["L"]["R"]["state"] = "invented"
+    elif how == "boundary_share":
+        b_ = [b_ for b_ in R["L"]["comparisons"]["L_HC"]["boundaries"] if b_["carry"]["V"].get("share") is not None][5]
+        b_["carry"]["V"]["share"] += 1e-11
+    elif how == "row_fate_unexplained":
+        b_ = R["L"]["comparisons"]["L_HC"]["boundaries"][40]
+        b_["row_fates"]["V"][3] = "opposed" if b_["row_fates"]["V"][3] == "fed" else "fed"
+    r_ = _r2(p_, R, A, bdir)
+    assert r_["state"] == "differs" and (r_["n"] > 0 or r_["n_findings"] > 0), (how, r_["state"])
+
+
+@pytest.mark.parametrize("how,why", [("inflow_20", "entries"), ("book_2d", "contact book wet_in"), ("dom_osum", "finite"), ("dom_src", "finite"),
+                                     ("dom_rain", "finite")] +
+                         [(f"missing_{q}", f"retained {q} ") for q in ("t", "dt", "inflow", "E_proposal", "accepted", "E")] +
+                         [(f"missing_{q}", f"contact book {q} ") for q in ("wet_in", "wet_out", "G", "clip")])
+def test_R4a_Z7_and_Z8_fail_closed_on_every_required_field_and_malformed_shape(monkeypatch, tmp_path, f_root, how, why):
+    """§8-2 item 4 (review D7): exactly 19 entries, one-dimensional; Z8 over all six domain books; every required field."""
+    gate = "z8" if how.startswith("dom_") else "z7"
+
+    def fn(src):
+        if how.startswith("dom_"):
+            _perturb_npz(os.path.join(src, METERS["Cid"]), lambda z: z[f"c0040_{how}"].__setitem__(0, np.nan))
+            return
+
+        def f(r_, x):
+            bk = r_["wl"]["books"]
+            if how == "inflow_20":
+                r_["inflow"] = r_["inflow"] + [0.0]
+            elif how == "book_2d":
+                bk["wet_in"] = [list(bk["wet_in"])] * NR
+            else:
+                q = how[len("missing_"):]
+                if q in bk:
+                    del bk[q]
+                else:
+                    del r_[q]
+        _rec40(src, "Cid", f)
+    z = _gate_after(monkeypatch, tmp_path, f_root, fn)
+    assert z[gate]["pass_"] is False and z["pass_"] is False and any(why in w_ for w_ in z[gate]["why"]), z[gate]["why"][:3]
+
+
+@pytest.mark.parametrize("how", ["p1_dt", "p1_t0_nan", "over_total"])
+def test_R4b_both_pieces_time_and_duration_and_over_total_are_operative(f_root, how):
+    p_ = _p()
+    cfg = toy_cfg()
+    p_.CONFIG = cfg
+    try:
+        arms = p_.load(os.path.join(f_root, "w4b2u"), cfg)
+        Z = p_.gates(arms, cfg, os.path.join(f_root, "w4b2u"))
+        AH, AR = arms["H"], arms["Rh"]
+        p0 = [x for x in AR["pieces"] if x["chunk"] == 20 and x["piece"] == 0][0]
+        p1 = [x for x in AR["pieces"] if x["chunk"] == 20 and x["piece"] == 1][0]
+        if how == "p1_dt":
+            p1["dt"] += 1e-6
+        elif how == "p1_t0_nan":
+            p1["t0"] = float("nan")
+        else:
+            p0["over_total"] += 1e-9
+        r_ = p_.half_books(AH, AR, AR["M46"], 20, cfg, Z["arms"]["H"], Z["arms"]["Rh"])
+        assert r_["state"].startswith("unread (Z10") and any("piece" in w_ for w_ in r_["why"]), r_
+    finally:
+        p_.CONFIG = None
+
+
+@pytest.mark.parametrize("value,ok", [(True, True), (False, False), (None, False)])
+def test_R4c_Z11_requires_the_Coupler_supply_default_None(monkeypatch, tmp_path, f_root, value, ok):
+    root = _copy(f_root, tmp_path)
+    cfg = toy_cfg()
+    cfg["applicability"]["supply_default_none"] = value
+    p_, out = _setup(monkeypatch, tmp_path, root, cfg=cfg)
+    _run(p_, out, root, upto="Z")
+    z = _recs(p_, out)["Z"]["arms"]["Cid"]["z11"]
+    assert z["pass_"] is ok, z["why"]
+    if not ok:
+        assert any("supply" in w_ for w_ in z["why"])
+
+
+def test_R4d_the_real_applicability_holds_the_Coupler_default():
+    p_ = _p()
+    if not ARCH:
+        pytest.skip("the W4b-2u archive is not on this machine")
+    ap = p_.real_config()["applicability"]
+    assert ap["supply_default_none"] is True and ap["supply"] is False
+
+
+def test_R5a_generated_reads_are_exact_paths_per_stage(f_run):
+    """§8-2 item 5 (review D13): a nested path with a declared name, and a declared record read by the wrong stage, are refused."""
+    p_ = _p()
+    out = f_run["_out"]
+    B, G = f_run["B"], f_run["G"]
+
+    class Rec:
+        seen = set()
+    for stage, path in (("S", os.path.join(out, "nested", "W4b2f_L.json")), ("S", os.path.join(out, "nested", "W4b2f_B_tests_junit.xml")),
+                        ("Z", os.path.join(out, "W4b2f_L.json"))):
+        Rec.seen = {path}
+        with pytest.raises(SystemExit):
+            p_._check_reads(Rec, B, G, out, stage)
+    Rec.seen = {os.path.join(out, "W4b2f_B.json"), os.path.join(out, "W4b2f_G.json")}
+    p_._check_reads(Rec, B, G, out, "Z")
+
+
+@pytest.mark.parametrize("which", ["discovery", "junit", "absent"])
+def test_R5b_B_binds_its_discovery_and_JUnit_records(monkeypatch, tmp_path, f_root, which):
+    root = _copy(f_root, tmp_path)
+    p_, out = _setup(monkeypatch, tmp_path, root)
+    if which == "absent":
+        bp = os.path.join(out, "W4b2f_B.json")
+        B = json.load(open(bp))
+        B.pop("produced", None)
+        json.dump(B, open(bp, "w"))
+    else:
+        nm = "W4b2f_B_discovery.json" if which == "discovery" else "W4b2f_B_tests_junit.xml"
+        with open(os.path.join(out, nm), "a") as f_:
+            f_.write(" ")
+    with pytest.raises(SystemExit):
+        p_.run_stage("G", out, os.path.join(root, "w4b2u"), log=quiet)
+    att = [json.load(open(os.path.join(out, f_))) for f_ in os.listdir(out) if f_.startswith("W4b2f_G_attempt_")]
+    assert att and any(("digest" in w_ or "edge" in w_) for w_ in att[0]["why"]), att
+
+
+EDGE_CASES = [("G", "B"), ("Z", "B"), ("Z", "G"), ("L", "B"), ("L", "G"), ("L", "Z")]
+
+
+@pytest.mark.parametrize("rec,pred", EDGE_CASES + [("L", "arrays")])
+def test_R5c_every_digest_edge_is_required(monkeypatch, tmp_path, f_root, rec, pred):
+    root = _copy(f_root, tmp_path)
+    p_, out = _setup(monkeypatch, tmp_path, root)
+    _run(p_, out, root, upto=rec)
+    rp = os.path.join(out, f"{p_.STAGE_JSON[rec]}.json")
+    x = json.load(open(rp))
+    if pred == "arrays":
+        x["arrays"]["sha256"] = None
+    else:
+        del x["consumed"][p_.STAGE_JSON[pred]]
+    json.dump(x, open(rp, "w"))
+    nxt = dict(G="Z", Z="L", L="S")[rec]
+    if nxt == "S":
+        p_.run_stage("S", out, os.path.join(root, "w4b2u"), log=quiet)
+        S = _recs(p_, out)["S"]
+        assert S["binding"]["pass_"] is False and S["decision"]["row"] == "incomplete", S["binding"]
+    else:
+        with pytest.raises(SystemExit):
+            p_.run_stage(nxt, out, os.path.join(root, "w4b2u"), log=quiet)
+
+
+def test_R5d_an_unmapped_environment_file_outside_the_prefixes_is_refused_and_each_stage_records_its_versions(monkeypatch, tmp_path, f_run):
+    p_ = _p()
+    out = f_run["_out"]
+    for st in ("G", "Z", "L", "S"):
+        rd = f_run[st]["reads"]
+        assert isinstance(rd.get("versions"), dict) and isinstance(rd.get("unmapped"), list), (st, rd)
+    d = os.path.realpath(str(tmp_path / "envdir"))
+    os.makedirs(d)
+    f_ = os.path.join(d, "stray.py")
+    open(f_, "w").write("x = 1\n")
+    real = p_._env_prefixes
+    monkeypatch.setattr(p_, "_env_prefixes", lambda: tuple(real()) + (d + os.sep,))
+
+    class Rec:
+        seen = {f_}
+    with pytest.raises(SystemExit):
+        p_._check_reads(Rec, f_run["B"], f_run["G"], out, "Z")
+
+
+def test_R5e_a_frozen_review_document_binds(monkeypatch, tmp_path, f_root):
+    root = _copy(f_root, tmp_path)
+    p_, out = _setup(monkeypatch, tmp_path, root)
+    (tmp_path / "frozen_docs" / "review.md").write_text("# changed\n")
+    with pytest.raises(SystemExit):
+        p_.run_stage("G", out, os.path.join(root, "w4b2u"), log=quiet)
+
+
+def test_R6a_Q4_and_Q6_follow_the_Z_of_their_arms(f_run):
+    """§8-2 item 6 (review D6): with H's Z7 failed, Q4's clauses on H's comparisons and every Q6 clause are unscored, not hits."""
+    p_ = _p()
+    S, L = f_run["S"], f_run["L"]
+    Z = copy.deepcopy(f_run["Z"])
+    Z["arms"]["H"]["z7"]["pass_"] = False
+    cl = {kk: dict(v_) for kk, v_ in S["decision"]["clauses"].items()}
+    cl.update(B=dict(state="pass"), G=dict(state="pass"))
+    bcl = S["decision"]["clauses"]                                       # W4b-2f's own counts stand in for the baseline's here
+    pr = p_.score_q(Z, L, cl, S["decision"], S["R2"], S["contract"], baseline_clauses=bcl)
+    for kk in ("E3", "E5", "E6", "E7"):
+        assert pr["Q4"]["clauses"][kk] == "unscored", (kk, pr["Q4"]["clauses"])
+    assert pr["Q4"]["clauses"]["E8"] != "unscored"                           # L_RC: R_h and C_id only
+    assert set(pr["Q6"]["clauses"].values()) == {"unscored"} and pr["Q6"]["state"] == "unscored"
+
+
+def test_R6b_E4_with_an_evaluated_failure_and_an_unread_half_is_a_miss(f_run):
+    p_ = _p()
+    S = f_run["S"]
+    L = copy.deepcopy(f_run["L"])
+    P = p_.populations()
+    rows = {r_["parent"]: r_ for r_ in L["halves"]["rows"]}
+    for p_i in P["phases"]["FW"]["chunks"]:                                # FW evaluated and failing
+        rows[p_i]["labels"]["supply"] = "arrival-led"
+    rows[P["phases"]["filling"]["chunks"][0]]["state"] = "unread (Z10: pieces)"
+    cl = {kk: dict(v_) for kk, v_ in S["decision"]["clauses"].items()}
+    cl["E4"] = dict(cl["E4"], state="fail")
+    pr = p_.score_q(f_run["Z"], L, cl, S["decision"], S["R2"], S["contract"], baseline_clauses={})
+    assert pr["Q4"]["clauses"]["E4"] == "miss", pr["Q4"]["clauses"]
+
+
+def test_R6c_a_missing_window_is_scored_unscored_and_Q2_needs_the_baseline(f_run):
+    p_ = _p()
+    S = f_run["S"]
+    L = copy.deepcopy(f_run["L"])
+    del L["comparisons"]["L_HC"]["windows"]["W_B"]
+    cl = {kk: dict(v_) for kk, v_ in S["decision"]["clauses"].items()}
+    pr = p_.score_q(f_run["Z"], L, cl, S["decision"], S["R2"], S["contract"], baseline_clauses={}, baseline_ok=False)
+    assert pr["Q6"]["clauses"]["arrival recomposition L_HC W_B"] == "unscored"
+    assert pr["Q2"]["state"] == "unscored"
+
+
+def test_R7a_T_c_matches_an_independent_construction_from_the_toy_meters(f_run, f_root):
+    """§8-2 item 7: T_c = the land books + the contact's inward books + the host's inward faces, summed from the toy's meters and
+    retained records directly (the share split cancels)."""
+    p_ = _p()
+    src = os.path.join(f_root, "w4b2u")
+    for arm in M_ARM:
+        Mt = np.load(os.path.join(src, METERS[arm]))
+        recs = {r_["k"]: r_ for r_ in json.load(open(os.path.join(src, arm, "iterates.json")))["records"] if r_.get("retained", True)}
+        n = CHUNKS[arm]
+        m = n // 80
+        cum, tc = 0.0, []
+        for k_ in range(n):
+            g = lambda q: float(np.asarray(Mt[f"c{k_:04d}_cls_{q}"], float)[:, :NR].sum())           # noqa: E731
+            land = g("rain") + g("sx_in") - g("sx_out") + g("sy_in") - g("sy_out") - g("sbnd_out")
+            host = g("ii_in") + g("iii_in") + g("iv_in")
+            bk = recs[k_]["wl"]["books"]
+            cont = float((np.asarray(bk["wet_out"], float) + np.asarray(bk["G"], float))[:NR].sum())
+            cum += land + host + cont
+            tc.append(cum)
+        got = [f_run["L"]["T_c"]["arms"][arm][e_] for e_ in sorted(f_run["L"]["T_c"]["arms"][arm], key=float)]
+        want = [tc[p_e * m - 1] for p_e in p_.ENDPOINT_PARENTS]
+        assert np.allclose(got, want, rtol=0, atol=1e-12), (arm, got[:3], want[:3])
+
+
+def test_R7b_the_residual_prefix_is_the_chunk_local_sum_of_the_residual(f_run):
+    A = f_run["_arrays"]
+    for arm in M_ARM:
+        off, st, pf = A[f"m46_{arm}_off"], A[f"m46_{arm}_eps_step"], A[f"m46_{arm}_eps_prefix"]
+        for c_ in (0, 13, len(off) - 2):
+            s0, s1 = int(off[c_]), int(off[c_ + 1])
+            want = np.vstack([np.zeros((1, NR)), np.cumsum(st[s0 - c_:s1 - c_ - 1], axis=0)])
+            assert np.array_equal(pf[s0:s1], want), (arm, c_)
+
+
+def test_R7c_the_common_host_books_continue_across_H_fine_chunk_boundary():
+    """§8-2 item 7: synthetic C_id (one chunk per parent) and H (two): C's step ends at 1/4, 1/2, 3/4 and 1 of each parent, H's at 1/4
+    and 1/2 of each half. The common interior ends are 1/4, 1/2 and 3/4; at 3/4 (in H's second fine chunk) H's books continue from
+    its first."""
+    p_ = _p()
+    n_p = p_.N_PARENT
+
+    def arm(m, frs):
+        t = np.arange(n_p * m + 1, dtype=float) / m
+        W = np.zeros((n_p * m + 1, NR))
+        Mt = {}
+        for k_ in range(n_p * m):
+            dtk = 1.0 / m
+            ns = len(frs)
+            Mt[f"c{k_:04d}_t"] = np.array(frs) * dtk
+            Mt[f"c{k_:04d}_dt"] = np.diff(np.concatenate([[0.0], np.array(frs) * dtk]))
+            for q in p_.CLASS_KEYS:
+                Mt[f"c{k_:04d}_cls_{q}"] = np.ones((ns, NR))
+            for q in p_.DOM_KEYS:
+                Mt[f"c{k_:04d}_dom_{q}"] = np.ones(ns)
+            W[k_ + 1] = W[k_] + ns
+        return dict(m=m, t=t, W=W, extras=dict(meter=Mt))
+    arms = dict(Cid=arm(1, (0.25, 0.5, 0.75, 1.0)), H=arm(2, (0.5, 1.0)))
+    js, hc, ar = p_.host_paths(arms)
+    assert hc["n"] == 3 * n_p
+    i_ = [i for i, x in enumerate(hc["at"]) if x["p"] == 5 and abs(x["t_d"] - 5.75) < 1e-12][0]
+    assert np.all(ar["host_common_rain_C"][i_] == 3.0) and np.all(ar["host_common_rain_H"][i_] == 3.0)
+    assert np.all(ar["host_common_rain_d"][i_] == 0.0) and hc["at"][i_]["dW_L"] == 0.0
+
+
+def test_R7d_an_unread_mapping_state_reaches_E1_and_the_scoring(monkeypatch, tmp_path, f_root):
+    """§8-2 item 7 (TI-F2's downstream effect, on the toy): an OBS list that differs in L makes its mapping unread, E1 incomplete and
+    Q3 a miss."""
+    root = _copy(f_root, tmp_path)
+    p_, out = _setup(monkeypatch, tmp_path, root)
+    _run(p_, out, root, upto="Z")
+
+    def fewer(src):
+        ob = obs_fixture(src)
+        ob["C"]["S_HC"]["exceed"] = [x for x in ob["C"]["S_HC"]["exceed"] if x["part"] == "dense"] + \
+                                    [x for x in ob["C"]["S_HC"]["exceed"] if x["part"] == "obs"][1:]
+        return ob
+    monkeypatch.setattr(p_, "OBS_FN", fewer)
+    p_.run_stage("L", out, os.path.join(root, "w4b2u"), log=quiet)
+    monkeypatch.setattr(p_, "OBS_FN", obs_fixture)
+    p_.run_stage("S", out, os.path.join(root, "w4b2u"), log=quiet)
+    S = _recs(p_, out)["S"]
+    assert S["decision"]["row"] == "incomplete" and any("O10" in m_ for m_ in S["decision"]["missing"]), S["decision"]["missing"][:3]
+    assert S["predictions"]["Q3"]["state"] == "miss"
+
+
+def test_R7e_an_unread_pathway_makes_E1_incomplete(monkeypatch, tmp_path, f_root):
+    root = _copy(f_root, tmp_path)
+    p_, out = _upto_L(monkeypatch, tmp_path, root)
+    monkeypatch.setattr(p_, "pathway_table", lambda L: (_ for _ in ()).throw(KeyError("a toy failure")))
+    p_.run_stage("S", out, os.path.join(root, "w4b2u"), log=quiet)
+    S = _recs(p_, out)["S"]
+    assert S["decision"]["row"] == "incomplete" and any("pathway" in m_ for m_ in S["decision"]["missing"]), S["decision"]["missing"][:3]
+
+
+def test_R8_the_units_of_sh_max_and_the_new_fields():
+    p_ = _p()
+    assert p_.unit_of("arms.Cid.z4.sh_max") == "m3" and p_.unit_of("arms.Cid.z4.tol.sh_max") == "m3"
+    assert p_.unit_of("comparisons.L_HC.recomposition.tol") == "m3" and p_.unit_of("halves.tol.t") == "d"
+    assert p_.unit_of("cost.hashed_bytes") == "bytes" and p_.unit_of("reads.n_generated") == "count"
+
+
+def test_R9_B_records_its_cost_and_L_stamps_its_end_after_its_arrays(monkeypatch, tmp_path, f_root, f_run):
+    p_ = _p()
+    assert "bytes_read_scope" in f_run["L"]["cost"] and "bytes_read_scope" in f_run["G"]["cost"]
+    root = _copy(f_root, tmp_path)
+    monkeypatch.setattr(p_, "CONFIG", toy_cfg())
+    monkeypatch.setattr(p_, "OBS_FN", obs_fixture)
+    monkeypatch.setattr(p_, "ROOT", root)
+    out = str(tmp_path / "b")
+    os.makedirs(out)
+    clos = tmp_path / "closure.py"
+    clos.write_text("# toy\n")
+    with p_.recording() as rec:
+        disc = p_.discover(os.path.join(root, "w4b2u"))
+        B = p_.make_B_record(out, dict(all_pass=True, counts=dict(passed=1, failed=0, skipped=0)), [str(clos)], disc, log=quiet,
+                             closure_check=dict(pass_=True, changed=[], dirty=[]), rec_=rec, t0=0.0)
+    assert B["cost"]["wall_s"] > 0 and "bytes_read_scope" in B["cost"]
+    root2 = _copy(f_root, tmp_path, "root2")
+    p2, out2 = _setup(monkeypatch, tmp_path / "s2", root2)
+    _run(p2, out2, root2, upto="Z")
+    order = []
+    real_savez, real_now = p2.np.savez, p2._now
+    monkeypatch.setattr(p2.np, "savez", lambda *a, **k: (order.append("arrays"), real_savez(*a, **k))[1])
+    monkeypatch.setattr(p2, "_now", lambda: (order.append("now"), real_now())[1])
+    p2.run_stage("L", out2, os.path.join(root2, "w4b2u"), log=quiet)
+    assert "arrays" in order and order[-1] == "now" and order.index("arrays") < len(order) - 1
