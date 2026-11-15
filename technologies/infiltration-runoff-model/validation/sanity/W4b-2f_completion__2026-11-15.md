@@ -294,16 +294,20 @@ attempt 2's records.
 
 - **The registered row: "supported".** E1–E8 pass; no clause is unread; no output is missing. E1 now checks O1–O16 by content from
   §9-1's table: S recomputes or recounts every output from L's arrays, from the arms that it loads from the bound inputs, and from E
-  (§11.3). E1 is operative on Z3c, Z6 on all seven comparisons and Z10 on the 59 halves of C_S. The binding passes.
+  (§11.3). *Review 2026-11-15 (attempt 2):* **"every output" is withdrawn** (§12.2 item 1): E1 recomputes the array states but not the boundary records' states,
+  trusts Z6's stored maxima and R's contents, checks R2 by key presence, and accepts fractional offsets. S's record also omits the
+  S → arrays digest edge (§12.2 item 3). The completion is not established (§12.3). E1 is operative on Z3c, Z6 on all seven comparisons and Z10 on the 59 halves of C_S. The binding passes.
 - **The values are unchanged.** E3–E8's counts equal attempt 1's and W4b-2p's (E5's outlet chunks 9 of 13; E7's 10 of 13; E6's shares
   0.62488, 0.52229 and 0.53775; E8 0.0034945 L). All 2,697 arrays of attempt 2 equal attempt 1's, element by element. In L's record only
   the seven Z6 tolerances (O14) are new.
 - **R2: "no unexpected difference"** against W4b-2p's attempt 3, now over every field of §9-6, by stable identity over the union of
-  both records. The expected classes, counted per value:
-  - (a) L_KQ's and L_TQ's classifications: 308,586 values;
+  both records. *Review 2026-11-15 (attempt 2):* **not every field:** R2 omits the windows' extrema, increments and entries, the Z6 and Z10 records and duplicate
+  identities, and grants (b) and (c) without checking the sign or the ratio (§12.2 item 2). The expected classes, counted per value:
+  - (a) L_KQ's and L_TQ's classifications: 308,586 values (*Review 2026-11-15 (attempt 2):* the implementation's tally: 294,492 array elements and 14,094 boundary
+    entries, with 486 carry dictionaries counted once; counted as scalar leaves, 309,072);
   - (b) the fate rule restored: 12,676 values (= 4,176 dense row fates of V + 98 OBS fates + 236 L_QH boundary row fates + 8,166
     dense-mapping fates; the review's D3 count);
-  - (f) new outputs: 1,152 fields.
+  - (f) new outputs: 1,152 fields (*Review 2026-11-15 (attempt 2):* a field and group count: 1,116 host arrays, 30 comparison arrays, 6 Z9 T_c families).
 - **The predictions:** Q1–Q6 all hit (76, 1, 1, 7, 1 and 26 clauses), scored under §9-8's dependency table.
 - **Attempt 1's row stays "incomplete (E1)"** (§10.3). W4b-2p's row stays "incomplete (E1)". This attempt's row is the package's
   reading.
@@ -328,7 +332,7 @@ attempt 2's records.
   1.08 GB; L 21 s, 1.63 GB, 1.47 GB; S 19 s, 1.64 GB, 1.69 GB.
 - **The reads:** each stage read its exact generated predecessors only (G 3, Z 2, L 3, S 7), the 65 closure files, and environment files
   whose distributions have B's versions; the unmapped environment files (327 to 904 per stage) all lie under `sys.prefix` or
-  `sys.base_prefix`.
+  `sys.base_prefix`. *Review 2026-11-15 (attempt 2):* the records list at most 200 of them (the check covers the full list before the truncation).
 
 ### 11.3 What attempt 2 checks that attempt 1 did not (§8-2)
 
@@ -363,5 +367,63 @@ attempt 2's records.
 
 ### 11.5 The next step (Arik's call)
 
+*Review 2026-11-15 (attempt 2):* superseded by §12.4.
+
 1. **Codex's landed review of attempt 2** (awaited by its sentinel file).
 2. Then Arik's call on a timing-intervention registration, with the carry list of §10.4 and W4b-2p record §13.5.
+
+## 12. Codex's landed review of attempt 2 (2026-11-15), integrated
+
+Review: `validation/sanity/W4b-2f_attempt2_critical_review__2026-11-15.md` (untracked; sha256
+`876b46bbac3f9ff9928f9d4cbca91c87c9ee19f7be9542cc99257872a3d41c90`), on HEAD `7a4d934`, read from disk at integration. Its
+recommendation: **"Do not accept"** as the completion of W4b-2p's registered contract. Attempt 2 repairs the attempt-1 diagnostic
+cases and keeps the accounting results; E1 still accepts contradictory content, R2 is still incomplete, and two binding records and part
+of the test matrix are short. The corrections are made above with dated markers; S's record stays as written.
+
+### 12.1 What the review confirms
+
+- Record §10.2 items 2, 4, 6, 8 and 9 are repaired within their scope; items 1, 3, 5 and 7 in part.
+- The attempt-1 diagnostics rerun on the attempt-2 code: D1's nine corruptions rejected; D2's five changes found; D3's 12,676 fate
+  changes reproduced; D6's dependencies and E4's mixed rule correct; D7's shapes and domain books rejected; D8's three gate cases make E1
+  fail; D13's nested and wrong-stage paths refused.
+- **The landed accounting:** all 2,697 arrays equal attempt 1's; L differs only by the seven Z6 tolerances; E3–E8 equal the reference;
+  **all 16,605 boundary fate values agree with the registered arithmetic** in the unmodified archive.
+- Binding integrity: the 14,688 input hashes, the 10 recorded edges, B's two produced digests, L's array digest, the 65 closure hashes at
+  `c99149a` and the six frozen review documents match.
+- The landed-driver toy baseline is sound (its source matches attempt 3's bound driver). The D = 0 clarification restores a registered
+  case. The commit and archive times support the conduct sequence (§8-2 16:14:56, tests 16:24:18, driver 17:28:18, B 17:28:27, S end
+  17:57:13, record 17:58:25).
+- The units (2,697 arrays, every record field), `sh_max` in m³, B's cost, the scope of "bytes read" and L's final stamp hold.
+
+### 12.2 The defects
+
+1. **[P1] E1 does not enforce the complete content contract.** One boundary row fate of L_QH (boundary 63, row 5: ΔV −0.0938 L,
+   D +0.0091 L, floor 0.0111 L, registered fate "opposed") changed to "fed" left the contract complete, R2 without a difference and the
+   row "supported". Also accepted: L_HC's stored Z6 maximum set to 1 m³ with `pass_` true; R's `by_comparison` emptied; R2's seven fields
+   present but None; every C_id M46 offset made 0.5 larger (cast to integers before the check).
+2. **[P2] R2 falls short of §9-6:** a window's signed extremum or increment changed by 1,000 L, a deleted window entry, the Z6 maximum,
+   a half's `dX` or state, and a duplicate boundary identity were not found. (b) does not check the sign against ΔQ, and (c) does not
+   check the ratio (an infinite share passed as expected). A row vector is compared as one value, so two changed rows count once.
+3. **[P2] Binding records:** S's `consumed` holds B, G, Z and L but no S → arrays edge (§9-5 requires it; S verifies the arrays against
+   L's digest, so the protection is transitive); the unmapped environment-file lists are cut to 200 entries.
+4. **[P2] The tests:** S's outgoing edges are untested; R7b's prefix case is built from the driver's own near-zero residual, not an
+   independent nonzero case; TI_F2's real-reader states are not carried to the inventory and the scoring; R4a lacks the nonfinite variant
+   of each required field; the new corruption matrix misses the cases of item 1.
+5. **[P2] Record §11** overstates "every output" and "every field" (corrected above).
+
+### 12.3 The reading after the integration
+
+- **The completion is not established.** S's row as written is "supported"; the review does not accept it as the completion of W4b-2p's
+  contract, because E1 and R2 are still incomplete and S's record omits a required digest edge. W4b-2p's and attempt 1's rows stay
+  "incomplete (E1)".
+- **What stands, now verified by three independent reviews:** the accounting numbers of W4b-2p, recomputed by the corrected driver with
+  the restored fate rule (all boundary fates checked against the arithmetic; arrays identical across attempts; E3–E8 unchanged), with
+  every qualifier of §5, §6, §10.3 and W4b-2p §10 and §13.4. Still an accounting consistency, not an intervention result.
+
+### 12.4 The next step (Arik's call)
+
+The review's order: complete E1's validation; complete R2 with value-checked exceptions and counts; complete the binding records; close
+the test matrix; reconcile a newly bound result. Until then, the review keeps the completion prerequisite for the timing-intervention
+call uncleared. My errors in attempt 2 that the review shows: I claimed "every output" and "every field" for checkers that I had written
+by output family, so each review has found the families I left out.
+
