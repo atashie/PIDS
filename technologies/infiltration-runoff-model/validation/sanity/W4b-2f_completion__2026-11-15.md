@@ -283,3 +283,85 @@ cap transition 30–31, the onsets 34–37 and 50–53, the named peaks, the fou
 censoring, residual growth, the I_Q, T_Q and restart limitations and W4b-2l's qualifiers; and success criteria on the named observables,
 not on reproducing an accounting class or on cost alone.
 
+
+## 11. Attempt 2 (prereg §8-2, on Arik's "Full repair, attempt 2 (Recommended)")
+
+**Code:** prereg §8-2 `d4f9b58` (with one clarification before B, below); tests `8c7eba5` (written before the code); driver `c99149a`.
+**Archive:** `~/parflow-runs/w4b2f/attempt2/` (fresh; attempt 2 does not read attempt 1). Every number in this section is read from
+attempt 2's records.
+
+### 11.1 The reading
+
+- **The registered row: "supported".** E1–E8 pass; no clause is unread; no output is missing. E1 now checks O1–O16 by content from
+  §9-1's table: S recomputes or recounts every output from L's arrays, from the arms that it loads from the bound inputs, and from E
+  (§11.3). E1 is operative on Z3c, Z6 on all seven comparisons and Z10 on the 59 halves of C_S. The binding passes.
+- **The values are unchanged.** E3–E8's counts equal attempt 1's and W4b-2p's (E5's outlet chunks 9 of 13; E7's 10 of 13; E6's shares
+  0.62488, 0.52229 and 0.53775; E8 0.0034945 L). All 2,697 arrays of attempt 2 equal attempt 1's, element by element. In L's record only
+  the seven Z6 tolerances (O14) are new.
+- **R2: "no unexpected difference"** against W4b-2p's attempt 3, now over every field of §9-6, by stable identity over the union of
+  both records. The expected classes, counted per value:
+  - (a) L_KQ's and L_TQ's classifications: 308,586 values;
+  - (b) the fate rule restored: 12,676 values (= 4,176 dense row fates of V + 98 OBS fates + 236 L_QH boundary row fates + 8,166
+    dense-mapping fates; the review's D3 count);
+  - (f) new outputs: 1,152 fields.
+- **The predictions:** Q1–Q6 all hit (76, 1, 1, 7, 1 and 26 clauses), scored under §9-8's dependency table.
+- **Attempt 1's row stays "incomplete (E1)"** (§10.3). W4b-2p's row stays "incomplete (E1)". This attempt's row is the package's
+  reading.
+- **What it is.** As before (§6, §10.3): an accounting consistency between the timing difference and the storage, the wall exchange and
+  the outlet, with the 9/13 outlet margin, correlated populations, phases chosen after W4b-2l, and fates against a sub-floor supply
+  difference as weak evidence. Not an intervention result.
+
+### 11.2 Conduct
+
+| stage | start → end (2026-11-15) | result |
+|---|---|---|
+| B | 17:28:27 → 17:54:47 | the cold discovery (14,688 archive inputs, 54 modules); 287 tests passed (145 + 60 + 47 + 35), none failed or skipped; the closure (65 files) unchanged and clean |
+| G | 17:54:59 → 17:55:56 | pass: 14,688 inputs hashed; B's discovery JSON and JUnit XML against B's digests |
+| Z | 17:56:06 → 17:56:14 | pass on all six arms; 74 halves read |
+| L | 17:56:23 → 17:56:44 | written; R reproduces; the OBS lists match; both mappings read |
+| S | 17:56:54 → 17:57:13 | "supported"; R2 "no unexpected difference" |
+
+- `pmset -g batt` read "AC Power" before every launch; every stage ran under `caffeinate -s -i`. No closure file changed during B, and
+  nothing was committed between B and S.
+- **Costs** (wall time; bytes read, as the record defines it; peak memory): B 1,580 s, 18 MB, 0.08 GB (its discovery and tests run in
+  subprocesses); G 57 s, 1.28 GB, 0.43 GB, with 857,063 files and 29.2 GB hashed in its paused directory digests; Z 7.8 s, 1.18 GB,
+  1.08 GB; L 21 s, 1.63 GB, 1.47 GB; S 19 s, 1.64 GB, 1.69 GB.
+- **The reads:** each stage read its exact generated predecessors only (G 3, Z 2, L 3, S 7), the 65 closure files, and environment files
+  whose distributions have B's versions; the unmapped environment files (327 to 904 per stage) all lie under `sys.prefix` or
+  `sys.base_prefix`.
+
+### 11.3 What attempt 2 checks that attempt 1 did not (§8-2)
+
+1. **E1 by content:** M46's arrays finite, their offsets and times equal M43's, the prefix of ε equal to the chunk-local sum of δε; the
+   total and row recompositions; every share recomputed with an absolute 1e-12 (no relative tolerance), NaN exactly where D = 0; every
+   fate, carry state, label and regime label at the 3,201 samples of the five labelled comparisons recomputed under the registered
+   rules; each window recomputed from L's boundaries and arrays; the host paths, with their pond, drain and six domain books against the
+   chunks' rows; the 162 common C/H host step ends with their books; L_QH's 161 fine readings; the halves; T_c against E's 48 items and
+   each comparison as x − y; the regime; R; the pathway table (also from the arrays' carry states); Z's gates recomputed by S against Z's
+   record; O14's tolerances, Z6's and Z10's included. In the tests, 23 corruptions (the review's nine of D1 among them) each make E1
+   incomplete.
+2. **R2** over every §9-6 field, with a deleted boundary, half, item, array or gate found; the toy baseline is W4b-2p's landed driver
+   (`f194d5e`), so R2 is a regression test of the corrected driver against the landed one on the toy, not a self-comparison.
+3. **Fail-closed:** exactly 19 one-dimensional entries; all six domain books finite; piece 1's start and duration; the Coupler's supply
+   default (recorded as true on the real archive).
+4. **Binding:** the read hook records reads only; exact generated paths per stage; B's own records bound; per-stage versions and unmapped
+   environment files; the closure read under the hook.
+5. **Scoring:** Q4's clauses on the Z of their arms, E4 by phase; Q6 with every registered window as a clause.
+6. **Units:** `sh_max` in m³. **Costs:** B's cost; the scope of "bytes read"; L's end after its arrays.
+
+### 11.4 Deviations and my errors in attempt 2
+
+- **§8-2's clarification, before B:** my §8-2 text granted class (b) only for "fed" or "opposed" with 0 < |D| < the floor. The toy
+  regression against the landed driver showed the third case of the restored rule: W4b-2p's "undefined (supply below the floor)" at
+  D = 0, which W4b-2p §4.2 names "undefined (no supply difference)". I added it to §8-2 with a dated note before B. It is part of the
+  registered correction (b), not a new rule.
+- **I edited `test_w4b2p.py` while a W4b-2f test run was going** (a second time in this package). The toy B records bind the loaded
+  test modules, so later tests in that run refused. I stopped the run and reran with no edits. B was not affected.
+- **Test-harness errors found by the tests before B:** the frozen-document folder made without its parents; the contract's test helper
+  called without the recomputed gates and outside the toy root (R's recount reads W4b-2l's records under the root). Each was corrected
+  in the tests before the commit of the code.
+
+### 11.5 The next step (Arik's call)
+
+1. **Codex's landed review of attempt 2** (awaited by its sentinel file).
+2. Then Arik's call on a timing-intervention registration, with the carry list of §10.4 and W4b-2p record §13.5.
