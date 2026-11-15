@@ -9,7 +9,7 @@
 **Registered on Arik's** "Correction package (Recommended)" (2026-11-14). The order: this registration, then a Codex review of it, then the
 amendments, the build (tests first), the stages B, G, Z, L and S, the record, Codex's landed review, and Arik's call.
 
-**Status:** FINAL when committed. Deviations go in §8 before the affected gate or reading is evaluated. **Amended 2026-11-14, before the build,** on Codex's prereg review (§9): a fixed output contract for E1 (O1-O16); the output definitions completed; the invariants scoped and the permitted corrections listed (the fate rule restored to W4b-2p §4.2); Z11's evidence table; three binding mechanisms; R2 specified; Q7 withdrawn; a scoring table; a test matrix; one corrected driver (w4b2p.py), not a copy; units by field path.
+**Status:** FINAL when committed. Deviations go in §8 before the affected gate or reading is evaluated. **LANDED 2026-11-15** (record `validation/sanity/W4b-2f_completion__2026-11-15.md`; attempt 1, no stage failed): **"supported"** -- E1-E8 pass with E1 on the fixed contract O1-O16; R2 'no unexpected difference' (expected: the fate rule 4,274 values, L_KQ/L_TQ classifications 2); Q1-Q6 hit; W4b-2p's counts and margins unchanged (outlet chunk clause 9/13). **Amended 2026-11-14, before the build,** on Codex's prereg review (§9): a fixed output contract for E1 (O1-O16); the output definitions completed; the invariants scoped and the permitted corrections listed (the fate rule restored to W4b-2p §4.2); Z11's evidence table; three binding mechanisms; R2 specified; Q7 withdrawn; a scoring table; a test matrix; one corrected driver (w4b2p.py), not a copy; units by field path.
 
 **Label.** W4b-2f ("the completion").
 
