@@ -353,8 +353,10 @@ def toy_E(root, arms_built):
                 items.append(dict(id=q, level="total", row=None, e=e_, values={a_: float(np.sum(v_))}, b=1e-5, comparable=True))
                 for r_ in range(NR):
                     items.append(dict(id=q, level="row", row=r_, e=e_, values={a_: float(v_[r_])}, b=1e-6, comparable=True))
+            i_net = ms("rain") + ms("sx_in") - ms("sx_out") + ms("sy_in") - ms("sy_out") - ms("sbnd_out")
+            T_c = float((i_net + ii_in + iii_in).sum()) + iv_in
             for q, v_ in dict(iv_in=iv_in, iv_out=iv_out, iv_net=iv_in - iv_out,
-                              X_c=float((ii_out + iii_out).sum()) + iv_out).items():
+                              X_c=float((ii_out + iii_out).sum()) + iv_out, T_c=T_c).items():
                 items.append(dict(id=q, level="total", row=None, e=e_, values={a_: float(v_)}, b=1e-5, comparable=True))
             items.append(dict(id="V_F", level="total", row=None, e=e_, values={a_: float(Vr.sum())}, b=1e-5, comparable=True))
             items.append(dict(id="depth_mm", level="mean", row=None, e=e_, values={a_: float(dep.mean())}, b=1e-3, comparable=True))
@@ -368,7 +370,7 @@ def toy_E(root, arms_built):
 
 # ==== the comparison reader's output, in its schema (W4b-2u `_compare`): the OBS and dense exceedance lists =============================
 FIX_B = dict(P=1e-5, V_F=1e-5, depth_mm=1e-3, ii_in=1e-6, ii_out=1e-6, ii_net=1e-6, iii_in=1e-6, iii_out=1e-6, iii_net=1e-6, iv_in=1e-6,
-             iv_out=1e-6, iv_net=1e-6, X_c=1e-6)
+             iv_out=1e-6, iv_net=1e-6, X_c=1e-6, T_c=1e-6)
 
 
 def obs_fixture(src):
@@ -454,6 +456,36 @@ def toy_l2_records(root, src):
         f_.write("L refuses: 1 not bound at G (/usr/share/zoneinfo/UTC)\n")
 
 
+def make_baseline(root):
+    """A toy W4b-2p attempt-3 baseline for R2: the toy's own G, Z and L, run once outside the root and copied as `w4b2p/attempt3/W4b2p_*`
+    (with a summary that reads "supported", as W4b-2p's S wrote)."""
+    p_ = _p()
+    mp = pytest.MonkeyPatch()
+    try:
+        mp.setattr(p_, "CONFIG", toy_cfg())
+        mp.setattr(p_, "OBS_FN", obs_fixture)
+        mp.setattr(p_, "ROOT", root)
+        mp.setattr(p_, "FROZEN_ARCHIVE", _frozen(root))
+        mp.setattr(p_, "FROZEN_REPO", {})
+        mp.setattr(p_, "POWER_FN", lambda: dict(source="AC Power", asserted=True, why=[]))
+        out = root.rstrip("/") + "_baseline_out"
+        os.makedirs(out, exist_ok=True)
+        clos = os.path.join(out, "closure.py")
+        open(clos, "w").write("# the toy source closure\n")
+        p_.make_B_record(out, dict(all_pass=True, counts=dict(passed=1, failed=0, skipped=0)), [clos], p_.discover(os.path.join(root, "w4b2u")),
+                         log=quiet, closure_check=dict(pass_=True, changed=[], dirty=[], note="toy"))
+        for st in ("G", "Z", "L"):
+            p_.run_stage(st, out, os.path.join(root, "w4b2u"), log=quiet)
+        dst = os.path.join(root, "w4b2p", "attempt3")
+        os.makedirs(dst, exist_ok=True)
+        for st in ("B", "G", "Z", "L"):
+            shutil.copy(os.path.join(out, f"{p_.STAGE_JSON[st]}.json"), os.path.join(dst, f"W4b2p_{st}.json"))
+        shutil.copy(os.path.join(out, p_.ARRAYS), os.path.join(dst, "W4b2p_L_arrays.npz"))
+        json.dump(dict(decision=dict(row="supported")), open(os.path.join(dst, "W4b2p_summary.json"), "w"))
+    finally:
+        mp.undo()
+
+
 def make_src(root, variant=None, drop=()):
     """The toy archive root: `w4b2u` (six arms, E, the meters, the supplement) and `w4b2l` (W4b-2l's records). variant: None (the arms
     differ only in their cadence) or a dict of per-arm keyword arguments."""
@@ -468,6 +500,7 @@ def make_src(root, variant=None, drop=()):
     toy_E(src, built)
     _supplement(src)
     toy_l2_records(root, src)
+    make_baseline(root)
     return src
 
 
@@ -486,6 +519,8 @@ def _frozen(root):
     rel = ["w4b2u/W4b2u_review.json", "w4b2u/W4b2u_E.json", "w4b2u/W4b2u_B5.json", "w4b2l/W4b2l_L.json", "w4b2l/W4b2l_summary.json",
            "w4b2l/W4b2l_Z2.json", "w4b2l/W4b2l_B2.json", "w4b2l/W4b2l_G2.json", "w4b2l/W4b2l_B.json", "w4b2l/W4b2l_G.json", "w4b2l/W4b2l_Z.json",
            "w4b2l/W4b2l_L_attempt1_refused.log"]
+    rel += [f"w4b2p/attempt3/{f_}" for f_ in ("W4b2p_B.json", "W4b2p_G.json", "W4b2p_Z.json", "W4b2p_L.json", "W4b2p_L_arrays.npz",
+                                              "W4b2p_summary.json") if os.path.exists(os.path.join(root, "w4b2p", "attempt3", f_))]
     return {r_: _sha(os.path.join(root, r_)) for r_ in rel}
 
 
@@ -510,7 +545,8 @@ def _setup(monkeypatch, tmp_path, root, p_=None, frozen=None, cfg=None):
     clos = tmp_path / "closure.py"
     clos.write_text("# the toy source closure\n")
     disc = p_.discover(os.path.join(root, "w4b2u"))
-    p_.make_B_record(out, dict(all_pass=True, counts=dict(passed=1, failed=0, skipped=0)), [str(clos)], disc, log=quiet)
+    p_.make_B_record(out, dict(all_pass=True, counts=dict(passed=1, failed=0, skipped=0)), [str(clos)], disc, log=quiet,
+                     closure_check=dict(pass_=True, changed=[], dirty=[], note="toy"))
     return p_, out
 
 
@@ -565,7 +601,8 @@ def test_T6_the_fate_and_the_carry_test():
     assert p_.fate_state(0.5, 3.0, f) == "below the floor"
     assert p_.fate_state(1.0, 3.0, f) == "fed"                           # exactly at the floor is above it
     assert p_.fate_state(-2.0, 3.0, f) == "opposed"
-    assert p_.fate_state(2.0, 0.5, f) == "undefined (supply below the floor)"
+    assert p_.fate_state(2.0, 0.5, f) == "fed"                          # W4b-2f §9-3 (b): undefined only where D = 0
+    assert p_.fate_state(2.0, 0.0, f) == "undefined (no supply difference)"
     assert p_.carry_state(1.0, 3.0, f) == "carries"                      # share exactly 1/3
     assert p_.carry_state(0.9, 3.0, f) == "below the floor"
     assert p_.carry_state(1.2, 6.0, f) == "fed (share below 1/3)"
@@ -961,15 +998,15 @@ def test_T12_the_windows_hold_every_common_sample_with_increments_extrema_and_th
 
 def test_T15_the_predictions_are_scored_by_clause_and_a_capture_failure_misses_P1(monkeypatch, tmp_path, base_run):
     S = base_run["S"]
-    assert set(S["predictions"]) == {f"P{i}" for i in range(1, 14)}
+    assert set(S["predictions"]) == {f"Q{i}" for i in range(1, 7)}         # W4b-2f §9-8: Q1-Q6 (W4b-2p's P1-P13 are not rescored)
     for kk, pr in S["predictions"].items():
         assert pr["state"] in ("hit", "miss", "unscored") and pr["clauses"], kk
     root = str(tmp_path / "root")
     make_src(root, variant=dict(Cid=dict(cap_frac=0.9)))
     p_, out = _setup(monkeypatch, tmp_path, root)
     R = _run(p_, out, root)
-    z4 = R["S"]["predictions"]["P1"]["clauses"]
-    assert z4["Z4 capture-against-W Cid"] == "miss" and R["S"]["predictions"]["P1"]["state"] == "miss"
+    z4 = R["S"]["predictions"]["Q1"]["clauses"]
+    assert z4["Z4 capture-against-W Cid"] == "miss" and R["S"]["predictions"]["Q1"]["state"] == "miss"
 
 
 # ==== binding, conduct and the output contract ===========================================================================================
@@ -991,14 +1028,14 @@ def test_T16_G_fails_on_a_missing_file_a_changed_digest_a_symbolic_link_and_a_mi
         shutil.move(os.path.join(src, "QT"), os.path.join(root, "QT_real"))
         os.symlink(os.path.join(root, "QT_real"), os.path.join(src, "QT"))
     else:
-        B = json.load(open(os.path.join(out, "W4b2p_B.json")))
-        os.remove(os.path.join(out, "W4b2p_B.json"))
+        B = json.load(open(os.path.join(out, "W4b2f_B.json")))
+        os.remove(os.path.join(out, "W4b2f_B.json"))
         disc = B["discovery"]
         disc["archive"][os.path.join(src, "never_there.json")] = dict(sha256=None, size=None)
-        p_.make_B_record(out, B["tests"], list(B["closure"]["files"]), disc, log=quiet)
+        p_.make_B_record(out, B["tests"], list(B["closure"]["files"]), disc, log=quiet, closure_check=B["closure"]["check"])
     with pytest.raises(SystemExit):
         p_.run_stage("G", out, src, log=quiet)
-    G = json.load(open(os.path.join(out, "W4b2p_G.json")))
+    G = json.load(open(os.path.join(out, "W4b2f_G.json")))
     assert G["pass_"] is False
     if how in ("leaf", "ancestor"):
         assert any("symbolic link" in w_ for w_ in G["why"]), G["why"]
@@ -1018,11 +1055,12 @@ def test_T16c_a_file_without_a_historical_hash_is_named_bound_at_G_only(monkeypa
         return obs_fixture(s_)
     p_, out = _setup(monkeypatch, tmp_path, root, p_=p_)
     monkeypatch.setattr(p_, "OBS_FN", reads_extra)
-    os.remove(os.path.join(out, "W4b2p_B.json"))
+    os.remove(os.path.join(out, "W4b2f_B.json"))
     B_disc = p_.discover(src)
-    p_.make_B_record(out, dict(all_pass=True, counts=dict(passed=1, failed=0, skipped=0)), [str(tmp_path / "closure.py")], B_disc, log=quiet)
+    p_.make_B_record(out, dict(all_pass=True, counts=dict(passed=1, failed=0, skipped=0)), [str(tmp_path / "closure.py")], B_disc, log=quiet,
+                     closure_check=dict(pass_=True, changed=[], dirty=[], note="toy"))
     p_.run_stage("G", out, src, log=quiet)
-    G = json.load(open(os.path.join(out, "W4b2p_G.json")))
+    G = json.load(open(os.path.join(out, "W4b2f_G.json")))
     assert G["pass_"] is True and os.path.join(src, "extra_input.json") in G["bound_at_G_only"]
 
 
@@ -1034,7 +1072,7 @@ def test_T16b_each_frozen_hash_binds(monkeypatch, tmp_path, base_root, key):
     p_, out = _setup(monkeypatch, tmp_path, root, frozen=fz)
     with pytest.raises(SystemExit):
         p_.run_stage("G", out, os.path.join(root, "w4b2u"), log=quiet)
-    G = json.load(open(os.path.join(out, "W4b2p_G.json")))
+    G = json.load(open(os.path.join(out, "W4b2f_G.json")))
     assert G["pass_"] is False and any(key in w_ for w_ in G["why"])
 
 
@@ -1076,9 +1114,9 @@ def test_T17c_a_stage_refuses_an_archive_file_outside_B_s_inventory(monkeypatch,
     monkeypatch.setattr(p_, "OBS_FN", reads_late)
     with pytest.raises(SystemExit):
         p_.run_stage("L", out, src, log=quiet)
-    att = [f_ for f_ in os.listdir(out) if f_.startswith("W4b2p_L_attempt_")]
+    att = [f_ for f_ in os.listdir(out) if f_.startswith("W4b2f_L_attempt_")]
     assert att and json.load(open(os.path.join(out, att[0])))["outcome"] == "refusal"
-    assert not os.path.exists(os.path.join(out, "W4b2p_L.json"))
+    assert not os.path.exists(os.path.join(out, "W4b2f_L.json"))
 
 
 def test_T18_a_changed_predecessor_record_is_refused_and_a_cross_record_digest_disagreement_is_found(monkeypatch, tmp_path, base_root):
@@ -1086,20 +1124,20 @@ def test_T18_a_changed_predecessor_record_is_refused_and_a_cross_record_digest_d
     src = os.path.join(root, "w4b2u")
     p_, out = _setup(monkeypatch, tmp_path, root)
     _run(p_, out, root, upto="Z")
-    with open(os.path.join(out, "W4b2p_G.json"), "a") as f_:
+    with open(os.path.join(out, "W4b2f_G.json"), "a") as f_:
         f_.write("\n")
     with pytest.raises(SystemExit):
         p_.run_stage("L", out, src, log=quiet)
     root2 = _copy(base_root, tmp_path, name="root2")
     p_, out2 = _setup(monkeypatch, tmp_path / "b", root2)
     R = _run(p_, out2, root2, upto="L")
-    assert set(R["L"]["consumed"]) >= {"W4b2p_B", "W4b2p_G", "W4b2p_Z"}
-    with open(os.path.join(out2, "W4b2p_Z.json"), "a") as f_:
+    assert set(R["L"]["consumed"]) >= {"W4b2f_B", "W4b2f_G", "W4b2f_Z"}
+    with open(os.path.join(out2, "W4b2f_Z.json"), "a") as f_:
         f_.write("\n")
     p_.run_stage("S", out2, os.path.join(root2, "w4b2u"), log=quiet)
-    S = json.load(open(os.path.join(out2, "W4b2p_summary.json")))
+    S = json.load(open(os.path.join(out2, "W4b2f_summary.json")))
     assert S["binding"]["pass_"] is False and S["decision"]["row"] == "incomplete"
-    assert any("W4b2p_Z" in w_ for w_ in S["binding"]["why"])
+    assert any("W4b2f_Z" in w_ for w_ in S["binding"]["why"])
 
 
 def test_T19_a_supplement_changed_between_Z_and_L_makes_L_refuse(monkeypatch, tmp_path, base_root):
@@ -1155,23 +1193,23 @@ def test_T21_conduct_attempt_records_times_the_closure_guard_and_the_power_rule(
     p_, out = _setup(monkeypatch, tmp_path, root)
     with pytest.raises(SystemExit):
         p_.run_stage("Z", out, src, log=quiet)                           # before G: a refusal
-    att = [json.load(open(os.path.join(out, f_))) for f_ in os.listdir(out) if f_.startswith("W4b2p_Z_attempt_")]
+    att = [json.load(open(os.path.join(out, f_))) for f_ in os.listdir(out) if f_.startswith("W4b2f_Z_attempt_")]
     assert att and att[0]["outcome"] == "refusal" and att[0]["start"] and att[0]["end"]
     monkeypatch.setattr(p_, "POWER_FN", lambda: dict(source="Battery Power", asserted=True, why=[]))
     with pytest.raises(SystemExit):
         p_.run_stage("G", out, src, log=quiet)
-    att = [json.load(open(os.path.join(out, f_))) for f_ in os.listdir(out) if f_.startswith("W4b2p_G_attempt_")]
+    att = [json.load(open(os.path.join(out, f_))) for f_ in os.listdir(out) if f_.startswith("W4b2f_G_attempt_")]
     assert att and att[0]["outcome"] == "refusal" and any("power" in w_ for w_ in att[0]["why"])
     for pw in (dict(source=None, asserted=True, why=["pmset unreadable"]), dict(source="AC Power", asserted=False, why=[])):
         monkeypatch.setattr(p_, "POWER_FN", lambda pw=pw: pw)
         with pytest.raises(SystemExit):
             p_.run_stage("G", out, src, log=quiet)
-    assert not os.path.exists(os.path.join(out, "W4b2p_G.json"))
+    assert not os.path.exists(os.path.join(out, "W4b2f_G.json"))
     monkeypatch.setattr(p_, "POWER_FN", lambda: dict(source="AC Power", asserted=True, why=[]))
     monkeypatch.setattr(p_, "stage_G", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
     with pytest.raises(RuntimeError):
         p_.run_stage("G", out, src, log=quiet)
-    att = [json.load(open(os.path.join(out, f_))) for f_ in os.listdir(out) if f_.startswith("W4b2p_G_attempt_")]
+    att = [json.load(open(os.path.join(out, f_))) for f_ in os.listdir(out) if f_.startswith("W4b2f_G_attempt_")]
     assert any(a_["outcome"] == "exception" for a_ in att)
     f_ = tmp_path / "closure_file.py"
     f_.write_text("x = 1\n")
@@ -1203,8 +1241,8 @@ def test_T22_every_numeric_field_of_L_and_S_carries_a_unit(base_run):
                 walk(v_, units, f"{path}[{i_}]")
     for st in ("L", "S"):
         rec = base_run[st]
-        assert isinstance(rec["units"], dict) and rec["units"]
-        walk({kk: v_ for kk, v_ in rec.items() if kk != "units"}, rec["units"], st)
+        assert rec["units"]
+        assert _p().units_check(rec) == [], (st, _p().units_check(rec)[:5])
 
 
 def test_T23_R_reports_a_changed_W4b2l_term_and_the_readings_continue(monkeypatch, tmp_path, base_root):
@@ -1300,7 +1338,8 @@ def test_T25_the_real_power_record_s_fields_carry_units_in_L_and_S(monkeypatch, 
     monkeypatch.setattr(p_, "POWER_FN", _real_like_power)
     R = _run(p_, out, root)
     assert R["L"]["power"]["caffeinate"]["cpu_count"] == 10 and R["S"]["power"]["caffeinate"]["assertion_pids"] == [1234, 1234]
-    assert "assertion_pids" in R["L"]["units"] and "cpu_count" in R["S"]["units"]
+    assert p_.units_check(R["L"]) == [] and p_.units_check(R["S"]) == []
+    assert p_.unit_of("power.caffeinate.assertion_pids") and p_.unit_of("power.caffeinate.cpu_count") == "count"
 
 
 def test_T26_a_units_failure_leaves_no_arrays_file_and_no_L_record(monkeypatch, tmp_path, base_root):
@@ -1310,25 +1349,26 @@ def test_T26_a_units_failure_leaves_no_arrays_file_and_no_L_record(monkeypatch, 
     monkeypatch.setattr(p_, "POWER_FN", lambda: dict(source="AC Power", asserted=True, why=[], mystery_n=7))
     with pytest.raises(SystemExit):
         p_.run_stage("L", out, os.path.join(root, "w4b2u"), log=quiet)
-    assert not os.path.exists(os.path.join(out, "W4b2p_L.json"))
+    assert not os.path.exists(os.path.join(out, "W4b2f_L.json"))
     assert not os.path.exists(os.path.join(out, p_.ARRAYS))
-    att = [json.load(open(os.path.join(out, f_))) for f_ in os.listdir(out) if f_.startswith("W4b2p_L_attempt_")]
+    att = [json.load(open(os.path.join(out, f_))) for f_ in os.listdir(out) if f_.startswith("W4b2f_L_attempt_")]
     assert att and att[0]["outcome"] == "failure" and any("mystery_n" in w_ for w_ in att[0]["why"])
 
 
 def test_T27_attempt_2_has_its_own_directory_and_every_record_says_so(base_run):
     p_ = _p()
-    assert p_.ATTEMPT == 3                                               # §12-4: attempt 3
-    assert p_.out_dir() == os.path.join(p_.ROOT, "w4b2p", "attempt3")
+    assert p_.ATTEMPT == 1 and p_.PACKAGE == "W4b-2f"                    # W4b-2f §9-10: the completion's identity
+    assert p_.out_dir() == os.path.join(p_.ROOT, "w4b2f", "attempt1")
     for st in ("B", "G", "Z", "L", "S"):
-        assert base_run[st]["attempt"] == 3, st
+        assert base_run[st]["attempt"] == 1 and base_run[st]["package"] == "W4b-2f", st
 
 
 # ==== §12-4 (Arik's call: "Fix, rerun as attempt 3") ========================================================================================
 def test_T28_S_carries_the_events_with_their_fields_in_days(base_run):
+    p_ = _p()
     S = base_run["S"]
     ev = S["carried"]["events"]["Cid"][0]
     assert set(ev) >= {"t_base", "t_arm", "diff", "dt_arm", "dt_base", "lo", "hi", "width", "b"}
-    for kk in ("t_base", "t_arm", "diff", "dt_arm", "dt_base", "lo", "hi", "width"):
-        assert S["units"][kk].startswith("d"), kk
-    assert "d (an event" in S["units"]["b"]
+    for kk in ("t_base", "t_arm", "diff", "dt_arm", "dt_base", "lo", "hi", "width", "b"):
+        assert p_.unit_of(f"carried.events.Cid[].{kk}").startswith("d"), kk
+    assert p_.unit_of("obs.S_HC.items[].b").startswith("the item")
