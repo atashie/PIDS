@@ -636,8 +636,11 @@ def test_TI_F3_a_dry_run_on_the_real_archive_gives_every_field_and_array_a_unit_
         D = json.load(open(dj))
         assert not D["errors"], D["errors"][:3]
         assert p_.units_check(D) == []
+        jx = os.path.join(out, "W4b2f_B_tests_junit.xml")
+        open(jx, "w").write("<testsuites/>")
         p_.make_B_record(out, dict(all_pass=True, counts=dict(passed=1, failed=0, skipped=0)), [p_.__file__], D, log=quiet,
-                         closure_check=dict(pass_=True, changed=[], dirty=[], note="the dry run"))
+                         closure_check=dict(pass_=True, changed=[], dirty=[], note="the dry run"),
+                         produced={os.path.basename(f_): p_._sha(f_) for f_ in (dj, jx)})
         for st in ("G", "Z", "L", "S"):
             p_.run_stage(st, out, SRC_U, log=quiet)
         assert not [f_ for f_ in os.listdir(out) if "_attempt_" in f_]
@@ -664,15 +667,21 @@ def _cargs(f_root, R, A=None):
     p_.CONFIG = cfg
     try:
         arms = p_.load(src, cfg)
-        p_.gates(arms, cfg, src)
+        Zr = p_.gates(arms, cfg, src)
     finally:
         p_.CONFIG = was
-    return dict(lists=obs_fixture(src), cfg=cfg, arms=arms, E=json.load(open(os.path.join(src, "W4b2u_E.json"))),
+    return dict(lists=obs_fixture(src), cfg=cfg, arms=arms, E=json.load(open(os.path.join(src, "W4b2u_E.json"))), Zr=Zr, root=f_root,
                 pathway=copy.deepcopy(R["S"]["pathway"]), R2=copy.deepcopy(R["S"]["R2"]))
 
 
 def _contract(p_, L, Z, car, A, ca):
-    return p_.contract_check(L, Z, car, A, ca["lists"], ca["cfg"], arms=ca["arms"], E=ca["E"], pathway=ca["pathway"], R2=ca["R2"])
+    """The contract as S calls it, with the toy's root (R's recount reads W4b-2l's records under it)."""
+    was = p_.ROOT
+    p_.ROOT = ca["root"]
+    try:
+        return p_.contract_check(L, Z, car, A, ca["lists"], ca["cfg"], arms=ca["arms"], E=ca["E"], pathway=ca["pathway"], R2=ca["R2"], Zr=ca["Zr"])
+    finally:
+        p_.ROOT = was
 
 
 def _first(A, key, pred):
@@ -700,7 +709,8 @@ def test_R1_E1_finds_each_corruption_of_the_fixed_contract_by_content(f_run, f_r
     L, Z, car = copy.deepcopy(f_run["L"]), copy.deepcopy(f_run["Z"]), copy.deepcopy(f_run["S"]["carried"])
     A = {k_: np.array(v_, copy=True) for k_, v_ in f_run["_arrays"].items()}
     ca = _cargs(f_root, f_run)
-    assert _contract(p_, copy.deepcopy(L), Z, car, A, ca)["complete"] is True
+    base = _contract(p_, copy.deepcopy(L), Z, car, A, ca)
+    assert base["complete"] is True, base["missing"][:5]
     if how == "eps_step_nan":
         A["m46_Cid_eps_step"][:] = np.nan
     elif how == "offset_zero":

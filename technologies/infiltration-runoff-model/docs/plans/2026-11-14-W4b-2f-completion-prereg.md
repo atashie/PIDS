@@ -233,7 +233,9 @@ changes.** The repairs implement §9 as registered:
    **O14:** Z6's and Z10's tolerances are recorded with them.
 3. **R2 implements §9-6:** every listed field by stable identity over the union of both records' identities (a deleted boundary, half,
    item, array or gate is a finding); the expected class (b) is granted per value only where W4b-2p's state was "undefined (supply below
-   the floor)", the new state is "fed" or "opposed" and 0 < |D| < the floor; (a) and (c) likewise per value; counts per value.
+   the floor)", the new state is "fed" or "opposed" and 0 < |D| < the floor; (a) and (c) likewise per value; counts per value. *Clarified 2026-11-15, before B:* (b) also covers W4b-2p's "undefined
+   (supply below the floor)" where D = 0, which the restored rule names "undefined (no supply difference)" (W4b-2p §4.2); the toy
+   baseline showed this case.
 4. **Fail-closed:** retained vectors and contact books exactly 19 entries, one-dimensional; Z8's finiteness over all six domain books;
    both pieces' time and duration in the halves; Z11's source check includes `Coupler`'s `supply` default None.
 5. **Binding (§9-5):** each stage admits exact generated paths only, its own list; B records the digests of its discovery JSON and JUnit

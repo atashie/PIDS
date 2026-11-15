@@ -566,7 +566,7 @@ def _setup(monkeypatch, tmp_path, root, p_=None, frozen=None, cfg=None):
     monkeypatch.setattr(p_, "ROOT", root)
     monkeypatch.setattr(p_, "FROZEN_ARCHIVE", frozen if frozen is not None else _frozen(root))
     docs = tmp_path / "frozen_docs"                                         # a frozen review document (W4b-2f §8-2 item 7)
-    docs.mkdir(exist_ok=True)
+    docs.mkdir(parents=True, exist_ok=True)
     (docs / "review.md").write_text("# a toy review\n")
     monkeypatch.setattr(p_, "FROZEN_REPO_ROOT", str(docs))
     monkeypatch.setattr(p_, "FROZEN_REPO", {"review.md": _sha(str(docs / "review.md"))})
@@ -1070,7 +1070,8 @@ def test_T16_G_fails_on_a_missing_file_a_changed_digest_a_symbolic_link_and_a_mi
         os.remove(os.path.join(out, "W4b2f_B.json"))
         disc = B["discovery"]
         disc["archive"][os.path.join(src, "never_there.json")] = dict(sha256=None, size=None)
-        p_.make_B_record(out, B["tests"], list(B["closure"]["files"]), disc, log=quiet, closure_check=B["closure"]["check"])
+        p_.make_B_record(out, B["tests"], list(B["closure"]["files"]), disc, log=quiet, closure_check=B["closure"]["check"],
+                         produced=B.get("produced"))                       # B's own records, still bound (W4b-2f §8-2 item 5)
     with pytest.raises(SystemExit):
         p_.run_stage("G", out, src, log=quiet)
     G = json.load(open(os.path.join(out, "W4b2f_G.json")))
@@ -1093,10 +1094,11 @@ def test_T16c_a_file_without_a_historical_hash_is_named_bound_at_G_only(monkeypa
         return obs_fixture(s_)
     p_, out = _setup(monkeypatch, tmp_path, root, p_=p_)
     monkeypatch.setattr(p_, "OBS_FN", reads_extra)
+    produced = json.load(open(os.path.join(out, "W4b2f_B.json"))).get("produced")
     os.remove(os.path.join(out, "W4b2f_B.json"))
     B_disc = p_.discover(src)
     p_.make_B_record(out, dict(all_pass=True, counts=dict(passed=1, failed=0, skipped=0)), [str(tmp_path / "closure.py")], B_disc, log=quiet,
-                     closure_check=dict(pass_=True, changed=[], dirty=[], note="toy"))
+                     closure_check=dict(pass_=True, changed=[], dirty=[], note="toy"), produced=produced)
     p_.run_stage("G", out, src, log=quiet)
     G = json.load(open(os.path.join(out, "W4b2f_G.json")))
     assert G["pass_"] is True and os.path.join(src, "extra_input.json") in G["bound_at_G_only"]
@@ -1200,10 +1202,11 @@ def test_T20_the_required_output_inventory_names_each_missing_output(base_run, b
     was, p_.CONFIG = p_.CONFIG, cfg
     try:
         arms = p_.load(src, cfg)
-        p_.gates(arms, cfg, src)
+        Zr = p_.gates(arms, cfg, src)
     finally:
         p_.CONFIG = was
-    kw = dict(arms=arms, E=json.load(open(os.path.join(src, "W4b2u_E.json"))), pathway=base_run["S"]["pathway"], R2=base_run["S"]["R2"])
+    kw = dict(arms=arms, E=json.load(open(os.path.join(src, "W4b2u_E.json"))), pathway=base_run["S"]["pathway"], R2=base_run["S"]["R2"], Zr=Zr)
+    was_root, p_.ROOT = p_.ROOT, base_root                                   # R's recount reads W4b-2l's records under the toy root
     ok = p_.contract_check(L, Z, car, A, lists, cfg, **kw)
     assert ok["complete"] is True, ok["missing"][:5]
     assert not hasattr(p_, "inventory_check")
@@ -1227,6 +1230,7 @@ def test_T20_the_required_output_inventory_names_each_missing_output(base_run, b
     A4["L_RC_dV"] = A4["L_RC_dV"].copy()
     A4["L_RC_dV"][5] += 1e-6
     assert any("L_RC's recomposition" in m_ for m_ in p_.contract_check(L, Z, car, A4, lists, cfg, **kw)["missing"])
+    p_.ROOT = was_root
 
 
 def test_T20b_an_arm_without_carried_events_reaches_S_as_incomplete(monkeypatch, tmp_path, base_root):
@@ -1409,10 +1413,10 @@ def test_T26_a_units_failure_leaves_no_arrays_file_and_no_L_record(monkeypatch, 
 
 def test_T27_attempt_2_has_its_own_directory_and_every_record_says_so(base_run):
     p_ = _p()
-    assert p_.ATTEMPT == 1 and p_.PACKAGE == "W4b-2f"                    # W4b-2f §9-10: the completion's identity
-    assert p_.out_dir() == os.path.join(p_.ROOT, "w4b2f", "attempt1")
+    assert p_.ATTEMPT == 2 and p_.PACKAGE == "W4b-2f"                    # W4b-2f §9-10; attempt 2 after the landed review (§8-2)
+    assert p_.out_dir() == os.path.join(p_.ROOT, "w4b2f", "attempt2")
     for st in ("B", "G", "Z", "L", "S"):
-        assert base_run[st]["attempt"] == 1 and base_run[st]["package"] == "W4b-2f", st
+        assert base_run[st]["attempt"] == 2 and base_run[st]["package"] == "W4b-2f", st
 
 
 # ==== §12-4 (Arik's call: "Fix, rerun as attempt 3") ========================================================================================
