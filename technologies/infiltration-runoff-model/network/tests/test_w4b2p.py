@@ -1200,13 +1200,16 @@ def test_T20_the_required_output_inventory_names_each_missing_output(base_run, b
     src = os.path.join(base_root, "w4b2u")
     lists, cfg = obs_fixture(src), toy_cfg()
     was, p_.CONFIG = p_.CONFIG, cfg
+    was_root, was_obs = p_.ROOT, p_.OBS_FN
+    p_.ROOT, p_.OBS_FN = base_root, obs_fixture                              # R's recount reads W4b-2l's records under the toy root
     try:
         arms = p_.load(src, cfg)
         Zr = p_.gates(arms, cfg, src)
+        Lr, Ar = p_.compute_L(arms, Zr, cfg, src)                             # W4b-2f §8-3 item 1: S's recomputation
     finally:
-        p_.CONFIG = was
-    kw = dict(arms=arms, E=json.load(open(os.path.join(src, "W4b2u_E.json"))), pathway=base_run["S"]["pathway"], R2=base_run["S"]["R2"], Zr=Zr)
-    was_root, p_.ROOT = p_.ROOT, base_root                                   # R's recount reads W4b-2l's records under the toy root
+        p_.CONFIG, p_.OBS_FN = was, was_obs
+    kw = dict(arms=arms, E=json.load(open(os.path.join(src, "W4b2u_E.json"))), pathway=base_run["S"]["pathway"], R2=base_run["S"]["R2"], Zr=Zr,
+              Lr=Lr, Ar=Ar)
     ok = p_.contract_check(L, Z, car, A, lists, cfg, **kw)
     assert ok["complete"] is True, ok["missing"][:5]
     assert not hasattr(p_, "inventory_check")
@@ -1413,10 +1416,10 @@ def test_T26_a_units_failure_leaves_no_arrays_file_and_no_L_record(monkeypatch, 
 
 def test_T27_attempt_2_has_its_own_directory_and_every_record_says_so(base_run):
     p_ = _p()
-    assert p_.ATTEMPT == 2 and p_.PACKAGE == "W4b-2f"                    # W4b-2f §9-10; attempt 2 after the landed review (§8-2)
-    assert p_.out_dir() == os.path.join(p_.ROOT, "w4b2f", "attempt2")
+    assert p_.ATTEMPT == 3 and p_.PACKAGE == "W4b-2f"                    # W4b-2f §9-10; attempt 3 after attempt 2's review (§8-3)
+    assert p_.out_dir() == os.path.join(p_.ROOT, "w4b2f", "attempt3")
     for st in ("B", "G", "Z", "L", "S"):
-        assert base_run[st]["attempt"] == 2 and base_run[st]["package"] == "W4b-2f", st
+        assert base_run[st]["attempt"] == 3 and base_run[st]["package"] == "W4b-2f", st
 
 
 # ==== §12-4 (Arik's call: "Fix, rerun as attempt 3") ========================================================================================

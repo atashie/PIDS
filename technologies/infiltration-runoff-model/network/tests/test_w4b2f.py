@@ -653,6 +653,25 @@ def test_TI_F3_a_dry_run_on_the_real_archive_gives_every_field_and_array_a_unit_
         S = json.load(open(os.path.join(out, f"{p_.STAGE_JSON['S']}.json")))
         assert S["contract"]["complete"] is True, S["contract"]["missing"][:10]
         assert S["binding"]["pass_"] is True, S["binding"]["why"][:3]
+        # §8-3 item 4: the real reader's unread mapping states (TI-F2's) reach E1 and the scoring
+        cfg = p_.real_config()
+        arms = p_.load(SRC_U, cfg)
+        Zr = p_.gates(arms, cfg, SRC_U)
+        Lr, Ar = p_.compute_L(arms, Zr, cfg, SRC_U)
+        Z = json.load(open(os.path.join(out, f"{p_.STAGE_JSON['Z']}.json")))
+        A = dict(np.load(os.path.join(out, p_.ARRAYS), allow_pickle=False))
+        L2 = copy.deepcopy(L)
+        L2["obs"]["S_HC"] = dict(L2["obs"]["S_HC"], state="unread (lists)")
+        L2["dense_map"]["S_QH"] = dict(L2["dense_map"]["S_QH"], state="unread (dense values)")
+        con = p_.contract_check(L2, Z, S["carried"], A, p_.obs_lists(SRC_U), cfg, arms=arms, E=json.load(open(os.path.join(SRC_U, "W4b2u_E.json"))),
+                                pathway=S["pathway"], R2=S["R2"], Zr=Zr, Lr=Lr, Ar=Ar)
+        assert con["complete"] is False and any("O10" in m_ for m_ in con["missing"]) and any("O11" in m_ for m_ in con["missing"])
+        B = json.load(open(os.path.join(out, f"{p_.STAGE_JSON['B']}.json")))
+        G = json.load(open(os.path.join(out, f"{p_.STAGE_JSON['G']}.json")))
+        cl = p_.decision_clauses(B, G, Z, L2, dict(complete=False, missing=con["missing"]), True, [])
+        assert cl["E1"]["state"] == "fail"
+        pr = p_.score_q(Z, L2, cl, p_.decide(cl), S["R2"], con, {})
+        assert pr["Q3"]["state"] == "miss"
     finally:
         shutil.rmtree(out, ignore_errors=True)
 
@@ -665,13 +684,16 @@ def _cargs(f_root, R, A=None):
     cfg = toy_cfg()
     was = p_.CONFIG
     p_.CONFIG = cfg
+    was_o, was_r = p_.OBS_FN, p_.ROOT
+    p_.OBS_FN, p_.ROOT = obs_fixture, f_root
     try:
         arms = p_.load(src, cfg)
         Zr = p_.gates(arms, cfg, src)
+        Lr, Ar = p_.compute_L(arms, Zr, cfg, src)                         # §8-3 item 1: S's recomputation of L
     finally:
-        p_.CONFIG = was
+        p_.CONFIG, p_.OBS_FN, p_.ROOT = was, was_o, was_r
     return dict(lists=obs_fixture(src), cfg=cfg, arms=arms, E=json.load(open(os.path.join(src, "W4b2u_E.json"))), Zr=Zr, root=f_root,
-                pathway=copy.deepcopy(R["S"]["pathway"]), R2=copy.deepcopy(R["S"]["R2"]))
+                pathway=copy.deepcopy(R["S"]["pathway"]), R2=copy.deepcopy(R["S"]["R2"]), Lr=Lr, Ar=Ar)
 
 
 def _contract(p_, L, Z, car, A, ca):
@@ -679,7 +701,8 @@ def _contract(p_, L, Z, car, A, ca):
     was = p_.ROOT
     p_.ROOT = ca["root"]
     try:
-        return p_.contract_check(L, Z, car, A, ca["lists"], ca["cfg"], arms=ca["arms"], E=ca["E"], pathway=ca["pathway"], R2=ca["R2"], Zr=ca["Zr"])
+        return p_.contract_check(L, Z, car, A, ca["lists"], ca["cfg"], arms=ca["arms"], E=ca["E"], pathway=ca["pathway"], R2=ca["R2"], Zr=ca["Zr"],
+                                 Lr=ca["Lr"], Ar=ca["Ar"])
     finally:
         p_.ROOT = was
 
@@ -1197,3 +1220,287 @@ def test_R9_B_records_its_cost_and_L_stamps_its_end_after_its_arrays(monkeypatch
     monkeypatch.setattr(p2, "_now", lambda: (order.append("now"), real_now())[1])
     p2.run_stage("L", out2, os.path.join(root2, "w4b2u"), log=quiet)
     assert "arrays" in order and order[-1] == "now" and order.index("arrays") < len(order) - 1
+
+
+
+# ==== attempt 3 (prereg §8-3): the generic checks, tests first ============================================================================
+CONDUCT = {"provenance", "start", "end", "power", "cost", "reads", "units", "consumed", "arrays", "arrays_schema", "stage", "package",
+           "attempt", "outcome", "prereg"}
+
+
+def _leaves(x, path=()):
+    """Every scalar leaf of a record (dict keys and list indices), as path tuples."""
+    if isinstance(x, dict):
+        for kk, v_ in x.items():
+            yield from _leaves(v_, path + (kk,))
+    elif isinstance(x, list):
+        for i_, v_ in enumerate(x):
+            yield from _leaves(v_, path + (i_,))
+    else:
+        yield path
+
+
+def _get(x, path):
+    for k_ in path:
+        x = x[k_]
+    return x
+
+
+def _set(x, path, v_):
+    for k_ in path[:-1]:
+        x = x[k_]
+    x[path[-1]] = v_
+
+
+def _bump(v_):
+    if isinstance(v_, bool):
+        return not v_
+    if isinstance(v_, (int, float)):
+        return v_ + 1 if isinstance(v_, int) else (v_ * 1.5 + 1e-6 if v_ == v_ else 0.0)
+    if v_ is None:
+        return "invented"
+    return str(v_) + " (changed)"
+
+
+L_SECTIONS = ["comparisons", "halves", "obs", "dense_map", "host_paths", "host_common", "regime", "R", "T_c", "residual", "depth",
+              "rc_dense_max_L", "unavailable"]
+
+
+def _pick(L, section, k=0):
+    paths = [p_ for p_ in _leaves(L[section], (section,))]
+    assert paths, section
+    return paths[(len(paths) * (2 * k + 1)) // 4 % len(paths)]
+
+
+@pytest.mark.parametrize("section", L_SECTIONS)
+def test_A1_E1_finds_a_changed_leaf_in_every_section_of_L(f_run, f_root, section):
+    """§8-3 item 1: any leaf of L's record that differs from S's recomputation makes the contract incomplete, named by its path."""
+    p_ = _p()
+    ca = _cargs(f_root, f_run)
+    L, Z, car = copy.deepcopy(f_run["L"]), f_run["Z"], f_run["S"]["carried"]
+    A = {k_: np.array(v_, copy=True) for k_, v_ in f_run["_arrays"].items()}
+    assert _contract(p_, copy.deepcopy(L), Z, car, A, ca)["complete"] is True
+    for k in (0, 1):
+        L2 = copy.deepcopy(L)
+        path = _pick(L2, section, k)
+        _set(L2, path, _bump(_get(L2, path)))
+        r_ = _contract(p_, L2, Z, car, A, ca)
+        assert r_["complete"] is False and any("recomputation" in m_ for m_ in r_["missing"]), (section, path, r_["missing"][:3])
+
+
+ARRAY_FAMILIES = ["L_HC_dV", "L_HC_rows_e", "L_HC_share_Ex", "L_HC_fate_V", "L_HC_rows_label", "L_KQ_D", "m46_Q_Ex", "m46_H_t",
+                  "host_Cid_13_drain", "host_common_W_C", "regime_Cid_canon", "dense_map_S_HC"]
+
+
+@pytest.mark.parametrize("key", ARRAY_FAMILIES)
+def test_A2_E1_finds_a_changed_element_in_every_array_family(f_run, f_root, key):
+    p_ = _p()
+    ca = _cargs(f_root, f_run)
+    A = {k_: np.array(v_, copy=True) for k_, v_ in f_run["_arrays"].items()}
+    a_ = A[key]
+    i_ = tuple(s_ // 2 for s_ in a_.shape)
+    if a_.dtype.kind in "US":
+        a_[i_] = "changed"
+    elif a_.dtype.kind == "b":
+        a_[i_] = not a_[i_]
+    else:
+        a_[i_] = a_[i_] + (1 if a_.dtype.kind in "iu" else 1e-9)
+    r_ = _contract(p_, copy.deepcopy(f_run["L"]), f_run["Z"], f_run["S"]["carried"], A, ca)
+    assert r_["complete"] is False and any(key in m_ for m_ in r_["missing"]), (key, r_["missing"][:3])
+
+
+@pytest.mark.parametrize("how", ["boundary_row_fate", "z6_stored_max", "R_contents", "R2_none", "offsets_float", "duplicate_boundary"])
+def test_A3_E1_rejects_the_review_cases_of_attempt_2(f_run, f_root, how):
+    """§8-3 item 1 (attempt-2 review §12.2 item 1)."""
+    p_ = _p()
+    ca = _cargs(f_root, f_run)
+    L, Z, car = copy.deepcopy(f_run["L"]), f_run["Z"], f_run["S"]["carried"]
+    A = {k_: np.array(v_, copy=True) for k_, v_ in f_run["_arrays"].items()}
+    if how == "boundary_row_fate":
+        b_ = L["comparisons"]["L_QH"]["boundaries"][40]
+        b_["row_fates"]["V"][5] = "fed" if b_["row_fates"]["V"][5] != "fed" else "opposed"
+    elif how == "z6_stored_max":
+        L["comparisons"]["L_HC"]["recomposition"]["V_m3"] = 1.0
+    elif how == "R_contents":
+        L["R"]["by_comparison"] = {}
+    elif how == "R2_none":
+        ca["R2"] = {k_: None for k_ in ("state", "n", "by_comparison", "by_family", "findings", "n_findings", "expected")}
+    elif how == "offsets_float":
+        A["m46_Cid_off"] = A["m46_Cid_off"].astype(float) + 0.5
+    else:
+        L["comparisons"]["L_HC"]["boundaries"].append(copy.deepcopy(L["comparisons"]["L_HC"]["boundaries"][10]))
+    r_ = _contract(p_, L, Z, car, A, ca)
+    assert r_["complete"] is False, (how, r_["missing"][:3])
+
+
+def _r2_of(p_, L, Z, A, bdir):
+    return p_.r2(L, Z, A, bdir=bdir)
+
+
+@pytest.mark.parametrize("section", L_SECTIONS)
+def test_A4_R2_finds_a_changed_leaf_in_every_section_of_L(f_run, f_root, section):
+    """§8-3 item 2: a changed leaf of L's record, in any section, is an unexpected difference (or a finding)."""
+    p_ = _p()
+    bdir = os.path.join(f_root, "w4b2p", "attempt3")
+    L = copy.deepcopy(f_run["L"])
+    BL = json.load(open(os.path.join(bdir, "W4b2p_L.json")))
+    if section not in BL:
+        pytest.skip(f"{section} is new in W4b-2f: class (f)")
+    path = None
+    for k in range(4):                                                     # a leaf that the baseline also holds, with a value
+        cand = _pick(L, section, k % 2 if k < 2 else k)
+        try:
+            _get(BL, cand)
+            path = cand
+            break
+        except (KeyError, IndexError, TypeError):
+            continue
+    assert path is not None, section
+    _set(L, path, _bump(_get(L, path)))
+    r_ = _r2_of(p_, L, f_run["Z"], f_run["_arrays"], bdir)
+    assert r_["state"] == "differs" and (r_["n"] >= 1 or r_["n_findings"] >= 1), (section, path)
+
+
+@pytest.mark.parametrize("key", ["L_HC_dV", "L_HC_rows_e", "L_HC_carry_V", "L_KQ_D", "host_Cid_13_drain", "dense_map_S_HC"])
+def test_A5_R2_finds_a_changed_element_in_every_shared_array_family(f_run, f_root, key):
+    p_ = _p()
+    bdir = os.path.join(f_root, "w4b2p", "attempt3")
+    A = {k_: np.array(v_, copy=True) for k_, v_ in f_run["_arrays"].items()}
+    a_ = A[key]
+    i_ = tuple(s_ // 2 for s_ in a_.shape)
+    if a_.dtype.kind in "US":
+        a_[i_] = "changed"
+    else:
+        a_[i_] = a_[i_] + 1e-6
+    r_ = _r2_of(p_, f_run["L"], f_run["Z"], A, bdir)
+    assert r_["state"] == "differs" and r_["n"] >= 1, key
+
+
+@pytest.mark.parametrize("how", ["z_gate_max", "z_pair", "window_extremum", "window_increment", "window_entry", "half_dX", "half_state",
+                                 "duplicate_boundary", "two_rows"])
+def test_A6_R2_finds_the_review_cases_of_attempt_2(f_run, f_root, how):
+    p_ = _p()
+    bdir = os.path.join(f_root, "w4b2p", "attempt3")
+    L, Z = copy.deepcopy(f_run["L"]), copy.deepcopy(f_run["Z"])
+    A = {k_: np.array(v_, copy=True) for k_, v_ in f_run["_arrays"].items()}
+    w_ = L["comparisons"]["L_HC"].get("windows_parent", {}).get("W_A") or L["comparisons"]["L_HC"]["windows"]["W_A"]
+    if how == "z_gate_max":
+        Z["arms"]["Cid"]["z7"]["exchange_m3"] += 1e-12
+    elif how == "z_pair":
+        Z["pairs"]["L_HC"]["rain"] += 1e-12
+    elif how == "window_extremum":
+        kk = next(iter(w_["extrema"]))
+        x = w_["extrema"][kk]
+        if "max" in x:
+            x["max"] += 1000.0
+        else:
+            x["cumulative"]["value_L"] += 1000.0
+    elif how == "window_increment":
+        inc = w_.get("increment") or w_.get("increments")
+        kk = next(k_ for k_, v_ in inc.items() if isinstance(v_, (int, float)) or isinstance(v_, list))
+        if isinstance(inc[kk], list):
+            inc[kk][0] = inc[kk][0] + 1000.0
+        else:
+            inc[kk] += 1000.0
+    elif how == "window_entry":
+        del w_["entry"]
+    elif how == "half_dX":
+        r_ = [r_ for r_ in L["halves"]["rows"] if r_["state"] == "read"][0]
+        r_["dX_L"]["R_L"] += 1.0
+    elif how == "half_state":
+        r_ = [r_ for r_ in L["halves"]["rows"] if r_["state"] == "read"][0]
+        r_["state"] = "unread (Z10: pieces)"
+    elif how == "duplicate_boundary":
+        L["comparisons"]["L_HC"]["boundaries"].append(copy.deepcopy(L["comparisons"]["L_HC"]["boundaries"][10]))
+    else:
+        A["L_HC_rows_dV"][100, 2] += 1e-6
+        A["L_HC_rows_dV"][100, 5] += 1e-6
+    r_ = _r2_of(p_, L, Z, A, bdir)
+    assert r_["state"] == "differs", how
+    if how == "two_rows":
+        assert r_["n"] >= 2
+    if how == "duplicate_boundary":
+        assert any("duplicate" in f_["why"] for f_ in r_["findings"])
+
+
+def test_A7_R2_checks_the_expected_classes_against_the_values(f_run, f_root, tmp_path):
+    """§8-3 item 2: (b) only where the registered rule gives W4b-2f's state from its own values; (c) only where the share is dQ / D."""
+    p_ = _p()
+    bdir = os.path.join(f_root, "w4b2p", "attempt3")
+    base = _r2_of(p_, f_run["L"], f_run["Z"], f_run["_arrays"], bdir)
+    assert base["state"] == "no unexpected difference", (base["where"][:3], base["findings"][:3])
+    # (b): a state at D = 0 that the rule does not give
+    L = copy.deepcopy(f_run["L"])
+    b_ = [b_ for b_ in L["comparisons"]["L_QC"]["boundaries"] if b_["fates"]["V"] == "undefined (no supply difference)"][0]
+    b_["fates"]["V"] = "fed"
+    assert _r2_of(p_, L, f_run["Z"], f_run["_arrays"], bdir)["state"] == "differs"
+    # (b): a dense row fate with 0 < |D| < the floor, flipped against its sign
+    BA = np.load(os.path.join(bdir, "W4b2p_L_arrays.npz"))
+    A = {k_: np.array(v_, copy=True) for k_, v_ in f_run["_arrays"].items()}
+    ix = np.argwhere((BA["L_HC_rows_fate_V"] == "undefined (supply below the floor)") & np.isin(A["L_HC_rows_fate_V"], ["fed", "opposed"]))
+    assert ix.size, "the toy has (b) rows"
+    i_, r_ = ix[0]
+    A["L_HC_rows_fate_V"][i_, r_] = "opposed" if A["L_HC_rows_fate_V"][i_, r_] == "fed" else "fed"
+    assert _r2_of(p_, f_run["L"], f_run["Z"], A, bdir)["state"] == "differs"
+    # (c): a baseline share removed where 0 < |D| < the floor; W4b-2f's dQ / D is expected, an infinite share is not
+    bd2 = str(tmp_path / "bl")
+    shutil.copytree(bdir, bd2)
+    Dr = f_run["_arrays"]["L_HC_rows_ddel"] + f_run["_arrays"]["L_HC_rows_l"]
+    jx = np.argwhere((np.abs(Dr) > 0) & (np.abs(Dr) < p_.B_R) & np.isfinite(f_run["_arrays"]["L_HC_rows_share_V"]))
+    assert jx.size
+    j_, q_ = jx[0]
+    _perturb_npz(os.path.join(bd2, "W4b2p_L_arrays.npz"), lambda z: z["L_HC_rows_share_V"].__setitem__((j_, q_), np.nan))
+    ok = _r2_of(p_, f_run["L"], f_run["Z"], f_run["_arrays"], bd2)
+    assert ok["state"] == "no unexpected difference" and ok["expected"].get(p_.R2_EXPECTED[2], 0) >= 1
+    A2 = {k_: np.array(v_, copy=True) for k_, v_ in f_run["_arrays"].items()}
+    A2["L_HC_rows_share_V"][j_, q_] = np.inf
+    assert _r2_of(p_, f_run["L"], f_run["Z"], A2, bd2)["state"] == "differs"
+
+
+def test_A8_S_holds_the_arrays_edge_and_complete_unmapped_lists(f_run):
+    p_ = _p()
+    S = f_run["S"]
+    assert S["consumed"].get(p_.ARRAYS) == f_run["L"]["arrays"]["sha256"]
+    for st in ("G", "Z", "L", "S"):
+        rd = f_run[st]["reads"]
+        assert len(rd["unmapped"]) == rd["n_unmapped"], st
+
+
+def test_A9_a_nonzero_residual_has_its_prefix(monkeypatch, tmp_path, f_root):
+    """§8-3 item 4: an interior M43 sample of C_id moved by δ = 1e-13 m3 on row 3 gives a prefix of δ at that sample (the routing's
+    response is below 1e-15 m3) and none after the next substep; Z7 still holds."""
+    root = _copy(f_root, tmp_path)
+    src = os.path.join(root, "w4b2u")
+    k_, s_, r_, d_ = 30, 7, 3, 1e-13
+
+    def f(z):
+        off = np.asarray(z["m43_off"], np.int64)
+        V = np.array(z["m43_V"], float)
+        V[int(off[k_]) + s_, r_] += d_
+        z["m43_V"] = V
+    _perturb_npz(os.path.join(src, "Cid", "coupled.npz"), f)
+    _supplement(src)
+    p_, out = _setup(monkeypatch, tmp_path, root)
+    _run(p_, out, root, upto="L")
+    A = np.load(os.path.join(out, p_.ARRAYS))
+    off = A["m46_Cid_off"]
+    pf = A["m46_Cid_eps_prefix"]
+    i_ = int(off[k_]) + s_
+    assert abs(pf[i_, r_] - d_) <= 1e-15 and abs(pf[i_ + 1, r_]) <= 1e-15, (pf[i_, r_], pf[i_ + 1, r_])
+    assert _recs(p_, out)["Z"]["arms"]["Cid"]["z7"]["pass_"] is True
+
+
+@pytest.mark.parametrize("q", ["t", "dt", "inflow", "E_proposal", "accepted", "E", "wet_in", "wet_out", "G", "clip"])
+def test_A10_a_nonfinite_value_of_each_required_retained_field_fails_Z7(monkeypatch, tmp_path, f_root, q):
+    def fn(src):
+        def f(r_, x):
+            bk = r_["wl"]["books"]
+            if q in ("t", "dt"):
+                r_[q] = float("nan")
+            elif q in bk:
+                bk[q] = [float("nan")] + list(bk[q])[1:]
+            else:
+                r_[q] = [float("nan")] + list(r_[q])[1:]
+        _rec40(src, "Cid", f)
+    z = _gate_after(monkeypatch, tmp_path, f_root, fn)
+    assert z["z7"]["pass_"] is False and any(q in w_ for w_ in z["z7"]["why"]), z["z7"]["why"][:3]
