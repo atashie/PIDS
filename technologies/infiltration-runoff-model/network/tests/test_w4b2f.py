@@ -8,6 +8,8 @@ import copy
 import json
 import os
 import shutil
+import subprocess
+import sys
 
 import numpy as np
 import pytest
@@ -444,7 +446,10 @@ def test_F9b_the_common_C_H_host_steps_and_T_c_match_direct_arithmetic(f_run, f_
     MC, MH = np.load(os.path.join(src, METERS["Cid"])), np.load(os.path.join(src, METERS["H"]))
     zc, zh = (np.load(os.path.join(src, a_, "coupled.npz"), allow_pickle=True) for a_ in ("Cid", "H"))
     at = {(x["p"], round(x["t_d"], 12)): x for x in L["host_common"]["at"]}
-    assert len(at) == 80                                                   # the toy: one common interior step end (0.3 dK) per parent
+    # the toy: one common interior step end (0.3 dK) per parent whose length in µd is even; H's halves are whole µd (floor, then the rest),
+    # so in an odd parent H's 0.3 dK step is off C's by a fraction of a µd and no step end is common
+    from test_w4b2p import KFO_UNITS
+    assert sorted(p_ for p_, _ in at) == [p_ for p_ in range(80) if KFO_UNITS[p_] % 2 == 0]
     p = 30
     tc = zc["times"][p] + np.asarray(MC[f"c{p:04d}_t"])
     i_c = int(np.argmin(np.abs(tc - (zc["times"][p] + 0.3 * (zc["times"][p + 1] - zc["times"][p])))))
@@ -612,3 +617,38 @@ def test_TI_F2_real_reader_failures_reach_the_mapping_states_and_the_fixture_mat
             for k_ in real:
                 tr, tf = type(real[k_]).__name__, type(fake[k_]).__name__
                 assert tr == tf or (k_ == "row" and {tr, tf} <= {"int", "str"}) or {tr, tf} <= {"int", "float"}, (nm, part, k_, tr, tf)
+
+
+@pytest.mark.skipif(not ARCH, reason="the W4b-2u archive is not on this machine")
+def test_TI_F3_a_dry_run_on_the_real_archive_gives_every_field_and_array_a_unit_and_passes_the_binding(tmp_path, monkeypatch):
+    """Added in the build, before B (W4b-2f record, build notes): W4b-2p's attempts 1 and 2 failed their units check on fields that only the
+    real archive has. A cold discovery, then G to S on the real archive into a temporary directory. Only the stage outcomes, the units, the
+    arrays' units and the contract's completeness are asserted; no reading is printed, and the outputs are removed."""
+    p_ = _p()
+    monkeypatch.setattr(p_, "POWER_FN", lambda: dict(source="AC Power", asserted=True, why=[]))
+    out = os.path.realpath(str(tmp_path / "dry"))
+    os.makedirs(out)
+    try:
+        dj = os.path.join(out, "W4b2f_B_discovery.json")
+        r_ = subprocess.run([sys.executable, p_.__file__, "--discover", dj, "--src", SRC_U], cwd=p_.REPO, capture_output=True, text=True,
+                            env=dict(os.environ, W4B2P_DISCOVER="1"))
+        assert r_.returncode == 0, r_.stderr[-2000:]
+        D = json.load(open(dj))
+        assert not D["errors"], D["errors"][:3]
+        assert p_.units_check(D) == []
+        p_.make_B_record(out, dict(all_pass=True, counts=dict(passed=1, failed=0, skipped=0)), [p_.__file__], D, log=quiet,
+                         closure_check=dict(pass_=True, changed=[], dirty=[], note="the dry run"))
+        for st in ("G", "Z", "L", "S"):
+            p_.run_stage(st, out, SRC_U, log=quiet)
+        assert not [f_ for f_ in os.listdir(out) if "_attempt_" in f_]
+        for f_ in sorted(os.listdir(out)):
+            if f_.endswith(".json"):
+                rec = json.load(open(os.path.join(out, f_)))
+                assert p_.units_check(rec) == [], (f_, p_.units_check(rec)[:10])
+        L = json.load(open(os.path.join(out, f"{p_.STAGE_JSON['L']}.json")))
+        assert not [k_ for k_, v_ in L["arrays_schema"].items() if v_.get("unit") is None]
+        S = json.load(open(os.path.join(out, f"{p_.STAGE_JSON['S']}.json")))
+        assert S["contract"]["complete"] is True, S["contract"]["missing"][:10]
+        assert S["binding"]["pass_"] is True, S["binding"]["why"][:3]
+    finally:
+        shutil.rmtree(out, ignore_errors=True)

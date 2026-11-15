@@ -387,8 +387,8 @@ def obs_fixture(src):
                 d = vals[x][kk] - vals[y_][kk]
                 b_ = FIX_B[kk[0]] * (0.1 if kk[1] == "row" else 1.0)
                 if abs(d) > b_:
-                    ex.append(dict(obs=kk[0], row=(kk[2] if kk[2] is not None else kk[1]), t=kk[3], over_b=abs(d) / b_, part="obs", key=list(kk),
-                                   d=d, b=b_))
+                    ex.append(dict(obs=kk[0], row=(kk[2] if kk[2] is not None else kk[1]), t=kk[3], over_b=float(abs(d) / b_), part="obs", key=list(kk),
+                                   d=float(d), b=float(b_)))
             sx, sy = (_dense(src, a_) for a_ in (x, y_))
             for key in sorted(sy["ids"]):
                 if key == (0, 0) or key not in sx["ids"]:
@@ -399,7 +399,7 @@ def obs_fixture(src):
                         [("depth_mm", r_, (Vx[r_] - Vy[r_]) / (N_F * SEG_W * SEG_L) * 1e3, 1e-3) for r_ in range(NR)] + \
                         [("depth_mm", "mean", float(np.mean(Vx[:NR] / (N_F * SEG_W * SEG_L) * 1e3) - np.mean(Vy[:NR] / (N_F * SEG_W * SEG_L) * 1e3)), 1e-3)]:
                     if abs(dd) > b_:
-                        ex.append(dict(obs=obs, row=rk, id=list(key), t=tc, d=float(dd), b=b_, over_b=abs(dd) / b_, part="dense"))
+                        ex.append(dict(obs=obs, row=rk, id=list(key), t=float(tc), d=float(dd), b=float(b_), over_b=float(abs(dd) / b_), part="dense"))
         C[nm] = dict(exceed=ex)
     return dict(C=C, values=vals, depth=dict(n_f=N_F, seg_w=SEG_W, seg_l=SEG_L))
 
@@ -571,6 +571,7 @@ def base_run(base_root, tmp_path_factory):
     tmp = tmp_path_factory.mktemp("w4b2p_run")
     p_, out = _setup(mp, tmp, base_root)
     R = _run(p_, out, base_root)
+    R["_out"] = out
     mp.undo()
     return R
 
@@ -845,7 +846,7 @@ def test_T4_the_class_identities_reproduce_E_and_a_changed_value_makes_its_famil
     for a_ in M_ARM:
         z9 = base_run["Z"]["arms"][a_]["z9"]
         assert all(f_["pass_"] for f_ in z9["families"].values()), (a_, z9)
-        assert set(z9["families"]) == {"P", "ii", "iii", "iv", "X_c"}
+        assert set(z9["families"]) == {"P", "ii", "iii", "iv", "X_c", "T_c"}
     root = _copy(base_root, tmp_path)
     ep = os.path.join(root, "w4b2u", "W4b2u_E.json")
 
@@ -992,7 +993,8 @@ def test_T12_the_windows_hold_every_common_sample_with_increments_extrema_and_th
             assert w_["samples"][0] == [chunks[0], 0] and w_["samples"][-1] == [chunks[-1], 40]
             assert len(w_["trajectory"]["dV_L"]) == len(w_["samples"]) == len(w_["increments"]["dV_L"])
             assert w_["increments"]["dV_L"][0] == 0.0
-            assert set(w_["extrema"]) >= {"dV_L", "D_L", "e_L", "o_L"} and all("at" in v_ for v_ in w_["extrema"].values())
+            assert set(w_["extrema"]) >= {"dV_L", "D_L", "e_L", "o_L"}                  # W4b-2f §9-2: signed, cumulative and since the entry
+            assert all("at" in w_["extrema"][q]["cumulative"] and "at" in w_["extrema"][q]["increment"] for q in ("dV_L", "D_L", "e_L", "o_L"))
             assert w_["recomposition_m3"] <= 2e-10 and len(w_["trajectory"]["rows_dV_L"][0]) == NR
 
 
@@ -1150,15 +1152,20 @@ def test_T19_a_supplement_changed_between_Z_and_L_makes_L_refuse(monkeypatch, tm
         p_.run_stage("L", out, src, log=quiet)
 
 
-def test_T20_the_required_output_inventory_names_each_missing_output(base_run):
+def test_T20_the_required_output_inventory_names_each_missing_output(base_run, base_root):
+    """Updated for W4b-2f (§9-1, §9-3 (a)): E1's inventory is the fixed contract (`contract_check`, O1-O16), validated by content;
+    W4b-2p's `inventory_check` is withdrawn (it read L's own flags and expected labelled dense readings on L_KQ and L_TQ)."""
     p_ = _p()
-    L, Z = base_run["L"], base_run["Z"]
-    ok = p_.inventory_check(L, Z, base_run["S"]["carried"])
-    assert ok["complete"] is True, ok["missing"]
     import copy
-    for drop, name in ((("comparisons", "L_QC"), "L_QC"), (("windows", "W_B"), "W_B"), (("dense_map",), "dense mapping"),
+    L, Z, car = base_run["L"], base_run["Z"], base_run["S"]["carried"]
+    A = dict(np.load(os.path.join(base_run["_out"], p_.ARRAYS), allow_pickle=False))
+    lists, cfg = obs_fixture(os.path.join(base_root, "w4b2u")), toy_cfg()
+    ok = p_.contract_check(L, Z, car, A, lists, cfg)
+    assert ok["complete"] is True, ok["missing"][:5]
+    assert not hasattr(p_, "inventory_check")
+    for drop, name in ((("comparisons", "L_QC"), "comparison L_QC"), (("windows", "W_B"), "window W_B"), (("dense_map",), "dense mapping"),
                        (("events", "Q"), "events Q")):
-        L2, C2 = copy.deepcopy(L), copy.deepcopy(base_run["S"]["carried"])
+        L2, C2 = copy.deepcopy(L), copy.deepcopy(car)
         if drop[0] == "comparisons":
             del L2["comparisons"][drop[1]]
         elif drop[0] == "windows":
@@ -1167,14 +1174,15 @@ def test_T20_the_required_output_inventory_names_each_missing_output(base_run):
             del L2["dense_map"]
         else:
             del C2["events"][drop[1]]
-        r_ = p_.inventory_check(L2, Z, C2)
-        assert r_["complete"] is False and any(name in m_ for m_ in r_["missing"]), (name, r_["missing"])
-    L3 = copy.deepcopy(L)
-    L3["obs"]["S_HC"]["unique"] = False
-    assert p_.inventory_check(L3, Z, base_run["S"]["carried"])["complete"] is False
-    L4 = copy.deepcopy(L)
-    L4["comparisons"]["L_RC"]["recomposition"]["pass_"] = False
-    assert p_.inventory_check(L4, Z, base_run["S"]["carried"])["complete"] is False
+        r_ = p_.contract_check(L2, Z, C2, A, lists, cfg)
+        assert r_["complete"] is False and any(name in m_ for m_ in r_["missing"]), (name, r_["missing"][:5])
+    L3 = copy.deepcopy(L)                                                   # a duplicated OBS item, found by content
+    L3["obs"]["S_HC"]["items"].append(copy.deepcopy(L3["obs"]["S_HC"]["items"][0]))
+    assert p_.contract_check(L3, Z, car, A, lists, cfg)["complete"] is False
+    A4 = dict(A)                                                            # a recomposition above its tolerance, recomputed from the arrays
+    A4["L_RC_dV"] = A4["L_RC_dV"].copy()
+    A4["L_RC_dV"][5] += 1e-6
+    assert any("L_RC's recomposition" in m_ for m_ in p_.contract_check(L, Z, car, A4, lists, cfg)["missing"])
 
 
 def test_T20b_an_arm_without_carried_events_reaches_S_as_incomplete(monkeypatch, tmp_path, base_root):

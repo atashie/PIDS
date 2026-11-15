@@ -59,8 +59,10 @@ import w4b2l as l2                                                 # noqa: E402 
 import w4b2u as u                                                  # noqa: E402
 import w4b1dd_diag as dd                                           # noqa: E402
 
-PREREG = "docs/plans/2026-11-13-W4b-2p-pathway-prereg.md"
-DOCS = (PREREG, l2.PREREG, "validation/sanity/W4b-2l_localization__2026-11-13.md")
+PACKAGE = "W4b-2f"                                                 # W4b-2f §9-10: this driver, corrected, runs the completion package
+PREREG = "docs/plans/2026-11-14-W4b-2f-completion-prereg.md"
+PREREG_P = "docs/plans/2026-11-13-W4b-2p-pathway-prereg.md"
+DOCS = (PREREG, PREREG_P, l2.PREREG, "validation/sanity/W4b-2p_pathway__2026-11-14.md", "validation/sanity/W4b-2l_localization__2026-11-13.md")
 ROOT = os.path.expanduser("~/parflow-runs")                         # the archive root (§13-7); the tests set a toy root
 ARMS = l2.ARMS
 M_ARM = l2.M_ARM
@@ -72,10 +74,13 @@ TOL_CHUNK, TOL_CUM, TOL_REC, TOL_T = 1e-12, 1e-10, 2e-10, 1e-12
 TIME_TOL_D = u.TIME_TOL_D                                          # 1e-6 d, matched samples of two arms (§13-14)
 TOL_DENSE_V, TOL_DEPTH_MM, TOL_INFLOW = 1e-15, 1e-9, 1e-15
 LITRE = 1000.0
-STAGE_JSON = dict(B="W4b2p_B", G="W4b2p_G", Z="W4b2p_Z", L="W4b2p_L", S="W4b2p_summary")
-ARRAYS = "W4b2p_L_arrays.npz"                                      # L's per-sample arrays (a declared generated record, bound in L and S)
-GENERATED = re.compile(r"^W4b2p_[A-Za-z0-9_:\-]+\.(json|xml|npz|log)$")
-TESTS = ("tests/test_w4b2p.py", "tests/test_w4b2l.py", "tests/test_w4b2u.py")
+STAGE_JSON = dict(B="W4b2f_B", G="W4b2f_G", Z="W4b2f_Z", L="W4b2f_L", S="W4b2f_summary")
+ARRAYS = "W4b2f_L_arrays.npz"                                      # L's per-sample arrays (a generated record, bound in L and S)
+# W4b-2f §9-5: the generated records, by exact name (and the attempt records); a stage log written by the shell is never read
+GENERATED_NAMES = {"W4b2f_B.json", "W4b2f_B_discovery.json", "W4b2f_B_tests_junit.xml", "W4b2f_G.json", "W4b2f_Z.json", "W4b2f_L.json", ARRAYS,
+                   "W4b2f_summary.json"}
+ATTEMPT_RE = re.compile(r"^W4b2f_(B|G|Z|L|summary)_attempt_[0-9A-Za-z_]+\.json$")
+TESTS = ("tests/test_w4b2f.py", "tests/test_w4b2p.py", "tests/test_w4b2l.py", "tests/test_w4b2u.py")
 TEST_HELPERS = ("network/tests/test_w4b_extensions.py", "network/tests/test_w4b2i.py")
 OS_EXEMPT = ("/usr/share/zoneinfo/", "/System/", "/Library/", "/dev/")
 # F12 and §13-7: the frozen hashes (relative to ROOT, and to the repository for the untracked review documents)
@@ -92,11 +97,21 @@ FROZEN_ARCHIVE = {
     "w4b2l/W4b2l_G.json": "40f4f944868dc7b8daa03f0439069fd556c777845422d66282ad123129bec7df",
     "w4b2l/W4b2l_Z.json": "7255ace0e9fbcae44918ac8bd222c62ddaa086ea30bb09faa87c59c33d7915af",
     "w4b2l/W4b2l_L_attempt1_refused.log": "25e59c4dc893c62a6b3393958474b4fb59bbe13cd71ac8fac40033e67a1e0847",
+    # W4b-2f F2: W4b-2p's attempt-3 records, the reference of R2
+    "w4b2p/attempt3/W4b2p_B.json": "2ac779bf116f900b1dbf3b6c1593a0199b17fdcf28ac0154d790bf336e048b03",
+    "w4b2p/attempt3/W4b2p_G.json": "ce69b52803dec582add657c256223ef93f354e247efd34981f23f8a7a3d6f1fd",
+    "w4b2p/attempt3/W4b2p_Z.json": "d0de864cac5693475bdf71c8a98cc7a2c634905228a4ee8fe7a695ef1e53c3d1",
+    "w4b2p/attempt3/W4b2p_L.json": "1f583e04d99b4a143acb7ba8905a7a1c2d7dfe343bd9efbdc50035a6be842cbf",
+    "w4b2p/attempt3/W4b2p_L_arrays.npz": "444c84be6f519af9f6d052369f7b9659acbd4e388c7fbdeee0306562f6fa00f3",
+    "w4b2p/attempt3/W4b2p_summary.json": "a9b9e3a6916dee6923c573bd2227cdb2f8b2fae5132db9e3bf8b7ac1dc561251",
 }
 FROZEN_REPO = {
     "validation/sanity/W4b-2l_critical_review__2026-11-13.md": "c2f6a9def41920ee686fb2e0b1e005d3f132680eca6a76de14180627dafbad39",
     "validation/sanity/W4b-2l_prereg_critical_review__2026-11-13.md": "8eb7dab5162186b2129a0a5f60e1f43b1a115d12e0eb2a90faf8c5228d5e9d08",
     "validation/sanity/W4b-2p_prereg_critical_review__2026-11-13.md": "bc84796f6a8431d7b1c63041811ef4c2a81c04c86ffddbc2e219cef2202be481",
+    "validation/sanity/W4b-2p_critical_review__2026-11-14_run1.md": "85f91a39b8c2e40cb833e9979d8a3d58d3bf9c5d86f149ab19532c5a35e8a688",
+    "validation/sanity/W4b-2p_critical_review__2026-11-14_run2.md": "214abc474d89db20271292363b1e3c544abda667c1644a186b37656e376b8e45",
+    "validation/sanity/W4b-2f_prereg_critical_review__2026-11-14.md": "923569835298f2b31e0a9c43834738380ecbbf3fbcd455fc7d049ce2e9e50009",
 }
 CLASS_KEYS = ("rain", "sx_in", "sx_out", "sy_in", "sy_out", "sbnd_out", "infil", "dPond_R", "src_R", "dS_R", "dSs_R", "ii_in", "ii_out",
               "iii_in", "iii_out", "iv_in", "iv_out")
@@ -123,11 +138,16 @@ def src_l():
     return os.path.join(ROOT, "w4b2l")
 
 
-ATTEMPT = 3                                                        # §12-3, §12-4: attempt 3 (attempts 1 and 2 stay as historical records)
+ATTEMPT = 1                                                        # W4b-2f §9-10: the completion's attempts, numbered from 1
 
 
 def out_dir():
-    return os.path.join(ROOT, "w4b2p", f"attempt{ATTEMPT}")
+    return os.path.join(ROOT, "w4b2f", f"attempt{ATTEMPT}")
+
+
+def baseline_dir():
+    """W4b-2f F2: W4b-2p's attempt 3, the reference of R2."""
+    return os.path.join(ROOT, "w4b2p", "attempt3")
 
 
 # ==== the configuration ===================================================================================================================
@@ -355,11 +375,14 @@ def populations():
 
 # ==== the pure rules (§4.2-§4.5, §13-4, §13-5, §13-9) ======================================================================================
 def fate_state(dQ, D, floor):
-    """§4.2 with §13-9: below the floor; undefined (the supply below the floor); fed; opposed."""
+    """W4b-2p §4.2 (restored by W4b-2f §9-3 (b)): below the floor; undefined only where the supply difference is zero; fed; opposed. (The
+    carry test keeps its floor on D, §13-5.)"""
+    if not (np.isfinite(dQ) and np.isfinite(D)):
+        return "unread (nonfinite)"
     if abs(dQ) < floor:
         return "below the floor"
-    if abs(D) < floor:
-        return "undefined (supply below the floor)"
+    if D == 0:
+        return "undefined (no supply difference)"
     return "fed" if dQ * D > 0 else "opposed"
 
 
@@ -502,7 +525,11 @@ def load_extras(A, cfg, src, E=None):
         with open(os.path.join(A["dir"], "iterates.json")) as f_:
             R = json.load(f_)
         x["feedback"] = R.get("feedback")
-        x["ret"] = {int(r_["k"]): r_ for r_ in R.get("records") or [] if r_.get("retained")}
+        ret_l = [r_ for r_ in R.get("records") or [] if r_.get("retained")]
+        ks = [r_.get("k") for r_ in ret_l]
+        x["ret_bad_k"] = [k_ for k_ in ks if not isinstance(k_, int) or isinstance(k_, bool)]
+        x["ret_dup"] = sorted({k_ for k_ in ks if ks.count(k_) > 1 and isinstance(k_, int)})
+        x["ret"] = {int(r_["k"]): r_ for r_ in ret_l if isinstance(r_.get("k"), int) and not isinstance(r_.get("k"), bool)}
     except Exception as err:                                       # noqa: BLE001 -- recorded: Z7 and Z11 fail
         x["problems"].append(f"iterates: {err!r}")
     try:
@@ -583,6 +610,46 @@ def _routing(net, V):
     return R, lq[:N_ROWS - 1], float(qo.sum())
 
 
+def _mxn(prev, *arrs):
+    """The largest |x| over `prev` and the arrays, fail-closed: a nonfinite value makes it inf (W4b-2f §9-4)."""
+    out = float(prev) if np.isfinite(prev) else np.inf
+    for a_ in arrs:
+        a_ = np.asarray(a_, float)
+        if a_.size == 0:
+            continue
+        if not np.all(np.isfinite(a_)):
+            return np.inf
+        out = max(out, float(np.max(np.abs(a_))))
+    return out
+
+
+RETAINED_VECTORS = ("inflow", "E_proposal", "accepted", "E")
+BOOK_VECTORS = ("wet_in", "wet_out", "G", "clip")
+
+
+def _retained_problems(r_, k_):
+    """W4b-2f §9-4: a retained record's fields present, of the right shape and finite."""
+    bad = []
+    for q in ("t", "dt"):
+        v_ = r_.get(q)
+        if not isinstance(v_, (int, float)) or isinstance(v_, bool) or not np.isfinite(v_):
+            bad.append(f"chunk {k_}: the retained {q} is missing or not finite")
+    for q in RETAINED_VECTORS:
+        v_ = r_.get(q)
+        a_ = np.asarray(v_, float) if isinstance(v_, list) else None
+        if a_ is None or a_.ndim != 1 or a_.size < N_ROWS:
+            bad.append(f"chunk {k_}: the retained {q} is missing or has {0 if a_ is None else a_.size} entries, not {N_ROWS}")
+        elif not np.all(np.isfinite(a_[:N_ROWS])):
+            bad.append(f"chunk {k_}: the retained {q} is not finite")
+    bk = ((r_.get("wl") or {}).get("books") or {}) if isinstance(r_.get("wl"), dict) else {}
+    for q in BOOK_VECTORS:
+        v_ = bk.get(q)
+        a_ = np.asarray(v_, float) if isinstance(v_, list) else None
+        if a_ is None or a_.size < N_ROWS or not np.all(np.isfinite(a_[:N_ROWS])):
+            bad.append(f"chunk {k_}: the contact book {q} (clip included) is missing, short or not finite")
+    return bad
+
+
 def m46_arm(A, extras, cfg):
     """The books of one arm at every M43 sample: cumulative from t = 0 (m³). Per fine chunk k: t, V, Del, Cap, Pend (the uniform
     delivery and drain, §2.3), Ex with its capped and uncapped parts, the flow-law routing L and the outlet Out; the numerical residual
@@ -601,6 +668,12 @@ def m46_arm(A, extras, cfg):
     if off.size != n + 1 or off[0] != 0 or off[-1] != mt.size or mV.shape != (mt.size, N_ROWS):
         why.append(f"samples: offsets {off.size} for {n} chunks, V {mV.shape}")
     ret = extras.get("ret") or {}
+    if extras.get("ret_dup"):
+        why.append(f"a duplicate retained record for chunks {extras['ret_dup'][:5]}")
+    if extras.get("ret_bad_k"):
+        why.append(f"a retained record with a non-integer chunk identity: {extras['ret_bad_k'][:3]}")
+    if sorted(ret) != list(range(n)):
+        why.append(f"the retained records cover {len(ret)} of {n} chunks")
     out_row = int(net.outlets[0][0])
     sw = (np.asarray(Z["seg_wet"], float) + np.asarray(Z["seg_dry"], float))
     cumEx, cumCap, cumUnc, cumL, cumOut = np.zeros(N_ROWS), np.zeros(N_ROWS), np.zeros(N_ROWS), np.zeros(N_ROWS), 0.0
@@ -620,6 +693,8 @@ def m46_arm(A, extras, cfg):
             bad.append(f"chunk {k_}: the samples are not in time order")
         if r_ is None:
             bad.append(f"chunk {k_}: no retained record")
+        else:
+            bad += _retained_problems(r_, k_)
         if bad:
             why += bad
             chunks.append(None)
@@ -629,12 +704,12 @@ def m46_arm(A, extras, cfg):
             why.append(f"chunk {k_}: the schedule has {exp.size} samples, M43 {ts.size}")
             chunks.append(None)
             continue
-        w["times"] = max(w["times"], float(np.abs(exp - ts).max()))
+        w["times"] = _mxn(w["times"], exp - ts)
         if np.abs(exp - ts).max() > TOL_T:
             why.append(f"chunk {k_}: an interior sample is off the substep schedule by {np.abs(exp - ts).max():.3g} d")
-        if abs(float(r_.get("t", np.nan)) - t[k_]) > TOL_T or abs(float(r_.get("dt", np.nan)) - dt) > TOL_T:
+        if not (abs(float(r_["t"]) - t[k_]) <= TOL_T and abs(float(r_["dt"]) - dt) <= TOL_T):
             why.append(f"chunk {k_}: the retained record's t or dt differs from the coupled chunk's")
-        w["ends"] = max(w["ends"], float(np.abs(Vs[0] - A["V"][k_]).max()), float(np.abs(Vs[-1] - A["V"][k_ + 1]).max()))
+        w["ends"] = _mxn(w["ends"], Vs[0] - A["V"][k_], Vs[-1] - A["V"][k_ + 1])
         I = np.asarray(r_.get("inflow"), float)[:N_ROWS]
         Ep = np.asarray(r_.get("E_proposal"), float)[:N_ROWS]
         acc = np.asarray(r_.get("accepted"), float)[:N_ROWS]
@@ -642,12 +717,12 @@ def m46_arm(A, extras, cfg):
             why.append(f"chunk {k_}: the retained inflow or E_proposal is missing or not finite")
             chunks.append(None)
             continue
-        w["inflow"] = max(w["inflow"], float(np.abs(I * dt - A["Pend"][k_]).max()))
-        clip = np.asarray(((r_.get("wl") or {}).get("books") or {}).get("clip") or np.zeros(N_ROWS), float)
+        w["inflow"] = _mxn(w["inflow"], I * dt - A["Pend"][k_])
+        clip = np.asarray(r_["wl"]["books"]["clip"], float)[:N_ROWS]
         ns = ts.size - 1
         capped = np.zeros((ns, N_ROWS), bool)
         rows = dict(Ex=np.zeros((ns + 1, N_ROWS)), Ex_cap=np.zeros((ns + 1, N_ROWS)), Ex_unc=np.zeros((ns + 1, N_ROWS)), L=np.zeros((ns + 1, N_ROWS)),
-                    eps=np.zeros((ns + 1, N_ROWS)), Out=np.zeros(ns + 1), link=np.zeros((ns + 1, N_ROWS - 1)))
+                    eps=np.zeros((ns + 1, N_ROWS)), eps_step=np.zeros((ns, N_ROWS)), Out=np.zeros(ns + 1), link=np.zeros((ns + 1, N_ROWS - 1)))
         rows["Ex"][0], rows["Ex_cap"][0], rows["Ex_unc"][0], rows["L"][0], rows["Out"][0] = cumEx, cumCap, cumUnc, cumL, cumOut
         lk_sum = np.zeros(N_ROWS - 1)
         ot_sum = 0.0
@@ -666,20 +741,20 @@ def m46_arm(A, extras, cfg):
             Lr[out_row] += ot
             rows["L"][s_ + 1] = rows["L"][s_] + Lr * sd
             rows["Out"][s_ + 1] = rows["Out"][s_] + ot * sd
-            rows["eps"][s_ + 1] = rows["eps"][s_] + dR - Ra * sd
+            rows["eps_step"][s_] = dR - Ra * sd
+            rows["eps"][s_ + 1] = rows["eps"][s_] + rows["eps_step"][s_]
             lk_sum += lk * sd
             ot_sum += ot * sd
         ex_chunk = rows["Ex"][-1] - rows["Ex"][0]
-        w["exchange"] = max(w["exchange"], float(np.abs(ex_chunk - acc * dt).max()), float(np.abs(ex_chunk - sw[k_ + 1] * dt).max()))
-        w["flowlaw"] = max(w["flowlaw"], float(np.abs(lk_sum - np.asarray(Z["link_vol"], float)[k_ + 1]).max()),
-                           abs(ot_sum - float(np.asarray(Z["outlet_vol"], float)[k_ + 1])))
-        w["eps"] = max(w["eps"], float(np.abs(rows["eps"] - rows["eps"][0]).max()))
+        w["exchange"] = _mxn(w["exchange"], ex_chunk - acc * dt, ex_chunk - sw[k_ + 1] * dt)
+        w["flowlaw"] = _mxn(w["flowlaw"], lk_sum - np.asarray(Z["link_vol"], float)[k_ + 1], ot_sum - float(np.asarray(Z["outlet_vol"], float)[k_ + 1]))
+        w["eps"] = _mxn(w["eps"], rows["eps"] - rows["eps"][0])
         idl = np.cumsum((Vs[1:] - Vs[:-1] - I * np.diff(ts)[:, None] + np.diff(rows["Ex"], axis=0)), axis=0)[-1]   # the identity routing
-        w["links"] = max(w["links"], float(np.abs(-np.cumsum(idl)[:-1] - np.asarray(Z["link_vol"], float)[k_ + 1]).max()))
-        w["outlet"] = max(w["outlet"], abs(float(-idl.sum()) - float(np.asarray(Z["outlet_vol"], float)[k_ + 1])))
+        w["links"] = _mxn(w["links"], -np.cumsum(idl)[:-1] - np.asarray(Z["link_vol"], float)[k_ + 1])
+        w["outlet"] = _mxn(w["outlet"], float(-idl.sum()) - float(np.asarray(Z["outlet_vol"], float)[k_ + 1]))
         never = ~capped.any(axis=0)
         if never.any():
-            w["prop"] = max(w["prop"], float(np.abs(Ep[never] - acc[never]).max()))
+            w["prop"] = _mxn(w["prop"], Ep[never] - acc[never])
         if np.any(Ep[~never] < acc[~never] - 1e-12):
             why.append(f"chunk {k_}: a capped row's proposal is below its accepted rate")
         if np.any(clip != 0.0):
@@ -698,8 +773,10 @@ def m46_arm(A, extras, cfg):
             why.append(f"{nm}: largest error {w[nm]:.3g} above {tol:g}")
     if any(c_ is None for c_ in chunks) or len(chunks) != n:
         why.append(f"{sum(1 for c_ in chunks if c_ is None) + n - len(chunks)} chunks unread")
-    unit = {"times": "d", "prop": "m3/d"}
+    unit = {"times": "d", "prop": "m3d"}
     z7 = dict(pass_=not why, why=why[:30], n_why=len(why), n_capped_rowchunks=n_cap_rc, n_capped_rowsubsteps=n_cap_rs,
+              tol=dict(exchange_m3=TOL_CHUNK, links_m3=TOL_CHUNK, outlet_m3=TOL_CHUNK, flowlaw_m3=TOL_CHUNK, eps_m3=TOL_CHUNK, ends_m3=1e-15,
+                       inflow_m3=TOL_CHUNK, prop_m3d=TOL_CHUNK, times_d=TOL_T),
               **{f"{k_}_{unit.get(k_, 'm3')}": float(v_) for k_, v_ in w.items()})
     z7["exchange_m3"], z7["links_m3"], z7["outlet_m3"], z7["times_d"] = w["exchange"], w["links"], w["outlet"], w["times"]
     z7["flowlaw_m3"], z7["eps_prefix_m3"] = w["flowlaw"], w["eps"]
@@ -791,11 +868,14 @@ def z8_arm(A, extras, cfg, src=None):
         if P_ is None:
             why.append("pieces: no pieces meter")
         else:
+            bad_fin = [kk for kk, v_ in P_.items() if np.asarray(v_).dtype.kind == "f" and not np.all(np.isfinite(v_))]
+            if bad_fin:
+                why.append(f"pieces: a value is not finite ({bad_fin[:2]})")
             for k_ in range(A["n"]):
                 try:
                     for q in CLASS_KEYS:
                         agg = _msum(Mt, k_, q)
-                        w["pieces"] = max(w["pieces"], float(np.abs(agg - (_msum(P_, 2 * k_, q) + _msum(P_, 2 * k_ + 1, q))).max()))
+                        w["pieces"] = _mxn(w["pieces"], agg - (_msum(P_, 2 * k_, q) + _msum(P_, 2 * k_ + 1, q)))
                 except KeyError as err:
                     why.append(f"pieces: chunk {k_} missing ({err!r})")
                     break
@@ -806,11 +886,13 @@ def z8_arm(A, extras, cfg, src=None):
             why.append(f"{nm}: {lab}, largest error {w[nm]:.3g}")
     if cfg.get("meter_records") and src is not None:
         why += [f"meter record: {x}" for x in _meter_record_ok(src, arm)]
-    return dict(pass_=not why, why=why[:20], **{(f"{k_}_d" if k_ == "steps" else f"{k_}_m3"): float(v_) for k_, v_ in w.items()})
+    return dict(pass_=not why, why=why[:20], **{(f"{k_}_d" if k_ == "steps" else f"{k_}_m3"): float(v_) for k_, v_ in w.items()},
+                tol=dict(pond_m3=TOL_CHUNK, capture_m3=TOL_CHUNK, balance_m3=TOL_CHUNK, domain_m3=TOL_CHUNK, steps_d=TOL_T, pieces_m3=TOL_CHUNK))
 
 
 # ==== Z9: the class identities (§2.6, §13-4) ==================================================================================================
-FAMILIES = dict(P=("P",), ii=("ii_in", "ii_out", "ii_net"), iii=("iii_in", "iii_out", "iii_net"), iv=("iv_in", "iv_out", "iv_net"), X_c=("X_c",))
+FAMILIES = dict(P=("P",), ii=("ii_in", "ii_out", "ii_net"), iii=("iii_in", "iii_out", "iii_net"), iv=("iv_in", "iv_out", "iv_net"), X_c=("X_c",),
+                T_c=("T_c",))                                    # W4b-2f C1-g: T_c, a family of the class identities (not in E1)
 
 
 def class_values(A, extras, cfg, i_):
@@ -821,7 +903,7 @@ def class_values(A, extras, cfg, i_):
     frac = np.asarray(A["Z"]["seg_wet_frac"], float)
     z19 = np.zeros(N_ROWS)
     c_ = dict(iii_out=z19.copy(), iii_in=z19.copy(), ii_out=z19.copy(), ii_in=z19.copy())
-    h_ = {q: z19.copy() for q in ("ii_in", "ii_out", "iii_in", "iii_out", "iv_in", "iv_out")}
+    h_ = {q: z19.copy() for q in ("ii_in", "ii_out", "iii_in", "iii_out", "iv_in", "iv_out", "rain", "sx_in", "sx_out", "sy_in", "sy_out", "sbnd_out")}
     wet_in_all, O = z19.copy(), 0.0
     for k_ in range(i_):
         bk = (ret[k_].get("wl") or {}).get("books") or {}
@@ -867,6 +949,10 @@ def class_values(A, extras, cfg, i_):
     put("iv_net", "total", None, ivi_h - (ivo_h + Out + O), dict(host=ivi_h - ivo_h, outlet=-(Out + O)))
     put("X_c", "total", None, (c_["ii_out"] + c_["iii_out"] + h_["ii_out"] + h_["iii_out"]).sum() + ivo_h + Out + O,
         dict(contact=wet_in_all.sum(), host=(h_["ii_out"] + h_["iii_out"]).sum() + ivo_h, outlet=Out + O))
+    land = float((h_["rain"] + h_["sx_in"] - h_["sx_out"] + h_["sy_in"] - h_["sy_out"] - h_["sbnd_out"]).sum())
+    c_in = float((c_["ii_in"] + c_["iii_in"]).sum())
+    h_in = float((h_["ii_in"] + h_["iii_in"]).sum()) + ivi_h
+    put("T_c", "total", None, land + c_in + h_in, dict(land=land, contact=c_in, host=h_in))
     return v, comp, tau
 
 
@@ -908,40 +994,64 @@ def z9_arm(A, extras, cfg):
             comps[(it["id"], it["level"], it.get("row"), e_)] = comp[key]
     errs = res.pop("_errors", [])
     fams = {fam: dict(pass_=bool(r_["n"] > 0 and r_["missing"] == 0 and r_["max_m3"] <= TOL_CHUNK), max_m3=float(r_["max_m3"]), n=r_["n"],
-                      missing=r_["missing"]) for fam, r_ in res.items()}
+                      missing=r_["missing"], tol=TOL_CHUNK) for fam, r_ in res.items()}
     return dict(pass_=all(f_["pass_"] for f_ in fams.values()), families=fams, errors=errs[:5], values=vals, components=comps, tau=taus)
 
 
 # ==== Z11: the applicability (§13-8) ========================================================================================================
 def z11_arm(A, extras, cfg, base):
-    why = []
+    """W4b-2f §9-4: the applicability's evidence, each item required; the only allowed default is the producer's own for the feedback's
+    `halving` (absent means "registered", coupler.py `fb.get("halving", "registered")`)."""
+    why, ev = [], {}
     ap = cfg.get("applicability") or {}
-    if ap.get("drain_q_hat_weight") != 0.0:
-        why.append("the ladder's drain_q_hat_weight is not 0")
-    if ap.get("supply"):
+    w_ = ap.get("drain_q_hat_weight")
+    ev["drain_q_hat_weight"] = w_
+    if w_ is None:
+        why.append("evidence missing: the ladder's drain_q_hat_weight")
+    elif w_ != 0.0:
+        why.append(f"the ladder's drain_q_hat_weight is {w_}, not 0")
+    sp = ap.get("supply")
+    ev["supply"] = sp
+    if sp is None:
+        why.append("evidence missing: the supply term")
+    elif sp:
         why.append("a supply term")
-    fb = extras.get("feedback") or {}
-    if fb.get("on_limit") != "flag":
-        why.append(f"the feedback's on_limit is {fb.get('on_limit')!r}, not 'flag'")
-    if fb.get("halving") == "hold_rate":
-        why.append("a hold_rate halving (hold_carry)")
+    fb = extras.get("feedback")
+    if not isinstance(fb, dict):
+        why.append("evidence missing: the feedback")
+    else:
+        ev["on_limit"] = fb.get("on_limit")
+        if "on_limit" not in fb:
+            why.append("evidence missing: the feedback's on_limit")
+        elif fb["on_limit"] != "flag":
+            why.append(f"the feedback's on_limit is {fb['on_limit']!r}, not 'flag'")
+        hv = fb.get("halving", "registered")
+        ev["halving"] = dict(value=hv, source=("the producer's default" if "halving" not in fb else "recorded"))
+        if hv != "registered":
+            why.append(f"the feedback's halving is {hv!r}, not 'registered' (hold_carry)")
     ret = extras.get("ret") or {}
     wi = 0.0
     for k_ in range(A["n"]):
         r_ = ret.get(k_)
         if r_ is None:
-            why.append(f"chunk {k_}: no retained record")
+            why.append(f"evidence missing: the retained record of chunk {k_}")
             break
-        wi = max(wi, float(np.abs(np.asarray(r_["inflow"], float)[:N_ROWS] * (A["t"][k_ + 1] - A["t"][k_]) - A["Pend"][k_]).max()))
-        if int(r_.get("attempt", 0) or 0) != 0:
-            why.append(f"chunk {k_}: a feedback halving (attempt {r_.get('attempt')})")
+        at = r_.get("attempt")
+        if not isinstance(at, int) or isinstance(at, bool):
+            why.append(f"evidence missing: chunk {k_}'s attempt")
+        elif at != 0:
+            why.append(f"chunk {k_}: a feedback halving (attempt {at})")
+        try:
+            wi = _mxn(wi, np.asarray(r_["inflow"], float)[:N_ROWS] * (A["t"][k_ + 1] - A["t"][k_]) - A["Pend"][k_])
+        except (KeyError, TypeError, ValueError):
+            wi = np.inf
     if not wi <= TOL_INFLOW:
-        why.append(f"the retained inflow x dt against removed_prev: {wi:.3g} m³")
+        why.append(f"the retained inflow x dt against removed_prev: {wi:.3g} m3")
     if not (base.get("z5") or {}).get("pass_"):
         why.append("Z5 fails")
-    if cfg.get("net_n_f") is not None and abs(float(cfg["net_n_f"]) - float(cfg["n_f"])) > 1e-9:
+    if cfg.get("net_n_f") is not None and not abs(float(cfg["net_n_f"]) - float(cfg["n_f"])) <= 1e-9:
         why.append(f"the flow-law network's n_f {cfg['net_n_f']} differs from the run's {cfg['n_f']}")
-    return dict(pass_=not why, why=why[:10], inflow_m3=float(wi))
+    return dict(pass_=not why, why=why[:10], inflow_m3=float(wi), evidence=ev, tol=dict(inflow_m3=TOL_INFLOW))
 
 
 # ==== Z10: the halves (§2.5 as amended §13-3) =================================================================================================
@@ -964,15 +1074,15 @@ def half_books(AH, AR, MR, p_, cfg, zH, zR):
     if not ((zH.get("z4") or {}).get("pass_") and (zR.get("z4") or {}).get("pass_")):
         why.append("Z4 fails on H or R_h")
     jh = 2 * p_ + 1
-    if abs(AH["t"][jh] - t_h) > TOL_T:
+    if not abs(AH["t"][jh] - t_h) <= TOL_T:
         why.append(f"H's boundary {jh} is not at t_h")
     prs = {(int(x["chunk"]), int(x["piece"])): x for x in AR.get("pieces") or []}
     p0, p1 = prs.get((p_, 0)), prs.get((p_, 1))
     if p0 is None or p1 is None:
         return dict(row, state="unread (Z10: pieces)", why=["piece 0 or 1 missing"])
-    if abs(float(p0["dt"]) - d0 * 1e-6) > TOL_T or abs(float(p0["t0"]) - AR["t"][p_]) > TOL_T:
+    if not (abs(float(p0["dt"]) - d0 * 1e-6) <= TOL_T and abs(float(p0["t0"]) - AR["t"][p_]) <= TOL_T):
         why.append("pieces: piece 0's start or duration")
-    agg = max(abs(float(AR["rows"][p_][q]) - (float(p0[q]) + float(p1[q]))) for q in PIECE_ADD)
+    agg = _mxn(0.0, [float(AR["rows"][p_][q]) - (float(p0[q]) + float(p1[q])) for q in PIECE_ADD])
     if not agg <= TOL_CHUNK:
         why.append(f"pieces: the aggregated row differs from the pieces' sum by {agg:.3g} m³")
     Pn = A_sum(AR["Pend"][p_ + 1])
@@ -983,10 +1093,10 @@ def half_books(AH, AR, MR, p_, cfg, zH, zR):
         alr = np.inf
     else:
         alr = float(np.abs(_msum(P_, 2 * p_, "src_R") + a_ * AR["Pend"][p_ + 1]).max())
-    if not (al <= TOL_CHUNK and alr <= TOL_CHUNK):
+    if not (np.isfinite(al) and al <= TOL_CHUNK and alr <= TOL_CHUNK):
         why.append(f"allocation: piece 0's removal against a Pend(p+1): {al:.3g} m³ total, {alr:.3g} m³ per row")
     bR = at_sample(AR, MR, p_, N_CANON // 2, cfg)
-    if bR is None or not np.all(np.isfinite(bR["V"])) or abs(bR["t"] - t_h) > TOL_T:
+    if bR is None or not np.all(np.isfinite(bR["V"])) or not abs(bR["t"] - t_h) <= TOL_T:
         why.append("the M43 sample (p, N/2) is missing, not finite, or not at t_h")
     pz = AR["extras"]["piece0"].get(p_) or {}
     cells = [tuple(c_) for c_ in cfg["sump_cells"]][:N_ROWS]
@@ -1047,6 +1157,15 @@ def halves(arms, Z, cfg):
 
 
 # ==== the gates of every arm and pair ===========================================================================================================
+GATE_TOLS = dict(Z0=TOL_T, Z0p="exact (the inventory)", Z0pp=TOL_CHUNK, Z1=dict(chunk=TOL_CHUNK, cum=TOL_CUM, inflow=TOL_CHUNK), Z1p=TOL_CHUNK,
+                 Z2=TOL_CHUNK, Z3=dict(exchange=TOL_CHUNK, row_identity=TOL_CHUNK, pond=TOL_CUM), Z3p=TOL_CUM, pieces=TOL_CHUNK)
+
+
+def _with_tols(gates_):
+    """W4b-2f C1-h: every gate record holds its tolerance."""
+    return {kk: (dict(g_, tol=g_.get("tol", GATE_TOLS.get(kk, "exact"))) if isinstance(g_, dict) else g_) for kk, g_ in gates_.items()}
+
+
 def gates(arms, cfg, src):
     Z = dict(arms={}, pairs={})
     for arm, A in arms.items():
@@ -1068,13 +1187,16 @@ def gates(arms, cfg, src):
                       components={}, tau={})
             z11 = dict(pass_=False, why=["the arm is not read"])
         A["M46"], A["Z9"], A["Zbase"] = M, z9, base
-        ok = bool(base["pass_"] and base["z5"]["pass_"] and M["z7"]["pass_"] and z8["pass_"] and z11["pass_"])
+        ok = bool(base["pass_"] and base["z4"]["pass_"] and base["z5"]["pass_"] and M["z7"]["pass_"] and z8["pass_"] and z11["pass_"])
         why = list(base.get("why") or []) + [f"Z7: {x}" for x in M["z7"]["why"][:3]] + [f"Z8: {x}" for x in z8.get("why", [])[:3]] + \
             [f"Z11: {x}" for x in z11.get("why", [])[:3]]
-        Z["arms"][arm] = dict(pass_=ok, why=why[:20], gates=base["gates"], z4=base["z4"], z5=base["z5"], z7=M["z7"], z8=z8,
+        if not base["z4"]["pass_"]:
+            why.append(f"Z4: {base['z4'].get('why')}")
+        Z["arms"][arm] = dict(pass_=ok, why=why[:20], gates=_with_tols(base["gates"]), z4=dict(base["z4"], tol=dict(capture_vs_W=TOL_CHUNK, sh_max=TOL_CHUNK)),
+                              z5=dict(base["z5"], tol="exact (zero)"), z7=M["z7"], z8=z8,
                               z9=dict(pass_=z9["pass_"], families=z9["families"], errors=z9.get("errors")), z11=z11)
     for nm, (x, y_) in COMPARISONS.items():
-        Z["pairs"][nm] = l2.pair_check(arms[x], arms[y_])
+        Z["pairs"][nm] = dict(l2.pair_check(arms[x], arms[y_]), tol=dict(rain=TOL_CHUNK, t=TOL_T))
     hr = halves(arms, Z, cfg)
     Z["halves_full"] = hr
     Z["halves"] = dict(rows=[{kk: v_ for kk, v_ in r_.items() if kk not in ("T",)} for r_ in hr], n_read=sum(1 for r_ in hr if r_["state"] == "read"),
@@ -1118,7 +1240,12 @@ def boundary_extras(b_, T, MX, MY, iX, iY):
     return b_
 
 
-def dense_reading(nm, AX, AY, cfg):
+def _share(dq, D):
+    """W4b-2f §9-2, §9-3 (c): s = dQ / D wherever D != 0 (NaN only where D = 0)."""
+    return float(dq / D) if D != 0 else float("nan")
+
+
+def dense_reading(nm, AX, AY, cfg, labelled=True):
     """§4.5, §4.7, §13-5, §13-9: X - Y at every common canonical sample (p, j), j = 0..40: the network's books from M46 (exact), the
     fates, the carry states, the in-chunk storage labels and the regime split; the chunk states over the 39 parent-interior samples;
     the recomposition. Returns the JSON part and the arrays."""
@@ -1127,7 +1254,9 @@ def dense_reading(nm, AX, AY, cfg):
     arr = {q: [] for q in ("t_x", "t_y", "dV", "D", "e", "o", "dcap", "dunc", "dCap", "mdPend", "rec")}
     rarr = {q: [] for q in ("dV", "ddel", "l", "e")}
     st = {q: [] for q in ("fate_V", "fate_Ex", "fate_Out", "carry_V", "carry_Ex", "carry_Out", "label_tot", "regime")}
-    rst = {q: [] for q in ("fate_V", "label")}
+    rst = {q: [] for q in ("fate_V", "fate_Ex", "label")}
+    sh = {q: [] for q in ("share_V", "share_Ex", "share_Out")}
+    rsh = {q: [] for q in ("share_V", "share_Ex")}
     rec_max, off_max, miss = 0.0, 0.0, []
     for p_ in range(N_PARENT):
         for j_ in range(0 if p_ == 0 else 1, N_CANON + 1):
@@ -1158,13 +1287,19 @@ def dense_reading(nm, AX, AY, cfg):
                 arr[q].append(v_)
             for q, v_ in (("dV", dV), ("ddel", ddel), ("l", dL), ("e", -dEx)):
                 rarr[q].append(v_)
+            if not labelled:                                       # W4b-2f §9-3 (a): L_KQ and L_TQ, books only
+                continue
+            Dr = ddel + dL
+            sh["share_V"].append(_share(dVt, D)); sh["share_Ex"].append(_share(-e_, D)); sh["share_Out"].append(_share(-o_, D))
+            rsh["share_V"].append([_share(dV[r_], Dr[r_]) for r_ in range(N_ROWS)])
+            rsh["share_Ex"].append([_share(dEx[r_], Dr[r_]) for r_ in range(N_ROWS)])
             fates, carry = _fc(dVt, -e_, -o_, D, B_F)
             st["fate_V"].append(fates["V"]); st["fate_Ex"].append(fates["Ex"]); st["fate_Out"].append(fates["Out"])
             st["carry_V"].append(carry["V"]["state"]); st["carry_Ex"].append(carry["Ex"]["state"]); st["carry_Out"].append(carry["Out"]["state"])
             st["label_tot"].append(inchunk_label(dict(supply=D, exchange=e_, outlet=o_), dVt, B_F))
             st["regime"].append(regime_label(dcap, dunc, B_F))
-            Dr = ddel + dL
             rst["fate_V"].append([fate_state(dV[r_], Dr[r_], B_R) for r_ in range(N_ROWS)])
+            rst["fate_Ex"].append([fate_state(dEx[r_], Dr[r_], B_R) for r_ in range(N_ROWS)])
             rl = []
             for r_ in range(N_ROWS):
                 parts = dict(delivery=ddel[r_], routing=dL[r_], exchange=-dEx[r_])
@@ -1174,6 +1309,12 @@ def dense_reading(nm, AX, AY, cfg):
             rst["label"].append(rl)
     kidx = {tuple(k_): i_ for i_, k_ in enumerate(keys)}
     chunks = {}
+    if not labelled:
+        part = dict(state=("read" if not miss else f"incomplete ({len(miss)} samples missing or off by more than {TIME_TOL_D:g} d)"),
+                    n_samples=len(keys), n_missing=len(miss), offset_max_d=off_max, recomposition_m3=rec_max, books_only=True)
+        arrays = {f"{nm}_keys": np.array(keys, np.int64), **{f"{nm}_{q}": np.array(v_, float) for q, v_ in arr.items()},
+                  **{f"{nm}_rows_{q}": np.array(v_, float) for q, v_ in rarr.items()}}
+        return part, arrays, kidx
     for p_ in range(N_PARENT):
         idx = [kidx.get((p_, j_)) for j_ in range(1, N_CANON)]
         if any(i_ is None for i_ in idx):
@@ -1188,53 +1329,72 @@ def dense_reading(nm, AX, AY, cfg):
                 labels_tot=_counts(Counter(st["label_tot"])), fates_tot={q: _counts(Counter(st[f"fate_{q}"])) for q in ("V", "Ex", "Out")})
     arrays = {f"{nm}_keys": np.array(keys, np.int64), **{f"{nm}_{q}": np.array(v_, float) for q, v_ in arr.items()},
               **{f"{nm}_rows_{q}": np.array(v_, float) for q, v_ in rarr.items()},
-              **{f"{nm}_{q}": np.array(v_, dtype="U40") for q, v_ in st.items()}, **{f"{nm}_rows_{q}": np.array(v_, dtype="U40") for q, v_ in rst.items()}}
+              **{f"{nm}_{q}": np.array(v_, dtype="U40") for q, v_ in st.items()}, **{f"{nm}_rows_{q}": np.array(v_, dtype="U40") for q, v_ in rst.items()},
+              **{f"{nm}_{q}": np.array(v_, float) for q, v_ in sh.items()}, **{f"{nm}_rows_{q}": np.array(v_, float) for q, v_ in rsh.items()}}
     return part, arrays, kidx
 
 
-def windows_reading(nm, cmp_, arrays, kidx, half_rows=None, fine=None):
-    """§4.8 with §13-9: each window's trajectory at every common sample (cumulative and since the entry), the extrema, the
-    recomposition, with the rows; u and c where the split is read (the boundaries; L_HR's halves; L_QH at H's fine boundaries)."""
+SPLIT_KEYS = ("u", "c", "aS", "aO", "aR", "aRes", "aSh", "dRain")
+WIN_TOT = ("dV_L", "D_L", "e_L", "o_L", "dcap_L", "dunc_L")
+WIN_ROWS = (("rows_dV_L", "dV"), ("rows_l_L", "l"), ("rows_e_L", "e"), ("rows_ddel_L", "ddel"))
+
+
+def _extreme(vals, samples):
+    """The signed value at the largest magnitude, the earliest sample on a tie (W4b-2f §9-2)."""
+    a_ = np.abs(np.asarray(vals, float))
+    i_ = int(np.argmax(a_))
+    return dict(value_L=float(vals[i_]), at=samples[i_])
+
+
+def windows_reading(nm, cmp_, arrays, kidx, half_rows=None, fine=None, only=None):
+    """§4.8 with §13-9, completed by W4b-2f C1-c and §9-2: each window's trajectory at every common sample, the totals and the rows, both
+    cumulative and since the entry; the supply split and the arrival-source terms where the split is read (the boundaries, L_HR's halves,
+    L_QH at H's fine boundaries), with the arrival recomposition; the signed extrema of the cumulative values and of the increments."""
     P = populations()
     bnd = {b_["p"]: b_ for b_ in cmp_["boundaries"]}
     half = {r_["parent"]: r_ for r_ in (half_rows or []) if r_.get("state") == "read"}
     fine_ = {f_["j"]: f_ for f_ in (fine or [])}
     out = {}
     for wn, chunks in P["windows"].items():
+        if only is not None and wn not in only:
+            continue
         samples = [[chunks[0], 0]] + [[c_, j_] for c_ in chunks for j_ in range(1, N_CANON + 1)]
-        traj = {q: [] for q in ("dV_L", "D_L", "e_L", "o_L", "dcap_L", "dunc_L", "u_L", "c_L", "rows_dV_L", "rows_l_L", "rows_e_L", "rows_ddel_L")}
-        rec = 0.0
+        traj = {q: [] for q in WIN_TOT + tuple(f"{q}_L" for q in SPLIT_KEYS) + tuple(r_[0] for r_ in WIN_ROWS)}
+        rec, rec_a = 0.0, 0.0
         for c_, j_ in samples:
             key = (c_ - 1, N_CANON) if j_ == 0 else (c_, j_)
             i_ = kidx.get(key)
             if i_ is None:
-                return dict(state=f"incomplete (window {wn}: sample {key} missing)")
+                return {wn: dict(state=f"incomplete (window {wn}: sample {key} missing)")}
             g = lambda q: float(arrays[f"{nm}_{q}"][i_])                                        # noqa: E731
-            for q, src_ in (("dV_L", "dV"), ("D_L", "D"), ("e_L", "e"), ("o_L", "o"), ("dcap_L", "dcap"), ("dunc_L", "dunc")):
+            for q, src_ in zip(WIN_TOT, ("dV", "D", "e", "o", "dcap", "dunc")):
                 traj[q].append(LITRE * g(src_))
-            for q, src_ in (("rows_dV_L", "dV"), ("rows_l_L", "l"), ("rows_e_L", "e"), ("rows_ddel_L", "ddel")):
+            for q, src_ in WIN_ROWS:
                 traj[q].append([float(LITRE * x) for x in arrays[f"{nm}_rows_{src_}"][i_]])
-            rec = max(rec, g("rec"))
-            u_ = c__ = None
+            rec = _mxn(rec, g("rec"))
+            tot = None
             if j_ in (0, N_CANON):
-                b_ = bnd.get(c_ if j_ == 0 else c_ + 1)
-                if b_ is not None:
-                    u_, c__ = b_["tot"]["u"], b_["tot"]["c"]
+                tot = (bnd.get(c_ if j_ == 0 else c_ + 1) or {}).get("tot")
             elif j_ == N_CANON // 2 and c_ in half:
-                u_, c__ = half[c_]["tot"]["u"], half[c_]["tot"]["c"]
+                tot = half[c_]["tot"]
             elif fine_ and j_ % (N_CANON // 2) == 0:
-                f_ = fine_.get(2 * c_ + j_ // (N_CANON // 2))
-                if f_ is not None:
-                    u_, c__ = f_["tot"]["u"], f_["tot"]["c"]
-            traj["u_L"].append(u_)
-            traj["c_L"].append(c__)
-        inc = {q: [None if v_ is None else (v_ - traj[q][0] if traj[q][0] is not None else None) for v_ in traj[q]]
-               for q in ("dV_L", "D_L", "e_L", "o_L", "dcap_L", "dunc_L", "u_L", "c_L")}
+                tot = (fine_.get(2 * c_ + j_ // (N_CANON // 2)) or {}).get("tot")
+            for q in SPLIT_KEYS:
+                traj[f"{q}_L"].append(None if tot is None else float(tot[q]))
+            if tot is not None:
+                rec_a = _mxn(rec_a, (tot["c"] - sum(tot[q] for q in SPLIT_KEYS[2:])) / LITRE)
+        inc = {q: [None if v_ is None or traj[q][0] is None else v_ - traj[q][0] for v_ in traj[q]] for q in WIN_TOT + tuple(f"{q}_L" for q in SPLIT_KEYS)}
+        for q, _src in WIN_ROWS:
+            r0 = np.asarray(traj[q][0], float)
+            inc[q] = [list(map(float, np.asarray(v_, float) - r0)) for v_ in traj[q]]
         ext = {}
-        for q in ("dV_L", "D_L", "e_L", "o_L", "dcap_L", "dunc_L"):
-            i_ = int(np.argmax(np.abs(traj[q])))
-            ext[q] = dict(max_abs_L=float(abs(traj[q][i_])), at=samples[i_])
+        for q in WIN_TOT:
+            ext[q] = dict(cumulative=_extreme(traj[q], samples), increment=_extreme(inc[q], samples))
+        for q, _src in WIN_ROWS:
+            M_, I_ = np.asarray(traj[q], float), np.asarray(inc[q], float)
+            ext[q] = dict(cumulative=[_extreme(M_[:, r_], samples) for r_ in range(N_ROWS)], increment=[_extreme(I_[:, r_], samples) for r_ in range(N_ROWS)])
         out[wn] = dict(state="read", chunks=chunks, samples=samples, trajectory=traj, increments=inc, extrema=ext, recomposition_m3=rec,
+                       arrival_recomposition_m3=rec_a, n_split=sum(1 for v_ in traj["u_L"] if v_ is not None),
                        entry=dict(**{q: traj[q][0] for q in ("dV_L", "D_L", "e_L", "o_L")}), exit=dict(**{q: traj[q][-1] for q in ("dV_L", "D_L", "e_L", "o_L")}))
     return out
 
@@ -1251,6 +1411,103 @@ def half_reading(r_):
                 fates=fates, carry=carry, dX_L=r_["dX"])
 
 
+def fine_readings(AQ, AH):
+    """W4b-2f C1-e: L_QH at H's 161 fine boundaries (H's j, Q's 2j), each read as a parent boundary is."""
+    out = []
+    for j_ in range(AH["n"] + 1):
+        T = l2.terms(l2.book(AQ, 2 * j_), l2.book(AH, j_))
+        lab, rl = l2.labels_at(T, True)
+        b_ = dict(j=j_, t=float(AH["t"][j_]), tot=l2._litres(T), labels=lab,
+                  rows=dict(values={kk: [float(LITRE * v_) for v_ in T["rows"][kk]] for kk in ("dV", "u", "c", "l", "e", "o", "D")}, labels=rl,
+                            rec=float(LITRE * T["rec_rows"])))
+        out.append(boundary_extras(b_, T, AQ["M46"], AH["M46"], 2 * j_, j_))
+    return out
+
+
+def _suppress_z11(c_, arm):
+    """W4b-2f §9-4: an arm that fails Z11 keeps its books; its supply labels, fates, carry states and regime labels are unread."""
+    c_["state"] = f"incomplete (Z11: {arm})"
+    for b_ in c_.get("boundaries") or []:
+        b_["labels"] = None
+        b_["rows"]["labels"] = None
+        b_["fates"] = b_["carry"] = "unread (Z11)"
+        b_["row_fates"] = "unread (Z11)"
+        if "regime" in b_:
+            b_["regime"]["label"] = "unread (Z11)"
+    for kk in ("windows", "windows_parent", "fine", "increments"):
+        c_.pop(kk, None)
+    return c_
+
+
+def read_all_comparisons(arms, Z, cfg):
+    """The seven comparisons: the parent boundaries (W4b-2l's reader, with this package's fates, carry shares, regime and capture split),
+    the canonical samples (M46), the windows, L_QH's fine boundaries; L_KQ and L_TQ as books only; an arm failing Z11 suppresses the
+    supply readings of its comparisons (W4b-2f §9-3, §9-4)."""
+    halves_rows = [half_reading(r_) for r_ in Z["halves_full"]]
+    comps, arrays, kidxs = {}, {}, {}
+    for nm, (x_, y_) in COMPARISONS.items():
+        AX, AY = arms[x_], arms[y_]
+        lab = nm in LABELLED
+        c_ = l2.read_comparison(nm, AX, AY, AX["Zbase"], AY["Zbase"], Z["pairs"][nm], cfg)
+        z11 = [a_ for a_ in (x_, y_) if not Z["arms"][a_]["z11"]["pass_"]]
+        if c_["state"] == "read":
+            c_["windows_parent"] = c_.pop("windows")
+            c_["recomposition"] = {(kk if kk == "pass_" else f"{kk}_m3"): v_ for kk, v_ in c_["recomposition"].items()}
+            if lab:
+                for b_ in c_["boundaries"]:
+                    iX, iY = b_["p"] * AX["m"], b_["p"] * AY["m"]
+                    boundary_extras(b_, l2.terms(l2.book(AX, iX), l2.book(AY, iY)), AX["M46"], AY["M46"], iX, iY)
+                if nm == "L_QH":
+                    c_["fine"] = fine_readings(AX, AY)
+            else:
+                c_.pop("fine", None)
+            if Z["arms"][x_]["z7"]["pass_"] and Z["arms"][y_]["z7"]["pass_"]:
+                part, arr, kidx = dense_reading(nm, AX, AY, cfg, labelled=(lab and not z11))
+                c_["dense"] = part
+                arrays.update(arr)
+                kidxs[nm] = kidx
+                if lab and not z11:
+                    c_["windows"] = windows_reading(nm, c_, arrays, kidx, half_rows=(halves_rows if nm == "L_HR" else None), fine=c_.get("fine"))
+                    c_["regime_summary"] = regime_summary(AX, AY, cfg)
+            else:
+                c_["dense"] = dict(state="incomplete (Z7)")
+            if z11 and lab:
+                _suppress_z11(c_, z11[0])
+        comps[nm] = c_
+    return dict(comparisons=comps, arrays=arrays, kidx=kidxs, halves_rows=halves_rows)
+
+
+def m46_arrays(arms, cfg):
+    """W4b-2f O1: per arm, the sample times, the chunk offsets, the residual per substep and its chunk-local prefix per sample, the capped and
+    uncapped exchange from t = 0 per sample (m3; times in d)."""
+    out = {}
+    for arm, A in arms.items():
+        ch = [c_ for c_ in (A.get("M46") or {}).get("chunks") or []]
+        if not ch or any(c_ is None for c_ in ch):
+            continue
+        off = np.cumsum([0] + [len(c_["t"]) for c_ in ch]).astype(np.int64)
+        out[f"m46_{arm}_t"] = np.concatenate([c_["t"] for c_ in ch])
+        out[f"m46_{arm}_off"] = off
+        out[f"m46_{arm}_eps_step"] = np.concatenate([c_["eps_step"] for c_ in ch])
+        out[f"m46_{arm}_eps_prefix"] = np.concatenate([c_["eps"] for c_ in ch])
+        out[f"m46_{arm}_Excap"] = np.concatenate([c_["Ex_cap"] for c_ in ch])
+        out[f"m46_{arm}_Exunc"] = np.concatenate([c_["Ex_unc"] for c_ in ch])
+        out[f"m46_{arm}_Ex"] = np.concatenate([c_["Ex"] for c_ in ch])
+        try:
+            out[f"regime_{arm}_canon"] = _canon_capped(A, cfg)
+        except Exception:                                          # noqa: BLE001 -- the recount then reports it missing
+            pass
+    return out
+
+
+def t_c_output(arms):
+    """W4b-2f C1-g, O13: T_c per arm at the 8 endpoints (totals, m3), from the class identities, and per comparison the difference."""
+    vals = {a_: {e_: v_ for (id_, lev, row, e_), v_ in ((arms[a_].get("Z9") or {}).get("values") or {}).items() if id_ == "T_c"} for a_ in ARMS}
+    comps = {nm: {e_: vals[x_][e_] - vals[y_][e_] for e_ in vals[x_] if e_ in vals[y_]} for nm, (x_, y_) in COMPARISONS.items()}
+    return dict(arms=vals, comparisons=comps, family_pass={a_: bool((((arms[a_].get("Z9") or {}).get("families") or {}).get("T_c") or {}).get("pass_"))
+                                                         for a_ in ARMS}, unit="m3")
+
+
 # ==== the OBS lists and the mappings (§4.6, §4.7, §13-4, §13-6) ==============================================================================
 def obs_lists(src):
     """W4b-2u's own comparison reader (`_part_u`, `_compare`): S_HC's and S_QH's complete exceedance lists, E's V_F and depth values."""
@@ -1264,7 +1521,7 @@ def lists_check(ob, sup):
 
 
 def _family(oid):
-    if oid in ("V_F", "depth_mm", "P", "X_c"):
+    if oid in ("V_F", "depth_mm", "P", "X_c", "T_c"):
         return oid
     for fam in ("iii", "ii", "iv"):
         if oid.startswith(fam + "_"):
@@ -1391,7 +1648,7 @@ def dense_values_check(ob, arms, Z, cfg):
     return res
 
 
-def dense_map(ob, sup, dense_arrays, kidx, cfg):
+def dense_map(ob, sup, dense_arrays, kidx, cfg, states=None):
     """Every dense exceedance of S_HC (L_HC) and S_QH (L_QH): rows, totals and means, with their canonical keys (the parent endpoints
     included). The reader's difference d against M46's at the sample (m³; depth through the registered relation, mm); the in-chunk
     storage label and V's fate."""
@@ -1404,8 +1661,11 @@ def dense_map(ob, sup, dense_arrays, kidx, cfg):
             res[nm] = dict(state="unread (lists)", n_items=len(ex), n_mapped=0, n_unmapped=len(ex))
             continue
         A_ = dense_arrays.get(lc)
-        if A_ is None:
-            res[nm] = dict(state=f"unread ({lc} has no dense reading)", n_items=len(ex), n_mapped=0, n_unmapped=len(ex))
+        if states is not None and states.get(lc) != "read":          # W4b-2f §9-4: a Z11 failure suppresses the labels it maps through
+            res[nm] = dict(state=f"unread ({lc}: {states.get(lc)})", n_items=len(ex), n_mapped=0, n_unmapped=len(ex))
+            continue
+        if A_ is None or f"{lc}_rows_label" not in A_:
+            res[nm] = dict(state=f"unread ({lc} has no labelled dense reading)", n_items=len(ex), n_mapped=0, n_unmapped=len(ex))
             continue
         ki = kidx[lc]
         worst_v, worst_d, unm, recs = 0.0, 0.0, [], []
@@ -1451,10 +1711,38 @@ def dense_map(ob, sup, dense_arrays, kidx, cfg):
 
 
 # ==== the host inside the chunks, per arm (§2.4, §4.9, §13-10) ================================================================================
+DOM_KEYS = ("dS", "dSs", "dPond", "osum", "src", "rain")
+HOST_ROW = ("W", "rain", "runon", "infil", "drain", "soil")
+
+
+def _host_steps(A, Mt, p_):
+    """One parent chunk on one arm, per host step (its fine chunks in order), accumulated from the parent's start: the absolute step ends,
+    per row the sump pond W and the cumulative rain, run-on, infiltration, drain and R's soil storage, and the cumulative domain books."""
+    t_, rows_, dom_ = [], {q: [] for q in HOST_ROW[1:]}, {q: [] for q in DOM_KEYS}
+    W_ = []
+    for i_ in range(A["m"]):
+        k_ = p_ * A["m"] + i_
+        pre = f"c{k_:04d}_"
+        g = lambda q: np.asarray(Mt[pre + "cls_" + q], float)[:, :N_ROWS]              # noqa: E731
+        t_ += list(A["t"][k_] + np.asarray(Mt[pre + "t"], float))
+        W_ += list(A["W"][k_][None, :] + np.cumsum(g("dPond_R"), axis=0))
+        rows_["rain"] += list(g("rain"))
+        rows_["runon"] += list(g("sx_in") - g("sx_out") + g("sy_in") - g("sy_out") - g("sbnd_out"))
+        rows_["infil"] += list(g("infil"))
+        rows_["drain"] += list(-g("src_R"))
+        rows_["soil"] += list(g("dS_R") + g("dSs_R"))
+        for q in DOM_KEYS:
+            dom_[q] += list(np.asarray(Mt[pre + "dom_" + q], float))
+    out = dict(t=np.array(t_), W=np.array(W_), **{q: np.array(v_) for q, v_ in rows_.items()}, **{f"dom_{q}": np.array(v_) for q, v_ in dom_.items()})
+    out["cum"] = {q: np.cumsum(out[q], axis=0) for q in HOST_ROW[1:]}
+    out["cum"].update({f"dom_{q}": np.cumsum(out[f"dom_{q}"]) for q in DOM_KEYS})
+    return out
+
+
 def host_paths(arms):
-    """Per arm, in the first wetting, the windows and the chunks that end at a named peak: per host step and row the sump pond W, the
-    rain, the run-on, the infiltration, the drain and R's soil storage, on the arm's own times (arrays); between C_id and H, W at their
-    common host step ends inside a parent chunk."""
+    """W4b-2p §4.9 completed by W4b-2f O6, O7: per arm, in the first wetting, the windows and the chunks before the named peaks, per host step
+    and row the sump pond and its books, with the six domain books per step (arrays); between C_id and H, at their common host step ends
+    inside every parent chunk, both arms' books from the parent's start and their difference H - C."""
     P = populations()
     chunks = sorted(set(P["phases"]["FW"]["chunks"]) | {c_ for v_ in P["windows"].values() for c_ in v_} | {43, 47, 59})
     js, arrs = {}, {}
@@ -1465,44 +1753,38 @@ def host_paths(arms):
             continue
         n_steps = []
         for p_ in chunks:
-            t_, W_, f_ = [], [], {q: [] for q in ("rain", "runon", "infil", "drain", "soil")}
-            for i_ in range(A["m"]):
-                k_ = p_ * A["m"] + i_
-                pre = f"c{k_:04d}_"
-                g = lambda q: np.asarray(Mt[pre + "cls_" + q], float)[:, :N_ROWS]          # noqa: E731
-                t_ += list(A["t"][k_] + np.asarray(Mt[pre + "t"], float))
-                W_ += list(A["W"][k_][None, :] + np.cumsum(g("dPond_R"), axis=0))
-                f_["rain"] += list(g("rain"))
-                f_["runon"] += list(g("sx_in") - g("sx_out") + g("sy_in") - g("sy_out") - g("sbnd_out"))
-                f_["infil"] += list(g("infil"))
-                f_["drain"] += list(-g("src_R"))
-                f_["soil"] += list(g("dS_R") + g("dSs_R"))
-            arrs[f"host_{arm}_{p_}_t"] = np.array(t_)
-            arrs[f"host_{arm}_{p_}_W"] = np.array(W_)
-            for q, v_ in f_.items():
-                arrs[f"host_{arm}_{p_}_{q}"] = np.array(v_)
-            n_steps.append(dict(p=p_, n=len(t_)))
+            h_ = _host_steps(A, Mt, p_)
+            for q in ("t", "W") + HOST_ROW[1:] + tuple(f"dom_{q}" for q in DOM_KEYS):
+                arrs[f"host_{arm}_{p_}_{q}"] = h_[q]
+            n_steps.append(dict(p=p_, n=int(h_["t"].size)))
         js[arm] = dict(state="read", chunks=chunks, n_steps=n_steps)
-    common = []
     AC, AH = arms["Cid"], arms["H"]
     MC, MH = (AC.get("extras") or {}).get("meter"), (AH.get("extras") or {}).get("meter")
+    at, rows = [], {f"{q}_{w_}": [] for q in HOST_ROW for w_ in ("C", "H", "d")}
+    dom = {f"dom_{q}_{w_}": [] for q in DOM_KEYS for w_ in ("C", "H", "d")}
     if MC is not None and MH is not None:
         for p_ in range(N_PARENT):
-            tc = AC["t"][p_] + np.asarray(MC[f"c{p_:04d}_t"], float)
-            Wc = AC["W"][p_][None, :] + np.cumsum(np.asarray(MC[f"c{p_:04d}_cls_dPond_R"], float)[:, :N_ROWS], axis=0)
-            th, Wh = [], []
-            for i_ in range(2):
-                k_ = 2 * p_ + i_
-                th += list(AH["t"][k_] + np.asarray(MH[f"c{k_:04d}_t"], float))
-                Wh += list(AH["W"][k_][None, :] + np.cumsum(np.asarray(MH[f"c{k_:04d}_cls_dPond_R"], float)[:, :N_ROWS], axis=0))
-            th = np.array(th)
-            for s_, tt in enumerate(tc[:-1]):
-                hit = np.flatnonzero(np.abs(th - tt) <= TOL_T)
-                if hit.size:
-                    dW = np.asarray(Wh[int(hit[0])]) - Wc[s_]
-                    common.append(dict(p=p_, t_d=float(tt), dW_L=float(LITRE * dW.sum()), dW_row_max_L=float(LITRE * np.abs(dW).max())))
-    js["common_C_H"] = dict(n=len(common), at=common)
-    return js, arrs
+            hc, hh = _host_steps(AC, MC, p_), _host_steps(AH, MH, p_)
+            for s_, tt in enumerate(hc["t"][:-1]):
+                hit = np.flatnonzero(np.abs(hh["t"] - tt) <= TOL_T)
+                if not hit.size:
+                    continue
+                k_ = int(hit[0])
+                vc = dict(W=hc["W"][s_], **{q: hc["cum"][q][s_] for q in HOST_ROW[1:]})
+                vh = dict(W=hh["W"][k_], **{q: hh["cum"][q][k_] for q in HOST_ROW[1:]})
+                for q in HOST_ROW:
+                    rows[f"{q}_C"].append(vc[q]); rows[f"{q}_H"].append(vh[q]); rows[f"{q}_d"].append(vh[q] - vc[q])
+                for q in DOM_KEYS:
+                    a_, b_ = float(hc["cum"][f"dom_{q}"][s_]), float(hh["cum"][f"dom_{q}"][k_])
+                    dom[f"dom_{q}_C"].append(a_); dom[f"dom_{q}_H"].append(b_); dom[f"dom_{q}_d"].append(b_ - a_)
+                dW = vh["W"] - vc["W"]
+                at.append(dict(p=p_, t_d=float(tt), dW_L=float(LITRE * dW.sum()), dW_row_max_L=float(LITRE * np.abs(dW).max())))
+    for q, v_ in rows.items():
+        arrs[f"host_common_{q}"] = np.array(v_).reshape(len(v_), N_ROWS) if v_ else np.zeros((0, N_ROWS))
+    for q, v_ in dom.items():
+        arrs[f"host_common_{q}"] = np.array(v_)
+    arrs["host_common_t"] = np.array([x["t_d"] for x in at])
+    return js, dict(n=len(at), at=at, origin="the parent chunk's start, on both arms (H's second fine chunk continues its first)"), arrs
 
 
 def regime_arm(A):
@@ -1571,7 +1853,9 @@ def reproduction(comps):
                 worst = max(worst, d)
                 if not d <= 1e-12:
                     where.append(dict(comparison=nm, p=b_["p"], field=f"rows.{kk}", ours=None, theirs=None))
-    return dict(state=("reproduces" if not where else "differs"), where=where[:20], n_where=len(where), max_term_diff_L=float(worst))
+    by_c = Counter(w_["comparison"] for w_ in where)
+    return dict(state=("reproduces" if not where else "differs"), where=where[:20], n_where=len(where), max_term_diff_L=float(worst),
+                by_comparison={nm: dict(n=int(by_c.get(nm, 0))) for nm in LABELLED})
 
 
 def carried_fields(sup, L):
@@ -1586,81 +1870,264 @@ def carried_fields(sup, L):
 
 
 # ==== the output inventory, the clauses and the predictions (§8.3, §13-5, §13-11, §13-13) =====================================================
-def inventory_check(L, Z, carried):
-    """§8.3, §13-13: every required output present and valid by content. Returns the missing outputs by name."""
+CONTRACT_SAMPLES = 3201                                            # (0, 0) and (p, j), j = 1..40, p = 0..79
+
+
+def contract_check(L, Z, carried, A, lists, cfg):
+    """O1-O16 of W4b-2f §9-1. `A` is L's arrays as opened by S; `lists` the OBS lists recomputed by S through the comparison reader. Returns
+    the missing or malformed outputs, each named by its id. Unread or unmapped evidence with a reason is a reading, not a defect."""
     miss = []
     P = populations()
-    for a_ in ARMS:
-        za = (Z.get("arms") or {}).get(a_)
-        if za is None or not all(kk in za for kk in ("z7", "z8", "z9", "z11", "z4", "z5")):
-            miss.append(f"Z gates {a_}")
+
+    def need(cond, msg):
+        if not cond:
+            miss.append(msg)
+    nsub = cfg["nsub"]
+    for arm in ARMS:                                                # O1
+        n_ch = N_PARENT * M_ARM[arm]
+        n_s = n_ch * (int(nsub[arm]) // M_ARM[arm] + 1)
+        ks = {q: f"m46_{arm}_{q}" for q in ("t", "off", "eps_step", "eps_prefix", "Excap", "Exunc", "Ex")}
+        if not all(k_ in A for k_ in ks.values()):
+            miss.append(f"O1: M46 arrays of {arm} missing ({[q for q, k_ in ks.items() if k_ not in A][:3]})")
+            continue
+        need(A[ks["t"]].shape == (n_s,) and A[ks["off"]].shape == (n_ch + 1,) and int(A[ks["off"]][-1]) == n_s, f"O1: {arm}'s sample times or offsets")
+        need(A[ks["eps_step"]].shape == (n_s - n_ch, N_ROWS), f"O1: {arm}'s residual per substep")
+        for q in ("eps_prefix", "Excap", "Exunc", "Ex"):
+            need(A[ks[q]].shape == (n_s, N_ROWS) and np.all(np.isfinite(A[ks[q]])), f"O1: {arm}'s {q}")
+        if not miss or not miss[-1].startswith(f"O1: {arm}"):
+            need(float(np.abs(A[ks["Excap"]] + A[ks["Exunc"]] - A[ks["Ex"]]).max()) <= 1e-15, f"O1: {arm}'s capped and uncapped exchange do not sum to Ex")
+            need(float(np.abs(A[ks["eps_prefix"]]).max()) <= TOL_CHUNK, f"O1: {arm}'s residual prefix above 1e-12 m3")
     comps = L.get("comparisons") or {}
-    for nm in COMPARISONS:
-        c_ = comps.get(nm)
-        if c_ is None:
-            miss.append(f"comparison {nm}")
+    for nm in COMPARISONS:                                          # O2-O4
+        kk = f"{nm}_keys"
+        if comps.get(nm, {}).get("state") != "read":
+            miss.append(f"O2: comparison {nm} ({comps.get(nm, {}).get('state')})")
             continue
-        if c_.get("state") != "read":
-            miss.append(f"comparison {nm} ({c_.get('state')})")
+        if kk not in A:
+            miss.append(f"O2: {nm}'s sample keys missing")
             continue
-        if len(c_.get("boundaries") or []) != N_PARENT + 1:
-            miss.append(f"{nm}: the 81 boundaries")
-        if not (c_.get("recomposition") or {}).get("pass_"):
-            miss.append(f"{nm}: Z6 recomposition")
-        d_ = c_.get("dense") or {}
-        if d_.get("state") != "read" or d_.get("n_samples") != N_PARENT * N_CANON + 1 or len(d_.get("chunks") or {}) != N_PARENT:
-            miss.append(f"{nm}: the dense reading")
-        elif not d_.get("recomposition_m3", np.inf) <= TOL_REC:
-            miss.append(f"{nm}: the dense recomposition")
-        if nm in LABELLED:
-            for wn, chunks in P["windows"].items():
-                w_ = (c_.get("windows") or {}).get(wn)
-                if w_ is None or w_.get("state") != "read" or len(w_.get("samples") or []) != N_CANON * len(chunks) + 1:
-                    miss.append(f"{nm}: window {wn}")
-                elif not w_.get("recomposition_m3", np.inf) <= TOL_REC:
-                    miss.append(f"{nm}: window {wn} recomposition")
-            if "regime_summary" not in c_:
-                miss.append(f"{nm}: the regime summary")
-            if len(c_.get("increments") or []) != len(P["S"]):
-                miss.append(f"{nm}: the increments")
-    if len((comps.get("L_QH") or {}).get("fine") or []) != 2 * N_PARENT + 1:
-        miss.append("L_QH: H's 161 fine boundaries")
-    H = L.get("halves") or {}
-    rows = {r_["parent"]: r_ for r_ in H.get("rows") or []}
-    if sorted(rows) != list(range(N_PARENT)):
-        miss.append("the 80 halves")
-    bad = [p_ for p_ in P["CS"] if (rows.get(p_) or {}).get("state") != "read"]
-    if bad:
-        miss.append(f"the halves of C_S ({len(bad)} unread, first {bad[0]})")
-    O = L.get("obs") or {}
-    for nm in ("S_HC", "S_QH"):
-        o_ = O.get(nm)
-        if o_ is None or o_.get("state") != "read":
-            miss.append(f"OBS mapping {nm} ({(o_ or {}).get('state')})")
-        elif o_["n_mapped"] + len(o_["unmapped"]) != o_["n_items"] or not o_.get("unique"):
-            miss.append(f"OBS mapping {nm}: coverage or uniqueness")
-    D = L.get("dense_map")
-    if D is None:
-        miss.append("the dense mapping")
-    else:
-        for nm in ("S_HC", "S_QH"):
-            d_ = D.get(nm)
-            if d_ is None or d_.get("state") != "read" or d_["n_mapped"] + d_["n_unmapped"] != d_["n_items"]:
-                miss.append(f"the dense mapping {nm} ({(d_ or {}).get('state')})")
+        keys = [tuple(int(x) for x in k_) for k_ in A[kk]]
+        want = [(0, 0)] + [(p_, j_) for p_ in range(N_PARENT) for j_ in range(1, N_CANON + 1)]
+        need(len(keys) == CONTRACT_SAMPLES and len(set(keys)) == len(keys) and keys == want, f"O2: {nm}'s samples not the {CONTRACT_SAMPLES} unique canonical keys")
+        for q in ("dV", "D", "e", "o", "rec"):
+            need(f"{nm}_{q}" in A and A[f"{nm}_{q}"].shape == (len(keys),), f"O2: {nm}_{q}")
+        for q in ("dV", "ddel", "l", "e"):
+            need(f"{nm}_rows_{q}" in A and A[f"{nm}_rows_{q}"].shape == (len(keys), N_ROWS), f"O2: {nm}_rows_{q}")
+        if all(f"{nm}_{q}" in A and A[f"{nm}_{q}"].shape == (len(keys),) for q in ("dV", "D", "e", "o")):
+            rec = np.abs(A[f"{nm}_dV"] - (A[f"{nm}_D"] + A[f"{nm}_e"] + A[f"{nm}_o"]))
+            need(np.all(np.isfinite(rec)) and float(rec.max()) <= TOL_REC, f"O2: {nm}'s recomposition recomputed: {float(np.nanmax(rec)):.3g} m3")
+        if nm not in LABELLED:
+            need(not [k_ for k_ in A if k_.startswith(nm + "_") and any(w_ in k_ for w_ in ("fate", "carry", "label", "share", "regime"))],
+                 f"O2: {nm} carries classifications (books only, §9-3 (a))")
+            continue
+        for q in ("V", "Ex", "Out"):                                # O3
+            k3 = f"{nm}_share_{q}"
+            if k3 not in A or A[k3].shape != (len(keys),):
+                miss.append(f"O3: {k3}")
+                continue
+            dq = dict(V=A[f"{nm}_dV"], Ex=-A[f"{nm}_e"], Out=-A[f"{nm}_o"])[q]
+            D = A[f"{nm}_D"]
+            ref = np.where(D != 0, dq / np.where(D != 0, D, 1.0), np.nan)
+            need(np.allclose(A[k3], ref, atol=1e-12, equal_nan=True), f"O3: {k3} differs from dQ / D")
+        for q in ("share_V", "share_Ex", "fate_Ex", "fate_V"):
+            need(f"{nm}_rows_{q}" in A and A[f"{nm}_rows_{q}"].shape == (len(keys), N_ROWS), f"O3/O4: {nm}_rows_{q}")
+        if f"{nm}_rows_fate_Ex" in A:                               # O4
+            ok_st = {"below the floor", "fed", "opposed", "undefined (no supply difference)"}
+            need(set(np.unique(A[f"{nm}_rows_fate_Ex"])) <= ok_st, f"O4: {nm}'s row fates of Ex hold a state outside the permitted ones")
+        for wn, chunks in P["windows"].items():                    # O5
+            w_ = ((comps[nm].get("windows") or {}).get(wn)) or {}
+            n_w = N_CANON * len(chunks) + 1
+            if w_.get("state") != "read":
+                miss.append(f"O5: {nm} window {wn} ({w_.get('state')})")
+                continue
+            tr = w_.get("trajectory") or {}
+            need(all(len(tr.get(q) or []) == n_w for q in WIN_TOT + tuple(r_[0] for r_ in WIN_ROWS) + tuple(f"{q}_L" for q in SPLIT_KEYS)),
+                 f"O5: {nm} window {wn}'s trajectories")
+            need(len(w_.get("samples") or []) == n_w and all(q in (w_.get("extrema") or {}) for q in WIN_TOT + tuple(r_[0] for r_ in WIN_ROWS)),
+                 f"O5: {nm} window {wn}'s samples or extrema")
+            need(w_.get("recomposition_m3", np.inf) <= TOL_REC and w_.get("arrival_recomposition_m3", np.inf) <= TOL_REC,
+                 f"O5: {nm} window {wn}'s recompositions")
+        rs = comps[nm].get("regime_summary") or {}                 # O15
+        x_, y_ = COMPARISONS[nm]
+        if f"regime_{x_}_canon" in A and f"regime_{y_}_canon" in A:
+            need(rs.get("mismatch_n") == int((A[f"regime_{x_}_canon"] != A[f"regime_{y_}_canon"]).sum()), f"O15: {nm}'s regime mismatch recount")
+        else:
+            miss.append(f"O15: the canonical regime arrays of {x_} or {y_}")
+    hp = L.get("host_paths") or {}                                  # O6
+    for arm in ARMS:
+        if (hp.get(arm) or {}).get("state") != "read":
+            miss.append(f"O6: host paths of {arm}")
+            continue
+        for x in hp[arm]["n_steps"]:
+            k_ = f"host_{arm}_{x['p']}_t"
+            n_ = int(A[k_].size) if k_ in A else 0
+            need(n_ > 0 and n_ == x["n"] and all(f"host_{arm}_{x['p']}_{q}" in A and len(A[f"host_{arm}_{x['p']}_{q}"]) == n_
+                                                  for q in HOST_ROW + tuple(f"dom_{q}" for q in DOM_KEYS)), f"O6: {arm}'s host path in chunk {x['p']}")
+    hc = L.get("host_common") or {}                                 # O7
+    n_c = len(hc.get("at") or [])
+    need(hc.get("n") == n_c and n_c > 0 and all(f"host_common_{q}_{w_}" in A and len(A[f"host_common_{q}_{w_}"]) == n_c
+                                                for q in HOST_ROW for w_ in ("C", "H", "d")), "O7: the common C/H host step ends")
+    fine = (comps.get("L_QH") or {}).get("fine") or []             # O8
+    need([f_.get("j") for f_ in fine] == list(range(2 * N_PARENT + 1)) and all({"tot", "labels", "rows", "fates", "carry", "regime", "capture_split"} <= set(f_)
+                                                                             for f_ in fine), "O8: L_QH's fine readings")
+    hr = (L.get("halves") or {}).get("rows") or []                 # O9
+    need(sorted(r_.get("parent") for r_ in hr) == list(range(N_PARENT)) and len({r_.get("parent") for r_ in hr}) == N_PARENT, "O9: the halves")
+    for nm in ("S_HC", "S_QH"):                                     # O10, O11
+        want = [x for x in ((lists.get("C") or {}).get(nm) or {}).get("exceed") or []]
+        wo = sorted(json.dumps(x["key"]) for x in want if x["part"] == "obs")
+        o_ = (L.get("obs") or {}).get(nm) or {}
+        if o_.get("state") == "read":
+            got = sorted([json.dumps(x["key"]) for x in o_.get("items") or []] + [json.dumps(x["key"]) for x in o_.get("unmapped") or []])
+            need(got == wo and len(set(got)) == len(got) and o_.get("n_mapped") == len(o_.get("items") or []) and o_.get("n_items") == len(wo),
+                 f"O10: the OBS mapping {nm} does not cover the recomputed list exactly")
+            need(all(x.get("reason") for x in o_.get("unmapped") or []), f"O10: an unmapped OBS item of {nm} without a reason")
+        else:
+            miss.append(f"O10: the OBS mapping {nm} ({o_.get('state')})")
+        wd = sorted((int(x["id"][0]), int(x["id"][1]), x["obs"], str(x["row"])) for x in want if x["part"] == "dense")
+        d_ = (L.get("dense_map") or {}).get(nm) or {}
+        k_ = f"dense_map_{nm}"
+        if d_.get("state") == "read" and k_ in A:
+            it = A[k_]
+            got = sorted((int(r_[0]), int(r_[1]), r_[2].split(" ")[0], (r_[2].split(" ")[1] if int(r_[3]) < 0 else r_[3])) for r_ in it)
+            need(len(got) == len(wd) == d_.get("n_items") == d_.get("n_mapped") + d_.get("n_unmapped") and
+                 sorted((a_, b_, c_, str(e_)) for a_, b_, c_, e_ in got) == wd and len(set(got)) == len(got), f"O11: the dense mapping {nm}")
+        else:
+            miss.append(f"O11: the dense mapping {nm} ({d_.get('state')})")
+    tc = L.get("T_c") or {}                                         # O13
+    need(set((tc.get("arms") or {})) == set(ARMS) and all(len(v_) == len(ENDPOINT_PARENTS) for v_ in (tc.get("arms") or {}).values()), "O13: T_c")
+    for arm in ARMS:                                                # O14
+        za = (Z.get("arms") or {}).get(arm) or {}
+        need(all("tol" in g_ for g_ in (za.get("gates") or {}).values()) and all("tol" in (za.get(q) or {}) for q in ("z4", "z5", "z7", "z8", "z11"))
+             and all("tol" in f_ for f_ in ((za.get("z9") or {}).get("families") or {}).values()), f"O14: {arm}'s gate tolerances")
     for a_ in ARMS:
-        if (L.get("host_paths") or {}).get(a_, {}).get("state") != "read":
-            miss.append(f"host paths {a_}")
-        if (L.get("regime") or {}).get(a_, {}).get("state") != "read":
-            miss.append(f"regime {a_}")
         if a_ not in (carried.get("events") or {}):
-            miss.append(f"events {a_}")
-    if (L.get("R") or {}).get("state") not in ("reproduces", "differs"):
-        miss.append("R")
-    if not (L.get("arrays") or {}).get("sha256"):
-        miss.append("L's arrays")
-    if not L.get("units"):
-        miss.append("units")
+            miss.append(f"carried: events {a_}")
     return dict(complete=not miss, missing=miss)
+
+
+ENDPOINT_PARENTS = (24, 36, 48, 60, 73, 76, 78, 80)
+
+
+# ==== R2, the regression against W4b-2p's attempt 3 (W4b-2f §9-6) =========================================================================
+R2_EXPECTED = ("(a) L_KQ and L_TQ lose their classifications", "(b) the fate rule restored to W4b-2p §4.2", "(c) shares wherever D != 0",
+               "(d) suppression on invalid evidence", "(e) the scoring", "(f) new outputs")
+
+
+def r2(L, Z, A, bdir=None):
+    """Compare this package's values with W4b-2p's attempt 3 by stable identity, with dimension-specific tolerances: L (litres) 1e-12,
+    m3 1e-15, d 1e-15, ratios 1e-12, states and labels exactly. Differences that §9-3's corrections cause are counted as expected; any
+    other is unexpected. A baseline field that W4b-2f does not write is a finding. Counts are complete; only the display is truncated."""
+    bdir = bdir or baseline_dir()
+    try:
+        with open(os.path.join(bdir, "W4b2p_L.json")) as f_:
+            BL = json.load(f_)
+        with open(os.path.join(bdir, "W4b2p_Z.json")) as f_:
+            BZ = json.load(f_)
+        BA = np.load(os.path.join(bdir, "W4b2p_L_arrays.npz"), allow_pickle=False)
+        with open(os.path.join(bdir, "W4b2p_summary.json")) as f_:
+            BS = json.load(f_)
+    except Exception as err:                                       # noqa: BLE001 -- unread: Q2 unscored
+        return dict(state=f"unread ({err!r})", n=0, by_comparison={}, by_family={}, where=[], findings=[], expected={})
+    where, findings, by_c, by_f, expected = [], [], Counter(), Counter(), Counter()
+
+    def diff(comp, fam, ident, ours, theirs, tol=None):
+        if tol is None:
+            same = ours == theirs
+        else:
+            try:
+                o_, t_ = np.asarray(ours, float), np.asarray(theirs, float)
+                same = o_.shape == t_.shape and bool(np.all((np.abs(o_ - t_) <= tol) | (np.isnan(o_) & np.isnan(t_))))
+            except (TypeError, ValueError):
+                same = ours == theirs
+        if not same:
+            by_c[comp] += 1
+            by_f[fam] += 1
+            if len(where) < 20:
+                where.append(dict(comparison=comp, family=fam, id=str(ident)))
+    for nm in LABELLED:
+        ours, theirs = (L.get("comparisons") or {}).get(nm) or {}, (BL.get("comparisons") or {}).get(nm) or {}
+        tb = {b_["p"]: b_ for b_ in theirs.get("boundaries") or []}
+        for b_ in ours.get("boundaries") or []:
+            t_ = tb.get(b_["p"])
+            if t_ is None:
+                findings.append(dict(comparison=nm, id=b_["p"], why="a boundary that the baseline does not hold"))
+                continue
+            for kk in set(t_) - set(b_):
+                findings.append(dict(comparison=nm, id=f"p{b_['p']}.{kk}", why="a baseline field not written by W4b-2f"))
+            for kk in l2._KEYS:
+                diff(nm, "terms", (b_["p"], kk), b_["tot"][kk], t_["tot"][kk], 1e-12)
+            diff(nm, "labels", b_["p"], l2._norm(b_["labels"]), l2._norm(t_["labels"]))
+            diff(nm, "row labels", b_["p"], l2._norm(b_["rows"]["labels"]), l2._norm(t_["rows"]["labels"]))
+            for kk in b_["rows"]["values"]:
+                diff(nm, "row terms", (b_["p"], kk), b_["rows"]["values"][kk], t_["rows"]["values"].get(kk), 1e-12)
+            for q in ("V", "Ex", "Out"):
+                diff(nm, "carry", (b_["p"], q), b_["carry"][q]["state"], t_["carry"][q]["state"])
+                diff(nm, "shares", (b_["p"], q), b_["carry"][q]["share"], t_["carry"][q]["share"], 1e-12)
+                if b_["fates"][q] != t_["fates"][q]:
+                    expected[R2_EXPECTED[1]] += 1
+            diff(nm, "regime", b_["p"], [b_["regime"]["dcap_L"], b_["regime"]["dunc_L"]], [t_["regime"]["dcap_L"], t_["regime"]["dunc_L"]], 1e-12)
+            diff(nm, "regime labels", b_["p"], b_["regime"]["label"], t_["regime"]["label"])
+        oc, tc = (ours.get("dense") or {}).get("chunks") or {}, (theirs.get("dense") or {}).get("chunks") or {}
+        for kk, v_ in oc.items():
+            for q in ("V", "Ex", "Out"):
+                diff(nm, "chunk states", (kk, q), v_.get(q), (tc.get(kk) or {}).get(q))
+        for q in ("dV", "D", "e", "o", "dcap", "dunc", "dCap", "mdPend"):
+            if f"{nm}_{q}" in BA.files:
+                diff(nm, "dense volumes", q, A.get(f"{nm}_{q}"), BA[f"{nm}_{q}"], 1e-15)
+        for q in ("dV", "ddel", "l", "e"):
+            if f"{nm}_rows_{q}" in BA.files:
+                diff(nm, "dense row volumes", q, A.get(f"{nm}_rows_{q}"), BA[f"{nm}_rows_{q}"], 1e-15)
+        for q in ("carry_V", "carry_Ex", "carry_Out", "label_tot", "regime", "rows_label"):
+            if f"{nm}_{q}" in BA.files:
+                diff(nm, "dense states", q, None if f"{nm}_{q}" not in A else A[f"{nm}_{q}"].tolist(), BA[f"{nm}_{q}"].tolist())
+        for q in ("fate_V", "fate_Ex", "fate_Out", "rows_fate_V"):
+            if f"{nm}_{q}" in BA.files and f"{nm}_{q}" in A:
+                a_, t_ = A[f"{nm}_{q}"], BA[f"{nm}_{q}"]
+                if a_.shape != t_.shape:                           # not a fate rule difference: a finding
+                    diff(nm, "dense states", q, a_.tolist(), t_.tolist())
+                elif a_.tolist() != t_.tolist():
+                    expected[R2_EXPECTED[1]] += int(np.sum(a_ != t_))
+        ow, tw = ours.get("windows") or {}, theirs.get("windows") or {}
+        for wn, w_ in ow.items():
+            for q in ("dV_L", "D_L", "e_L", "o_L"):
+                diff(nm, "windows", (wn, q), (w_.get("trajectory") or {}).get(q), ((tw.get(wn) or {}).get("trajectory") or {}).get(q), 1e-12)
+    th = {r_["parent"]: r_ for r_ in (BL.get("halves") or {}).get("rows") or []}
+    for r_ in (L.get("halves") or {}).get("rows") or []:
+        t_ = th.get(r_["parent"]) or {}
+        diff("L_HR", "halves", r_["parent"], r_["state"], t_.get("state"))
+        if r_["state"] == "read" and t_.get("state") == "read":
+            for kk in l2._KEYS:
+                diff("L_HR", "halves", (r_["parent"], kk), r_["tot"][kk], t_["tot"][kk], 1e-12)
+    for nm in ("S_HC", "S_QH"):
+        oi = {json.dumps(x["key"]): x for x in ((L.get("obs") or {}).get(nm) or {}).get("items") or []}
+        ti = {json.dumps(x["key"]): x for x in ((BL.get("obs") or {}).get(nm) or {}).get("items") or []}
+        for kk, x in ti.items():
+            o_ = oi.get(kk)
+            if o_ is None:
+                diff(nm, "OBS items", kk, None, "mapped")
+                continue
+            diff(nm, "OBS items", kk, [o_.get("family"), l2._norm(o_.get("label") or o_.get("labels")), o_.get("d")],
+                 [x.get("family"), l2._norm(x.get("label") or x.get("labels")), x.get("d")])
+            if o_.get("fate") != x.get("fate"):
+                expected[R2_EXPECTED[1]] += 1
+        for kk in set(oi) - set(ti):
+            expected[R2_EXPECTED[5]] += 1
+    for k_ in BA.files:
+        if k_.startswith("host_") and k_ in A:
+            diff("host", "host paths", k_, A[k_], BA[k_], 1e-15)
+    for a_ in ARMS:
+        za, zb = (Z.get("arms") or {}).get(a_) or {}, (BZ.get("arms") or {}).get(a_) or {}
+        diff(a_, "gates", "pass", za.get("pass_"), zb.get("pass_"))
+        for q in ("exchange_m3", "flowlaw_m3", "eps_prefix_m3", "times_d"):
+            diff(a_, "gates", q, (za.get("z7") or {}).get(q), (zb.get("z7") or {}).get(q), 1e-15)
+    for nm in ("L_KQ", "L_TQ"):
+        if any("fates" in b_ for b_ in ((BL.get("comparisons") or {}).get(nm) or {}).get("boundaries") or []):
+            expected[R2_EXPECTED[0]] += 1
+    diff("R", "R", "state", (L.get("R") or {}).get("state"), (BL.get("R") or {}).get("state"))
+    n = sum(by_c.values())
+    return dict(state=("no unexpected difference" if not n and not findings else "differs"), n=n, by_comparison={k_: dict(n=v_) for k_, v_ in by_c.items()},
+                by_family=dict(by_f), where=where, findings=findings[:50], n_findings=len(findings), expected=dict(expected),
+                decision=dict(w4b2p_summary_as_written=(BS.get("decision") or {}).get("row"), w4b2p_record="incomplete (E1), W4b-2p record §13.4"))
 
 
 def decision_clauses(B, G, Z, L, inv, binding_ok, binding_why):
@@ -1743,6 +2210,98 @@ NOVELTY = dict(P1="a reproduction", P2="a reproduction", P3="a reproduction", P4
                P10="the parents a reproduction; the samples new", P11="follows", P12="new", P13="the signs informed by the review's chunk fates")
 
 
+def outcome(states):
+    """W4b-2f §9-8: hit when every clause is evaluated and true; miss when one is evaluated and false; else unscored."""
+    sts = list(states)
+    if "miss" in sts:
+        return "miss"
+    return "hit" if sts and all(s_ == "hit" for s_ in sts) else "unscored"
+
+
+def score_R(R):
+    """W4b-2f C6: R scored from its complete per-comparison counts; any state that begins "unread" is unscored."""
+    if str((R or {}).get("state", "unread")).startswith("unread"):
+        cl = {f"R {nm}": "unscored" for nm in LABELLED}
+    else:
+        byc = R.get("by_comparison") or {}
+        cl = {f"R {nm}": ("miss" if int((byc.get(nm) or {}).get("n", 0)) > 0 else "hit") for nm in sorted(set(LABELLED) | set(byc))}
+    return dict(state=outcome(cl.values()), clauses=cl)
+
+
+def score_halves(rows):
+    """W4b-2f C6, §9-8: E4's halves per phase; an unread half of a phase's population makes only that phase's subclause unscored."""
+    P = populations()
+    hr = {r_["parent"]: r_ for r_ in rows}
+    cl = {}
+    for phn, ph_ in P["phases"].items():
+        st = [hr.get(c_) or {} for c_ in ph_["chunks"]]
+        if any(x.get("state") != "read" for x in st):
+            cl[f"halves {phn}"] = "unscored"
+            continue
+        k_ = sum(1 for x in st if (x.get("labels") or {}).get("supply") == "timing-led")
+        cl[f"halves {phn}"] = "hit" if 3 * k_ >= 2 * len(st) else "miss"
+    return dict(state=outcome(cl.values()), clauses=cl)
+
+
+def score_q(Z, L, cl, dec, r2res, contract, baseline_clauses=None):
+    """W4b-2f §9-7, §9-8: Q1-Q6, each by its clauses and its evidence dependencies (not by another prediction's outcome)."""
+    hm = lambda ok: "hit" if ok else "miss"                        # noqa: E731
+    S = {}
+    c1 = {}
+    for a_, za in Z["arms"].items():
+        c1[f"Z0-Z3 {a_}"] = hm(all(g_["pass_"] for g_ in za["gates"].values()))
+        for g_ in ("z5", "z7", "z8", "z9", "z11"):
+            c1[f"{g_.upper()} {a_}"] = hm(za[g_]["pass_"])
+        why4 = " ".join(za["z4"].get("why") or [])
+        c1[f"Z4 scale {a_}"] = hm("scale index" not in why4)
+        c1[f"Z4 cap {a_}"] = hm("binding capacity cap" not in why4)
+        c1[f"Z4 capture-against-W {a_}"] = hm(za["z4"].get("capture_vs_W") is not None and za["z4"]["capture_vs_W"] <= TOL_CHUNK)
+        c1[f"Z4 Sh {a_}"] = hm(za["z4"].get("sh_max") is not None and za["z4"]["sh_max"] <= TOL_CHUNK)
+    for nm, pc in Z["pairs"].items():
+        c1[f"Z3c {nm}"] = hm(pc["pass_"])
+        rc = ((L["comparisons"].get(nm) or {}).get("recomposition") or {})
+        c1[f"Z6 {nm}"] = "unscored" if not rc else hm(bool(rc.get("pass_")))
+    st = {r_["parent"]: r_["state"] for r_ in L["halves"]["rows"]}
+    c1["Z10 the 74 even halves read"] = hm(sum(1 for s_ in st.values() if s_ == "read") == 74)
+    c1["Z10 the six odd halves unread"] = hm([p_ for p_, s_ in st.items() if s_.startswith("unread (odd")] == [74, 75, 76, 77, 78, 79])
+    S["Q1"] = c1
+    S["Q2"] = {"R2 finds no unexpected difference": ("unscored" if str(r2res.get("state", "unread")).startswith("unread")
+                                                     else hm(r2res["state"] == "no unexpected difference"))}
+    S["Q3"] = {"E1 passes with the fixed contract": ("unscored" if contract is None else hm(cl["E1"]["state"] == "pass"))}
+    q4 = {}
+    bcl = baseline_clauses or {}
+    for kk in (f"E{i}" for i in range(2, 9)):
+        c_ = cl[kk]
+        if c_["state"] not in ("pass", "fail"):
+            q4[kk] = "unscored"
+            continue
+        if kk == "E4":
+            sh = score_halves(L["halves"]["rows"])["clauses"]
+            if any(v_ == "unscored" for v_ in sh.values()):
+                q4[kk] = "unscored"
+                continue
+        same = None
+        if kk in bcl and "sub" in c_ and "sub" in bcl[kk]:
+            same = all((v_.get("k"), v_.get("n")) == ((bcl[kk]["sub"].get(n_) or {}).get("k"), (bcl[kk]["sub"].get(n_) or {}).get("n"))
+                       for n_, v_ in c_["sub"].items())
+        q4[kk] = hm(c_["state"] == "pass") if same is None else hm(c_["state"] == "pass" and same)
+        if same is None and kk not in bcl:
+            q4[kk] = "unscored" if c_["state"] == "pass" else "miss"
+    S["Q4"] = q4
+    S["Q5"] = {"the decision row reads 'supported'": ("unscored" if contract is None else hm(dec["row"] == "supported"))}
+    q6 = {}
+    zok = all(Z["arms"][a_]["z7"]["pass_"] for a_ in Z["arms"])
+    for nm in LABELLED:
+        for wn, w_ in ((L["comparisons"].get(nm) or {}).get("windows") or {}).items():
+            q6[f"arrival recomposition {nm} {wn}"] = ("unscored" if w_.get("state") != "read" else hm(w_.get("arrival_recomposition_m3", np.inf) <= TOL_REC))
+    for a_, za in Z["arms"].items():
+        q6[f"eps prefix {a_}"] = "unscored" if not zok else hm(za["z7"].get("eps_prefix_m3", np.inf) <= TOL_CHUNK)
+    S["Q6"] = q6
+    nov = dict(Q1="a reproduction", Q2="a reproduction", Q3="an implementation-completeness check", Q4="a reproduction", Q5="follows",
+               Q6="the arrival recomposition new; the residual a reproduction (4.49e-14 m3)")
+    return {kk: dict(state=outcome(v_.values()), clauses=v_, novelty=nov[kk]) for kk, v_ in S.items()}
+
+
 def score_predictions(Z, L, cl, dec):
     """§13-11: each prediction by its clauses; a clause whose gate or population is unread is unscored."""
     hm = lambda ok: "hit" if ok else "miss"                        # noqa: E731
@@ -1767,9 +2326,7 @@ def score_predictions(Z, L, cl, dec):
     c1["Z10 the 74 even halves"] = hm(sum(1 for s_ in st.values() if s_ == "read") == 74)
     c1["Z10 the six odd halves unread"] = hm([p_ for p_, s_ in st.items() if s_.startswith("unread (odd")] == [74, 75, 76, 77, 78, 79])
     S["P1"] = c1
-    R = L["R"]
-    S["P2"] = {f"R {nm}": hm(not any(w_["comparison"] == nm for w_ in R.get("where") or [])) for nm in LABELLED} if R["state"] != "unread" else \
-        {f"R {nm}": "unscored" for nm in LABELLED}
+    S["P2"] = score_R(L["R"])["clauses"]                              # W4b-2f C6: complete counts; "unread (...)" unscored
 
     def from_clause(kk, names=None):
         c_ = cl[kk]
@@ -1779,7 +2336,7 @@ def score_predictions(Z, L, cl, dec):
                 if names is None or any(s_ in nm for s_ in names)}
     zok = lambda *arms: all(Z["arms"][a_]["pass_"] for a_ in arms)                # noqa: E731
     S["P3"] = from_clause("E3") if zok("Cid", "H") else {"E3": "unscored"}
-    S["P4"] = from_clause("E4") if zok("H", "Rh") else {"E4": "unscored"}
+    S["P4"] = score_halves(L["halves"]["rows"])["clauses"] if zok("H", "Rh") else {"E4": "unscored"}
     S["P5"] = from_clause("E5", ["FW"]) if zok("Cid", "H") else {"E5 FW": "unscored"}
     S["P6"] = from_clause("E5", ["filling"]) if zok("Cid", "H") else {"E5 filling": "unscored"}
     S["P7"] = from_clause("E5", ["outlet"]) if zok("Cid", "H") else {"E5 outlet": "unscored"}
@@ -1796,12 +2353,7 @@ def score_predictions(Z, L, cl, dec):
         S["P12"] = {"the P share": "unscored"}
     dm = (L.get("dense_map") or {}).get("S_HC") or {}
     S["P13"] = {"the dense fed share": ("unscored" if dm.get("state") != "read" or dm.get("fed_share") is None else hm(3 * dm["fed_share"] >= 2))}
-    out = {}
-    for kk, cls_ in S.items():
-        sts = list(cls_.values())
-        state = "miss" if "miss" in sts else ("hit" if sts and all(s_ == "hit" for s_ in sts) else "unscored")
-        out[kk] = dict(state=state, clauses=cls_, novelty=NOVELTY[kk])
-    return out
+    return {kk: dict(state=outcome(cls_.values()), clauses=cls_, novelty=NOVELTY[kk]) for kk, cls_ in S.items()}
 
 
 # ==== the units of every numeric field (§13-13, T22) ========================================================================================
@@ -2005,21 +2557,264 @@ def _units_check(rec, units):
     return sorted(missing)
 
 
-# ==== provenance and the read check ===========================================================================================================
+# ==== W4b-2f §9-11: the units by field path =====================================================================================
+L_U, M3_U, D_U, CNT_U, RAT_U = "L (litres)", "m3", "d", "count", "ratio (dimensionless)"
+IDX_P = "index (a parent boundary or a parent chunk)"
+IDX_S = "index pair (a canonical sample [p, j])"
+IDX_R = "index (a row, 0-18)"
+CNT_MAP = "count (an entry of a count map keyed by its label)"
+EV_D = "d (an event time, difference, sampling interval, budget or bracket bound, from the supplement's events_W3)"
+ITEM_U = "the item's own unit (d_unit and b_unit: m3, or mm for depth_mm)"
+# W4b-2f §9-11: [(field path pattern, unit)]. A path is the record's keys joined by "." ("[]" after a list); a key with dots is one segment with
+# "_" for its dots. "*" matches one segment (fnmatch inside a segment), "**" any number. The first match gives the unit.
+UNIT_PATHS = [
+    # every record: the stamp, the costs, the power, the read check
+    ("attempt", "index (the attempt number)"), ("n_why", CNT_U),
+    ("cost.wall_s", "s"), ("cost.bytes_read", "bytes"), ("cost.peak_rss", "bytes on macOS, KiB on Linux (cost.peak_rss_unit)"),
+    ("power.caffeinate.assertion_pids", "index (process ids)"), ("power.caffeinate.cpu_count", CNT_U),
+    ("reads.n_archive", CNT_U), ("reads.n_external", CNT_U),
+    # B and its discovery
+    ("tests.counts.*", CNT_U), ("tests.returncode", "index (the exit status)"), ("discovery.seen_n", CNT_U),
+    ("discovery.archive.*.size", "bytes"), ("archive.*.size", "bytes"), ("environment.env_files_n", CNT_U),
+    # G
+    ("historical.*", CNT_U),
+    # Z: the gates (W4b-2l z_arm; tolerances under tol)
+    ("arms.*.gates.Z0.*", D_U), ("arms.*.gates.Z0pp.*", M3_U), ("arms.*.gates.Z1.**", M3_U), ("arms.*.gates.Z1p.*", M3_U),
+    ("arms.*.gates.Z2.*", M3_U), ("arms.*.gates.Z3.**", M3_U), ("arms.*.gates.Z3p.*", M3_U), ("arms.*.gates.pieces.*", M3_U),
+    ("arms.*.z4.capture_vs_W", M3_U), ("arms.*.z4.tol.capture_vs_W", M3_U), ("arms.*.z4.sh_max", RAT_U), ("arms.*.z4.tol.sh_max", RAT_U),
+    ("arms.*.z7.**.*_m3", M3_U), ("arms.*.z7.*_m3", M3_U), ("arms.*.z7.**.*_d", D_U), ("arms.*.z7.*_d", D_U),
+    ("arms.*.z7.**.prop_m3d", "m3/d"), ("arms.*.z7.prop_m3d", "m3/d"), ("arms.*.z7.n_*", CNT_U),
+    ("arms.*.z8.**.*_m3", M3_U), ("arms.*.z8.*_m3", M3_U), ("arms.*.z8.**.steps_d", D_U), ("arms.*.z8.steps_d", D_U),
+    ("arms.*.z9.families.*.max_m3", M3_U), ("arms.*.z9.families.*.tol", M3_U), ("arms.*.z9.families.*.n", CNT_U),
+    ("arms.*.z9.families.*.missing", CNT_U),
+    ("arms.*.z11.**.*_m3", M3_U), ("arms.*.z11.*_m3", M3_U), ("arms.*.z11.evidence.drain_q_hat_weight", "dimensionless (the drain law's weight)"),
+    ("pairs.*.rain", M3_U), ("pairs.*.tol.rain", M3_U), ("pairs.*.t", D_U), ("pairs.*.tol.t", D_U),
+    ("halves.n_read", CNT_U), ("halves.odd", IDX_P),
+    # L: the comparisons' books (W4b-2l read_comparison: litres; volumes ending _m3 in m3)
+    ("comparisons.*.boundaries[].p", IDX_P), ("comparisons.*.boundaries[].t", D_U), ("comparisons.*.fine[].j", "index (a fine boundary of L_QH, 0-160)"),
+    ("comparisons.*.fine[].t", D_U), ("comparisons.*.increments[].p", IDX_P),
+    ("comparisons.*.*[].tot.*", L_U), ("comparisons.*.*[].rows.values.*", L_U), ("comparisons.*.*[].rows.rec", L_U),
+    ("comparisons.*.*[].inv.*.*", L_U), ("comparisons.*.*[].host.satur_max", RAT_U), ("comparisons.*.*[].host.satur_sump_max", RAT_U),
+    ("comparisons.*.*[].host.sump_soil", L_U), ("comparisons.*.*[].ratios.*", RAT_U), ("comparisons.*.*[].regime.*_L", L_U),
+    ("comparisons.*.*[].capture_split.*_L", L_U), ("comparisons.*.*[].carry.*.share", RAT_U),
+    ("comparisons.*.increments_flat_share", RAT_U), ("comparisons.*.recomposition.*_m3", M3_U), ("comparisons.*.regime_summary.*", CNT_U),
+    ("comparisons.*.dense.n_samples", CNT_U), ("comparisons.*.dense.n_missing", CNT_U), ("comparisons.*.dense.offset_max_d", D_U),
+    ("comparisons.*.dense.recomposition_m3", M3_U), ("comparisons.*.dense.chunks.*.regime_capped_n", CNT_U),
+    ("comparisons.*.dense.chunks.*.counts.*.*", CNT_MAP), ("comparisons.*.dense.labels_tot.*", CNT_MAP), ("comparisons.*.dense.fates_tot.*.*", CNT_MAP),
+    ("comparisons.*.windows.*.samples", IDX_S), ("comparisons.*.windows.*.chunks", IDX_P), ("comparisons.*.windows.*.n_split", CNT_U),
+    ("comparisons.*.windows.*.*recomposition_m3", M3_U), ("comparisons.*.windows.*.**.*_L", L_U),
+    ("comparisons.*.windows.*.extrema.**.at", IDX_S),
+    ("comparisons.*.windows_parent.*.entry.**", L_U), ("comparisons.*.windows_parent.*.exit.**", L_U), ("comparisons.*.windows_parent.*.increment.*", L_U),
+    ("comparisons.*.windows_parent.*.trajectory[].p", IDX_P), ("comparisons.*.windows_parent.*.trajectory[].tot.*", L_U),
+    ("comparisons.*.windows_parent.*.extrema.*.max", L_U), ("comparisons.*.windows_parent.*.extrema.*.at", IDX_P),
+    # L: the halves, the OBS and dense mappings, the host paths, the regime, the reproduction, T_c, the residuals, the arrays
+    ("halves.rows[].parent", IDX_P), ("halves.rows[].t_h", D_U), ("halves.rows[].t_h_d", D_U), ("halves.rows[].units_us", "µd (1e-6 d)"),
+    ("halves.rows[].tot.*", L_U), ("halves.rows[].rows.values.*", L_U), ("halves.rows[].dX.*", L_U), ("halves.rows[].dX_L.*", L_U),
+    ("halves.rows[].carry.*.share", RAT_U),
+    ("obs.*.items[].d", ITEM_U), ("obs.*.items[].b", ITEM_U), ("obs.*.items[].floor_L", L_U), ("obs.*.items[].p", IDX_P), ("obs.*.items[].row", IDX_R),
+    ("obs.*.items[].parts.*", L_U), ("obs.*.items[].components.*", L_U), ("obs.*.n_items", CNT_U), ("obs.*.n_mapped", CNT_U), ("obs.*.by_*.*", CNT_MAP),
+    ("obs.*.unmapped_by_family.*", CNT_MAP),
+    ("depth.max_mm", "mm"), ("depth.n", CNT_U),
+    ("dense_map.*.n_*", CNT_U), ("dense_map.*.endpoint_items", CNT_U), ("dense_map.*.max_diff_m3", M3_U), ("dense_map.*.max_diff_mm", "mm"),
+    ("dense_map.*.fed_share", RAT_U), ("dense_map.*.by_*.*", CNT_MAP),
+    ("host_paths.*.chunks", IDX_P), ("host_paths.*.n_steps[].p", IDX_P), ("host_paths.*.n_steps[].n", CNT_U),
+    ("host_common.n", CNT_U), ("host_common.at[].p", IDX_P), ("host_common.at[].t_d", D_U), ("host_common.at[].*_L", L_U),
+    ("regime.*.*_m3", M3_U), ("regime.*.capped_*", CNT_U),
+    ("R.by_comparison.*.n", CNT_U), ("R.n_where", CNT_U), ("R.max_term_diff_L", L_U), ("R.where[].p", IDX_P), ("R.where[].ours", L_U),
+    ("R.where[].theirs", L_U),
+    ("T_c.arms.*.*", M3_U), ("T_c.comparisons.*.*", M3_U),
+    ("residual.*.*_L", L_U), ("rc_dense_max_L", L_U), ("arrays.n", CNT_U), ("arrays_schema.*.shape", "count (the length of each dimension)"),
+    # S
+    ("decision.clauses.*.sub.*.k", CNT_U), ("decision.clauses.*.sub.*.n", CNT_U), ("decision.clauses.*.sub.*.share", RAT_U),
+    ("decision.clauses.*.*_L", L_U), ("R2.n", CNT_U), ("R2.n_findings", CNT_U), ("R2.by_*.**", CNT_U), ("R2.expected.**", CNT_U), ("R2.findings[].id", IDX_P),
+    ("carried.events.*[].b", EV_D), ("carried.events.*[].t_base", EV_D), ("carried.events.*[].t_arm", EV_D), ("carried.events.*[].diff", EV_D),
+    ("carried.events.*[].dt_base", EV_D), ("carried.events.*[].dt_arm", EV_D), ("carried.events.*[].lo", EV_D), ("carried.events.*[].hi", EV_D),
+    ("carried.events.*[].width", EV_D), ("carried.events.*[].row", IDX_R), ("carried.residual.*.*_L", L_U),
+    ("pathway.**", CNT_MAP), ("qualifiers.windows.*.*.opposed_V", IDX_S),
+]
+# W4b-2f §9-11: [(array key pattern, unit, columns)] for L's arrays (fnmatch on the key; the first match).
+ARRAY_UNITS = [
+    ("*_keys", IDX_S, "[p, j]"), ("*_t_x", D_U, "the x arm's time at the sample"), ("*_t_y", D_U, "the y arm's time at the sample"),
+    ("L_*_rows_share_*", RAT_U, "rows 0-18"), ("L_*_share_*", RAT_U, "the total"),
+    ("L_*_rows_fate_*", "state (text)", "rows 0-18"), ("L_*_rows_label", "state (text)", "rows 0-18"),
+    ("L_*_fate_*", "state (text)", "the total"), ("L_*_carry_*", "state (text)", "the total"), ("L_*_label_tot", "state (text)", "the total"),
+    ("L_*_regime", "state (text)", "the total"),
+    ("L_*_rows_*", M3_U, "rows 0-18 (x - y)"), ("L_*", M3_U, "the total (x - y)"),
+    ("m46_*_t", D_U, "the sample times"), ("m46_*_off", "index (each chunk's first sample)", "chunks 0..n"),
+    ("m46_*_eps_step", M3_U, "rows 0-18, per substep"), ("m46_*", M3_U, "rows 0-18, per sample"),
+    ("regime_*_canon", "flag (the cap binds on a substep)", "[parent, canonical interval, row]"),
+    ("host_common_t", D_U, "the common host step ends"), ("host_common_*", M3_U, "from the parent's start; _C, _H and _d = H - C; rows 0-18 or the domain"),
+    ("host_*_t", D_U, "the absolute host step ends"), ("host_*_W", M3_U, "the sump pond at each step end, rows 0-18"),
+    ("host_*_dom_*", M3_U, "per host step, the domain"), ("host_*", M3_U, "per host step, rows 0-18"),
+    ("dense_map_*", "text (the item records)", "the dense item records"),
+]
+
+
+def array_unit(key):
+    import fnmatch
+    for pat, unit, cols in ARRAY_UNITS:
+        if fnmatch.fnmatchcase(key, pat):
+            return unit, cols
+    return None, None
+
+
+def _seg_match(pat, path):
+    import fnmatch
+    ps, xs = pat.split("."), path.split(".")
+
+    def m(i, j):
+        if i == len(ps):
+            return j == len(xs)
+        if ps[i] == "**":
+            return any(m(i + 1, k) for k in range(j, len(xs) + 1))
+        return j < len(xs) and fnmatch.fnmatchcase(xs[j], ps[i]) and m(i + 1, j + 1)
+    return m(0, 0)
+
+
+def unit_of(path):
+    for pat, unit in UNIT_PATHS:
+        if _seg_match(pat, path):
+            return unit
+    return None
+
+
+def _is_numeric(v_):
+    """A number, or a (nested) list of numbers and nulls holding at least one number."""
+    if isinstance(v_, bool):
+        return False
+    if isinstance(v_, (int, float, np.integer, np.floating)):
+        return True
+    if isinstance(v_, (list, tuple)) and v_:
+        leaves = []
+
+        def flat(x):
+            if isinstance(x, (list, tuple)):
+                return all(flat(e_) for e_ in x)
+            leaves.append(x)
+            return x is None or (isinstance(x, (int, float, np.integer, np.floating)) and not isinstance(x, bool))
+        return flat(v_) and any(x is not None for x in leaves)
+    return False
+
+
+def units_check(rec):
+    """Every numeric leaf of a record has a unit in UNIT_PATHS, by its path (the record's own "units" entry excepted)."""
+    miss = set()
+
+    def walk(x, path):
+        if isinstance(x, dict):
+            for kk, v_ in x.items():
+                k_ = str(kk).replace(".", "_")                     # a key that is a file path or a name with dots is one segment
+                p_ = f"{path}.{k_}" if path else k_
+                if _is_numeric(v_):
+                    if unit_of(p_) is None:
+                        miss.add(p_)
+                else:
+                    walk(v_, p_)
+        elif isinstance(x, (list, tuple)):
+            for v_ in x:
+                walk(v_, f"{path}[]")
+    walk({kk: v_ for kk, v_ in rec.items() if kk != "units"} if isinstance(rec, dict) else rec, "")
+    return sorted(miss)
+
+
+# ==== provenance, the binding and the read check (W4b-2f §9-5) =================================================================
 def provenance(argv=None):
-    return dict(git_head=_git("rev-parse", "HEAD"), driver_sha256=_sha(os.path.abspath(__file__)), argv=list(argv if argv is not None else sys.argv),
-                python=sys.version.split()[0], numpy=np.__version__)
+    return dict(package=PACKAGE, git_head=_git("rev-parse", "HEAD"), driver_sha256=_sha(os.path.abspath(__file__)),
+                argv=list(argv if argv is not None else sys.argv), python=sys.version.split()[0], numpy=np.__version__)
 
 
-def _check_reads(rec_, B, out, stage):
-    """§1: a stage refuses an archive file that is not in B's inventory (its own generated records excepted)."""
-    inv = set(((B or {}).get("discovery") or {}).get("archive") or {})
+_DIST_INDEX = None
+
+
+def _dist_index():
+    """Each installed distribution's files, by absolute path (importlib.metadata). The metadata is read with the read hook paused: it
+    maps files to distributions and is not an input."""
+    global _DIST_INDEX
+    if _DIST_INDEX is None:
+        import importlib.metadata as im
+        idx, vers = {}, {}
+        with paused():
+            for d_ in im.distributions():
+                nm = (d_.metadata.get("Name") or "?").lower()
+                vers[nm] = d_.version
+                for f_ in d_.files or []:
+                    try:
+                        idx[os.path.abspath(str(d_.locate_file(f_)))] = nm
+                    except Exception:                              # noqa: BLE001 -- an unlocatable file is unmapped
+                        pass
+        _DIST_INDEX = (idx, vers)
+    return _DIST_INDEX
+
+
+def all_env_versions():
+    """B: the version of every installed distribution (W4b-2f §9-5)."""
+    return dict(sorted(_dist_index()[1].items()))
+
+
+def env_versions(paths):
+    """The distributions that the given environment files belong to, with their versions; files no distribution claims are
+    counted as unmapped."""
+    idx, vers = _dist_index()
+    out, unmapped = {}, 0
+    for p_ in paths:
+        nm = idx.get(os.path.abspath(p_))
+        if nm is None:
+            unmapped += 1
+        else:
+            out[nm] = vers[nm]
+    out["_unmapped_n"] = unmapped
+    return out
+
+
+def _check_reads(rec_, B, G, out, stage):
+    """W4b-2f §9-5: (1) every scientific archive input read is in G's hashes (B's inventory for G itself) and unchanged; (2) a generated
+    record under the output directory is admitted by its exact name (or the attempt-record pattern) only; (3) every external read is in
+    a registered class (the closure, the frozen review documents, the environment with B's versions, the named system files)."""
     root_ = os.path.abspath(ROOT) + os.sep
     out_ = os.path.abspath(out) + os.sep
-    bad = sorted(p_ for p_ in rec_.seen if p_.startswith(root_) and p_ not in inv
-                 and not (p_.startswith(out_) and GENERATED.match(os.path.basename(p_))))
+    inv = ((B or {}).get("discovery") or {}).get("archive") or {}
+    gh = (G or {}).get("hashes") if G is not None else None
+    frozen_repo = {os.path.abspath(os.path.join(REPO, r_)) for r_ in FROZEN_REPO}
+    bad, ext = [], []
+    for p_ in sorted(rec_.seen):
+        if p_.startswith(out_):
+            if not (os.path.basename(p_) in GENERATED_NAMES or ATTEMPT_RE.match(os.path.basename(p_))):
+                bad.append(f"an undeclared generated record: {p_}")
+            continue
+        if p_.startswith(root_):
+            if gh is None:
+                if p_ not in inv:
+                    bad.append(f"an archive file not in B's inventory: {p_}")
+            elif p_ not in gh:
+                bad.append(f"an archive file that G did not hash: {p_}")
+            elif os.path.isfile(p_) and _sha(p_) != gh[p_]:
+                bad.append(f"an archive file whose hash changed since G: {p_}")
+            continue
+        if p_ in frozen_repo:
+            continue
+        ext.append(p_)
+    cls = classify_opened(ext, ROOT, ((B or {}).get("closure") or {}).get("files") or [])
+    bad += [f"an external read outside the registered classes: {p_}" for p_ in cls["other"] + cls["repo_not_in_closure"]]
+    bv = ((B or {}).get("environment") or {}).get("versions") or {}
+    for nm, v_ in env_versions(cls["env"]).items():
+        if nm != "_unmapped_n" and bv.get(nm) != v_:
+            bad.append(f"the environment's version of {nm} is {v_}, B recorded {bv.get(nm)}")
     if bad:
-        raise Refuse(f"{stage} refuses: {len(bad)} archive files not in B's inventory (first {bad[0]})")
+        raise Refuse(f"{stage} refuses: {len(bad)} binding problems (first: {bad[0]})")
+    return dict(n_archive=sum(1 for p_ in rec_.seen if p_.startswith(root_)), n_external=len(ext))
+
+
+def _costs(rec_, t0):
+    """W4b-2f §9-12: the wall time, the bytes of the files read and the peak memory of the stage's process."""
+    import resource
+    nb = 0
+    for p_ in rec_.seen:
+        try:
+            nb += os.path.getsize(p_) if os.path.isfile(p_) else 0
+        except OSError:
+            pass
+    rss = int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
+    return dict(wall_s=float(time.perf_counter() - t0), bytes_read=int(nb), peak_rss=rss, peak_rss_unit=("bytes" if sys.platform == "darwin" else "KiB"))
 
 
 def _verify_frozen():
@@ -2049,7 +2844,8 @@ def _require(out, key, stage, need_pass=None):
 def _verify_B(B, stage):
     why = []
     for f_, s_ in ((B.get("closure") or {}).get("sha") or {}).items():
-        now = _sha(f_) if os.path.isfile(f_) else None
+        with paused():                                             # the binding's own hashing of the closure, not an input read
+            now = _sha(f_) if os.path.isfile(f_) else None
         if now != s_:
             why.append(f"the closure file {f_} changed since B")
     head = _git("rev-parse", "HEAD")
@@ -2066,7 +2862,44 @@ def _cross(rec_, key, out, consumed_key):
     return want == now, f"{STAGE_JSON[key]} recorded {STAGE_JSON[consumed_key]} {str(want)[:12]}, the file is {str(now)[:12]}"
 
 
-# ==== the discovery (§1, §13-7) ===============================================================================================================
+EDGES = dict(G=("B",), Z=("B", "G"), L=("B", "G", "Z"), S=("B", "G", "Z", "L"))
+
+
+def _require_chain(out, stage, keys):
+    """The predecessor records with their pass flags and digests; every required digest edge among them must exist and agree
+    (W4b-2f §9-5)."""
+    got, sha = {}, {}
+    for kk in keys:
+        got[kk], sha[kk] = _require(out, kk, stage, dict(B="all_pass", G="pass_").get(kk))
+    for kk in keys:
+        for jj in EDGES.get(kk, ()):
+            if jj not in keys:
+                continue
+            if STAGE_JSON[jj] not in (got[kk].get("consumed") or {}):
+                raise Refuse(f"{stage} refuses: a missing digest edge: {STAGE_JSON[kk]} holds no digest of {STAGE_JSON[jj]}")
+            ok, msg = _cross(got[kk], kk, out, jj)
+            if not ok:
+                raise Refuse(f"{stage} refuses: {msg}")
+    _verify_B(got["B"], stage)
+    fz = _verify_frozen()
+    if fz:
+        raise Refuse(f"{stage} refuses: {fz[:2]}")
+    return got, sha
+
+
+def _stamp(rec, stage, start, power_rec, t0, rec_=None):
+    """The package's common record fields: the package, the attempt, the outcome, the power, the times, the costs, the units."""
+    rec.update(package=PACKAGE, attempt=ATTEMPT, stage=stage, prereg=PREREG, provenance=provenance(), start=start or _now(), end=_now(),
+               power=power_rec, outcome="success", units=[list(x) for x in UNIT_PATHS])
+    if rec_ is not None:
+        rec["cost"] = _costs(rec_, t0)
+    miss = units_check(rec)
+    if miss:
+        raise Fail(f"{stage}: numeric fields without a unit: {miss[:20]}")
+    return rec
+
+
+# ==== the discovery (§1, §13-7; W4b-2f §9-5) =====================================================================================
 def _repo_modules():
     root_ = os.path.abspath(REPO) + os.sep
     venv = os.path.join(os.path.abspath(REPO), ".venv") + os.sep
@@ -2081,10 +2914,9 @@ def _repo_modules():
 
 
 def discover(src, probe=None, probe_only=False):
-    """The dry read of every reader path of G, Z, L and S under the read hook: the configuration, the arms (the coupled files, the
-    checkpoints, the retained records, M43, the meters, the pieces meter, the piece-0 outputs, E), W4b-2u's comparison reader, the
-    supplement and the W4b-2l records. Returns every opened file under the root with its sha256 and size, the full list of opened
-    files, the repository modules loaded, and the errors."""
+    """The dry read of every reader path of G, Z, L and S under the read hook: the configuration, the arms, Z's gates, W4b-2u's
+    comparison reader, the supplement, the W4b-2l records and the R2 baseline. No reading is computed. Returns every opened file under
+    the root with its sha256 and size, the full list of opened files, the repository modules loaded, and the errors."""
     errors = []
     with recording() as rec:
         for m_ in probe or []:
@@ -2096,8 +2928,9 @@ def discover(src, probe=None, probe_only=False):
                 for a_, A in arms.items():
                     if A.get("extras", {}).get("problems"):
                         errors.append(f"{a_}: {A['extras']['problems'][:2]}")
+                gates(arms, cfg, src)
             except Exception as err:                               # noqa: BLE001 -- recorded: B fails
-                errors.append(f"load: {err!r}")
+                errors.append(f"load and gates: {err!r}")
             try:
                 obs_lists(src)
             except Exception as err:                               # noqa: BLE001
@@ -2115,29 +2948,33 @@ def discover(src, probe=None, probe_only=False):
     for p_ in seen:
         if p_.startswith(root_):
             archive[p_] = dict(sha256=(_sha(p_) if os.path.isfile(p_) else None), size=(os.path.getsize(p_) if os.path.isfile(p_) else None))
-    return dict(archive=archive, seen=seen, modules=_repo_modules(), errors=errors, at=_now(), root=os.path.abspath(ROOT))
+    return dict(package=PACKAGE, archive=archive, seen=seen, modules=_repo_modules(), errors=errors, at=_now(), root=os.path.abspath(ROOT),
+                versions=all_env_versions(), units=[list(x) for x in UNIT_PATHS])
 
 
 def make_B_record(out, tests, closure_files, discovery, log=print, closure_check=None, start=None, power_rec=None, deviation=None):
-    """Stage B's record (the stage-path tests call it with a toy test result; stage B calls it with its closure guard and git check)."""
+    """Stage B's record. The closure check is required (the stage-path tests pass theirs; stage B passes its guard and git check)."""
+    if closure_check is None:
+        raise TypeError("make_B_record needs the closure check (W4b-2f: no default may stand for a missing check)")
     clos = sorted(set(os.path.abspath(f_) for f_ in closure_files) | set(discovery.get("modules") or []))
     cls = classify_opened(discovery.get("seen") or [], ROOT, clos)
     shas = {f_: (_sha(f_) if os.path.isfile(f_) else None) for f_ in clos}
-    cc = closure_check if closure_check is not None else dict(pass_=None, note="not checked: written outside stage B")
     why = []
     if not (tests or {}).get("all_pass"):
         why.append("the tests did not all pass")
-    if cc.get("pass_") is False:
-        why.append(f"the closure changed or is not clean: {cc.get('changed') or cc.get('dirty')}")
+    if closure_check.get("pass_") is not True:
+        why.append(f"the closure changed or is not clean: {closure_check.get('changed') or closure_check.get('dirty')}")
     if not cls["pass_"]:
         why.append(f"files opened outside the classes: {(cls['other'] + cls['repo_not_in_closure'])[:3]}")
     if discovery.get("errors"):
         why.append(f"the discovery's errors: {discovery['errors'][:2]}")
-    rec = dict(prereg=PREREG, stage="B", attempt=ATTEMPT, tests=tests, closure=dict(files=clos, sha=shas, check=cc), discovery=dict(archive=discovery["archive"],
-               classes={kk: v_ for kk, v_ in cls.items() if kk != "archive"}, modules=discovery.get("modules"), errors=discovery.get("errors"),
-               root=discovery.get("root"), seen_n=len(discovery.get("seen") or [])),
-               all_pass=not why, why=why, provenance=provenance(), start=start or _now(), end=_now(), power=power_rec, deviation=deviation,
-               outcome="complete")
+    rec = dict(tests=tests, closure=dict(files=clos, sha=shas, check=closure_check),
+               discovery=dict(archive=discovery["archive"], classes={kk: v_ for kk, v_ in cls.items() if kk != "archive"},
+                              modules=discovery.get("modules"), errors=discovery.get("errors"), root=discovery.get("root"),
+                              seen_n=len(discovery.get("seen") or [])),
+               environment=dict(versions=discovery.get("versions") or all_env_versions(), env_files_n=len(cls["env"])),
+               all_pass=not why, why=why, deviation=deviation)
+    _stamp(rec, "B", start, power_rec, time.perf_counter())
     _save(out, "B", rec)
     log(f"  B: all pass {rec['all_pass']}; {len(clos)} closure files; {len(discovery['archive'])} archive inputs; {why[:2]}")
     return rec
@@ -2148,7 +2985,7 @@ def stage_B(out, src, log=print, rec=None, start=None, power_rec=None, deviation
     import xml.etree.ElementTree as ET
     _refuse_existing(out, "B")
     os.makedirs(out, exist_ok=True)
-    dj = os.path.join(out, "W4b2p_B_discovery.json")
+    dj = os.path.join(out, "W4b2f_B_discovery.json")
     if os.path.exists(dj):
         raise Refuse(f"{dj} exists")
     env = dict(os.environ, W4B2P_DISCOVER="1")
@@ -2161,7 +2998,7 @@ def stage_B(out, src, log=print, rec=None, start=None, power_rec=None, deviation
     log(f"  B discovery: {len(D['archive'])} archive files, {len(D['modules'])} modules, {time.perf_counter() - t0:.0f} s")
     closure = sorted(set(D["modules"]) | {os.path.join(REPO, "network", t_) for t_ in TESTS} | {os.path.join(REPO, t_) for t_ in TEST_HELPERS}
                      | {os.path.join(REPO, d_) for d_ in DOCS})
-    xml = os.path.join(out, "W4b2p_B_tests_junit.xml")
+    xml = os.path.join(out, "W4b2f_B_tests_junit.xml")
 
     def run_tests():
         r_ = subprocess.run([sys.executable, "-m", "pytest", "-p", "no:cacheprovider", f"--junitxml={xml}"] + list(TESTS),
@@ -2186,6 +3023,7 @@ def stage_B(out, src, log=print, rec=None, start=None, power_rec=None, deviation
 
 def stage_G(out, src, log=print, rec=None, start=None, power_rec=None, deviation=None):
     _refuse_existing(out, "G")
+    t0 = time.perf_counter()
     B, shB = _require(out, "B", "G", "all_pass")
     _verify_B(B, "G")
     why = list(_verify_frozen())
@@ -2257,31 +3095,13 @@ def stage_G(out, src, log=print, rec=None, start=None, power_rec=None, deviation
                 why.append(f"differs from its historical hash (B5's manifest): {p_}")
         else:
             at_g.append(p_)
-    G = dict(prereg=PREREG, stage="G", attempt=ATTEMPT, pass_=not why, why=why[:40], n_why=len(why), hashes=now_all, historical=_counts(by), bound_at_G_only=at_g,
-             consumed={STAGE_JSON["B"]: shB}, provenance=provenance(), start=start or _now(), end=_now(), power=power_rec, outcome="complete")
-    _check_reads(rec, B, out, "G")
+    G = dict(pass_=not why, why=why[:40], n_why=len(why), hashes=now_all, historical=_counts(by), bound_at_G_only=at_g, consumed={STAGE_JSON["B"]: shB})
+    G["reads"] = _check_reads(rec, B, None, out, "G")
+    _stamp(G, "G", start, power_rec, t0, rec)
     _save(out, "G", G)
     log(f"  G: pass {G['pass_']}; {len(now_all)} inputs {dict(by)}; {len(at_g)} bound at G only; {why[:2]}")
     if not G["pass_"]:
         raise Fail(f"G fails: {why[:3]}")
-
-
-def _require_chain(out, stage, keys):
-    """The predecessor records, their pass flags and their digests, and the digests each recorded of the earlier ones."""
-    got, sha = {}, {}
-    for kk in keys:
-        got[kk], sha[kk] = _require(out, kk, stage, dict(B="all_pass", G="pass_").get(kk))
-    for kk in keys:
-        for jj in keys:
-            if jj != kk and STAGE_JSON[jj] in (got[kk].get("consumed") or {}):
-                ok, msg = _cross(got[kk], kk, out, jj)
-                if not ok:
-                    raise Refuse(f"{stage} refuses: {msg}")
-    _verify_B(got["B"], stage)
-    fz = _verify_frozen()
-    if fz:
-        raise Refuse(f"{stage} refuses: {fz[:2]}")
-    return got, sha
 
 
 def _z_record(Z):
@@ -2290,96 +3110,96 @@ def _z_record(Z):
 
 def stage_Z(out, src, log=print, rec=None, start=None, power_rec=None, deviation=None):
     _refuse_existing(out, "Z")
+    t0 = time.perf_counter()
     got, sha = _require_chain(out, "Z", ("B", "G"))
     cfg = config()
     arms = load(src, cfg)
     Z = gates(arms, cfg, src)
-    R_ = dict(prereg=PREREG, stage="Z", attempt=ATTEMPT, **_z_record(Z), consumed={STAGE_JSON[k_]: v_ for k_, v_ in sha.items()}, provenance=provenance(),
-              start=start or _now(), end=_now(), power=power_rec, outcome="complete")
-    _check_reads(rec, got["B"], out, "Z")
+    R_ = dict(**_z_record(Z), consumed={STAGE_JSON[k_]: v_ for k_, v_ in sha.items()})
+    R_["reads"] = _check_reads(rec, got["B"], got["G"], out, "Z")
+    _stamp(R_, "Z", start, power_rec, t0, rec)
     _save(out, "Z", R_)
     log(f"  Z: pass {Z['pass_']}; " + "; ".join(f"{a_} {'pass' if z_['pass_'] else z_['why'][:1]}" for a_, z_ in Z["arms"].items())
         + f"; halves read {Z['halves']['n_read']}")
+
+
+UNAVAILABLE = ["the host state at a generic common time inside a chunk (the arms' host steps differ); available exceptions: L_QH's 161 fine "
+               "boundaries (with u and c), the common C/H host step ends (host_common), and the readable halves",
+               "the supply split u/c inside a chunk, except at those exceptions",
+               "the host state between host step ends",
+               "the host's exchange source is uniform in a chunk at its accepted rate; where the cap binds the network's is not: the two are "
+               "compared under the booked convention (the halves' dX) and agree at the chunk end"]
 
 
 def stage_L(out, src, log=print, rec=None, start=None, power_rec=None, deviation=None):
     _refuse_existing(out, "L")
     if os.path.exists(os.path.join(out, ARRAYS)):
         raise Refuse(f"{ARRAYS} exists")
-    got, sha = _require_chain(out, "L", ("B", "G", "Z"))
     t0 = time.perf_counter()
+    got, sha = _require_chain(out, "L", ("B", "G", "Z"))
     cfg = config()
     arms = load(src, cfg)
     Z = gates(arms, cfg, src)
     if json.dumps(_z_record(Z), default=_jd, sort_keys=True) != json.dumps({kk: got["Z"][kk] for kk in ("arms", "pairs", "halves", "pass_")}, sort_keys=True):
         raise Refuse("L refuses: the gates recomputed in L differ from Z's record")
-    halves_rows = [half_reading(r_) for r_ in Z["halves_full"]]
-    comps, arrays, kidxs = {}, {}, {}
-    for nm, (x_, y_) in COMPARISONS.items():
-        AX, AY = arms[x_], arms[y_]
-        c_ = l2.read_comparison(nm, AX, AY, AX["Zbase"], AY["Zbase"], Z["pairs"][nm], cfg)
-        if c_["state"] == "read":
-            c_["windows_parent"] = c_.pop("windows")
-            c_["recomposition"] = {(kk if kk == "pass_" else f"{kk}_m3"): v_ for kk, v_ in c_["recomposition"].items()}
-            for b_ in c_["boundaries"]:
-                iX, iY = b_["p"] * AX["m"], b_["p"] * AY["m"]
-                T = l2.terms(l2.book(AX, iX), l2.book(AY, iY))
-                boundary_extras(b_, T, AX["M46"], AY["M46"], iX, iY)
-            if Z["arms"][x_]["z7"]["pass_"] and Z["arms"][y_]["z7"]["pass_"]:
-                part, arr, kidx = dense_reading(nm, AX, AY, cfg)
-                c_["dense"] = part
-                arrays.update(arr)
-                kidxs[nm] = kidx
-                if nm in LABELLED:
-                    c_["windows"] = windows_reading(nm, c_, arrays, kidx, half_rows=(halves_rows if nm == "L_HR" else None),
-                                                    fine=c_.get("fine"))
-                    c_["regime_summary"] = regime_summary(AX, AY, cfg)
-            else:
-                c_["dense"] = dict(state="incomplete (Z7)")
-        comps[nm] = c_
-        log(f"  L {nm}: {c_['state']}; dense {(c_.get('dense') or {}).get('state')}; {time.perf_counter() - t0:.0f} s")
+    rc = read_all_comparisons(arms, Z, cfg)
+    comps, arrays, kidxs = rc["comparisons"], rc["arrays"], rc["kidx"]
+    log(f"  L comparisons: {[(nm, c_['state'], (c_.get('dense') or {}).get('state')) for nm, c_ in comps.items()]}; {time.perf_counter() - t0:.0f} s")
     ob = obs_lists(src)
     with open(os.path.join(src, "W4b2u_review.json")) as f_:
         sup = json.load(f_)
     dep = l2.depth_check(ob)
     om = obs_map(ob, sup, comps, arms, cfg, dep["pass_"])
-    dm = dense_map(ob, sup, {nm: arrays for nm in kidxs}, kidxs, cfg)
+    dm = dense_map(ob, sup, {nm: arrays for nm in kidxs}, kidxs, cfg, states={nm: c_["state"] for nm, c_ in comps.items()})
     for nm in ("S_HC", "S_QH"):
         recs = (dm.get(nm) or {}).pop("_items", [])
         if recs:
             arrays[f"dense_map_{nm}"] = np.array([[str(x) for x in r_] for r_ in recs], dtype="U40")
-    hp, harr = host_paths(arms)
+    hp, hcom, harr = host_paths(arms)
     arrays.update(harr)
-    rc = arrays.get("L_RC_keys")
-    if rc is not None:
-        inner = (rc[:, 1] >= 1) & (rc[:, 1] <= N_CANON - 1)
-        rcm = max(float(np.abs(arrays[f"L_RC_{q}"][inner]).max()) for q in ("dV", "D", "e", "o")) if inner.any() else np.inf
-    else:
-        rcm = np.inf
+    arrays.update(m46_arrays(arms, cfg))
+    rcmax = np.inf
+    if "L_RC_keys" in arrays:
+        inner = (arrays["L_RC_keys"][:, 1] >= 1) & (arrays["L_RC_keys"][:, 1] <= N_CANON - 1)
+        rcmax = max(float(np.abs(arrays[f"L_RC_{q}"][inner]).max()) for q in ("dV", "D", "e", "o")) if inner.any() else np.inf
     residual = {a_: dict(signed_L=[float(LITRE * arms[a_]["host"]["Res"][p_ * arms[a_]["m"]]) for p_ in range(N_PARENT + 1)],
                          abs_L=[float(LITRE * arms[a_]["host"]["Resabs"][p_ * arms[a_]["m"]]) for p_ in range(N_PARENT + 1)]) for a_ in ARMS}
+    schema = {k_: dict(shape=list(v_.shape), dtype=str(v_.dtype), unit=array_unit(k_)[0], columns=array_unit(k_)[1]) for k_, v_ in arrays.items()}
+    nou = sorted(k_ for k_, v_ in schema.items() if v_["unit"] is None)
+    if nou:
+        raise Fail(f"L: arrays without a unit: {nou[:20]}")
     ap = os.path.join(out, ARRAYS)
-    L = dict(prereg=PREREG, stage="L", attempt=ATTEMPT, comparisons=comps, halves=dict(rows=halves_rows, n_read=sum(1 for r_ in halves_rows if r_["state"] == "read")),
-             obs=om, depth=dep, dense_map=dm, host_paths=hp, regime={a_: regime_arm(arms[a_]) for a_ in ARMS}, R=reproduction(comps),
-             residual=residual, rc_dense_max_L=float(LITRE * rcm), arrays=dict(path=ARRAYS, sha256=None, n=len(arrays)),
-             unavailable=["W at common times inside a chunk on L_HC, L_QH, L_RC and L_QC (each arm's host steps differ)",
-                          "the supply split u/c inside a chunk, except at L_HR's halves", "the host state between host step ends",
-                          "the host's exchange source is uniform in a chunk; where the cap binds the network's is not (they agree at the chunk end)"],
-             consumed={STAGE_JSON[k_]: v_ for k_, v_ in sha.items()}, provenance=provenance(), start=start or _now(), end=_now(), power=power_rec,
-             outcome="complete", wall_s=time.perf_counter() - t0)
-    L["units"] = UNITS
-    miss = _units_check(L, UNITS)
-    if miss:
-        raise Fail(f"L: numeric fields without a unit: {miss[:20]}")
-    _check_reads(rec, got["B"], out, "L")
+    L = dict(comparisons=comps, halves=dict(rows=rc["halves_rows"], n_read=sum(1 for r_ in rc["halves_rows"] if r_["state"] == "read")),
+             obs=om, depth=dep, dense_map=dm, host_paths=hp, host_common=hcom, regime={a_: regime_arm(arms[a_]) for a_ in ARMS},
+             R=reproduction(comps), T_c=t_c_output(arms), residual=residual, rc_dense_max_L=float(LITRE * rcmax),
+             arrays=dict(path=ARRAYS, sha256=None, n=len(arrays)), arrays_schema=schema, unavailable=UNAVAILABLE,
+             consumed={STAGE_JSON[k_]: v_ for k_, v_ in sha.items()})
+    L["reads"] = _check_reads(rec, got["B"], got["G"], out, "L")
+    _stamp(L, "L", start, power_rec, t0, rec)
     np.savez(ap, **arrays)                                         # §12-3: the arrays only after every check has passed
     L["arrays"]["sha256"] = _sha(ap)
     _save(out, "L", L)
     log(f"  L: written; R {L['R']['state']}; OBS {om['lists_match']}; dense {[(nm, dm[nm]['state']) for nm in dm]}")
 
 
+def _p_labels(L):
+    """W4b-2f §9-2: the P items' fill-water labels per comparison, grouped by the phase of their endpoint's parent boundary."""
+    ph_of = {24: "FW", 36: "filling", 48: "filling", 60: "outlet", 73: "after the storm", 76: "after the storm", 78: "after the storm",
+             80: "after the storm"}
+    out = {}
+    for nm in ("S_HC", "S_QH"):
+        o_ = (L.get("obs") or {}).get(nm) or {}
+        c_ = Counter()
+        for x in o_.get("items") or []:
+            if x.get("family") == "P":
+                c_[(ph_of.get(x.get("p"), "other"), x.get("label"))] += 1
+        out[nm] = {phn: _counts(Counter({lab: n for (ph, lab), n in c_.items() if ph == phn})) for phn in ("FW", "filling", "outlet", "after the storm")}
+    return out
+
+
 def stage_S(out, src, log=print, rec=None, start=None, power_rec=None, deviation=None):
     _refuse_existing(out, "S")
+    t0 = time.perf_counter()
     got, sha = {}, {}
     for kk in ("B", "G", "Z", "L"):
         got[kk], sha[kk] = _require(out, kk, "S")
@@ -2389,49 +3209,85 @@ def stage_S(out, src, log=print, rec=None, start=None, power_rec=None, deviation
         raise Refuse(f"S refuses: {fz[:2]}")
     bwhy = []
     for kk in ("G", "Z", "L"):
-        for jj in ("B", "G", "Z"):
-            if jj != kk and STAGE_JSON[jj] in (got[kk].get("consumed") or {}):
-                ok, msg = _cross(got[kk], kk, out, jj)
-                if not ok:
-                    bwhy.append(msg)
+        for jj in EDGES[kk]:
+            if STAGE_JSON[jj] not in (got[kk].get("consumed") or {}):
+                bwhy.append(f"a missing digest edge: {STAGE_JSON[kk]} holds no digest of {STAGE_JSON[jj]}")
+                continue
+            ok, msg = _cross(got[kk], kk, out, jj)
+            if not ok:
+                bwhy.append(msg)
     ap = os.path.join(out, (got["L"].get("arrays") or {}).get("path") or ARRAYS)
+    A = {}
     if not os.path.isfile(ap) or _sha(ap) != (got["L"].get("arrays") or {}).get("sha256"):
         bwhy.append(f"L's arrays {os.path.basename(ap)} do not match L's record")
+    else:
+        A = dict(np.load(ap, allow_pickle=False))
     with open(os.path.join(src, "W4b2u_review.json")) as f_:
         sup = json.load(f_)
     car = carried_fields(sup, got["L"])
-    inv = inventory_check(got["L"], got["Z"], car)
+    lists = obs_lists(src)
+    cfg = config()
+    con = contract_check(got["L"], got["Z"], car, A, lists, cfg) if A else dict(complete=False, missing=["O0: the arrays could not be opened"])
+    inv = dict(complete=con["complete"], missing=con["missing"])
     cl = decision_clauses(got["B"], got["G"], got["Z"], got["L"], inv, not bwhy, bwhy)
     dec = decide(cl)
-    pr = score_predictions(got["Z"], got["L"], cl, dec)
-    pw = {}
-    P = populations()
-    for nm in LABELLED:
-        c_ = got["L"]["comparisons"].get(nm) or {}
-        if c_.get("state") != "read" or (c_.get("dense") or {}).get("state") != "read":
-            continue
-        pw[nm] = {}
-        for phn, ph_ in P["phases"].items():
-            pw[nm][phn] = dict(boundaries={q: _counts(Counter(c_["boundaries"][b_]["carry"][q]["state"] for b_ in ph_["boundaries"])) for q in ("V", "Ex", "Out")},
-                               chunks={q: _counts(Counter((c_["dense"]["chunks"].get(str(p_)) or {}).get(q) for p_ in ph_["chunks"])) for q in ("V", "Ex", "Out")},
-                               supply=_counts(Counter((c_["boundaries"][b_].get("labels") or {}).get("supply") for b_ in ph_["boundaries"])),
-                               regime=_counts(Counter(c_["boundaries"][b_]["regime"]["label"] for b_ in ph_["boundaries"])))
-    quals = dict(windows={nm: {wn: dict(opposed_V=[s_ for s_, f_ in zip(w_["samples"], _win_fates(w_)) if f_ == "opposed"][:20])
-                                for wn, w_ in (got["L"]["comparisons"][nm].get("windows") or {}).items() if w_.get("state") == "read"}
-                          for nm in ("L_HC", "L_QH") if (got["L"]["comparisons"].get(nm) or {}).get("state") == "read"},
-                 L_QH_row8_at_74=((got["L"]["comparisons"].get("L_QH") or {}).get("boundaries") or [{}] * 81)[74].get("row_fates", {}).get("V", [None] * 19)[8],
-                 Z4={a_: got["Z"]["arms"][a_]["z4"]["pass_"] for a_ in ARMS}, R=got["L"]["R"]["state"], unavailable=got["L"]["unavailable"])
-    S = dict(prereg=PREREG, stage="S", attempt=ATTEMPT, decision=dict(dec, clauses={kk: v_ for kk, v_ in cl.items() if kk.startswith("E")}), predictions=pr,
-             inventory=inv, binding=dict(pass_=not bwhy, why=bwhy), carried=car, pathway=pw, qualifiers=quals,
-             consumed={STAGE_JSON[k_]: v_ for k_, v_ in sha.items()}, provenance=provenance(), start=start or _now(), end=_now(), power=power_rec,
-             outcome="complete")
-    S["units"] = UNITS
-    miss = _units_check(S, UNITS)
-    if miss:
-        raise Fail(f"S: numeric fields without a unit: {miss[:20]}")
-    _check_reads(rec, got["B"], out, "S")
+    r2res = dict(state="unread (no arrays)", n=0, by_comparison={}, by_family={}, where=[], findings=[], expected={})
+    if A:
+        try:
+            r2res = r2(got["L"], got["Z"], A)
+        except Exception as err:                                   # noqa: BLE001 -- R2 does not stop the decision (§3); Q2 then unscored
+            r2res = dict(state=f"unread ({err!r})", n=0, by_comparison={}, by_family={}, where=[], findings=[], expected={})
+    try:
+        with open(os.path.join(baseline_dir(), "W4b2p_summary.json")) as f_:
+            bclauses = ((json.load(f_).get("decision") or {}).get("clauses")) or {}
+    except Exception:                                              # noqa: BLE001 -- Q4's counts then unscored
+        bclauses = {}
+    pr = score_q(got["Z"], got["L"], cl, dec, r2res, con, bclauses)
+    def pathway():
+        P = populations()
+        pw = {}
+        for nm in LABELLED:
+            c_ = got["L"]["comparisons"].get(nm) or {}
+            if c_.get("state") != "read" or (c_.get("dense") or {}).get("state") != "read":
+                continue
+            pw[nm] = {}
+            hr = {r_["parent"]: r_ for r_ in got["L"]["halves"]["rows"]}
+            for phn, ph_ in P["phases"].items():
+                pw[nm][phn] = dict(boundaries={q: _counts(Counter(c_["boundaries"][b_]["carry"][q]["state"] for b_ in ph_["boundaries"])) for q in ("V", "Ex", "Out")},
+                                   chunks={q: _counts(Counter((c_["dense"]["chunks"].get(str(p_)) or {}).get(q) for p_ in ph_["chunks"])) for q in ("V", "Ex", "Out")},
+                                   fates={q: _counts(Counter(c_["boundaries"][b_]["fates"][q] for b_ in ph_["boundaries"])) for q in ("V", "Ex", "Out")},
+                                   supply=_counts(Counter((c_["boundaries"][b_].get("labels") or {}).get("supply") for b_ in ph_["boundaries"])),
+                                   regime=_counts(Counter(c_["boundaries"][b_]["regime"]["label"] for b_ in ph_["boundaries"])),
+                                   halves=dict(supply=_counts(Counter(((hr.get(p_) or {}).get("labels") or {}).get("supply") for p_ in ph_["chunks"])),
+                                               carry={q: _counts(Counter((((hr.get(p_) or {}).get("carry") or {}).get(q) or {}).get("state") for p_ in ph_["chunks"]))
+                                                      for q in ("V", "Ex", "Out")}),
+                                   P_labels=_p_labels(got["L"]))
+        return pw
+
+    def qualifiers():
+        quals = dict(windows={nm: {wn: dict(opposed_V=[s_ for s_, f_ in zip(w_["samples"], _win_fates(w_)) if f_ == "opposed"][:20])
+                                    for wn, w_ in (got["L"]["comparisons"][nm].get("windows") or {}).items() if w_.get("state") == "read" and w_.get("trajectory")}
+                              for nm in ("L_HC", "L_QH") if (got["L"]["comparisons"].get(nm) or {}).get("state") == "read"},
+                     Z4={a_: got["Z"]["arms"][a_]["z4"]["pass_"] for a_ in ARMS}, R=got["L"]["R"]["state"], unavailable=got["L"]["unavailable"],
+                     w4b2p=dict(summary_as_written=(r2res.get("decision") or {}).get("w4b2p_summary_as_written"), record="incomplete (E1), W4b-2p record §13.4"))
+        return quals
+
+    # descriptive outputs: on a malformed L (the contract then fails E1) they are recorded as unread, not raised
+    try:
+        pw = pathway()
+    except Exception as err:                                       # noqa: BLE001
+        pw = dict(state=f"unread ({err!r})")
+    try:
+        quals = qualifiers()
+    except Exception as err:                                       # noqa: BLE001
+        quals = dict(state=f"unread ({err!r})")
+    S = dict(decision=dict(dec, clauses={kk: v_ for kk, v_ in cl.items() if kk.startswith("E")}), predictions=pr, contract=con, inventory=inv,
+             binding=dict(pass_=not bwhy, why=bwhy), carried=car, pathway=pw, qualifiers=quals, R2=r2res,
+             consumed={STAGE_JSON[k_]: v_ for k_, v_ in sha.items()})
+    S["reads"] = _check_reads(rec, got["B"], got["G"], out, "S")
+    _stamp(S, "S", start, power_rec, t0, rec)
     _save(out, "S", S)
-    log(f"  S: {dec['row']}; failing {dec['failing']}; unread {dec['unread']}; missing {dec['missing'][:3]}")
+    log(f"  S: {dec['row']}; failing {dec['failing']}; unread {dec['unread']}; missing {dec['missing'][:3]}; R2 {r2res['state']}")
 
 
 def _win_fates(w_):
@@ -2439,23 +3295,31 @@ def _win_fates(w_):
     return [fate_state(dv / LITRE, d / LITRE, B_F) for dv, d in zip(tr["dV_L"], tr["D_L"])]
 
 
-# ==== the stage runner: the power rule, the read hook, the attempt records ======================================================================
-def _attempt(out, stage, outcome, why, start, tb=None):
+# ==== the stage runner: the power rule, the read hook, the attempt records (W4b-2f §9-11) ========================================
+def _attempt(out, stage, outcome, why, start, power_rec, tb=None):
     os.makedirs(out, exist_ok=True)
     p_ = os.path.join(out, f"{STAGE_JSON[stage]}_attempt_{time.strftime('%Y%m%dT%H%M%S')}_{os.getpid()}_{int(time.time() * 1e6) % 1000000}.json")
+    rec = dict(package=PACKAGE, attempt=ATTEMPT, stage=stage, outcome=outcome, why=[str(w_)[:2000] for w_ in why], start=start, end=_now(),
+               traceback=tb, power=power_rec, provenance=provenance(), units=[list(x) for x in UNIT_PATHS])
     with open(p_, "w") as f_:
-        json.dump(dict(stage=stage, attempt=ATTEMPT, outcome=outcome, why=list(why), start=start, end=_now(), traceback=tb, provenance=provenance()), f_, default=_jd)
+        json.dump(rec, f_, default=_jd)
     return p_
 
 
-def preflight(deviation=None):
-    pw = power()
+def _power_record():
+    try:
+        return power()
+    except Exception as err:                                       # noqa: BLE001 -- recorded: the power is unknown, the launch refuses
+        return dict(source=None, asserted=False, why=[f"the power could not be read: {err!r}"], error=repr(err))
+
+
+def preflight(pw, deviation=None):
     why = list(pw.get("why") or [])
     if pw.get("source") != "AC Power":
         why.append(f"power: the source is {pw.get('source')!r}, not 'AC Power'")
     if not pw.get("asserted"):
         why.append("power: no caffeinate assertion holds for this process")
-    bad = [w_ for w_ in why if w_.startswith("power")] or ([] if pw.get("source") else why)
+    bad = [w_ for w_ in why if w_.startswith("power")]
     if bad and not (deviation and "battery authorized" in deviation):
         raise Refuse("; ".join(bad))
     return pw
@@ -2463,18 +3327,19 @@ def preflight(deviation=None):
 
 def run_stage(stage, out, src, log=print, deviation=None):
     start = _now()
+    pw = _power_record()
     try:
-        pw = preflight(deviation)
+        preflight(pw, deviation)
         with recording() as rec:
             globals()[f"stage_{stage}"](out, src, log=log, rec=rec, start=start, power_rec=pw, deviation=deviation)
     except Fail as err:
-        _attempt(out, stage, "failure", [str(err)], start)
+        _attempt(out, stage, "failure", [str(err)], start, pw)
         raise
     except SystemExit as err:
-        _attempt(out, stage, "refusal", [str(err)], start)
+        _attempt(out, stage, "refusal", [str(err)], start, pw)
         raise
     except Exception as err:                                       # noqa: BLE001 -- recorded, then re-raised
-        _attempt(out, stage, "exception", [repr(err)], start, traceback.format_exc())
+        _attempt(out, stage, "exception", [repr(err)], start, pw, traceback.format_exc())
         raise
 
 

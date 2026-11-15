@@ -199,7 +199,18 @@ reads "supported", the next step is W4b-2p record §13.5 item 2: Arik's call on 
 
 ## 8. Deviations
 
-None yet.
+**8-1 (2026-11-14, a build note, logged before B; no rule changes).** Written during the build, before B:
+- **A test added to the matrix of §9-9:** `test_TI_F3_a_dry_run_on_the_real_archive_gives_every_field_and_array_a_unit_and_passes_the_binding`
+  (`test_w4b2f.py`). It runs a cold discovery and then G to S on the real archive into a temporary directory. It asserts only the stage
+  outcomes, the unit of every record field and array, the contract's completeness and the binding. It prints no reading, and it removes its
+  outputs. The reason: W4b-2p's attempts 1 and 2 failed their units check on fields that only the real archive has (W4b-2p prereg §12-3,
+  §12-4). The dry run computes S's decision before the registered S. The predictions (§4) and the rules were fixed before it, and its
+  outputs are not read.
+- **Test updates (§9-10):** `test_w4b2p.py`'s T20 checks E1's inventory with `contract_check` (O1–O16), because W4b-2p's
+  `inventory_check` read L's own flags and expected labelled dense readings on L_KQ and L_TQ (§9-3 (a)). That function is removed from the
+  driver; S never called it. The OBS fixture writes Python floats (TI-F2's type check found numpy floats in the fixture).
+- **Robustness in S (§9-1):** on a malformed L, R2's comparison, the pathway counts and the qualifiers are recorded as "unread (error)"
+  and do not stop S; the contract then fails E1. On a well-formed L they are computed as registered.
 
 ## 9. Amendments before the build (Codex's prereg review, 2026-11-14)
 
