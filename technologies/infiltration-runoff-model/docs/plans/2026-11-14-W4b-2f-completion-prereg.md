@@ -254,6 +254,39 @@ Attempt 2 runs in a fresh `~/parflow-runs/w4b2f/attempt2/` (`ATTEMPT = 2`) and d
 (committed) → the tests (committed, failing) → the code → B → G → Z → L → S → the record (a new section) → Codex's landed review → Arik's
 call.
 
+**8-3 (2026-11-15, after Codex's landed review of attempt 2; Arik's call "Attempt 3, generic design (Recommended)").** Attempt 2
+(`~/parflow-runs/w4b2f/attempt2/`) stays as written and historical; its completion is not established (record §12). Attempt 3 replaces
+the family-by-family checks with generic ones, so that no output family can be left out. **No scientific rule, population, threshold,
+floor, label, clause, precedence or prediction changes.**
+1. **E1, by recomputation:** S recomputes L's whole record and every array from the inputs that G binds (the same functions that L calls)
+   and compares every leaf with L's: numbers exactly (NaN with NaN), states and labels exactly, list lengths and identities exactly. The
+   fields of conduct (provenance, start, end, power, cost, reads, units, consumed, the arrays' digest and schema, the stage, the package,
+   the attempt, the outcome) are not leaves of the comparison. Each difference is named by its path and mapped to its output id of
+   §9-1. S also recomputes Z's gates and compares every leaf of Z's record. §9-1's identity checks (attempt 2's, §8-2 item 1) stay, as
+   the independent arithmetic. Added: every identity unique (boundaries by p, halves by parent, fine readings by j, items by key, samples
+   by key); the M46 offsets of an integer type; R2 and R checked for their registered parts and types.
+2. **R2, one generic comparison (§9-6):** every leaf of L's record, Z's record and every array, matched by identity over the union of
+   both records: list entries by their identity field (p, parent, j, key or id), the comparison arrays' rows by their canonical keys, the
+   dense mapping's rows by (p, j, observable, row), and vectors element by element (each element one value). A duplicate identity is a
+   finding. Tolerances by the leaf's unit (UNIT_PATHS, ARRAY_UNITS): L 1e-12, m³ 1e-15, d 1e-15, ratios 1e-12, the rest exactly. Not
+   compared: the fields of conduct (as item 1) and the explanatory text fields (`why`, `reason`, `note`, `source`, `error`), which carry
+   no value. One alias: W4b-2f attempt 1's `prop_m3d` for W4b-2p's `prop_m3/d`. The expected classes, each per leaf and checked against
+   the values: (a) a classification leaf of L_KQ or L_TQ absent in W4b-2f; (b) a fate where W4b-2p wrote "undefined (supply below the
+   floor)" and W4b-2f's state equals the registered rule (W4b-2p §4.2) applied to W4b-2f's own ΔQ, D and floor at that leaf, with
+   0 < |D| < the floor ("fed" or "opposed") or D = 0 ("undefined (no supply difference)"); (c) a share where W4b-2p wrote none and
+   W4b-2f's equals ΔQ / D within 1e-12, with 0 < |D| < the floor; (f) a leaf that W4b-2p did not write. A fate or share leaf whose ΔQ
+   and D cannot be found is unexpected.
+3. **Binding:** S's `consumed` holds the S → arrays edge; the unmapped environment-file lists are complete.
+4. **The tests (written before the code):** corruptions of sampled leaves in every section of L's record, of Z's record and of the arrays
+   each make E1 incomplete and R2 differ; the review's cases (a boundary row fate, a stored Z6 maximum, R's contents, None R2 fields,
+   fractional offsets; window extrema, increments and entries, a half's books and state, a duplicate identity, a wrong-sign fate, an
+   infinite share, two changed row values counted twice); S's edges; a nonzero residual prefix; the real reader's unread mapping states
+   carried to E1 and the scoring; the nonfinite variant of each required retained field.
+
+Attempt 3 runs in a fresh `~/parflow-runs/w4b2f/attempt3/` (`ATTEMPT = 3`) and does not read attempts 1 or 2. The order: this entry
+(committed) → the tests (committed, failing) → the code → B → G → Z → L → S → the record (a new section) → Codex's landed review → Arik's
+call.
+
 ## 9. Amendments before the build (Codex's prereg review, 2026-11-14)
 
 Codex reviewed this registration at `61cf74b` (`validation/sanity/W4b-2f_prereg_critical_review__2026-11-14.md`, untracked, sha256
