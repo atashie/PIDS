@@ -441,7 +441,10 @@ attempt 3's records.
   element, beside §9-1's identity checks of attempt 2, the unique identities, the integer offsets and the typed R and R2. S also
   recomputes Z's gates and compares Z's record. The binding passes, and S's record now holds the S → arrays edge.
 - **R2: "no unexpected difference"**, now one generic comparison of every leaf of L's record, Z's record and every array with W4b-2p's
-  attempt 3, matched by the registered identities, with unit tolerances and each expected class checked against W4b-2f's own values:
+  attempt 3, matched by the registered identities, with unit tolerances and each expected class checked against W4b-2f's own values.
+  *Review 2026-11-16 (attempt 3):* **not every array, and not every class:** R2 skips the comparison key arrays (a deleted `L_RC_keys` and float keys +0.5 passed),
+  has no identity for the common host step ends (a duplicate passed), gives OBS `d` and mm a 1e-12 tolerance (§9-6: `d` exactly), and
+  grants a NaN or nonnumeric fate aggregate as new (§14.2). E1 rejected each of these. The counts:
   - (a) the classification leaves of L_KQ and L_TQ: 303,396 leaves (each scalar one leaf; their books are no longer counted, item 3);
   - (b) the fate rule restored: 12,687 leaves (attempt 2's 12,676 fates, each now checked against the registered rule on W4b-2f's own
     ΔQ, D and floor, and 11 aggregate counts of fate states equal to W4b-2f's own counts);
@@ -488,5 +491,59 @@ attempt 3's records.
 
 ### 13.4 The next step (Arik's call)
 
+*Review 2026-11-16 (attempt 3):* superseded by §14.4.
+
 1. **Codex's landed review of attempt 3** (awaited by its sentinel file).
 2. Then Arik's call on a timing-intervention registration, with the carry list of §10.4 and W4b-2p record §13.5.
+
+## 14. Codex's landed review of attempt 3 (2026-11-16), integrated
+
+Review: `validation/sanity/W4b-2f_attempt3_critical_review__2026-11-16.md` (untracked; sha256
+`6e32a7101fda4b93d5637927ec3dde5f51d84b07641250cf26d7a57dcf2907a0`), on HEAD `4a0aa87`, read from disk at integration. Its
+recommendation: **"Do not accept"** as the completed registered package **yet**: attempt 3 repairs the E1 failures, reproduces the
+accounting and fixes the binding omissions; R2 still accepts missing or malformed identities and unsupported expected differences.
+Correct findings 1–3, then reconcile §13's completeness claims.
+
+### 14.1 What the review confirms
+
+- **E1 now covers L's substantive record and every array** against S's recomputation (`compute_L` from the loaded inputs, not from L's
+  stored values); on the archive the recomputation matches L and all 2,697 arrays, and the contract is complete. Every corruption that
+  the review tried, the attempt-2 probes and the new R2 cases, was rejected by E1. The independence is of L's stored payload, not of
+  L's definitions: an error shared by L and S would reproduce; §9-1's identity checks remain the separate arithmetic.
+- **The attempt-2 diagnostics** now pass at their intended checks (the L_QH boundary 63 row-5 fate, the Z6 maximum, R's contents, None
+  R2 fields, fractional offsets, the window extremum/increment/entry, a half's books and state, a duplicate boundary, (b) with the wrong
+  sign, (c) with an infinite share, two changed rows counted twice, the S → arrays edge, the complete unmapped lists).
+- **The accounting:** zero mismatches among all 16,605 labelled boundary fates (the review's independent arithmetic); all 2,697 arrays
+  equal attempt 2's; L's only substantive change is the restored L_KQ/L_TQ books; E3–E8 unchanged; Q1–Q6 reproduce.
+- **The counts reproduce:** (a) 294,492 array elements + 8,904 record leaves = 303,396; (b) 4,176 + 236 + 98 + 8,166 + 11 aggregates =
+  12,687; (f) 3,684,978 + 236,146 = 3,921,124. No class (c) difference exists (all 207 absent boundary shares at D = 0).
+- **§8-3's clarification is legitimate**, and the conduct evidence supports the sequence (prereg 2026-11-15 18:45:58, tests 18:47:58,
+  driver 2026-11-16 08:21:23, B 08:21:31, S end 09:43:27, record 09:44:22); every stage at `8901b58`, AC power, caffeinate `-s -i`;
+  all 14,688 input hashes, the 11 consumed edges, B's two digests, L's array digest, the 65 closure hashes and the six frozen review
+  documents match.
+
+### 14.2 The defects
+
+1. **[P2] R2 does not compare every array or enforce every identity:** the comparison key arrays are matched (cast to integers) but
+   never compared, so a deleted `L_RC_keys` or float keys +0.5 passed; `host_common.at` has no registered identity, so a duplicate
+   entry passed as new leaves. (E1 rejected all three.)
+2. **[P2] R2's tolerances and aggregate exceptions:** OBS `d` in m³ is compared within 1e-12 (§9-6: exactly), and mm within 1e-12
+   (§8-3: the rest exactly); a NaN or nonnumeric new fate aggregate is granted (f), because the rejection tests only
+   `|value − count| > tol`. (E1 rejected both.)
+3. **[P2] The tests:** S's edges are not deleted in a test; `host_common`'s corresponded `n` and `at` lack regression coverage in A4;
+   TI_F3 sets both unread states on a valid L rather than propagating each actual failed reader result through the inventory and the
+   scoring; the accepted mutations of items 1–2 need negative cases.
+4. **[P2] Record §13** overstated "every array" and "every expected class" for R2 (corrected above).
+
+### 14.3 The reading after the integration
+
+- **E1 is now complete for this archive's outputs** (the review's finding 5): the decision row's acceptance contract holds. **R2**, the
+  regression comparison that does not block the decision (§9-6), still has the gaps of items 1–2, and the tests the gaps of item 3. The
+  review keeps the completion "not yet accepted" until they are corrected.
+- **What stands:** the accounting of W4b-2p, recomputed and verified by four reviews, with every qualifier of §5, §6, §10.3, §12.3.
+
+### 14.4 The next step (Arik's call)
+
+The review's corrections are specific: R2's key arrays and composite identities, its exact tolerances and value-checked aggregates,
+and the named tests. The timing-intervention registration then carries §10.4's list (the review repeats it).
+
