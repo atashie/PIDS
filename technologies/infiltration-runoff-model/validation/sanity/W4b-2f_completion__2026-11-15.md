@@ -427,3 +427,66 @@ the test matrix; reconcile a newly bound result. Until then, the review keeps th
 call uncleared. My errors in attempt 2 that the review shows: I claimed "every output" and "every field" for checkers that I had written
 by output family, so each review has found the families I left out.
 
+
+## 13. Attempt 3 (prereg §8-3, on Arik's "Attempt 3, generic design (Recommended)")
+
+**Code:** prereg §8-3 `e973035` (with a dated clarification before B); tests `43ee601` (written before the code); driver `8901b58`.
+**Archive:** `~/parflow-runs/w4b2f/attempt3/` (fresh; attempt 3 does not read attempts 1 or 2). Every number in this section is read from
+attempt 3's records.
+
+### 13.1 The reading
+
+- **The registered row: "supported".** E1–E8 pass; no clause is unread; nothing is missing. E1 now compares L's whole record (the
+  fields of conduct apart) and every array with S's recomputation of L from the inputs that G binds, leaf by leaf and element by
+  element, beside §9-1's identity checks of attempt 2, the unique identities, the integer offsets and the typed R and R2. S also
+  recomputes Z's gates and compares Z's record. The binding passes, and S's record now holds the S → arrays edge.
+- **R2: "no unexpected difference"**, now one generic comparison of every leaf of L's record, Z's record and every array with W4b-2p's
+  attempt 3, matched by the registered identities, with unit tolerances and each expected class checked against W4b-2f's own values:
+  - (a) the classification leaves of L_KQ and L_TQ: 303,396 leaves (each scalar one leaf; their books are no longer counted, item 3);
+  - (b) the fate rule restored: 12,687 leaves (attempt 2's 12,676 fates, each now checked against the registered rule on W4b-2f's own
+    ΔQ, D and floor, and 11 aggregate counts of fate states equal to W4b-2f's own counts);
+  - (f) leaves that W4b-2p did not write: 3,921,124.
+  No class (c) leaf exists: W4b-2p wrote no share arrays, and its boundary shares are absent only where D = 0.
+- **The values:** E3–E8's counts equal attempts 1 and 2 and W4b-2p (E5's outlet chunks 9 of 13; E7's 10 of 13; E6's shares 0.62488,
+  0.52229, 0.53775; E8 0.0034945 L). All 2,697 arrays equal attempt 2's, element by element.
+- **One output restored:** L_KQ's and L_TQ's boundary books (the regime split's volumes and the capture split, 81 boundaries each)
+  are written again. Attempts 1 and 2 had dropped them with the classifications, beyond §9-3 (a); the generic R2 found it on the toy.
+  These are the only differences of L's record from attempt 2.
+- **The predictions:** Q1–Q6 all hit (76, 1, 1, 7, 1 and 26 clauses).
+- **The earlier rows stay:** W4b-2p "incomplete (E1)"; attempt 1 "incomplete (E1)"; attempt 2 "completion not established" (§12.3).
+- **What it is:** unchanged (§6, §10.3, §12.3): an accounting consistency, with the 9/13 outlet margin, correlated populations, phases
+  chosen after W4b-2l and weak sub-floor fates. Not an intervention result.
+
+### 13.2 Conduct
+
+| stage | start → end (2026-11-16) | result |
+|---|---|---|
+| B | 08:21:31 → 09:39:53 | the cold discovery (14,688 archive inputs, 54 modules); 356 tests passed (214 + 60 + 47 + 35), none failed or skipped; the closure (65 files) unchanged and clean |
+| G | 09:40:29 → 09:41:25 | pass: 14,688 inputs hashed; B's discovery and JUnit digests verified |
+| Z | 09:41:38 → 09:41:46 | pass on all six arms; 74 halves read |
+| L | 09:41:55 → 09:42:16 | written; R reproduces; the OBS lists match; both mappings read |
+| S | 09:42:28 → 09:43:27 | "supported"; R2 "no unexpected difference" |
+
+- `pmset -g batt` read "AC Power" before every launch; every stage ran under `caffeinate -s -i`; no closure file changed during B, and
+  nothing was committed between B and S.
+- **Costs** (wall time; bytes read as defined; peak memory): B 4,702 s, 18 MB, 0.08 GB; G 56 s, 1.28 GB, 0.44 GB; Z 7.7 s, 1.18 GB,
+  1.02 GB; L 21 s, 1.63 GB, 1.52 GB; S 59 s, 1.64 GB, 2.12 GB (the recomputation and the generic R2).
+- **The reads:** G 3, Z 2, L 3 and S 7 generated records at their exact paths; 65 closure files; the unmapped environment files listed in
+  full (327 to 904 per stage), all under `sys.prefix` or `sys.base_prefix`.
+
+### 13.3 §8-3's clarification before B, and my errors
+
+- **The clarification (logged before B, dated):** the generic R2 on the toy, against W4b-2p's landed driver, showed four things that the
+  family-by-family R2 of attempts 1 and 2 had not compared: (1) attempts 1 and 2 had dropped L_KQ's and L_TQ's boundary books, now
+  restored; (2) two fields that W4b-2f moved or redefined (`host_paths.common_C_H` → `host_common`; the window extrema's `max_abs_L` and
+  `at` → |`cumulative.value_L`| and `cumulative.at`), now compared by value; (3) the aggregates of fate states, expected only where each
+  equals W4b-2f's own count; (4) `unavailable`, explanatory text, not compared.
+- **My errors:** the regression of item (1) in attempts 1 and 2 (I removed the whole boundary extras for L_KQ and L_TQ, not only their
+  classifications); three test errors found by the tests before B (A4 skipped two sections, which B counts as a failure; A7 used
+  share arrays that W4b-2p never wrote; A2 found that the contract raised an exception on a malformed dense mapping, now a missing
+  output).
+
+### 13.4 The next step (Arik's call)
+
+1. **Codex's landed review of attempt 3** (awaited by its sentinel file).
+2. Then Arik's call on a timing-intervention registration, with the carry list of §10.4 and W4b-2p record §13.5.
