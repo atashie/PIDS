@@ -144,7 +144,7 @@ def src_l():
     return os.path.join(ROOT, "w4b2l")
 
 
-ATTEMPT = 2                                                        # W4b-2f §9-10: numbered from 1; attempt 2 after the landed review (§8-2)
+ATTEMPT = 3                                                        # W4b-2f §9-10: numbered from 1; attempt 3 after attempt 2's review (§8-3)
 
 
 def out_dir():
@@ -1475,10 +1475,14 @@ def read_all_comparisons(arms, Z, cfg):
             c_["windows_parent"] = c_.pop("windows")
             c_["recomposition"] = {(kk if kk == "pass_" else f"{kk}_m3"): v_ for kk, v_ in c_["recomposition"].items()}
             c_["recomposition"]["tol"] = TOL_REC                                    # O14: Z6's tolerance (W4b-2l's read_comparison)
+            for b_ in c_["boundaries"]:
+                iX, iY = b_["p"] * AX["m"], b_["p"] * AY["m"]
+                boundary_extras(b_, l2.terms(l2.book(AX, iX), l2.book(AY, iY)), AX["M46"], AY["M46"], iX, iY)
+                if not lab:                                        # §9-3 (a), §8-3: L_KQ and L_TQ keep their books, lose their classifications
+                    for kk in ("fates", "carry", "row_fates"):
+                        b_.pop(kk, None)
+                    b_["regime"].pop("label", None)
             if lab:
-                for b_ in c_["boundaries"]:
-                    iX, iY = b_["p"] * AX["m"], b_["p"] * AY["m"]
-                    boundary_extras(b_, l2.terms(l2.book(AX, iX), l2.book(AY, iY)), AX["M46"], AY["M46"], iX, iY)
                 if nm == "L_QH":
                     c_["fine"] = fine_readings(AX, AY)
             else:
@@ -1954,7 +1958,78 @@ def _states_of(A, nm):
     return st, rst
 
 
-def contract_check(L, Z, carried, A, lists, cfg, arms=None, E=None, pathway=None, R2=None, Zr=None):
+CONDUCT_KEYS = {"provenance", "start", "end", "power", "cost", "reads", "units", "consumed", "arrays", "arrays_schema", "stage", "package",
+                "attempt", "outcome", "prereg"}                     # W4b-2f §8-3 item 1: the fields of conduct, not leaves
+
+
+def _diffs(a, b, path, acc):
+    """Every leaf where two records differ: numbers exactly (NaN with NaN), all else exactly; list lengths and keys exactly. Counts all,
+    keeps the first 50 paths."""
+    if isinstance(a, dict) and isinstance(b, dict):
+        for kk in sorted(set(a) | set(b), key=str):
+            if kk not in a or kk not in b:
+                acc["n"] += 1
+                if len(acc["paths"]) < 50:
+                    acc["paths"].append(f"{path}.{kk}" if path else str(kk))
+                continue
+            _diffs(a[kk], b[kk], f"{path}.{kk}" if path else str(kk), acc)
+        return
+    if isinstance(a, list) and isinstance(b, list):
+        if len(a) != len(b):
+            acc["n"] += 1
+            if len(acc["paths"]) < 50:
+                acc["paths"].append(f"{path}: {len(a)} entries, not {len(b)}")
+            return
+        for n_, (x, y) in enumerate(zip(a, b)):
+            _diffs(x, y, f"{path}[{n_}]", acc)
+        return
+    same = (a == b) or (isinstance(a, float) and isinstance(b, float) and a != a and b != b)
+    if isinstance(a, bool) != isinstance(b, bool) or type(a) is not type(b) and not (isinstance(a, (int, float)) and isinstance(b, (int, float))):
+        same = False
+    if not same:
+        acc["n"] += 1
+        if len(acc["paths"]) < 50:
+            acc["paths"].append(path)
+
+
+def _oid(path):
+    """The output id of §9-1 for a path of L's record."""
+    seg = path.split(".")
+    top = seg[0].split("[")[0].split(":")[0]
+    if top == "comparisons":
+        sub = seg[2].split("[")[0].split(":")[0] if len(seg) > 2 else ""
+        return {"fine": "O8", "windows": "O5", "windows_parent": "O5", "regime_summary": "O15"}.get(sub, "O2")
+    return {"halves": "O9", "obs": "O10", "dense_map": "O11", "host_paths": "O6", "host_common": "O7", "T_c": "O13", "regime": "O15",
+            "R": "O16"}.get(top, "O2")
+
+
+def _oid_array(key):
+    if key.startswith("m46_"):
+        return "O1"
+    if key.startswith("host_common_"):
+        return "O7"
+    if key.startswith("host_"):
+        return "O6"
+    if key.startswith("dense_map_"):
+        return "O11"
+    if key.startswith("regime_"):
+        return "O15"
+    if "share" in key:
+        return "O3"
+    if any(w_ in key for w_ in ("fate", "carry", "label", "regime")):
+        return "O4"
+    return "O2"
+
+
+def _same_array(x, y):
+    if x.dtype.kind != y.dtype.kind or x.shape != y.shape:
+        return False
+    if x.dtype.kind == "f":
+        return bool(np.array_equal(x, y, equal_nan=True))
+    return bool(np.array_equal(x, y))
+
+
+def contract_check(L, Z, carried, A, lists, cfg, arms=None, E=None, pathway=None, R2=None, Zr=None, Lr=None, Ar=None):
     """O1-O16 of W4b-2f §9-1, written from its table (§8-2 item 1): every output recomputed or recounted, not read from L's own
     declarations. `A` is L's arrays as S opens them; `lists` the OBS lists recomputed by S; `arms` the arms loaded by S from the inputs
     that G binds (with the gates `Zr` recomputed on them), `E` the supplement's E, `pathway` S's pathway table and `R2` S's R2. Returns
@@ -1967,6 +2042,32 @@ def contract_check(L, Z, carried, A, lists, cfg, arms=None, E=None, pathway=None
             miss.append(msg)
     if arms is None or E is None or Zr is None:
         miss.append("O6-O9, O13, O15: the recounts need the loaded arms, their gates and E")
+    # §8-3 item 1: L's whole record and every array against S's recomputation from the bound inputs, leaf by leaf
+    if Lr is None or Ar is None:
+        miss.append("E1: S's recomputation of L is missing")
+    else:
+        acc = dict(n=0, paths=[])
+        _diffs(_norm({kk: v_ for kk, v_ in L.items() if kk not in CONDUCT_KEYS}), _norm(Lr), "", acc)
+        miss += [f"{_oid(p_)}: L differs from S's recomputation at {p_}" for p_ in acc["paths"]]
+        if acc["n"] > len(acc["paths"]):
+            miss.append(f"E1: {acc['n'] - len(acc['paths'])} more leaves of L differ from S's recomputation")
+        for k_ in sorted(set(A) | set(Ar)):
+            if k_ not in A or k_ not in Ar:
+                miss.append(f"{_oid_array(k_)}: the array {k_} is {'missing' if k_ not in A else 'not in the recomputation'}")
+            elif not _same_array(np.asarray(A[k_]), np.asarray(Ar[k_])):
+                miss.append(f"{_oid_array(k_)}: the array {k_} differs from S's recomputation")
+    cps = L.get("comparisons") or {}                                # §8-3 item 1: every identity unique
+    for nm, c_ in cps.items():
+        for fld, idf in (("boundaries", "p"), ("fine", "j"), ("increments", "p")):
+            ids = [x.get(idf) for x in c_.get(fld) or []]
+            need(len(ids) == len(set(map(str, ids))), f"O2: {nm}'s {fld} hold a duplicate identity")
+    hpar = [r_.get("parent") for r_ in (L.get("halves") or {}).get("rows") or []]
+    need(len(hpar) == len(set(hpar)), "O9: a duplicate half")
+    for nm in ("S_HC", "S_QH"):
+        ks = [json.dumps(x.get("key")) for x in ((L.get("obs") or {}).get(nm) or {}).get("items") or []]
+        need(len(ks) == len(set(ks)), f"O10: {nm}'s items hold a duplicate key")
+    at_ = [(x.get("p"), x.get("t_d")) for x in (L.get("host_common") or {}).get("at") or []]
+    need(len(at_) == len(set(at_)), "O7: a duplicate common host step end")
     nsub = cfg["nsub"]
     for arm in ARMS:                                                # O1
         m_ = M_ARM[arm]
@@ -1978,6 +2079,7 @@ def contract_check(L, Z, carried, A, lists, cfg, arms=None, E=None, pathway=None
             miss.append(f"O1: M46 arrays of {arm} missing ({[q for q, k_ in ks.items() if k_ not in A][:3]})")
             continue
         X = {q: A[k_] for q, k_ in ks.items()}
+        need(np.asarray(X["off"]).dtype.kind in "iu", f"O1: {arm}'s chunk offsets are not of an integer type")   # §8-3 item 1
         shp = (X["t"].shape == (n_s,) and X["off"].shape == (n_ch + 1,) and X["eps_step"].shape == (n_s - n_ch, N_ROWS)
                and all(X[q].shape == (n_s, N_ROWS) for q in ("eps_prefix", "Excap", "Exunc", "Ex")))
         if not shp:
@@ -2177,8 +2279,11 @@ def contract_check(L, Z, carried, A, lists, cfg, arms=None, E=None, pathway=None
         k_ = f"dense_map_{nm}"
         if d_.get("state") == "read" and k_ in A:
             it = A[k_]
-            got = sorted((int(r_[0]), int(r_[1]), r_[2].split(" ")[0], (r_[2].split(" ")[1] if int(r_[3]) < 0 else r_[3])) for r_ in it)
-            need(len(got) == len(wd) == d_.get("n_items") == d_.get("n_mapped") + d_.get("n_unmapped") and
+            try:
+                got = sorted((int(r_[0]), int(r_[1]), r_[2].split(" ")[0], (r_[2].split(" ")[1] if int(r_[3]) < 0 else r_[3])) for r_ in it)
+            except (ValueError, IndexError):                       # a malformed record is a missing output, not an exception
+                got = None
+            need(got is not None and len(got) == len(wd) == d_.get("n_items") == d_.get("n_mapped") + d_.get("n_unmapped") and
                  sorted((a_, b_, c_, str(e_)) for a_, b_, c_, e_ in got) == wd and len(set(got)) == len(got), f"O11: the dense mapping {nm}")
         else:
             miss.append(f"O11: the dense mapping {nm} ({d_.get('state')})")
@@ -2247,8 +2352,12 @@ def contract_check(L, Z, carried, A, lists, cfg, arms=None, E=None, pathway=None
             need(reproduction(comps)["state"] == Rr["state"], "O16: R's state differs from its recount")
         except Exception as err:                                   # noqa: BLE001
             miss.append(f"O16: R cannot be recounted ({err!r})")
-    need(isinstance(R2, dict) and all(k_ in R2 for k_ in ("state", "n", "by_comparison", "by_family", "findings", "n_findings", "expected")),
-         "O16: R2 is missing or incomplete")
+    typed = dict(state=str, n=int, by_comparison=dict, by_family=dict, findings=list, n_findings=int, expected=dict)
+    need(isinstance(R2, dict) and all(isinstance(R2.get(k_), t_) and not isinstance(R2.get(k_), bool) for k_, t_ in typed.items())
+         and all(isinstance((v_ or {}).get("n"), int) for v_ in (R2.get("by_comparison") or {}).values())
+         and all(isinstance(v_, int) for v_ in (R2.get("expected") or {}).values()), "O16: R2 is missing, incomplete or not of its registered types")
+    need(isinstance(Rr, dict) and isinstance(Rr.get("state"), str) and isinstance(Rr.get("by_comparison"), dict) and isinstance(Rr.get("where", []), list),
+         "O16: R's parts are not of their registered types")
     for a_ in ARMS:
         if a_ not in (carried.get("events") or {}):
             miss.append(f"carried: events {a_}")
@@ -2268,14 +2377,181 @@ R2_EXCLUDED = {"provenance", "start", "end", "power", "outcome", "attempt", "pac
                "arrays", "arrays_schema", "tests", "deviation", "why", "n_why"}
 
 
+R2_TEXT = {"why", "reason", "note", "source", "error", "unavailable"} # explanatory text fields: no value (§8-3 item 2, clarified)
+R2_IDS = {"comparisons.*.boundaries": "p", "comparisons.*.fine": "j", "comparisons.*.increments": "p", "comparisons.*.windows_parent.*.trajectory": "p",
+          "halves.rows": "parent", "obs.*.items": "key", "obs.*.unmapped": "key", "host_paths.*.n_steps": "p"}   # §8-3 item 2: the identities
+CLS_SEG = ("fates", "carry", "row_fates", "regime.label", "labels", "label", "fate", "chunks", "labels_tot", "fates_tot")   # (a), §8-3
+
+
+def _flatten(x, ipath, ppath, out, dups, top=True):
+    """Every leaf of a record by its identity path: list entries by their identity field (p, parent, j, key, id), vectors element by
+    element. `ppath` is the units pattern (UNIT_PATHS's syntax). Duplicate identities are listed."""
+    if isinstance(x, dict):
+        for kk, v_ in x.items():
+            if kk in R2_TEXT or (top and (kk in CONDUCT_KEYS or kk == "wall_s")):   # §9-6: wall times excluded
+                continue
+            k_ = str(kk).replace(".", "_")
+            _flatten(v_, f"{ipath}.{kk}" if ipath else str(kk), f"{ppath}.{k_}" if ppath else k_, out, dups, False)
+        return
+    if isinstance(x, list):
+        if x and all(isinstance(e_, dict) for e_ in x):
+            import fnmatch
+            f_ = next((fv for pat, fv in R2_IDS.items() if fnmatch.fnmatchcase(ppath, pat)), None)
+            if f_ is not None and not all(f_ in e_ for e_ in x):
+                f_ = None
+            seen = set()
+            for n_, e_ in enumerate(x):
+                idv = (json.dumps(e_[f_], default=_jd) if f_ else str(n_))
+                lab = f"{ipath}[{f_}={idv}]" if f_ else f"{ipath}[{n_}]"
+                if lab in seen:
+                    dups.append(lab)
+                    continue
+                seen.add(lab)
+                _flatten(e_, lab, f"{ppath}[]", out, dups, False)
+            return
+        for n_, e_ in enumerate(x):                                # vectors (and nested vectors) of scalars: each element one value
+            if isinstance(e_, (dict, list)):
+                _flatten(e_, f"{ipath}[{n_}]", ppath, out, dups, False)
+            else:
+                out[f"{ipath}[{n_}]"] = (e_, ppath)
+        return
+    out[ipath] = (x, ppath)
+
+
+def _tol_of(unit):
+    u_ = str(unit or "")
+    if u_.startswith("L") or u_.startswith("ratio") or u_.startswith("mm") or u_.startswith("the item"):
+        return 1e-12
+    if u_.startswith("m3") or u_.startswith("d") and not u_.startswith("dimensionless"):
+        return 1e-15
+    return None
+
+
+def _num(v_):
+    return isinstance(v_, (int, float)) and not isinstance(v_, bool)
+
+
+def _eq(a, b, tol):
+    if _num(a) and _num(b):
+        if a != a and b != b:
+            return True
+        return (a == b) if tol is None else abs(float(a) - float(b)) <= tol
+    return l2._norm(a) == l2._norm(b)
+
+
+def _node(rec, ipath):
+    """The record node whose identity path is the prefix `ipath` (the inverse of _flatten, for the fate and share contexts)."""
+    x = rec
+    for seg in re.findall(r"[^.\[\]]+|\[[^\]]*\]", ipath):
+        if seg.startswith("["):
+            body = seg[1:-1]
+            if "=" in body and isinstance(x, list):
+                f_, v_ = body.split("=", 1)
+                x = next((e_ for e_ in x if json.dumps(e_.get(f_), default=_jd) == v_), None)
+            elif isinstance(x, list):
+                x = x[int(body)] if int(body) < len(x) else None
+            else:
+                return None
+        else:
+            x = x.get(seg) if isinstance(x, dict) else None
+        if x is None:
+            return None
+    return x
+
+
+def _context(L, ipath):
+    """W4b-2f's own (dQ, D, floor) in m3 for a fate or share leaf of L's record; None where the leaf has no registered context."""
+    m = re.match(r"^(.*)\.(fates|carry)\.(V|Ex|Out)(\.share)?$", ipath)
+    if m:
+        node = _node(L, m.group(1))
+        tot = (node or {}).get("tot") if isinstance(node, dict) else None
+        if not isinstance(tot, dict):
+            return None
+        dq = dict(V=tot.get("dV"), Ex=tot.get("dEx"), Out=tot.get("dOut"))[m.group(3)]
+        D = tot.get("D")
+        return None if dq is None or D is None else (float(dq) / LITRE, float(D) / LITRE, B_F)
+    m = re.match(r"^(.*)\.row_fates\.(V|Ex)\[(\d+)\]$", ipath)
+    if m:
+        node = _node(L, m.group(1))
+        vals = (((node or {}).get("rows") or {}).get("values") or {}) if isinstance(node, dict) else {}
+        r_ = int(m.group(3))
+        try:
+            dq = vals["dV"][r_] if m.group(2) == "V" else -vals["e"][r_]
+            return float(dq) / LITRE, float(vals["D"][r_]) / LITRE, B_R
+        except (KeyError, IndexError, TypeError):
+            return None
+    m = re.match(r"^obs\.(S_HC|S_QH)\.items\[key=(.*)\]\.fate$", ipath)
+    if m:
+        it = next((x for x in ((L.get("obs") or {}).get(m.group(1)) or {}).get("items") or [] if json.dumps(x.get("key"), default=_jd) == m.group(2)), None)
+        lc = dict(S_HC="L_HC", S_QH="L_QH")[m.group(1)]
+        if not isinstance(it, dict) or "p" not in it:
+            return None
+        b_ = _node(L, f"comparisons.{lc}.boundaries[p={json.dumps(it['p'])}]")
+        if not isinstance(b_, dict):
+            return None
+        row = it.get("row") if it.get("level") == "row" else None
+        if it.get("family") in ("V_F", "depth_mm"):                 # V's fate at the boundary (W4b-2p §13-4)
+            return _context(L, f"comparisons.{lc}.boundaries[p={json.dumps(it['p'])}]" + (f".row_fates.V[{int(row)}]" if row is not None else ".fates.V"))
+        D = (b_["rows"]["values"]["D"][int(row)] if row is not None else b_["tot"]["D"]) / LITRE
+        return float(it["d"]), float(D), (B_R if row is not None else B_F)
+    return None
+
+
+def _array_ctx(A, nm, q):
+    """(dQ, D, floor) arrays for a comparison's fate or share array (rows or totals)."""
+    try:
+        if q.startswith("rows_"):
+            Dr = A[f"{nm}_rows_ddel"] + A[f"{nm}_rows_l"]
+            dq = A[f"{nm}_rows_dV"] if q.endswith("_V") else -A[f"{nm}_rows_e"]
+            return dq, Dr, B_R
+        dq = dict(V=A[f"{nm}_dV"], Ex=-A[f"{nm}_e"], Out=-A[f"{nm}_o"])[q.split("_")[-1]]
+        return dq, A[f"{nm}_D"], B_F
+    except KeyError:
+        return None
+
+
+def _b_ok(ours, theirs, dq, D, floor):
+    """(b): W4b-2p's below-floor state, and W4b-2f's equal to the registered rule on W4b-2f's own values."""
+    if theirs != BELOW_OLD or dq is None or D is None:
+        return False
+    if not ((0.0 < abs(D) < floor) or D == 0.0):
+        return False
+    return ours == fate_state(dq, D, floor)
+
+
+def _c_ok(ours, theirs, dq, D, floor):
+    """(c): W4b-2p wrote no share, and W4b-2f's equals dQ / D within 1e-12, with 0 < |D| < the floor."""
+    none_t = theirs is None or (isinstance(theirs, float) and theirs != theirs)
+    if not none_t or dq is None or D is None or not (0.0 < abs(D) < floor) or not _num(ours) or not np.isfinite(ours):
+        return False
+    return abs(float(ours) - dq / D) <= 1e-12
+
+
+R2_MOVED = (("host_paths.common_C_H.", "host_common."),)            # W4b-2p's place -> W4b-2f's (§8-3 clarified)
+
+
+def _agg_expected(L, A, ip):
+    """§8-3 clarified: an aggregate of fate states -- W4b-2f's own count (or share) for the leaf, from its own states; None otherwise."""
+    m = re.match(r"^comparisons\.(\w+)\.dense\.fates_tot\.(V|Ex|Out)\.(.+)$", ip)
+    if m and f"{m.group(1)}_fate_{m.group(2)}" in A:
+        return int(np.sum(A[f"{m.group(1)}_fate_{m.group(2)}"] == m.group(3)))
+    m = re.match(r"^obs\.(S_HC|S_QH)\.by_fate\.(.+)$", ip)
+    if m:
+        return sum(1 for x in ((L.get("obs") or {}).get(m.group(1)) or {}).get("items") or [] if str(x.get("fate")) == m.group(2))
+    m = re.match(r"^dense_map\.(S_HC|S_QH)\.by_fate\.(.+)$", ip)
+    if m and f"dense_map_{m.group(1)}" in A:
+        return int(np.sum(A[f"dense_map_{m.group(1)}"][:, 5] == m.group(2)))
+    m = re.match(r"^dense_map\.(S_HC|S_QH)\.fed_share$", ip)
+    if m and f"dense_map_{m.group(1)}" in A:
+        n_ = ((L.get("dense_map") or {}).get(m.group(1)) or {}).get("n_items") or 0
+        return (int(np.sum(A[f"dense_map_{m.group(1)}"][:, 5] == "fed")) / n_) if n_ else None
+    return None
+
+
 def r2(L, Z, A, bdir=None):
-    """W4b-2f §9-6 with §8-2 item 3: this package's values against W4b-2p's attempt 3, by stable identity over the union of both
-    records' identities (a deleted boundary, half, item, array or gate is a difference), with dimension-specific tolerances: L 1e-12,
-    m3 1e-15, d 1e-15, ratios 1e-12, states and labels exactly. A difference is expected only per value and only in the classes of
-    §9-3: (a) L_KQ's and L_TQ's classifications absent; (b) a fate where W4b-2p wrote "undefined (supply below the floor)", W4b-2f
-    writes "fed" or "opposed" and 0 < |D| < the floor; (c) a share where W4b-2p wrote none (NaN), W4b-2f writes one and
-    0 < |D| < the floor; (f) a new output. Every other difference is unexpected. A baseline field that W4b-2f does not write is a
-    finding. Counts are complete; only the display is truncated."""
+    """W4b-2f §9-6 with §8-3 item 2: one generic comparison of every leaf of L's record, Z's record and every array with W4b-2p's attempt
+    3, matched by identity over the union of both; tolerances by the leaf's unit; the expected classes per leaf, checked against
+    W4b-2f's own values; a duplicate identity and a baseline field not written by W4b-2f are findings."""
     bdir = bdir or baseline_dir()
     try:
         with open(os.path.join(bdir, "W4b2p_L.json")) as f_:
@@ -2290,284 +2566,168 @@ def r2(L, Z, A, bdir=None):
     where, findings, by_c, by_f, expected = [], [], Counter(), Counter(), Counter()
     EA, EB, EC, EF = R2_EXPECTED[0], R2_EXPECTED[1], R2_EXPECTED[2], R2_EXPECTED[5]
 
-    def diff(comp, fam, ident, ours, theirs, tol=None):
-        if tol is None:
-            same = l2._norm(ours) == l2._norm(theirs)
-        else:
-            try:
-                o_, t_ = np.asarray(ours, float), np.asarray(theirs, float)
-                same = o_.shape == t_.shape and bool(np.all((np.abs(o_ - t_) <= tol) | (np.isnan(o_) & np.isnan(t_))))
-            except (TypeError, ValueError):
-                same = l2._norm(ours) == l2._norm(theirs)
-        if not same:
-            by_c[comp] += 1
-            by_f[fam] += 1
-            if len(where) < 20:
-                where.append(dict(comparison=comp, family=fam, id=str(ident)[:80]))
+    def unexp(comp, fam, ident):
+        by_c[comp] += 1
+        by_f[fam] += 1
+        if len(where) < 20:
+            where.append(dict(comparison=comp, family=fam, id=str(ident)[:120]))
 
-    def fate(comp, fam, ident, ours, theirs, D, floor):
-        """(b), per value; D and the floor in m3."""
-        if ours == theirs:
-            return
-        if theirs == BELOW_OLD and ours in ("fed", "opposed") and D is not None and 0.0 < abs(float(D)) < floor:
-            expected[EB] += 1
-        elif theirs == BELOW_OLD and ours == "undefined (no supply difference)" and D is not None and float(D) == 0.0:
-            expected[EB] += 1                                      # W4b-2p §4.2's name at D = 0 (§8-2 item 3, clarified before B)
-        else:
-            diff(comp, fam, ident, ours, theirs)
+    def cls_of_KQ(ipath):
+        return re.match(r"^comparisons\.(L_KQ|L_TQ)\.", ipath) is not None and any(f".{w_}" in ipath for w_ in CLS_SEG)
 
-    def share(comp, fam, ident, ours, theirs, D, floor):
-        """(c), per value; NaN or None is 'none written'."""
-        none_t = theirs is None or (isinstance(theirs, float) and theirs != theirs)
-        none_o = ours is None or (isinstance(ours, float) and ours != ours)
-        if none_t and not none_o and D is not None and 0.0 < abs(float(D)) < floor:
-            expected[EC] += 1
-        else:
-            diff(comp, fam, ident, ours, theirs, 1e-12)
-
-    def fields_of(comp, ident, ours, theirs):
-        for kk in set(theirs) - set(ours) - R2_EXCLUDED:
-            findings.append(dict(comparison=comp, id=f"{ident}.{kk}", why="a baseline field not written by W4b-2f"))
-    fields_of("L", "L", L, BL)
-    oc_all, tc_all = L.get("comparisons") or {}, BL.get("comparisons") or {}
-    for nm in sorted(set(oc_all) | set(tc_all)):                  # the parent boundaries, every comparison
-        ours, theirs = oc_all.get(nm) or {}, tc_all.get(nm) or {}
-        if not ours or not theirs:
-            diff(nm, "comparisons", nm, bool(ours), bool(theirs))
-            continue
-        ob = {b_["p"]: b_ for b_ in ours.get("boundaries") or []}
-        tb = {b_["p"]: b_ for b_ in theirs.get("boundaries") or []}
-        lab = nm in LABELLED
-        for p_ in sorted(set(ob) | set(tb)):
-            b_, t_ = ob.get(p_), tb.get(p_)
-            if b_ is None or t_ is None:
-                diff(nm, "boundaries", p_, b_ is not None, t_ is not None)
-                continue
-            cls_keys = {"fates", "carry", "row_fates", "regime", "capture_split", "ratios"}
-            if not lab:                                            # (a): the classifications that L_KQ and L_TQ lose, per value
-                for k_ in (set(t_) - set(b_)) & cls_keys:
-                    v_ = t_[k_]
-                    expected[EA] += sum(len(x) if isinstance(x, list) else 1 for x in v_.values()) if isinstance(v_, dict) else 1
-                fields_of(nm, f"p{p_}", b_, {k_: v_ for k_, v_ in t_.items() if k_ not in cls_keys})
-            else:
-                fields_of(nm, f"p{p_}", b_, t_)
-                expected[EF] += len((set(b_) - set(t_)) & cls_keys)
-            for kk in l2._KEYS:
-                diff(nm, "terms", (p_, kk), (b_.get("tot") or {}).get(kk), (t_.get("tot") or {}).get(kk), 1e-12)
-            for kk in sorted(set((b_.get("rows") or {}).get("values") or {}) | set((t_.get("rows") or {}).get("values") or {})):
-                diff(nm, "row terms", (p_, kk), b_["rows"]["values"].get(kk), t_["rows"]["values"].get(kk), 1e-12)
-            if not lab:
-                continue
-            D = float(b_["tot"]["D"]) / LITRE
-            diff(nm, "labels", p_, b_.get("labels"), t_.get("labels"))
-            diff(nm, "row labels", p_, (b_.get("rows") or {}).get("labels"), (t_.get("rows") or {}).get("labels"))
-            for q in ("V", "Ex", "Out"):
-                if "carry" in t_:
-                    bc, tcq = (b_.get("carry") or {}).get(q) or {}, (t_.get("carry") or {}).get(q) or {}
-                    diff(nm, "carry", (p_, q), bc.get("state"), tcq.get("state"))
-                    share(nm, "shares", (p_, q), bc.get("share"), tcq.get("share"), D, B_F)
-                if "fates" in t_:
-                    fate(nm, "fates", (p_, q), (b_.get("fates") or {}).get(q), (t_.get("fates") or {}).get(q), D, B_F)
-            Dr = [float(x) / LITRE for x in ((b_.get("rows") or {}).get("values") or {}).get("D") or []]
-            for q in sorted(set((b_.get("row_fates") or {})) | set((t_.get("row_fates") or {}))):
-                ro, rt = (b_.get("row_fates") or {}).get(q) or [], (t_.get("row_fates") or {}).get(q) or []
-                if len(ro) != len(rt):
-                    diff(nm, "row fates", (p_, q), ro, rt)
-                    continue
-                for r_, (x, y) in enumerate(zip(ro, rt)):
-                    fate(nm, "row fates", (p_, q, r_), x, y, Dr[r_] if r_ < len(Dr) else None, B_R)
-            if "regime" in t_:
-                diff(nm, "regime", p_, [(b_.get("regime") or {}).get(k_) for k_ in ("dcap_L", "dunc_L")],
-                     [(t_.get("regime") or {}).get(k_) for k_ in ("dcap_L", "dunc_L")], 1e-12)
-                diff(nm, "regime labels", p_, (b_.get("regime") or {}).get("label"), (t_.get("regime") or {}).get("label"))
-            if "capture_split" in t_:
-                for k_ in sorted(set(b_.get("capture_split") or {}) | set(t_.get("capture_split") or {})):
-                    diff(nm, "capture split", (p_, k_), (b_.get("capture_split") or {}).get(k_), (t_.get("capture_split") or {}).get(k_), 1e-12)
-        if lab:
-            oc, tcn = (ours.get("dense") or {}).get("chunks") or {}, (theirs.get("dense") or {}).get("chunks") or {}
-            for kk in sorted(set(oc) | set(tcn)):
-                for q in ("V", "Ex", "Out"):
-                    diff(nm, "chunk states", (kk, q), (oc.get(kk) or {}).get(q), (tcn.get(kk) or {}).get(q))
-            for key in ("windows", "windows_parent"):              # the W4b-2p fields of every window
-                ow, tw = ours.get(key) or {}, theirs.get(key) or {}
-                for wn in sorted(set(ow) | set(tw)):
-                    w_, v_ = ow.get(wn), tw.get(wn)
-                    if w_ is None or v_ is None:
-                        diff(nm, key, wn, w_ is not None, v_ is not None)
-                        continue
-                    tr_o, tr_t = w_.get("trajectory"), v_.get("trajectory")
-                    if isinstance(tr_t, dict):
-                        for q in tr_t:
-                            if not isinstance(tr_o, dict) or q not in tr_o:
-                                findings.append(dict(comparison=nm, id=f"{key}.{wn}.trajectory.{q}", why="a baseline field not written by W4b-2f"))
-                                continue
-                            diff(nm, key, (wn, q), tr_o[q], tr_t[q], 1e-12)
-                    elif tr_t is not None:
-                        diff(nm, key, (wn, "trajectory"), _norm(tr_o), _norm(tr_t))
-        # the dense arrays, by canonical key
-        ko, kt = f"{nm}_keys", f"{nm}_keys"
-        if ko not in A or kt not in BA.files:
-            diff(nm, "dense keys", nm, ko in A, kt in BA.files)
-            continue
-        io = {tuple(int(x) for x in k_): i_ for i_, k_ in enumerate(A[ko])}
-        it = {tuple(int(x) for x in k_): i_ for i_, k_ in enumerate(BA[kt])}
-        common = sorted(set(io) & set(it))
-        for k_ in sorted(set(io) ^ set(it)):
-            diff(nm, "dense keys", k_, k_ in io, k_ in it)
-        a_idx, b_idx = np.array([io[k_] for k_ in common], int), np.array([it[k_] for k_ in common], int)
-        Dd = A[f"{nm}_D"][a_idx] if f"{nm}_D" in A else None
-        Drr = (A[f"{nm}_rows_ddel"] + A[f"{nm}_rows_l"])[a_idx] if f"{nm}_rows_ddel" in A and f"{nm}_rows_l" in A else None
-        for k_ in sorted(x for x in set(BA.files) | set(A) if x.startswith(nm + "_") and x != ko):
-            cls_ = any(w_ in k_ for w_ in ("fate", "carry", "label", "share", "regime"))
-            if k_ not in A:
-                if not lab and cls_:
-                    expected[EA] += int(BA[k_].size)
+    for rec_o, rec_t, nmr in ((L, BL, "L"), (Z, BZ, "Z")):
+        fo, ft, do, dt = {}, {}, [], []
+        _flatten(rec_o, "", "", fo, do)
+        _flatten(rec_t, "", "", ft, dt)
+        for d_ in do:
+            findings.append(dict(comparison=nmr, id=d_, why="a duplicate identity in W4b-2f's record"))
+        for d_ in dt:
+            findings.append(dict(comparison=nmr, id=d_, why="a duplicate identity in W4b-2p's record"))
+        moved = set()
+        for ip, (vt, pp) in ft.items():
+            ip_o, tf = ip, None
+            if ip not in fo:
+                for old, newk in R2_ALIAS.items():
+                    if ip.endswith("." + old) and ip[:-len(old)] + newk in fo:
+                        ip_o = ip[:-len(old)] + newk
+                for old, newk in R2_MOVED:                         # §8-3 clarified: fields W4b-2f moved or redefined
+                    if ip.startswith(old) and newk + ip[len(old):] in fo:
+                        ip_o = newk + ip[len(old):]
+                mx = re.match(r"^(.*\.extrema\.[^.]+)\.(max_abs_L|at)(\[\d+\])?$", ip)
+                if mx:
+                    cand = f"{mx.group(1)}.cumulative.{'value_L' if mx.group(2) == 'max_abs_L' else 'at'}{mx.group(3) or ''}"
+                    if cand in fo:
+                        ip_o, tf = cand, (abs if mx.group(2) == "max_abs_L" else None)
+            if ip_o != ip:
+                moved.add(ip_o)
+            agg = _agg_expected(L, A, ip) if nmr == "L" else None
+            if ip_o not in fo:
+                if nmr == "L" and cls_of_KQ(ip):
+                    expected[EA] += 1
+                elif agg is not None and agg == 0:
+                    expected[EB] += 1                              # a state that the restored rule no longer gives: W4b-2f's count is 0
                 else:
-                    findings.append(dict(comparison=nm, id=k_, why="a baseline array not written by W4b-2f"))
+                    findings.append(dict(comparison=nmr, id=ip, why="a baseline field not written by W4b-2f"))
                 continue
-            if k_ not in BA.files:
-                expected[EF] += 1
+            vo, pp_o = fo[ip_o]
+            if tf is not None and _num(vo):
+                vo = tf(vo)
+            if _eq(vo, vt, _tol_of(unit_of(pp_o))):
                 continue
-            x, y = A[k_][a_idx], BA[k_][b_idx]
-            if x.shape != y.shape:
-                diff(nm, "dense shapes", k_, x.shape, y.shape)
+            if agg is not None and _num(vo) and abs(float(vo) - float(agg)) <= 1e-12:
+                expected[EB] += 1                                  # an aggregate of fate states, equal to W4b-2f's own count
                 continue
-            if "fate" in k_:
-                rows_ = "rows_" in k_
-                floor = B_R if rows_ else B_F
-                for i_ in np.flatnonzero((x != y).reshape(x.shape[0], -1).any(axis=1)):
-                    xs, ys = x[i_].reshape(-1), y[i_].reshape(-1)
-                    for r_ in np.flatnonzero(xs != ys):
-                        Dv = (Drr[i_, r_] if rows_ else Dd[i_]) if (Drr is not None and Dd is not None) else None
-                        fate(nm, "dense fates", (k_, common[i_], int(r_)), str(xs[r_]), str(ys[r_]), Dv, floor)
-            elif "share" in k_:
-                rows_ = "rows_" in k_
-                floor = B_R if rows_ else B_F
-                bad = ~((np.abs(x - y) <= 1e-12) | (np.isnan(x) & np.isnan(y)))
-                for i_ in np.flatnonzero(bad.reshape(bad.shape[0], -1).any(axis=1)):
-                    xs, ys = x[i_].reshape(-1), y[i_].reshape(-1)
-                    for r_ in np.flatnonzero(~((np.abs(xs - ys) <= 1e-12) | (np.isnan(xs) & np.isnan(ys)))):
-                        Dv = (Drr[i_, r_] if rows_ else Dd[i_]) if (Drr is not None and Dd is not None) else None
-                        share(nm, "dense shares", (k_, common[i_], int(r_)), float(xs[r_]), float(ys[r_]), Dv, floor)
-            elif x.dtype.kind in "US":
-                for i_ in np.flatnonzero((x != y).reshape(x.shape[0], -1).any(axis=1))[:100000]:
-                    diff(nm, "dense states", (k_, common[i_]), x[i_].tolist(), y[i_].tolist())
-            else:
-                tol = 1e-15
-                bad = ~((np.abs(x - y) <= tol) | (np.isnan(x) & np.isnan(y)))
-                if bad.any():
-                    for i_ in np.flatnonzero(bad.reshape(bad.shape[0], -1).any(axis=1)):
-                        diff(nm, "dense volumes", (k_, common[i_]), x[i_].tolist(), y[i_].tolist(), tol)
-    th = {r_["parent"]: r_ for r_ in (BL.get("halves") or {}).get("rows") or []}   # the halves
-    oh = {r_["parent"]: r_ for r_ in (L.get("halves") or {}).get("rows") or []}
-    for p_ in sorted(set(oh) | set(th)):
-        r_, t_ = oh.get(p_), th.get(p_)
-        if r_ is None or t_ is None:
-            diff("L_HR", "halves", p_, r_ is not None, t_ is not None)
-            continue
-        diff("L_HR", "halves", (p_, "state"), r_.get("state"), t_.get("state"))
-        if r_.get("state") == "read" and t_.get("state") == "read":
-            for kk in l2._KEYS:
-                diff("L_HR", "halves", (p_, kk), (r_.get("tot") or {}).get(kk), (t_.get("tot") or {}).get(kk), 1e-12)
-            diff("L_HR", "half labels", p_, r_.get("labels"), t_.get("labels"))
-            diff("L_HR", "half row labels", p_, (r_.get("rows") or {}).get("labels"), (t_.get("rows") or {}).get("labels"))
-            for kk in sorted(set((r_.get("rows") or {}).get("values") or {}) | set((t_.get("rows") or {}).get("values") or {})):
-                diff("L_HR", "half row terms", (p_, kk), r_["rows"]["values"].get(kk), t_["rows"]["values"].get(kk), 1e-12)
-            Dh = float((r_.get("tot") or {}).get("D", 0.0)) / LITRE
-            fields_of("L_HR", f"half {p_}", r_, t_)
-            expected[EF] += len(set(r_) - set(t_))
-            for q in ("V", "Ex", "Out"):
-                if "carry" in t_:
-                    rc_, tc_ = (r_.get("carry") or {}).get(q) or {}, (t_.get("carry") or {}).get(q) or {}
-                    diff("L_HR", "half carry", (p_, q), rc_.get("state"), tc_.get("state"))
-                    share("L_HR", "half shares", (p_, q), rc_.get("share"), tc_.get("share"), Dh, B_F)
-                if "fates" in t_:
-                    fate("L_HR", "half fates", (p_, q), (r_.get("fates") or {}).get(q), (t_.get("fates") or {}).get(q), Dh, B_F)
-    bnd = {nm: {b_["p"]: b_ for b_ in (oc_all.get(nm) or {}).get("boundaries") or []} for nm in ("L_HC", "L_QH")}
-    for nm, lc in (("S_HC", "L_HC"), ("S_QH", "L_QH")):            # the OBS mapping items, by key
-        oi = {json.dumps(x["key"]): x for x in ((L.get("obs") or {}).get(nm) or {}).get("items") or []}
-        ti = {json.dumps(x["key"]): x for x in ((BL.get("obs") or {}).get(nm) or {}).get("items") or []}
-        for kk in sorted(set(oi) | set(ti)):
-            o_, x = oi.get(kk), ti.get(kk)
-            if o_ is None or x is None:
-                diff(nm, "OBS items", kk, o_ is not None, x is not None)
-                continue
-            diff(nm, "OBS items", kk, [o_.get("family"), o_.get("label") or o_.get("labels"), o_.get("d")],
-                 [x.get("family"), x.get("label") or x.get("labels"), x.get("d")])
-            b_ = bnd[lc].get(o_.get("p")) or {}
-            if o_.get("level") == "row":
-                Dv = float((((b_.get("rows") or {}).get("values") or {}).get("D") or [np.nan] * N_ROWS)[int(o_["row"])]) / LITRE
-                fl = B_R
-            else:
-                Dv, fl = float((b_.get("tot") or {}).get("D", np.nan)) / LITRE, B_F
-            fate(nm, "OBS fates", kk, o_.get("fate"), x.get("fate"), Dv, fl)
-        k_ = f"dense_map_{nm}"                                    # the dense mapping items, by key: [p, j, kind, row, label, fate]
-        if k_ in A and k_ in BA.files:
-            do = {(str(r_[0]), str(r_[1]), str(r_[2]), str(r_[3])): r_ for r_ in A[k_]}
-            dt_ = {(str(r_[0]), str(r_[1]), str(r_[2]), str(r_[3])): r_ for r_ in BA[k_]}
-            kx = {tuple(int(x) for x in q): i_ for i_, q in enumerate(A[f"{lc}_keys"])} if f"{lc}_keys" in A else {}
-            for kk in sorted(set(do) | set(dt_)):
-                ro, rt = do.get(kk), dt_.get(kk)
-                if ro is None or rt is None:
-                    diff(nm, "dense mapping", kk, ro is not None, rt is not None)
+            comp = ip.split(".")[1].split("[")[0] if ip.startswith("comparisons.") else nmr
+            fam = f"{nmr}:{ip.split('.')[0].split('[')[0]}"
+            if nmr == "L" and (ip.endswith(".fate") or ".fates." in ip or ".row_fates." in ip):
+                ctx = _context(L, ip_o)
+                if ctx is not None and _b_ok(vo, vt, *ctx):
+                    expected[EB] += 1
                     continue
-                diff(nm, "dense mapping labels", kk, str(ro[4]), str(rt[4]))
-                i_ = kx.get((int(kk[0]), int(kk[1])))
-                row = int(kk[3])
-                if i_ is None:
-                    Dv, fl = None, B_F
-                elif row >= 0:
-                    Dv, fl = float(A[f"{lc}_rows_ddel"][i_, row] + A[f"{lc}_rows_l"][i_, row]), B_R
+            if nmr == "L" and ip.endswith(".share") and ".carry." in ip:
+                ctx = _context(L, ip_o)
+                if ctx is not None and _c_ok(vo, vt, *ctx):
+                    expected[EC] += 1
+                    continue
+            unexp(comp, fam, ip)
+        for ip in fo:
+            if ip not in ft and ip not in moved and not any(ip.endswith("." + nw) and ip[:-len(nw)] + old in ft for old, nw in R2_ALIAS.items()):
+                agg = _agg_expected(L, A, ip) if nmr == "L" else None
+                if agg is not None and _num(fo[ip][0]) and abs(float(fo[ip][0]) - float(agg)) > 1e-12:
+                    unexp(nmr, f"{nmr}:aggregates", ip)            # a new count of a state that is not W4b-2f's own count
                 else:
-                    Dv, fl = float(A[f"{lc}_D"][i_]), B_F
-                fate(nm, "dense mapping fates", kk, str(ro[5]), str(rt[5]), Dv, fl)
-        elif k_ in BA.files:
-            findings.append(dict(comparison=nm, id=k_, why="a baseline array not written by W4b-2f"))
-    for k_ in sorted(x for x in set(BA.files) | set(A) if x.startswith("host_") and not x.startswith("host_common_")):   # the host paths
-        if k_ not in A:
-            findings.append(dict(comparison="host", id=k_, why="a baseline array not written by W4b-2f"))
-        elif k_ not in BA.files:
-            expected[EF] += 1
-        else:
-            diff("host", "host paths", k_, A[k_], BA[k_], 1e-15)
-    for a_ in sorted(set(L.get("regime") or {}) | set(BL.get("regime") or {})):     # the regime per arm
-        ro, rt = (L.get("regime") or {}).get(a_) or {}, (BL.get("regime") or {}).get(a_) or {}
-        for kk in sorted(set(ro) | set(rt)):
-            x, y = ro.get(kk), rt.get(kk)
-            diff(a_, "regime", kk, x, y, (1e-15 if isinstance(y, float) else None))
-    diff("R", "R", "state", (L.get("R") or {}).get("state"), (BL.get("R") or {}).get("state"))
-    za_all, zb_all = Z.get("arms") or {}, BZ.get("arms") or {}       # Z's gate states and maxima
-    for a_ in sorted(set(za_all) | set(zb_all)):
-        za, zb = za_all.get(a_) or {}, zb_all.get(a_) or {}
-        diff(a_, "gates", "pass", za.get("pass_"), zb.get("pass_"))
-        for gn in sorted(set(za.get("gates") or {}) | set(zb.get("gates") or {})):
-            ga, gb = (za.get("gates") or {}).get(gn) or {}, (zb.get("gates") or {}).get(gn) or {}
-            for kk in sorted((set(ga) | set(gb)) - {"tol", "why"}):
-                x, y = ga.get(kk), gb.get(kk)
-                diff(a_, "gates", (gn, kk), x, y, (1e-15 if isinstance(y, (int, float)) and not isinstance(y, bool) else None))
-        for gn in ("z4", "z5", "z7", "z8", "z11"):
-            ga, gb = za.get(gn) or {}, zb.get(gn) or {}
-            gb = {R2_ALIAS.get(k_, k_): v_ for k_, v_ in gb.items()}
-            for kk in sorted((set(ga) | set(gb)) - {"tol", "why", "evidence", "n_why"}):
-                x, y = ga.get(kk), gb.get(kk)
-                if kk not in gb:
                     expected[EF] += 1
+    # the arrays
+    keys_o, keys_t = set(A), set(BA.files)
+    idx = {}
+    for nm in COMPARISONS:                                         # the comparison arrays' rows by their canonical keys
+        k_ = f"{nm}_keys"
+        if k_ in A and k_ in keys_t:
+            io = {tuple(int(x) for x in q): i_ for i_, q in enumerate(A[k_])}
+            it = {tuple(int(x) for x in q): i_ for i_, q in enumerate(BA[k_])}
+            if len(io) != len(A[k_]):
+                findings.append(dict(comparison=nm, id=k_, why="a duplicate identity in W4b-2f's arrays"))
+            if len(it) != len(BA[k_]):
+                findings.append(dict(comparison=nm, id=k_, why="a duplicate identity in W4b-2p's arrays"))
+            for q in sorted(set(io) ^ set(it)):
+                unexp(nm, "A:keys", (k_, q))
+            com = sorted(set(io) & set(it))
+            idx[nm] = (np.array([io[q] for q in com], int), np.array([it[q] for q in com], int), com)
+    for k_ in sorted(keys_o | keys_t):
+        if k_.endswith("_keys") and k_[:-5] in COMPARISONS:
+            continue
+        nm = next((c_ for c_ in COMPARISONS if k_.startswith(c_ + "_")), None)
+        if k_ not in keys_o:
+            if nm in ("L_KQ", "L_TQ") and any(w_ in k_ for w_ in ("fate", "carry", "label", "share", "regime")):
+                expected[EA] += int(BA[k_].size)
+            else:
+                findings.append(dict(comparison=nm or "arrays", id=k_, why="a baseline array not written by W4b-2f"))
+            continue
+        if k_ not in keys_t:
+            expected[EF] += int(np.asarray(A[k_]).size)
+            continue
+        x, y = np.asarray(A[k_]), np.asarray(BA[k_])
+        if k_.startswith("dense_map_"):                            # rows by (p, j, observable, row): label and fate
+            sm = k_[len("dense_map_"):]
+            lc = dict(S_HC="L_HC", S_QH="L_QH").get(sm)
+            ro = {tuple(str(v_) for v_ in r_[:4]): r_ for r_ in x}
+            rt = {tuple(str(v_) for v_ in r_[:4]): r_ for r_ in y}
+            if len(ro) != len(x) or len(rt) != len(y):
+                findings.append(dict(comparison=sm, id=k_, why="a duplicate identity in a dense mapping"))
+            kx = {tuple(int(v_) for v_ in q): i_ for i_, q in enumerate(A[f"{lc}_keys"])} if lc and f"{lc}_keys" in A else {}
+            for kk in sorted(set(ro) | set(rt)):
+                a_, b_ = ro.get(kk), rt.get(kk)
+                if a_ is None or b_ is None:
+                    unexp(sm, "A:dense mapping", kk)
                     continue
-                if kk not in ga:
-                    findings.append(dict(comparison=a_, id=f"{gn}.{kk}", why="a baseline gate field not written by W4b-2f"))
-                    continue
-                diff(a_, "gates", (gn, kk), x, y, (1e-15 if isinstance(y, (int, float)) and not isinstance(y, bool) else None))
-        fa, fb = ((za.get("z9") or {}).get("families") or {}), ((zb.get("z9") or {}).get("families") or {})
-        for fam in sorted(set(fa) | set(fb)):
-            if fam not in fb:
-                expected[EF] += 1
+                if str(a_[4]) != str(b_[4]):
+                    unexp(sm, "A:dense mapping labels", kk)
+                if str(a_[5]) != str(b_[5]):
+                    i_ = kx.get((int(kk[0]), int(kk[1])))
+                    row = int(kk[3])
+                    ok = False
+                    if i_ is not None:
+                        if row >= 0:
+                            dq = float(A[f"{lc}_rows_dV"][i_, row])
+                            D = float(A[f"{lc}_rows_ddel"][i_, row] + A[f"{lc}_rows_l"][i_, row])
+                            ok = _b_ok(str(a_[5]), str(b_[5]), dq, D, B_R)
+                        else:
+                            ok = _b_ok(str(a_[5]), str(b_[5]), float(A[f"{lc}_dV"][i_]), float(A[f"{lc}_D"][i_]), B_F)
+                    if ok:
+                        expected[EB] += 1
+                    else:
+                        unexp(sm, "A:dense mapping fates", kk)
+            continue
+        if nm is not None and nm in idx:
+            ia, ib, com = idx[nm]
+            if x.shape[:1] != A[f"{nm}_keys"].shape[:1] or y.shape[:1] != BA[f"{nm}_keys"].shape[:1]:
+                unexp(nm, "A:shapes", k_)
                 continue
-            for kk in ("pass_", "max_m3", "n", "missing"):
-                diff(a_, "gates", ("z9", fam, kk), (fa.get(fam) or {}).get(kk), (fb.get(fam) or {}).get(kk), (1e-15 if kk == "max_m3" else None))
-    for nm in sorted(set(Z.get("pairs") or {}) | set(BZ.get("pairs") or {})):
-        pa, pb = (Z.get("pairs") or {}).get(nm) or {}, (BZ.get("pairs") or {}).get(nm) or {}
-        for kk in ("pass_", "rain", "t"):
-            diff(nm, "pairs", kk, pa.get(kk), pb.get(kk), (1e-15 if kk != "pass_" else None))
+            x, y = x[ia], y[ib]
+        if x.shape != y.shape or x.dtype.kind != y.dtype.kind:
+            unexp(nm or "arrays", "A:shapes", k_)
+            continue
+        if x.dtype.kind in "US" or x.dtype.kind == "b":
+            bad = x != y
+        else:
+            tol = _tol_of(array_unit(k_)[0]) or 0.0
+            bad = ~((np.abs(x.astype(float) - y.astype(float)) <= tol) | (np.isnan(x.astype(float)) & np.isnan(y.astype(float))))
+        if not bad.any():
+            continue
+        q = k_[len(nm) + 1:] if nm else ""
+        ctx = _array_ctx(A, nm, q) if nm and ("fate" in q or "share" in q) else None
+        for pos in np.argwhere(bad):
+            pos = tuple(int(v_) for v_ in pos)
+            if ctx is not None:
+                dq, Dd, floor = ctx
+                dqv, Dv = float(dq[ia][pos]), float(Dd[ia][pos])
+                if "fate" in q and _b_ok(str(x[pos]), str(y[pos]), dqv, Dv, floor):
+                    expected[EB] += 1
+                    continue
+                if "share" in q and _c_ok(float(x[pos]), float(y[pos]), dqv, Dv, floor):
+                    expected[EC] += 1
+                    continue
+            unexp(nm or "arrays", f"A:{q or k_.split('_')[0]}", (k_, (com[pos[0]] if nm in idx else pos[0]), pos[1:]))
     n = sum(by_c.values())
     return dict(state=("no unexpected difference" if not n and not findings else "differs"), n=n, by_comparison={k_: dict(n=v_) for k_, v_ in by_c.items()},
                 by_family=dict(by_f), where=where, findings=findings[:50], n_findings=len(findings), expected=dict(expected),
@@ -3292,7 +3452,7 @@ def _check_reads(rec_, B, G, out, stage):
     bad += [f"an unmapped environment file outside sys.prefix and sys.base_prefix: {p_}" for p_ in um if not p_.startswith(pre)]
     if bad:
         raise Refuse(f"{stage} refuses: {len(bad)} binding problems (first: {bad[0]})")
-    return dict(n_archive=n_arch, n_generated=n_gen, n_closure=n_clos, n_external=len(ext), versions=vers, unmapped=um[:200], n_unmapped=len(um))
+    return dict(n_archive=n_arch, n_generated=n_gen, n_closure=n_clos, n_external=len(ext), versions=vers, unmapped=um, n_unmapped=len(um))   # §8-3 item 3
 
 
 def _costs(rec_, t0):
@@ -3647,20 +3807,14 @@ UNAVAILABLE = ["the host state at a generic common time inside a chunk (the arms
                "compared under the booked convention (the halves' dX) and agree at the chunk end"]
 
 
-def stage_L(out, src, log=print, rec=None, start=None, power_rec=None, deviation=None):
-    _refuse_existing(out, "L")
-    if os.path.exists(os.path.join(out, ARRAYS)):
-        raise Refuse(f"{ARRAYS} exists")
+def compute_L(arms, Z, cfg, src, log=None):
+    """L's readings from the loaded arms and their gates (W4b-2f §8-3 item 1: stage L and S's recomputation call this one function).
+    Returns L's record without the fields of conduct, and L's arrays."""
     t0 = time.perf_counter()
-    got, sha = _require_chain(out, "L", ("B", "G", "Z"))
-    cfg = config()
-    arms = load(src, cfg)
-    Z = gates(arms, cfg, src)
-    if json.dumps(_z_record(Z), default=_jd, sort_keys=True) != json.dumps({kk: got["Z"][kk] for kk in ("arms", "pairs", "halves", "pass_")}, sort_keys=True):
-        raise Refuse("L refuses: the gates recomputed in L differ from Z's record")
     rc = read_all_comparisons(arms, Z, cfg)
     comps, arrays, kidxs = rc["comparisons"], rc["arrays"], rc["kidx"]
-    log(f"  L comparisons: {[(nm, c_['state'], (c_.get('dense') or {}).get('state')) for nm, c_ in comps.items()]}; {time.perf_counter() - t0:.0f} s")
+    if log:
+        log(f"  L comparisons: {[(nm, c_['state'], (c_.get('dense') or {}).get('state')) for nm, c_ in comps.items()]}; {time.perf_counter() - t0:.0f} s")
     ob = obs_lists(src)
     with open(os.path.join(src, "W4b2u_review.json")) as f_:
         sup = json.load(f_)
@@ -3680,16 +3834,30 @@ def stage_L(out, src, log=print, rec=None, start=None, power_rec=None, deviation
         rcmax = max(float(np.abs(arrays[f"L_RC_{q}"][inner]).max()) for q in ("dV", "D", "e", "o")) if inner.any() else np.inf
     residual = {a_: dict(signed_L=[float(LITRE * arms[a_]["host"]["Res"][p_ * arms[a_]["m"]]) for p_ in range(N_PARENT + 1)],
                          abs_L=[float(LITRE * arms[a_]["host"]["Resabs"][p_ * arms[a_]["m"]]) for p_ in range(N_PARENT + 1)]) for a_ in ARMS}
+    core = dict(comparisons=comps, halves=dict(rows=rc["halves_rows"], n_read=sum(1 for r_ in rc["halves_rows"] if r_["state"] == "read")),
+                obs=om, depth=dep, dense_map=dm, host_paths=hp, host_common=hcom, regime={a_: regime_arm(arms[a_]) for a_ in ARMS},
+                R=reproduction(comps), T_c=t_c_output(arms), residual=residual, rc_dense_max_L=float(LITRE * rcmax), unavailable=UNAVAILABLE)
+    return core, arrays
+
+
+def stage_L(out, src, log=print, rec=None, start=None, power_rec=None, deviation=None):
+    _refuse_existing(out, "L")
+    if os.path.exists(os.path.join(out, ARRAYS)):
+        raise Refuse(f"{ARRAYS} exists")
+    t0 = time.perf_counter()
+    got, sha = _require_chain(out, "L", ("B", "G", "Z"))
+    cfg = config()
+    arms = load(src, cfg)
+    Z = gates(arms, cfg, src)
+    if json.dumps(_z_record(Z), default=_jd, sort_keys=True) != json.dumps({kk: got["Z"][kk] for kk in ("arms", "pairs", "halves", "pass_")}, sort_keys=True):
+        raise Refuse("L refuses: the gates recomputed in L differ from Z's record")
+    core, arrays = compute_L(arms, Z, cfg, src, log=log)
     schema = {k_: dict(shape=list(v_.shape), dtype=str(v_.dtype), unit=array_unit(k_)[0], columns=array_unit(k_)[1]) for k_, v_ in arrays.items()}
     nou = sorted(k_ for k_, v_ in schema.items() if v_["unit"] is None)
     if nou:
         raise Fail(f"L: arrays without a unit: {nou[:20]}")
     ap = os.path.join(out, ARRAYS)
-    L = dict(comparisons=comps, halves=dict(rows=rc["halves_rows"], n_read=sum(1 for r_ in rc["halves_rows"] if r_["state"] == "read")),
-             obs=om, depth=dep, dense_map=dm, host_paths=hp, host_common=hcom, regime={a_: regime_arm(arms[a_]) for a_ in ARMS},
-             R=reproduction(comps), T_c=t_c_output(arms), residual=residual, rc_dense_max_L=float(LITRE * rcmax),
-             arrays=dict(path=ARRAYS, sha256=None, n=len(arrays)), arrays_schema=schema, unavailable=UNAVAILABLE,
-             consumed={STAGE_JSON[k_]: v_ for k_, v_ in sha.items()})
+    L = dict(core, arrays=dict(path=ARRAYS, sha256=None, n=len(arrays)), arrays_schema=schema, consumed={STAGE_JSON[k_]: v_ for k_, v_ in sha.items()})
     L["reads"] = _check_reads(rec, got["B"], got["G"], out, "L")
     _stamp(L, "L", start, power_rec, t0, rec)                      # every check, the units included, before the arrays (§12-3)
     np.savez(ap, **arrays)
@@ -3697,7 +3865,7 @@ def stage_L(out, src, log=print, rec=None, start=None, power_rec=None, deviation
     L["end"] = _now()                                              # §8-2 item 9: L's end and cost after its arrays are written
     L["cost"] = _costs(rec, t0)
     _save(out, "L", L)
-    log(f"  L: written; R {L['R']['state']}; OBS {om['lists_match']}; dense {[(nm, dm[nm]['state']) for nm in dm]}")
+    log(f"  L: written; R {L['R']['state']}; OBS {L['obs']['lists_match']}; dense {[(nm, L['dense_map'][nm]['state']) for nm in L['dense_map']]}")
 
 
 def _p_labels(L):
@@ -3779,6 +3947,11 @@ def stage_S(out, src, log=print, rec=None, start=None, power_rec=None, deviation
     cfg = config()
     arms = load(src, cfg)                                          # §8-2 item 1: the recounts of O6-O9, O13, O15 from the bound inputs
     Zr = gates(arms, cfg, src)
+    try:                                                           # §8-3 item 1: S's recomputation of L's record and arrays
+        Lr, Ar = compute_L(arms, Zr, cfg, src)
+    except Exception as err:                                       # noqa: BLE001 -- recorded; E1 then fails
+        Lr, Ar = None, None
+        log(f"  S: the recomputation of L failed: {err!r}")
     with open(os.path.join(src, "W4b2u_E.json")) as f_:
         E = json.load(f_)
     r2res = dict(state="unread (no arrays)", n=0, by_comparison={}, by_family={}, where=[], findings=[], expected={})
@@ -3799,7 +3972,8 @@ def stage_S(out, src, log=print, rec=None, start=None, power_rec=None, deviation
         quals = dict(state=f"unread ({err!r})")
         desc_miss.append(f"S: the qualifiers are unread ({err!r})")
     if A:
-        con = contract_check(got["L"], got["Z"], car, A, lists, cfg, arms=arms, E=E, pathway=(pw if not desc_miss else None), R2=r2res, Zr=Zr)
+        con = contract_check(got["L"], got["Z"], car, A, lists, cfg, arms=arms, E=E, pathway=(pw if not desc_miss else None), R2=r2res, Zr=Zr,
+                             Lr=Lr, Ar=Ar)
     else:
         con = dict(complete=False, missing=["O0: the arrays could not be opened"])
     con["missing"] = desc_miss + con["missing"]
@@ -3817,7 +3991,7 @@ def stage_S(out, src, log=print, rec=None, start=None, power_rec=None, deviation
     pr = score_q(got["Z"], got["L"], cl, dec, r2res, con, bclauses, baseline_ok=baseline_ok)
     S = dict(decision=dict(dec, clauses={kk: v_ for kk, v_ in cl.items() if kk.startswith("E")}), predictions=pr, contract=con, inventory=inv,
              binding=dict(pass_=not bwhy, why=bwhy), carried=car, pathway=pw, qualifiers=quals, R2=r2res,
-             consumed={STAGE_JSON[k_]: v_ for k_, v_ in sha.items()})
+             consumed=dict({STAGE_JSON[k_]: v_ for k_, v_ in sha.items()}, **({ARRAYS: _sha(ap)} if os.path.isfile(ap) else {})))   # S -> arrays (§8-3)
     S["reads"] = _check_reads(rec, got["B"], got["G"], out, "S")
     _stamp(S, "S", start, power_rec, t0, rec)
     _save(out, "S", S)

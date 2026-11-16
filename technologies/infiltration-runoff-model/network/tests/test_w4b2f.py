@@ -1337,15 +1337,18 @@ def _r2_of(p_, L, Z, A, bdir):
     return p_.r2(L, Z, A, bdir=bdir)
 
 
-@pytest.mark.parametrize("section", L_SECTIONS)
+R2_SECTIONS = ["comparisons", "halves", "obs", "dense_map", "host_paths", "regime", "R", "residual", "depth", "rc_dense_max_L"]
+# W4b-2p's L wrote these; host_common and T_c are new in W4b-2f (class (f)); "unavailable" is explanatory text (§8-3 clarified)
+
+
+@pytest.mark.parametrize("section", R2_SECTIONS)
 def test_A4_R2_finds_a_changed_leaf_in_every_section_of_L(f_run, f_root, section):
-    """§8-3 item 2: a changed leaf of L's record, in any section, is an unexpected difference (or a finding)."""
+    """§8-3 item 2: a changed leaf of L's record, in every section that both records hold, is an unexpected difference (or a finding)."""
     p_ = _p()
     bdir = os.path.join(f_root, "w4b2p", "attempt3")
     L = copy.deepcopy(f_run["L"])
     BL = json.load(open(os.path.join(bdir, "W4b2p_L.json")))
-    if section not in BL:
-        pytest.skip(f"{section} is new in W4b-2f: class (f)")
+    assert section in BL
     path = None
     for k in range(4):                                                     # a leaf that the baseline also holds, with a value
         cand = _pick(L, section, k % 2 if k < 2 else k)
@@ -1442,19 +1445,22 @@ def test_A7_R2_checks_the_expected_classes_against_the_values(f_run, f_root, tmp
     i_, r_ = ix[0]
     A["L_HC_rows_fate_V"][i_, r_] = "opposed" if A["L_HC_rows_fate_V"][i_, r_] == "fed" else "fed"
     assert _r2_of(p_, f_run["L"], f_run["Z"], A, bdir)["state"] == "differs"
-    # (c): a baseline share removed where 0 < |D| < the floor; W4b-2f's dQ / D is expected, an infinite share is not
+    # (c): W4b-2p wrote no share arrays, and its boundary shares are absent only where D = 0, so (c) is built here: one L_HC boundary
+    # with D = 0.1 L and dV = 0.05 L in both records, W4b-2f's share 0.5 = dV / D and W4b-2p's none; then W4b-2f's share made infinite
     bd2 = str(tmp_path / "bl")
     shutil.copytree(bdir, bd2)
-    Dr = f_run["_arrays"]["L_HC_rows_ddel"] + f_run["_arrays"]["L_HC_rows_l"]
-    jx = np.argwhere((np.abs(Dr) > 0) & (np.abs(Dr) < p_.B_R) & np.isfinite(f_run["_arrays"]["L_HC_rows_share_V"]))
-    assert jx.size
-    j_, q_ = jx[0]
-    _perturb_npz(os.path.join(bd2, "W4b2p_L_arrays.npz"), lambda z: z["L_HC_rows_share_V"].__setitem__((j_, q_), np.nan))
-    ok = _r2_of(p_, f_run["L"], f_run["Z"], f_run["_arrays"], bd2)
-    assert ok["state"] == "no unexpected difference" and ok["expected"].get(p_.R2_EXPECTED[2], 0) >= 1
-    A2 = {k_: np.array(v_, copy=True) for k_, v_ in f_run["_arrays"].items()}
-    A2["L_HC_rows_share_V"][j_, q_] = np.inf
-    assert _r2_of(p_, f_run["L"], f_run["Z"], A2, bd2)["state"] == "differs"
+    L3 = copy.deepcopy(f_run["L"])
+    b3 = [b_ for b_ in L3["comparisons"]["L_HC"]["boundaries"] if b_["p"] == 40][0]
+    b3["tot"]["D"], b3["tot"]["dV"], b3["carry"]["V"]["share"] = 0.1, 0.05, 0.5
+
+    def g(x):
+        bt = [b_ for b_ in x["comparisons"]["L_HC"]["boundaries"] if b_["p"] == 40][0]
+        bt["tot"]["D"], bt["tot"]["dV"], bt["carry"]["V"]["share"] = 0.1, 0.05, None
+    _perturb_json(os.path.join(bd2, "W4b2p_L.json"), g)
+    ok = _r2_of(p_, L3, f_run["Z"], f_run["_arrays"], bd2)
+    assert ok["state"] == "no unexpected difference" and ok["expected"].get(p_.R2_EXPECTED[2], 0) >= 1, (ok["where"][:3], ok["findings"][:3])
+    b3["carry"]["V"]["share"] = float("inf")
+    assert _r2_of(p_, L3, f_run["Z"], f_run["_arrays"], bd2)["state"] == "differs"
 
 
 def test_A8_S_holds_the_arrays_edge_and_complete_unmapped_lists(f_run):

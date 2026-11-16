@@ -283,6 +283,18 @@ floor, label, clause, precedence or prediction changes.**
    infinite share, two changed row values counted twice); S's edges; a nonzero residual prefix; the real reader's unread mapping states
    carried to E1 and the scoring; the nonfinite variant of each required retained field.
 
+*Clarified 2026-11-15, before B (the generic R2 on the toy, against W4b-2p's landed driver, showed these):*
+- **A regression of attempts 1 and 2, repaired:** for L_KQ and L_TQ they dropped the boundary books (the regime split's volumes and the
+  capture split) with the classifications. §9-3 (a) removes the fates, carry states (with their shares), row fates and labels only.
+  Attempt 3 writes those books again. Class (a) is then the classification leaves of L_KQ and L_TQ: fates, carry, row fates, the
+  regime label, labels, and the dense chunk states and their counts.
+- **Fields that W4b-2f moved or redefined, compared by value:** W4b-2p's `host_paths.common_C_H` is W4b-2f's `host_common`; W4b-2p's
+  window extrema `max_abs_L` and `at` are |`cumulative.value_L`| and `cumulative.at` under §9-2's signed definition.
+- **The aggregates of fate states** (`dense.fates_tot`, `obs.*.by_fate`, `dense_map.*.by_fate`, `dense_map.*.fed_share`) change with
+  (b): expected where each equals the count (or share) of W4b-2f's own states, a state absent in W4b-2f counting 0.
+- **`unavailable`** (L's list of the quantities not available) is explanatory text, reworded on W4b-2p's review (record §13.2): not
+  compared.
+
 Attempt 3 runs in a fresh `~/parflow-runs/w4b2f/attempt3/` (`ATTEMPT = 3`) and does not read attempts 1 or 2. The order: this entry
 (committed) → the tests (committed, failing) → the code → B → G → Z → L → S → the record (a new section) → Codex's landed review → Arik's
 call.
