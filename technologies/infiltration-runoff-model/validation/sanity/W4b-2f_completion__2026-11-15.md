@@ -547,3 +547,41 @@ Correct findings 1–3, then reconcile §13's completeness claims.
 The review's corrections are specific: R2's key arrays and composite identities, its exact tolerances and value-checked aggregates,
 and the named tests. The timing-intervention registration then carries §10.4's list (the review repeats it).
 
+
+## 15. Attempt 4 (prereg §8-4, on Arik's "Attempt 4, then stop (Recommended)")
+
+**Code:** prereg §8-4 `64fd3fe` (with its stop rule); tests `27cdb6e` (written before the code); driver `804532f`.
+**Archive:** `~/parflow-runs/w4b2f/attempt4/` (fresh).
+
+### 15.1 The reading
+
+- **The registered row: "supported".** E1–E8 pass; no clause is unread; nothing is missing. E1 is attempt 3's (S's full recomputation
+  of L, leaf by leaf, beside §9-1's identities).
+- **R2: "no unexpected difference"**, with the corrections of §14.2 items 1–2: each comparison's key array is compared (present, of an
+  integer type, equal); the common host step ends are matched by (p, t_d); OBS `d` and `b` and every mm value are compared exactly; an
+  aggregate of fate states is expected only as a finite number equal to W4b-2f's own count. The counts equal attempt 3's: (a) 303,396,
+  (b) 12,687, (f) 3,921,124 leaves.
+- **The chain audit** (`audit_chain`) finds every digest edge present and equal: B's two products; G, Z, L and S on their predecessors;
+  L and S on L's arrays.
+- **The values:** all 2,697 arrays and every section of L's record equal attempt 3's; E3–E8 unchanged (E5's outlet chunks 9 of 13;
+  E8 0.0034945 L); Q1–Q6 hit (76, 1, 1, 7, 1, 26 clauses).
+- **What it is:** unchanged (§6, §10.3, §12.3, §14.3).
+
+### 15.2 Conduct
+
+| stage | start → end | result |
+|---|---|---|
+| B | 2026-11-16 22:07:26 → 23:30:30 | the cold discovery (14,688 inputs); 394 tests passed (252 + 60 + 47 + 35), none failed or skipped; the closure unchanged and clean |
+| G | 23:46:54 → 23:47:50 | pass: 14,688 inputs hashed |
+| Z | 2026-11-17 00:03:46 → 00:03:54 | pass on all six arms; 74 halves read |
+| L | 00:04:02 → 00:04:25 | written; R reproduces; both mappings read |
+| S | 00:21:06 → 00:22:09 | "supported"; R2 "no unexpected difference" |
+
+`pmset -g batt` read "AC Power" before every launch; every stage ran under `caffeinate -s -i`; no closure edit during B; no commit
+between B and S. One test expectation (T27's attempt number) was updated after the W4b-2f test run and before the commit; that file
+was rerun alone (60 passed) before B, and B ran all 394 tests.
+
+### 15.3 The next step
+
+Codex's landed review of attempt 4, then the stop rule of §8-4: if it finds only R2 or test-matrix gaps, the completion is closed with
+those gaps as stated limits; otherwise Arik's call.
