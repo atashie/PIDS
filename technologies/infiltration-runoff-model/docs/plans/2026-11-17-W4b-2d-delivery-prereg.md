@@ -9,7 +9,7 @@ prereg §7 leave the next step to Arik: a timing-intervention registration with 
 **Registered on Arik's** "Draft timing prereg (Recommended)" (2026-11-17). The order: this registration, a Codex review of it, the
 amendments, Arik's call, the build (tests first), the runs, the readings, the record, Codex's landed review and Arik's call.
 
-**Status:** DRAFT FOR REVIEW when committed; FINAL after the amendments of the Codex review. Deviations go in §8 before the affected gate or
+**Status:** DRAFT FOR REVIEW when committed; FINAL after the amendments of the Codex review. **Amended 2026-11-17** on Codex's prereg review (§10; review `validation/sanity/W4b-2d_prereg_critical_review__2026-11-17.md`, untracked, sha256 32ce0a86...: "Amend before building"). Where §10 and the text above differ, §10 governs. Deviations go in §8 before the affected gate or
 reading is evaluated.
 
 **Label.** W4b-2d ("the delivery").
@@ -53,7 +53,7 @@ in the same chunk, do the coarse run's named observables move toward the fine ru
   0.68 L span under the midpoint representation); the decision reading was "other". That mode had no host feedback; this package tests
   the native coupled run.
 
-## 1. The method (M47, "same-chunk delivery")
+## 1. The method (M47, "same-chunk delivery") **[Amended 2026-11-17 by §10-1, 10-2, 10-3]**
 
 A coupler option `handoff="same"` (default `"lag"`: the current scheme, bit for bit).
 
@@ -76,7 +76,7 @@ A coupler option `handoff="same"` (default `"lag"`: the current scheme, bit for 
 The method removes the one-chunk transit of the captured water. It does not remove the sump-pond wait: water that reaches the sump
 during chunk k is drained in chunk k + 1 (the pond-only drain is registered, W4a §8).
 
-## 2. Arms and stages
+## 2. Arms and stages **[Amended 2026-11-17 by §10-9, 10-12]**
 
 | arm | interval | handoff | role |
 |---|---|---|---|
@@ -93,7 +93,7 @@ arm at a time, so that each wall time is measured alone); M (the meters, as W4b-
 1,640 frozen keys and the dense items, with W4b-2u's frozen budgets); S (the readings and the decision). Every stage writes its record
 once, with W4b-2f's binding, units and cost rules.
 
-## 3. The readings and the decision (S)
+## 3. The readings and the decision (S) **[Amended 2026-11-17 by §10-5]**
 
 Notation: X − Y on W4b-2u's reader, every item in units of its own b.
 
@@ -117,7 +117,7 @@ else "not supported". Every failing clause is reported.
 least the registered factors, at a registered cost. It does not show that Q is converged, and it does not change the drain law or the
 sump-pond wait.
 
-## 4. Predictions (registered; separate from the readings)
+## 4. Predictions (registered; separate from the readings) **[Amended 2026-11-17 by §10-7, 10-10]**
 
 | | prediction | basis | novelty |
 |---|---|---|---|
@@ -131,7 +131,7 @@ sump-pond wait.
 The reasoning in R3 and R6 assumes that the differences scale with the delivery delay; the first wetting's cap and the threshold
 behaviour of the wall can break it.
 
-## 5. The tests (written before the code)
+## 5. The tests (written before the code) **[Amended 2026-11-17 by §10-6]**
 
 - **Off is bit for bit:** with `handoff="lag"` every existing coupler test passes unchanged, and a toy run equals the current code's
   result bit for bit (the W4b-2u U2 pattern, `test_w4b2i.py`'s `_res_equal`).
@@ -145,7 +145,7 @@ behaviour of the wall can break it.
 - **The driver:** the stage path on toy arms (as W4b-2f's), D0–D4's arithmetic on constructed differences, the decision rows, the units
   and the binding.
 
-## 6. Costs and conduct
+## 6. Costs and conduct **[Amended 2026-11-17 by §10-12]**
 
 - Native runs: C0, T, T_H and T_Q, one at a time, each about 20–40 min (F4); the meters about 1.5–8 min each; E and S minutes.
 - `pmset -g batt` before every launch; AC only (a battery launch needs a logged deviation and Arik's explicit authorization);
@@ -153,7 +153,7 @@ behaviour of the wall can break it.
   deviation and Arik's call; no record is rewritten; the archive is `~/parflow-runs/w4b2d/` (fresh).
 - A Codex run is awaited by its sentinel file, never by a line in its log.
 
-## 7. The carry list (W4b-2f record §16.4) and this package
+## 7. The carry list (W4b-2f record §16.4) and this package **[Amended 2026-11-17 by §10-11]**
 
 | item | here |
 |---|---|
@@ -177,3 +177,175 @@ None yet.
 - That Q is a converged reference: D1 and D2 measure the distance to the finest available arm.
 - That same-chunk delivery is the right physics: it is a numerical scheme for the same drain law; the sump-pond wait stays.
 - Anything about other storms, soils or geometries.
+
+## 10. Amendments before the build (Codex's prereg review, 2026-11-17)
+
+Codex reviewed this registration at `60240bb` (`validation/sanity/W4b-2d_prereg_critical_review__2026-11-17.md`, untracked, sha256
+`32ce0a8615938e8a5ff766e969ce779285b645e80b476993b9d742ef9c175cbe`): **"Amend before building."** Each amendment below is
+registered before any build. The original text stays, with dated markers. Where an amendment and the original differ, the amendment
+governs.
+
+### 10-1 The planned capture, corrected (review 1)
+
+§1 item 1 double-counted the positive top flux. The host sees top = pos − drain − spill and removes max(drain + spill − pos, 0) · dt ·
+area; the read-back adds the intercepted positive flux and subtracts the spill, so **when the host removes its whole net request, the
+booked capture is drain · dt · area.** The terms, named apart:
+- W_c(t_k), the starting pond of sump cell c; q_c = min(W_c / dt, cap_c), the capped request; s · q_c, the drain after the policy's scale
+  s; the host's net request max(s·q_c + spill_c − pos_c, 0) · dt · area; R_k, the booked capture (the read-back, unchanged).
+- **The plan** P_k = Σ_c s · q_c · dt · area with s = 1 and cap_c evaluated at the chunk-start network state. It is a predictor, not
+  the host's eventual request: the host evaluates the cap at the network's end state, and the policy scale and the return come from the
+  chunk's solve. The iteration (§10-3) corrects it to R_k.
+- On the landed archive the cap, the spill, the return and the policy scaling never act, and the booked capture equals the starting sump
+  pond within 3.5e-18 m³ (review diagnostics RD2–RD3). This supports the plan locally; it does not show that it persists under M47.
+
+### 10-2 Delivery and the signed carry (review 2)
+
+- A_k = I_k · dt is the volume **actually delivered** to a segment in chunk k; R_k the booked capture; c_k the incoming signed carry. The
+  recurrence is c_{k+1} = c_k + R_k − A_k, so Σ A_k = Σ R_k + c_0 − c_N. "The network receives what the host removed" holds up to the
+  final carry; a negative final carry means the network received more than the host booked.
+- **The delivery target** of iterate i is A_{k,i} = max(R_{k,i−1} + c_k, 0) (iterate 0: max(P_k + c_k, 0)). **The capture residual** is
+  max_seg |A_{k,i} − max(R_{k,i} + c_k, 0)| / tol_cap, tol_cap = 1e-7 m³: it measures the delivered volume against the clipped target
+  from the same iterate's capture, so a clipped (zero) delivery is consistent with its own residual.
+- A carry below −tol_cap (a debt: water delivered before the host booked it) can arise only at a flagged chunk. It is reported; D4
+  requires none.
+- **Initialization and restarts:** c_0 = 0 at a fresh start. A checkpoint of an M47 run stores the carry and the handoff; a restart
+  reads them; a checkpoint written under one handoff is refused under the other.
+- **Reported:** the per-segment, per-chunk A, R, c in and c out; the maximum positive and negative carry per segment; the per-segment
+  errors (their total can conceal cancellation). The 1e-12 m³ total identity checks the bookkeeping, not the accuracy of the coupled
+  solution.
+
+### 10-3 The iteration, failure and compatibility contract (review 3)
+
+- **Each iterate i** of chunk k: (i > 0) restore the chunk-start host and sub-model states; solve the network with A_{k,i} / dt; run the
+  host; read back and check R_{k,i}; evaluate every part of the residual; archive the iterate. If it converges, **commit exactly this
+  iterate** (its A, R, states and books); the inflow booked is the inflow that this iterate solved with. Otherwise update V_mid and the far
+  pressures by the existing rule and set A_{k,i+1} = max(R_{k,i} + c_k, 0).
+- **Aitken:** its weight is computed on the existing components only; the capture part is excluded from the weight and is not relaxed.
+- **The archive:** each residual part is recorded with its own unit (the existing parts as now; the capture part in m³, not multiplied
+  by `tol_p`, not under the `resid_raw_m` name).
+- **Failures:** an exception in the network solve, the host step, the read-back or the commit restores the chunk-start host and
+  sub-model states and leaves no booked state and no carry; the rejected work's diagnostics (the crash dump, the host's rejected rows)
+  are kept, as now.
+- **Scope (refused otherwise):** `feedback` with `host: True`; a fixed schedule with `on_limit` "flag" (no halving; `hold_rate`
+  refused); no external `supply`; no Picard or non-feedback mode; `drain_q_hat_weight` = 0; one host piece per chunk (M45
+  `restart_split` = 1). M44's per-chunk controls are realized exactly as now. The native option is a new parameter
+  (`native_handoff`), so the prescribed mode's existing `handoff="same"` stays unchanged.
+
+### 10-4 The books and the readers (review 4)
+
+- **New archived series** (in `coupled.npz`, per segment): `seg_capture` (R), `seg_delivered` (A), `seg_carry` (c at each chunk start
+  and the end), with their identities checked in Z.
+- **The supply reader:** W4b-2l's reconstruction (capture from `Pend[1:]`, delivery from `Pend[:-1]`) and W4b-2p's applicability check
+  (retained inflow × dt = the starting `removed_prev`) encode the lag. For M47 arms the reader uses the new series; the carry is not "in
+  transit". The lag reconstruction stays as the regression path for lag arms, with tests.
+- **The comparison reader:** W4b-2u's comparison arithmetic is reused; its stage and arm machinery is not. The new driver registers its
+  arm adapters (names, settings, file paths), completeness checks (every chunk, every meter key, the canonical samples), the canonical
+  sample mapping and W4b-2u's E budgets, frozen by hash.
+
+### 10-5 The populations, the unread rule and the decision (review 5)
+
+- **D1, two parts, both required:**
+  - D1-OBS on W4b-2u E's 1,640 comparable keys (the full key set, frozen by hash): max |T − Q| / b ≤ ⅓ · max |C_id − Q| / b (on the
+    archive 37.568 b, so ≤ 12.523 b), and the count with |T − Q| > b ≤ ⅓ · the count with |C_id − Q| > b (652, so ≤ 217).
+  - D1-dense on W4b-2u's dense items, per kind (V_F rows, V_F totals, depth rows, depth means) and both rules within each kind.
+  - These are relative improvements, not budget-level accuracy.
+- **D2, by family and endpoint:** families storage (V_F, depth), wall (class iii) and outlet (class iv); at endpoints 24, 36, 48, 60; the
+  eligible items are those with |C_id − Q| > b. A cell with at least 5 eligible items is scored: |T − Q| ≤ ½ |C_id − Q| at ≥ 2/3 of
+  them. A cell with fewer is reported, not scored. On the archive (review diagnostic RD6) the scored cells are wall at 24, 36, 48, 60 and
+  storage at 36, 48, 60; the outlet cells (0, 0, 0, 2 items) are reported only. Endpoint values are cumulative, not phase increments.
+- **D3, the cost:** wall time from the run's start to its end, discarded iterates and retries included, each arm alone on AC; T ≤ 1.5 ×
+  C0. Native solve counts and the package's total cost are reported apart.
+- **D4, the gates:** the run reaches t_end (not stopped); **zero flagged chunks** on C0, T, D160 and D320 (the archived C_id, H and Q have
+  zero); W4b-2u's ledger closure and meter identities; M47's books (§10-2) with no carry below −tol_cap and |c_N| ≤ tol_cap per segment.
+- **D5 (reported):** the signed T − D160, D160 − D320 and D320 − Q (max / b and counts, OBS and dense); the same-method sequence is
+  "decreasing" if max |T − D160| > max |D160 − D320|.
+- **The unread rule:** a missing, malformed, nonfinite or incomplete input makes its clause "unread", never false and never an
+  empty-population pass.
+- **The decision row:** "not read" if D0 or D4 fails or any clause is unread; else "supported" if D1, D2 and D3 pass; else "partial" if
+  D3 and (D1 or D2) pass; else "not supported".
+
+### 10-6 The tests (review 6)
+
+Before any native run, in addition to §5:
+- the plan against independent arithmetic: full and partial host acceptance (a mock host that removes less than requested); rain with and
+  without a starting pond; the cap binding; policy scales 1, 0.5 and 0; spill; return to a sump and to an exit; several cells and
+  segments;
+- the carry: positive and negative; clipping over several chunks; a nonzero initial carry; the final carry; an early stop; a restart from
+  a checkpoint equal to the uninterrupted run;
+- the iteration: a capture residual that fails while the pressure parts pass; the inflow changing between iterates; the committed iterate
+  being the evaluated one; nonfinite values; rollback after a failure in each of the network, the host, the read-back and the commit;
+- M44's realization; the refusals of §10-3; the prescribed mode's `handoff="same"` unchanged;
+- the driver: the forwarding through `run_coupled` and `coupler_for`; the reader and scorer on realistic schemas, with empty D2 cells,
+  missing and duplicate keys, nonfinite values, unit errors, incomplete runs, threshold equality and every decision row.
+"Rollback leaves no trace" means no effect on the booked physics or accounting; the host's rejected rows stay.
+
+### 10-7 The timing claim, narrowed; R3 and R6 replaced (review 7)
+
+- **The claim:** M47 removes the explicit one-chunk lag of the captured water that it delivers (subject to the carry). It keeps the
+  starting-pond drain rule; it does not hold the sump-pond inventory fixed. A changed inflow changes the network's storage, contacts, wall
+  exchange and host sources, and a changed network end state can change the cap, the spill and the return. The host's capacity cap and
+  the network's water-availability cap on the exchange are different caps; the first never bound on the archive, which says nothing about
+  the second.
+- **The delay, as a rate:** delivery is applied as a rate over the chunk. In a constant-duration, uniform-arrival case with full
+  starting-pond capture, the centroid delay is about 2 Δt under the lag and Δt under the same-chunk handoff. In units of C_id's interval:
+  C_id 2, H 1, Q 0.5, T 1. The ideal T-to-Q distance ratio is (1 − 0.5) / (2 − 0.5) = 1/3, and T ties H. This is illustrative, not a
+  forecast for the variable schedule.
+- **R3 (replaced):** D1 is at the method's ideal ratio; it is predicted to be close to its threshold, and its outcome is not predicted
+  either way. **R6 (replaced):** the median over the eligible OBS items of |T − Q| / |H − Q| lies in [0.67, 1.5] (T about ties H).
+- The opening question is read as W4b-2f concluded: the accounting is consistent with delivery timing; it is not a causal finding.
+
+### 10-8 C0's identity, as a contract (review 8)
+
+C_id ran at `f8f2070`; four of its 62 source entries differ now (the prereg, `parflow_host.py` for M45's two-piece path, `test_w4b2u.py`,
+`w4b2u.py`); the coupler and the ladder are unchanged (review RD1).
+- **D0 (amended):** C0's numerical arrays (`coupled.npz`, the checkpoints, the meters, the iterates' numbers) and its decoded
+  scientific records equal C_id's archive exactly, with a narrow exemption list: `wall_s`, timestamps, provenance, stream headers'
+  creation times, and the new M47 fields (absent or zero under the lag). The comparisons are re-read by one frozen reader version.
+- **Apart:** "M47 off equals the pre-M47 code" is a test (§10-6); "C0 reproduces the historical archive" is D0.
+
+### 10-9 The references and the fine arms (review 9)
+
+- **Q is a fixed comparator** for "moves toward the archived finest lagged arm", not an accuracy reference (W4b-2u: Q − H up to 12.8 b
+  OBS and 23.7 b dense; no decreasing-trend claim).
+- **The arms are renamed** C0, D80 (was T), D160 (was T_H), D320 (was T_Q, which collided with W4b-2u's `T_Q`). The text above keeps
+  "T" for D80 in its formulas.
+- D160 and D320 are not needed for D1–D3; they serve D5. If D5's same-method sequence is not decreasing, the record states that D80 may
+  approach Q through offsetting errors.
+
+### 10-10 The thresholds are chosen targets; every prediction scored (review 10)
+
+- **The targets:** ⅓ in D1 is the method's ideal distance ratio in §10-7's illustration (its best case, not a consequence); ½ and 2/3 in
+  D2 are targets carried from W4b-2p's carry-test convention, not consequences; 1.5 × in D3 is a practical budget. W4b-2f's 1/3 signed
+  carrier-share threshold does not justify a 1/3 distance threshold.
+- **The predictions, re-labelled and scored** (hit, miss or unscored, each from its own clause):
+  - R1 (a regression expectation): D0 holds.
+  - R2 (an extrapolation of the archive's nonbinding cap and policy): D4 holds; every chunk converges within 8 iterates.
+  - R3 (§10-7): unscored by design (no direction predicted); the record reports D1's ratio.
+  - R4 (informed by W4b-2p's known phases and endpoints): D2's scored wall cells pass; the storage cells are not predicted.
+  - R5 (scored apart from D3's 1.5 × gate): D80's wall time ≤ 1.2 × C0's.
+  - R6 (§10-7): the median ratio in [0.67, 1.5], over the eligible OBS items with |H − Q| > b; ties at zero excluded.
+- The archived C_id, H and Q have zero flags, at most four retained iterates and means 3.39, 3.04 and 3.00: headroom under 8, not
+  evidence that M47 converges or costs only 20 % more.
+
+### 10-11 The carry list, operational (review 11)
+
+- **Reported (not clauses), on D80 − C0 with W4b-2p's pathway readers adapted to M47's books (§10-4):** the first wetting (boundaries
+  14–31), the cap transition 30–31, the onsets 34–37 and 50–53, the named peaks (row 18 at 44 and 48, the outlet at 60, row 8 at 74),
+  all four windows (32–33, 62–65, 68–71, 73–76), the odd-half exclusions (74–79), rain-off and dry-out.
+- **Kept:** the directional definitions of classes iii and iv and the dependence of the related items (in, out, net); W4b-2p's
+  populations, denominators, signed shares, floors and the 9/13 outlet margin as the frame of the reported readings.
+- **Limits carried into the record:** P11's and P12's misses and the mixed later P items limit the prior inference; event censoring, host
+  residual growth and the I_Q, old T_Q and restart limitations (W4b-2u) stand; W4b-2f §16.2's independence qualification (a
+  recomputation that shares the definitions is not an independent physical validation); W4b-1e's precedent is prescribed-mode only, and
+  its review warns that prescribed histories cannot predict the coupled response.
+
+### 10-12 Bounded execution, with the identity first (review 12)
+
+- **The order:** C0 → its meters → D0 (stop on failure: deviation and Arik's call) → D80 → its meters → D1–D4 → D160 and D320 (after
+  D80 is valid) → their meters → D5 → S.
+- **Limits:** the wall caps of the references (C0 and D80: 180 min; D160: 240 min; D320: 360 min, W4b-2u's `CAP_MIN`); W4b-2u's meter
+  deadlines; at least 50 GB free on the archive's disk before each run (checked and recorded).
+- **The binding:** the source closure, the executables (ParFlow's path and version) and the configuration are hashed before the build,
+  at B and at each stage, as W4b-2f's. A deviation discloses the evidence already inspected; an amendment after a failure remains
+  post-failure even if its replacement gate has not been evaluated.
+
