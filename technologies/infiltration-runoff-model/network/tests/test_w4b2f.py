@@ -660,18 +660,31 @@ def test_TI_F3_a_dry_run_on_the_real_archive_gives_every_field_and_array_a_unit_
         Lr, Ar = p_.compute_L(arms, Zr, cfg, SRC_U)
         Z = json.load(open(os.path.join(out, f"{p_.STAGE_JSON['Z']}.json")))
         A = dict(np.load(os.path.join(out, p_.ARRAYS), allow_pickle=False))
-        L2 = copy.deepcopy(L)
-        L2["obs"]["S_HC"] = dict(L2["obs"]["S_HC"], state="unread (lists)")
-        L2["dense_map"]["S_QH"] = dict(L2["dense_map"]["S_QH"], state="unread (dense values)")
-        con = p_.contract_check(L2, Z, S["carried"], A, p_.obs_lists(SRC_U), cfg, arms=arms, E=json.load(open(os.path.join(SRC_U, "W4b2u_E.json"))),
-                                pathway=S["pathway"], R2=S["R2"], Zr=Zr, Lr=Lr, Ar=Ar)
-        assert con["complete"] is False and any("O10" in m_ for m_ in con["missing"]) and any("O11" in m_ for m_ in con["missing"])
         B = json.load(open(os.path.join(out, f"{p_.STAGE_JSON['B']}.json")))
         G = json.load(open(os.path.join(out, f"{p_.STAGE_JSON['G']}.json")))
-        cl = p_.decision_clauses(B, G, Z, L2, dict(complete=False, missing=con["missing"]), True, [])
-        assert cl["E1"]["state"] == "fail"
-        pr = p_.score_q(Z, L2, cl, p_.decide(cl), S["R2"], con, {})
-        assert pr["Q3"]["state"] == "miss"
+        sup = json.load(open(os.path.join(SRC_U, "W4b2u_review.json")))
+        ob = p_.obs_lists(SRC_U)
+        E_ = json.load(open(os.path.join(SRC_U, "W4b2u_E.json")))
+        # §8-4 item 3: each actual failed result of the real reader (TI-F2's), carried separately through E1 and the scoring
+        ob1 = copy.deepcopy(ob)
+        ob1["C"]["S_HC"]["exceed"] = [x for x in ob1["C"]["S_HC"]["exceed"] if x["part"] == "dense"] + \
+                                     [x for x in ob1["C"]["S_HC"]["exceed"] if x["part"] == "obs"][1:]
+        om = p_.obs_map(ob1, sup, Lr["comparisons"], arms, cfg, True)
+        ob2 = copy.deepcopy(ob)
+        [x for x in ob2["C"]["S_QH"]["exceed"] if x["part"] == "dense" and x["obs"] == "V_F"][100]["d"] += 1e-9
+        kidx = {nm: {tuple(int(v_) for v_ in k_): i_ for i_, k_ in enumerate(Ar[f"{nm}_keys"])} for nm in p_.COMPARISONS if f"{nm}_keys" in Ar}
+        dm = p_.dense_map(ob2, sup, {nm: Ar for nm in kidx}, kidx, cfg, states={nm: c_["state"] for nm, c_ in Lr["comparisons"].items()})
+        for d_ in dm.values():
+            d_.pop("_items", None)
+        assert om["S_HC"]["state"] == "unread (lists)" and dm["S_QH"]["state"] == "unread (dense values)"
+        for part, val, oid in (("obs", om, "O10"), ("dense_map", dm, "O11")):
+            L2 = copy.deepcopy(L)
+            L2[part] = _norm_json(val)
+            con = p_.contract_check(L2, Z, S["carried"], A, ob, cfg, arms=arms, E=E_, pathway=S["pathway"], R2=S["R2"], Zr=Zr, Lr=Lr, Ar=Ar)
+            assert con["complete"] is False and any(m_.startswith(oid) for m_ in con["missing"]), (part, con["missing"][:3])
+            cl = p_.decision_clauses(B, G, Z, L2, dict(complete=False, missing=con["missing"]), True, [])
+            assert cl["E1"]["state"] == "fail" and p_.decide(cl)["row"] == "incomplete"
+            assert p_.score_q(Z, L2, cl, p_.decide(cl), S["R2"], con, {})["Q3"]["state"] == "miss"
     finally:
         shutil.rmtree(out, ignore_errors=True)
 
@@ -1228,6 +1241,10 @@ CONDUCT = {"provenance", "start", "end", "power", "cost", "reads", "units", "con
            "attempt", "outcome", "prereg"}
 
 
+def _norm_json(x):
+    return json.loads(json.dumps(x, default=lambda o: o.item() if hasattr(o, "item") else str(o)))
+
+
 def _leaves(x, path=()):
     """Every scalar leaf of a record (dict keys and list indices), as path tuples."""
     if isinstance(x, dict):
@@ -1510,3 +1527,68 @@ def test_A10_a_nonfinite_value_of_each_required_retained_field_fails_Z7(monkeypa
         _rec40(src, "Cid", f)
     z = _gate_after(monkeypatch, tmp_path, f_root, fn)
     assert z["z7"]["pass_"] is False and any(q in w_ for w_ in z["z7"]["why"]), z["z7"]["why"][:3]
+
+
+# ==== attempt 4 (prereg §8-4): R2's arrays, identities, tolerances and aggregates; the chain audit; tests first =====================
+@pytest.mark.parametrize("how", ["keys_deleted", "keys_float", "common_duplicate", "obs_d", "obs_b", "depth_mm_d", "agg_nan", "agg_text",
+                                 "agg_changed", "common_value"])
+def test_B1_R2_finds_each_case_of_the_attempt_3_review(f_run, f_root, how):
+    """§8-4 items 1-2: R2 compares the key arrays, matches the common host step ends by (p, t_d), compares the OBS items' d and b and
+    every mm value exactly, and grants an aggregate of fate states only as a finite number equal to W4b-2f's own count."""
+    p_ = _p()
+    bdir = os.path.join(f_root, "w4b2p", "attempt3")
+    L = copy.deepcopy(f_run["L"])
+    A = {k_: np.array(v_, copy=True) for k_, v_ in f_run["_arrays"].items()}
+    if how == "keys_deleted":
+        del A["L_RC_keys"]
+    elif how == "keys_float":
+        A["L_HC_keys"] = A["L_HC_keys"].astype(float) + 0.5
+    elif how == "common_duplicate":
+        L["host_common"]["at"].append(copy.deepcopy(L["host_common"]["at"][0]))
+    elif how in ("obs_d", "obs_b"):
+        it = [x for x in L["obs"]["S_HC"]["items"] if x.get("d_unit") == "m3"][0]
+        it["d" if how == "obs_d" else "b"] += 5e-13
+    elif how == "depth_mm_d":
+        it = [x for x in L["obs"]["S_HC"]["items"] if x.get("d_unit") == "mm"][0]
+        it["d"] += 5e-13
+    elif how == "agg_nan":
+        L["dense_map"]["S_HC"]["by_fate"]["undefined (no supply difference)"] = float("nan")
+    elif how == "agg_text":
+        L["dense_map"]["S_HC"]["by_fate"]["undefined (no supply difference)"] = "many"
+    elif how == "agg_changed":
+        L["dense_map"]["S_HC"]["by_fate"]["fed"] += 1
+    else:
+        L["host_common"]["at"][0]["dW_L"] += 1.0
+    r_ = p_.r2(L, f_run["Z"], A, bdir=bdir)
+    assert r_["state"] == "differs" and (r_["n"] >= 1 or r_["n_findings"] >= 1), (how, r_["state"])
+    if how == "common_duplicate":
+        assert any("duplicate" in f_["why"] for f_ in r_["findings"])
+
+
+EDGES_ALL = [("B", "B_discovery"), ("B", "B_junit"), ("G", "B"), ("Z", "B"), ("Z", "G"), ("L", "B"), ("L", "G"), ("L", "Z"), ("L", "arrays"),
+             ("S", "B"), ("S", "G"), ("S", "Z"), ("S", "L"), ("S", "arrays")]
+
+
+@pytest.mark.parametrize("rec,pred", EDGES_ALL)
+@pytest.mark.parametrize("how", ["deleted", "changed"])
+def test_B2_the_chain_audit_finds_every_deleted_or_changed_edge(f_run, tmp_path, rec, pred, how):
+    """§8-4 item 3: audit_chain checks every digest edge of the package's records, S's five included."""
+    p_ = _p()
+    out = str(tmp_path / "out")
+    shutil.copytree(f_run["_out"], out)
+    assert p_.audit_chain(out) == [], p_.audit_chain(out)[:3]
+    rp = os.path.join(out, f"{p_.STAGE_JSON[rec]}.json")
+    x = json.load(open(rp))
+    if rec == "B":
+        holder, key = x["produced"], p_.GEN_FILES[pred]
+    elif rec == "L" and pred == "arrays":
+        holder, key = x["arrays"], "sha256"
+    else:
+        holder, key = x["consumed"], (p_.ARRAYS if pred == "arrays" else p_.STAGE_JSON[pred])
+    if how == "deleted":
+        del holder[key]
+    else:
+        holder[key] = "0" * 64
+    json.dump(x, open(rp, "w"))
+    pr = p_.audit_chain(out)
+    assert pr and any(rec in m_ or p_.STAGE_JSON[rec] in m_ for m_ in pr), (rec, pred, how, pr[:3])
