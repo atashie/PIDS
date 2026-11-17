@@ -9,7 +9,7 @@ prereg §7 leave the next step to Arik: a timing-intervention registration with 
 **Registered on Arik's** "Draft timing prereg (Recommended)" (2026-11-17). The order: this registration, a Codex review of it, the
 amendments, Arik's call, the build (tests first), the runs, the readings, the record, Codex's landed review and Arik's call.
 
-**Status:** DRAFT FOR REVIEW when committed; FINAL after the amendments of the Codex review. **Amended 2026-11-17** on Codex's prereg review (§10; review `validation/sanity/W4b-2d_prereg_critical_review__2026-11-17.md`, untracked, sha256 32ce0a86...: "Amend before building"). Where §10 and the text above differ, §10 governs. Deviations go in §8 before the affected gate or
+**Status:** DRAFT FOR REVIEW when committed; FINAL after the amendments of the Codex review. **Amended 2026-11-17** on Codex's prereg review (§10; review `validation/sanity/W4b-2d_prereg_critical_review__2026-11-17.md`, untracked, sha256 32ce0a86...: "Amend before building"). Where §10 and the text above differ, §10 governs. **Amended again 2026-11-17** on Codex's second prereg review (§11; review `validation/sanity/W4b-2d_prereg_critical_review2__2026-11-17.md`, untracked, sha256 4e8a9ceb...: "Amend again before building"). Where §11 and §10 differ, §11 governs. Deviations go in §8 before the affected gate or
 reading is evaluated.
 
 **Label.** W4b-2d ("the delivery").
@@ -139,7 +139,7 @@ behaviour of the wall can break it.
   chunk k, within tol_cap; the totals close to 1e-12 m³; the ledger's `pending` equals the carry; a negative inflow is never delivered.
 - **The iteration:** a mock whose capture depends on the inflow (through the cap) converges; one that cannot converge hits the limit,
   flags, and carries the difference; a host restore between iterates leaves no trace (W4b-2f's rollback tests).
-- **The plan:** iterate 0's planned capture equals the read-back capture when the host removes the whole request.
+- **The plan:** iterate 0's planned capture equals the read-back capture when the host removes the whole request. **[Withdrawn 2026-11-17 by §11-1: not true when the cap or the policy scale differs between the chunk-start and the evaluated states]**
 - **Refusals:** `handoff="same"` with the prescribed mode, with `drain_q_hat_weight` ≠ 0 or with `hold_rate` halving is refused (not in
   the registered scope).
 - **The driver:** the stage path on toy arms (as W4b-2f's), D0–D4's arithmetic on constructed differences, the decision rows, the units
@@ -348,4 +348,100 @@ C_id ran at `f8f2070`; four of its 62 source entries differ now (the prereg, `pa
 - **The binding:** the source closure, the executables (ParFlow's path and version) and the configuration are hashed before the build,
   at B and at each stage, as W4b-2f's. A deviation discloses the evidence already inspected; an amendment after a failure remains
   post-failure even if its replacement gate has not been evaluated.
+
+## 11. Amendments before the build (Codex's second prereg review, 2026-11-17)
+
+Codex reviewed the amended registration at `5203e66` (`validation/sanity/W4b-2d_prereg_critical_review2__2026-11-17.md`, untracked,
+sha256 `4e8a9ceb864b3e71131bc2dd1602be679ef13c12efac9d866af99b5bbebfe85e`): **"Amend again before building."** First-round findings
+2, 7, 8, 9 and 11 are resolved; 1, 3, 4, 5, 6, 10 and 12 partly. These amendments are registered before any build. Where §11 and §10
+differ, §11 governs.
+
+### 11-1 The predictor's test oracle, and a known limit of the method (review 1)
+
+- §5's oracle "the plan equals the read-back capture under full acceptance" is withdrawn. **The tests check P against independent
+  arithmetic at the chunk-start state, and R against independent arithmetic at the evaluated request** (the end-state cap and the
+  policy scale). P = R is required only when the cap binds at neither state, the scale is 1, and the host accepts the whole request.
+- **A known limit, kept deliberately:** with the cap binding at the network's end state, the unrelaxed update can alternate. In the
+  review's example (one segment, unit dt and area, capacity 1, V = 0, starting pond 0.8, no exchange) the deliveries alternate 0.8 → 0.2 →
+  0.8 around a fixed point at 0.5. The capture update stays unrelaxed (ω = 1, §10-3): such a chunk reaches the limit and is flagged.
+  The case is a test with the flagged result expected. No relaxation of the capture is introduced; on the landed archive the cap never
+  binds (§10-1).
+
+### 11-2 The debt (review 2)
+
+A carry below −tol_cap originates only at a flagged chunk of a fresh run, but it can persist through later converged chunks (for example
+c_k = −2 tol_cap, R = A = 0). D4's carry check is therefore separate from convergence and is evaluated at every chunk.
+
+### 11-3 The commit boundary, the rollback and the remaining scope (review 3)
+
+- **Every host evaluation uses the checked read-back** (`_readback`, with its interface checks), not `_capture_diag`.
+- **The logical commit point** is after the selected iterate's checked read-back and before any accumulator, trajectory, time series,
+  carry or record update of the chunk. A failure before it restores the chunk-start host and sub-model states, discards the iterate's
+  bookkeeping and keeps the incoming carry c_k ("no new carry is booked"; an existing balance is not erased). A failure after it (in the
+  bookkeeping or in the publication of the chunk's events) stops the run with an error. **The readers treat a chunk without a complete
+  `chunk_commit` event as not committed:** the run is then incomplete, and its clauses are unread. No partial record is read.
+- **Refused with M47 (added):** `capacity_law="axial"` (its cap uses the accepted exchange, which the plan does not have); the probe API
+  (its map closes over a fixed inflow).
+- **Checkpoints:** a checkpoint without a handoff tag is a lag checkpoint; under M47 it is refused, as is a missing or malformed carry. A
+  resumed run takes the schedule's remaining entries and the M44 controls re-indexed from the restart chunk; a test shows the resumed run
+  equal to the uninterrupted one.
+
+### 11-4 The readers' applicability (review 4)
+
+- **General (every arm):** the network identities with the delivered A in place of the lag's starting `Pend` (W4b-2l's Z1 and W4b-2p's
+  Z7/Z11 delivery checks use `seg_delivered` on M47 arms); M47's per-segment recurrence and totals; the ledger closure.
+- **Conditional (as now):** the pathway interpretations hold only where the cap binds nowhere, the policy scale is 1, there is no spill or
+  return and the network is not full. On an M47 arm where a condition fails, the affected pathway reading is "unread (applicability)".
+- **Report-only readings do not affect S:** §10-11's pathway reports and D5 are reported, with "report unread" where unread; S's decision
+  uses D0–D4 only. The signed carry is a reconciliation balance, never water in transit.
+
+### 11-5 D1, D2, D4 and D5, completed (review 5)
+
+- **D1-OBS's thresholds by their formulas:** max |T − Q| / b ≤ max |C_id − Q| / b ÷ 3 (on the archive 37.5676378941 / 3 =
+  12.5225459647 b); count ≤ ⌊652 / 3⌋ = 217. The frozen inputs: W4b-2u E (sha256 `2e6edcef…abb18`), 1,640 keys with identical budgets on
+  C_id, H and Q.
+- **D2:** all seven scored cells must pass (wall at 24, 36, 48, 60 with 40 eligible items each; storage at 36, 48, 60 with 39, 40, 33).
+  The wall cells hold 20 `iii_out` and 20 `iii_net` items each: related measurements, not 40 independent ones. **The outlet is not scored
+  by construction** (at most three comparable items per cell, `iv_in`, `iv_out`, `iv_net`): D2 supports no claim of outlet improvement.
+- **D4, staged:** **D4-primary** (C0 and D80) is required for the decision and is evaluated before D160 and D320 run; **D4-sensitivity**
+  (D160 and D320) gates D5 only (D5 "report unread" if it fails; the decision row is not affected).
+- **D4's gate manifest (each arm):** the run reached t_end, not stopped; zero flagged chunks; every `chunk_commit` complete; the strict M43
+  record valid; W4b-2f's Z gates (Z0–Z11, as in `parflow/cases/w4b2p.py`'s `gates`) with Z1 and Z11 using M47's delivered series on
+  M47 arms (§11-4); W4b-2u's meter completeness and identities; M47's books (§10-2, §11-2).
+- **D5:** each statistic separately for the OBS population and each dense kind: the signed maximum and minimum and the count above b of
+  T − D160, D160 − D320, D320 − Q and T − H. The sequence is "decreasing" in a population if max |T − D160| > max |D160 − D320| there.
+
+### 11-6 Tests, added (review 6)
+
+Before any native run, in addition to §5 and §10-6:
+- **Aitken isolation:** changing only the capture part leaves the weight computed from identical existing components unchanged.
+- **Archive semantics:** the capture part's raw unit (m³); the combined convergence and the limiting component recorded; the in-memory
+  and the stream records equal.
+- **Commit failure:** a failure after partial bookkeeping and around the event publication; the incoming carry and the rejected
+  diagnostics preserved; the reader's treatment of an incomplete `chunk_commit`.
+- **Restarts:** both cross-handoff refusals; a legacy and a malformed checkpoint; a resumed run equal to the uninterrupted one with the
+  M44 suffix.
+- **Applicability:** a binding cap, a policy scale below 1, a spill and a return each make the affected report "unread (applicability)",
+  never a false score.
+- **§11-1's oscillation** as an expected flagged chunk.
+
+### 11-7 D1's two targets, labelled apart (review 10)
+
+The words "the method's ideal ratio" and "its best case" (§10-7, §10-10) are withdrawn. **The maximum target** (⅓) is motivated by
+§10-7's illustrative linear-delay model. **The count target** (⅓ of the exceedances) is an additional, much stronger chosen requirement:
+dividing every archived C_id − Q difference by three gives 12.5225459647 b but leaves 544 exceedances (about a ninefold reduction would
+be needed to reach 217). Neither is an established bound.
+
+### 11-8 Enforceable execution limits (review 12)
+
+- **A hard deadline per arm:** each native run is a child process with the arm's wall cap (C0 and D80 180 min, D160 240 min, D320 360
+  min); at the cap the driver terminates it, records the termination and the time, and the arm is unread. The inherited chunk-end stop
+  stays as an earlier soft stop. **The package's allowance:** 16 h of native runs and 75 min of meters, at most.
+- **Disk:** at least 50 GB free before each run and at each chunk-end soft check; below 20 GB the run stops, recorded.
+- **Flags:** the inherited stop after the third flagged chunk (W4b-2u's `STOP_FLAGGED` = 3) stays; D4 requires zero.
+- **Validity, not efficacy, gates the fine arms:** D160 and D320 run after D4-primary passes, whatever D1–D3 read.
+- **D3's timer** runs from before the host's construction to after the arm's last record is written (the stage's wall); the inner
+  `run_logged` time is reported apart.
+- **The binding:** the ParFlow executable and its libraries by content hash (W4b-2z's manifest machinery), the source closure and the
+  configuration, verified at each stage's start and end.
 
