@@ -299,6 +299,28 @@ Attempt 3 runs in a fresh `~/parflow-runs/w4b2f/attempt3/` (`ATTEMPT = 3`) and d
 (committed) → the tests (committed, failing) → the code → B → G → Z → L → S → the record (a new section) → Codex's landed review → Arik's
 call.
 
+**8-4 (2026-11-16, after Codex's landed review of attempt 3; Arik's call "Attempt 4, then stop (Recommended)").** Attempt 3
+(`~/parflow-runs/w4b2f/attempt3/`) stays as written and historical. The review found E1 complete and kept the completion "not yet
+accepted" for R2 and test gaps (record §14.2 items 1–3). Attempt 4 corrects exactly those. **No scientific rule, population,
+threshold, floor, label, clause, precedence or prediction changes.**
+1. **R2's arrays and identities:** each comparison's key array is compared itself (present on both sides, of an integer type, equal
+   exactly), before it is used for matching; the common host step ends (`host_common.at`, and W4b-2p's `host_paths.*.at`) are matched by
+   the composite identity (p, t_d), so a duplicate is a finding.
+2. **R2's tolerances and aggregates:** the OBS items' `d` and `b` (the item's own unit) and every mm value are compared exactly, as §9-6
+   and §8-3 register; an aggregate of fate states is expected only if it is a finite number equal to W4b-2f's own count (or share), new
+   or changed; otherwise it is unexpected.
+3. **The tests:** an audit of every digest edge of the chain (B's two products, G, Z, L with its arrays, and S with its five edges), each
+   edge deleted and each digest changed in a test; `host_common` in R2's sectional test; each actual failed result of the real reader
+   (TI-F2's "unread (lists)" OBS mapping and "unread (dense values)" dense mapping) carried separately through E1 and the scoring; the
+   accepted mutations of items 1–2 as negative cases.
+
+**The stop rule (registered here, before the build):** if Codex's landed review of attempt 4 finds only R2 or test-matrix gaps (no
+defect of E1, of the binding, of the scientific readings or of the conduct), the completion is closed with those gaps recorded as the
+stated limits of R2 and of the tests, and no attempt 5 is made.
+
+Attempt 4 runs in a fresh `~/parflow-runs/w4b2f/attempt4/` (`ATTEMPT = 4`). The order: this entry (committed) → the tests (committed,
+failing) → the code → B → G → Z → L → S → the record (a new section) → Codex's landed review → the stop rule or Arik's call.
+
 ## 9. Amendments before the build (Codex's prereg review, 2026-11-14)
 
 Codex reviewed this registration at `61cf74b` (`validation/sanity/W4b-2f_prereg_critical_review__2026-11-14.md`, untracked, sha256
