@@ -560,7 +560,8 @@ and the named tests. The timing-intervention registration then carries §10.4's 
 - **R2: "no unexpected difference"**, with the corrections of §14.2 items 1–2: each comparison's key array is compared (present, of an
   integer type, equal); the common host step ends are matched by (p, t_d); OBS `d` and `b` and every mm value are compared exactly; an
   aggregate of fate states is expected only as a finite number equal to W4b-2f's own count. The counts equal attempt 3's: (a) 303,396,
-  (b) 12,687, (f) 3,921,124 leaves.
+  (b) 12,687, (f) 3,921,124 leaves. *Review 2026-11-17 (attempt 4):* "equal" is within 1e-12 in the implementation: a new aggregate of 5e-13 where W4b-2f's count
+  is 0 passed R2 as (b) (E1 rejected it). This is a stated limit of R2 (§16.2).
 - **The chain audit** (`audit_chain`) finds every digest edge present and equal: B's two products; G, Z, L and S on their predecessors;
   L and S on L's arrays.
 - **The values:** all 2,697 arrays and every section of L's record equal attempt 3's; E3–E8 unchanged (E5's outlet chunks 9 of 13;
@@ -585,3 +586,60 @@ was rerun alone (60 passed) before B, and B ran all 394 tests.
 
 Codex's landed review of attempt 4, then the stop rule of §8-4: if it finds only R2 or test-matrix gaps, the completion is closed with
 those gaps as stated limits; otherwise Arik's call.
+
+*Review 2026-11-17 (attempt 4):* applied in §16: the completion is closed.
+
+## 16. Codex's landed review of attempt 4 (2026-11-17), integrated; the completion closed (§8-4's stop rule)
+
+Review: `validation/sanity/W4b-2f_attempt4_critical_review__2026-11-17.md` (untracked; sha256
+`cdc030e8f90902c9c5eb67b070785267da2aa54a8b524b7d91c59ae75a93094c`), on HEAD `bc818f3`, read from disk at integration. Its
+recommendation: **"Accept with corrections"**: record the remaining R2 aggregate-tolerance limit and two test limitations, qualify §15,
+and close the completion under §8-4. **No attempt 5.**
+
+### 16.1 What the review confirms
+
+- **R2:** every attempt-3 probe is now found (a deleted `L_RC_keys`; float keys +0.5; a duplicate `host_common.at` entry; an OBS `d`, an
+  OBS `b` and an mm `d` changed by 5e-13; a NaN and a nonnumeric fate aggregate). E1 also rejects each of them.
+- **The real reader:** each actual failed result (OBS "unread (lists)", dense mapping "unread (dense values)"), carried separately, makes
+  E1 fail, the row "incomplete" and Q3 a miss.
+- **Binding:** `audit_chain` covers all 14 edges; 14 of 14 present and equal; 28 of 28 isolated deletions or corruptions found; the
+  14,688 input hashes, the 18 frozen archive hashes and the six frozen review documents match.
+- **E1:** the recomputation from the inputs gives zero differing L leaves, zero differing arrays (2,697) and zero differing Z leaves. Its
+  qualification stands: independent of L's stored payload, not of L's implementation and definitions.
+- **The scientific reading:** all L sections and arrays equal attempt 3's; all 16,605 labelled boundary fates agree with independent
+  arithmetic; E3–E8 unchanged (the outlet chunks 9 of 13; E8 0.0034945 L at the parents, 0.0034654 L inside); Q1–Q6 reproduce; R2's
+  counts reproduce.
+- **Conduct:** §8-4 `64fd3fe` before the tests `27cdb6e` before the driver `804532f`; every stage at `804532f`, attempt 4, AC power,
+  caffeinate `-s -i`; the 65 closure hashes match the build; only `_flatten`, `_tol_of`, `r2`, `audit_chain` and their constants changed
+  (no scientific rule).
+
+### 16.2 The stated limits (recorded under §8-4's stop rule)
+
+1. **R2's aggregates:** an aggregate of fate states is accepted within 1e-12 of W4b-2f's own count (`w4b2p.py:2622`, `:2644`), not
+   exactly; a fractional count of 5e-13 passed R2. E1 rejects it.
+2. **The tests:** (a) A4's sectional R2 test does not include `host_common` (its comment calls it new, though `n` and `at` correspond to
+   W4b-2p's `host_paths.common_C_H`); B1 covers a duplicate and a changed value, not `n` (R2 does find a changed `n`). (b) B2's
+   assertion accepts any message that names the record, so a downstream hash failure can satisfy it; the review's isolated diagnostics
+   show that `audit_chain` itself finds all 28 cases.
+3. **E1's independence** (inherited): the recomputation shares L's implementation and definitions; §9-1's identity checks are the
+   separate arithmetic.
+
+### 16.3 The reading: the completion is closed
+
+- **W4b-2f's registered row, attempt 4: "supported"**, accepted as the completion of W4b-2p's registered contract, with the stated
+  limits of §16.2. Attempts 1–3 stay as written (§10.3, §12.3, §14.3). W4b-2p's own row stays "incomplete (E1)".
+- **What "supported" is:** an accounting consistency between the timing difference and the storage, the wall exchange and the outlet,
+  in each phase of the storm (W4b-2p §13-5), with the 9/13 outlet margin, correlated populations, phases chosen after W4b-2l, weak
+  sub-floor fates and mixed later P items. It does not establish an intervention's efficacy.
+
+### 16.4 The next step (Arik's call)
+
+Prereg §7: Arik's call on a **timing-intervention registration**. It must carry §10.4's list (the review restates it): the frozen phases,
+populations, denominators, signed shares, the 1/3 threshold, the 2/9 L and 0.1/9 L floors and the exact 9/13 outlet margin; the
+complete OBS and dense populations and directional definitions, P11/P12's misses, the weak sub-floor fates, the mixed later P items,
+censoring, residual growth and the I_Q, T_Q and restart limitations; the C/H controls, Q's and the restart arm's roles and C′'s
+inner-step ceilings, with timing changes kept apart from refinement, tolerance and floor changes; capture available only after the host
+solve, the ownership of time, pending and delivered water and booked sources, rowwise conservation, iteration, convergence, failure and
+rollback; the first wetting, the cap transition 30–31, the onsets 34–37 and 50–53, the named peaks, the four windows, the odd halves,
+rain-off and dry-out; success criteria on the named observables with accuracy and cost; and this package's limits (§16.2).
+
