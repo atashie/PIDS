@@ -144,7 +144,7 @@ def src_l():
     return os.path.join(ROOT, "w4b2l")
 
 
-ATTEMPT = 3                                                        # W4b-2f §9-10: numbered from 1; attempt 3 after attempt 2's review (§8-3)
+ATTEMPT = 4                                                        # W4b-2f §9-10: numbered from 1; attempt 4 after attempt 3's review (§8-4)
 
 
 def out_dir():
@@ -2379,7 +2379,8 @@ R2_EXCLUDED = {"provenance", "start", "end", "power", "outcome", "attempt", "pac
 
 R2_TEXT = {"why", "reason", "note", "source", "error", "unavailable"} # explanatory text fields: no value (§8-3 item 2, clarified)
 R2_IDS = {"comparisons.*.boundaries": "p", "comparisons.*.fine": "j", "comparisons.*.increments": "p", "comparisons.*.windows_parent.*.trajectory": "p",
-          "halves.rows": "parent", "obs.*.items": "key", "obs.*.unmapped": "key", "host_paths.*.n_steps": "p"}   # §8-3 item 2: the identities
+          "halves.rows": "parent", "obs.*.items": "key", "obs.*.unmapped": "key", "host_paths.*.n_steps": "p",
+          "host_common.at": ("p", "t_d"), "host_paths.*.at": ("p", "t_d")}   # §8-3 item 2, §8-4 item 1: the identities
 CLS_SEG = ("fates", "carry", "row_fates", "regime.label", "labels", "label", "fate", "chunks", "labels_tot", "fates_tot")   # (a), §8-3
 
 
@@ -2397,12 +2398,16 @@ def _flatten(x, ipath, ppath, out, dups, top=True):
         if x and all(isinstance(e_, dict) for e_ in x):
             import fnmatch
             f_ = next((fv for pat, fv in R2_IDS.items() if fnmatch.fnmatchcase(ppath, pat)), None)
-            if f_ is not None and not all(f_ in e_ for e_ in x):
-                f_ = None
+            fs = (f_,) if isinstance(f_, str) else f_
+            if fs is not None and not all(all(q in e_ for q in fs) for e_ in x):
+                fs = None
             seen = set()
             for n_, e_ in enumerate(x):
-                idv = (json.dumps(e_[f_], default=_jd) if f_ else str(n_))
-                lab = f"{ipath}[{f_}={idv}]" if f_ else f"{ipath}[{n_}]"
+                if fs:
+                    idv = json.dumps(e_[fs[0]] if len(fs) == 1 else [e_[q] for q in fs], default=_jd)
+                    lab = f"{ipath}[{','.join(fs)}={idv}]"
+                else:
+                    lab = f"{ipath}[{n_}]"
                 if lab in seen:
                     dups.append(lab)
                     continue
@@ -2420,7 +2425,7 @@ def _flatten(x, ipath, ppath, out, dups, top=True):
 
 def _tol_of(unit):
     u_ = str(unit or "")
-    if u_.startswith("L") or u_.startswith("ratio") or u_.startswith("mm") or u_.startswith("the item"):
+    if u_.startswith("L") or u_.startswith("ratio"):                  # §8-4 item 2: mm and the items' own units exactly
         return 1e-12
     if u_.startswith("m3") or u_.startswith("d") and not u_.startswith("dimensionless"):
         return 1e-15
@@ -2614,7 +2619,7 @@ def r2(L, Z, A, bdir=None):
                 vo = tf(vo)
             if _eq(vo, vt, _tol_of(unit_of(pp_o))):
                 continue
-            if agg is not None and _num(vo) and abs(float(vo) - float(agg)) <= 1e-12:
+            if agg is not None and _num(vo) and np.isfinite(vo) and abs(float(vo) - float(agg)) <= 1e-12:
                 expected[EB] += 1                                  # an aggregate of fate states, equal to W4b-2f's own count
                 continue
             comp = ip.split(".")[1].split("[")[0] if ip.startswith("comparisons.") else nmr
@@ -2633,16 +2638,27 @@ def r2(L, Z, A, bdir=None):
         for ip in fo:
             if ip not in ft and ip not in moved and not any(ip.endswith("." + nw) and ip[:-len(nw)] + old in ft for old, nw in R2_ALIAS.items()):
                 agg = _agg_expected(L, A, ip) if nmr == "L" else None
-                if agg is not None and _num(fo[ip][0]) and abs(float(fo[ip][0]) - float(agg)) > 1e-12:
-                    unexp(nmr, f"{nmr}:aggregates", ip)            # a new count of a state that is not W4b-2f's own count
-                else:
+                v_ = fo[ip][0]
+                if agg is None:
                     expected[EF] += 1
+                elif _num(v_) and np.isfinite(v_) and abs(float(v_) - float(agg)) <= 1e-12:
+                    expected[EB] += 1                              # a restored state's count, equal to W4b-2f's own (§8-4 item 2)
+                else:
+                    unexp(nmr, f"{nmr}:aggregates", ip)            # not a finite number equal to W4b-2f's own count
     # the arrays
     keys_o, keys_t = set(A), set(BA.files)
     idx = {}
     for nm in COMPARISONS:                                         # the comparison arrays' rows by their canonical keys
         k_ = f"{nm}_keys"
+        if (k_ in A) != (k_ in keys_t):                            # §8-4 item 1: the key arrays themselves, compared
+            if k_ in keys_t:
+                findings.append(dict(comparison=nm, id=k_, why="a baseline array not written by W4b-2f"))
+            else:
+                expected[EF] += int(np.asarray(A[k_]).size)
         if k_ in A and k_ in keys_t:
+            ka, kb = np.asarray(A[k_]), np.asarray(BA[k_])
+            if ka.dtype.kind not in "iu" or ka.shape != kb.shape or not np.array_equal(ka, kb):
+                unexp(nm, "A:keys", (k_, "type, shape or values"))
             io = {tuple(int(x) for x in q): i_ for i_, q in enumerate(A[k_])}
             it = {tuple(int(x) for x in q): i_ for i_, q in enumerate(BA[k_])}
             if len(io) != len(A[k_]):
@@ -3520,6 +3536,37 @@ def _produced_why(B, out):
         elif not os.path.isfile(p_) or _sha(p_) != pr[nm]:
             why.append(f"the digest of {nm} differs from B's")
     return why
+
+
+def audit_chain(out):
+    """W4b-2f §8-4 item 3: every digest edge of the package's records against the files -- B's two products; G, Z, L and S on their
+    predecessors; L and S on L's arrays. Returns the problems (empty when the chain holds)."""
+    pr = []
+    recs = {k_: _load(out, k_) for k_ in ("B", "G", "Z", "L", "S")}
+    for k_, r_ in recs.items():
+        if r_ is None:
+            pr.append(f"{STAGE_JSON[k_]} is missing")
+
+    def check(rec, holder, key, path_):
+        if not isinstance(holder, dict) or key not in holder or holder.get(key) is None:
+            pr.append(f"a missing digest edge: {STAGE_JSON[rec]} holds no digest of {os.path.basename(path_)}")
+        elif not os.path.isfile(path_) or _sha(path_) != holder[key]:
+            pr.append(f"the digest of {os.path.basename(path_)} in {STAGE_JSON[rec]} differs from the file")
+    if recs["B"] is not None:
+        for kk in ("B_discovery", "B_junit"):
+            check("B", recs["B"].get("produced"), GEN_FILES[kk], os.path.join(out, GEN_FILES[kk]))
+    for rec in ("G", "Z", "L", "S"):
+        r_ = recs[rec]
+        if r_ is None:
+            continue
+        for jj in EDGES[rec]:
+            check(rec, r_.get("consumed"), STAGE_JSON[jj], _path(out, jj))
+    ap = os.path.join(out, ARRAYS)
+    if recs["L"] is not None:
+        check("L", recs["L"].get("arrays"), "sha256", ap)
+    if recs["S"] is not None:
+        check("S", recs["S"].get("consumed"), ARRAYS, ap)
+    return pr
 
 
 def _cross(rec_, key, out, consumed_key):

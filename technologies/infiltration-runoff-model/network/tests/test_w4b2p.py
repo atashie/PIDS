@@ -1416,10 +1416,10 @@ def test_T26_a_units_failure_leaves_no_arrays_file_and_no_L_record(monkeypatch, 
 
 def test_T27_attempt_2_has_its_own_directory_and_every_record_says_so(base_run):
     p_ = _p()
-    assert p_.ATTEMPT == 3 and p_.PACKAGE == "W4b-2f"                    # W4b-2f §9-10; attempt 3 after attempt 2's review (§8-3)
-    assert p_.out_dir() == os.path.join(p_.ROOT, "w4b2f", "attempt3")
+    assert p_.ATTEMPT == 4 and p_.PACKAGE == "W4b-2f"                    # W4b-2f §9-10; attempt 4 after attempt 3's review (§8-4)
+    assert p_.out_dir() == os.path.join(p_.ROOT, "w4b2f", "attempt4")
     for st in ("B", "G", "Z", "L", "S"):
-        assert base_run[st]["attempt"] == 3 and base_run[st]["package"] == "W4b-2f", st
+        assert base_run[st]["attempt"] == 4 and base_run[st]["package"] == "W4b-2f", st
 
 
 # ==== §12-4 (Arik's call: "Fix, rerun as attempt 3") ========================================================================================
