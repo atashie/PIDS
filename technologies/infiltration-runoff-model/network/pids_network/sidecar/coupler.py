@@ -175,6 +175,12 @@ class CouplerResult:
     part_F: np.ndarray = field(default_factory=lambda: np.zeros((0, 0)))
     part_src: np.ndarray = field(default_factory=lambda: np.zeros((0, 0)))
 
+    # W4b-2d M47: (chunks + 1, n) m^3 delivered per segment per chunk (A) and the signed carry after each chunk (row 0: c_0), set on the
+    # result by an M47 run. Class attributes, NOT dataclass fields: a lag run's result keeps exactly its fields (the golden fingerprints,
+    # test_w4b2w.py's _coupler_fp); the lag reads them empty.
+    seg_delivered = np.zeros(0)
+    seg_carry = np.zeros(0)
+
     def first_time(self, mask):
         idx = np.flatnonzero(np.asarray(mask))
         return float(self.times[idx[0]]) if idx.size else float("inf")
@@ -211,7 +217,7 @@ class Coupler:
                  elevation=False, picard=None, feedback=None, archive_iterates=False, prescribed=None, capacity_law="registered",
                  supply=None, min_chunk_frac=None, footprint_sealed=False, contact="lumped", drywells=None, sump_rain_frac=None,
                  spill_chain=False, water_limited=False, correction_wall="mean", wet_gain_diag=False, contact_override="registered",
-                 substep_record=False, network_record=False):
+                 substep_record=False, network_record=False, native_handoff="lag"):
         """spill_to / d_s (plan §3.4 rev. 3.1): the SIDECAR spills -- at each chunk boundary the pond above the rim
         d_s in a sump cell (after the drain) is moved to spill_to[cell] as a positive top flux over the next chunk
         and removed from the sump by an equal negative flux (a kinematic pit never overtops by itself). dt_h_fn(t)
@@ -430,6 +436,36 @@ class Coupler:
                 raise ValueError("handoff must be lag|same")
             if self.prescribed.get("inflow") is not None and self.prescribed.get("handoff", "lag") != "lag":
                 raise ValueError("an explicit inflow is the lag handoff's self-history path")
+        # W4b-2d M47 (prereg 2026-11-17 §1, §10-1 to §10-3, §11-3, §12-1: 'axial' allowed): the native same-chunk delivery of the captured water. "lag" (the
+        # default) is the registered rule, bit for bit; "same" delivers in chunk k the capture that the host books in chunk k, through
+        # the interface loop, with a signed carry. Its scope is the registered one; everything else is refused.
+        if native_handoff not in ("lag", "same"):
+            raise ValueError(f"native_handoff must be 'lag' or 'same', not {native_handoff!r}")
+        self.native_handoff = native_handoff
+        self.m47_tol_cap = 1e-7                                    # m^3 (prereg §1 item 3)
+        self._m47_iter = None
+        self._m47_carry = None
+        if native_handoff == "same":
+            fbx = self.feedback
+            why = []
+            if fbx is None or not fbx.get("host"):
+                why.append("feedback with host=True")
+            if fbx is not None and fbx.get("on_limit", "flag") == "halve":
+                why.append("no halving (on_limit 'flag')")
+            if fbx is not None and fbx.get("halving", "registered") != "registered":
+                why.append("no hold_rate halving")
+            if self.supply is not None:
+                why.append("no external supply")
+            if self.picard is not None:
+                why.append("no Picard mode")
+            if self.beta != 0.0:
+                why.append("drain_q_hat_weight = 0")
+            if self.prescribed is not None:
+                why.append("a host (not prescribed=)")
+            if int(getattr(host, "restart_split", 1)) != 1:
+                why.append("one host piece per chunk (M45 restart_split = 1)")
+            if why:
+                raise ValueError(f"native_handoff='same' (W4b-2d M47) needs: {'; '.join(why)}")
         if mapping == "layers":
             for need in ("cfg", "band", "psi_layers"):
                 if not hasattr(host, need):
@@ -1223,6 +1259,58 @@ class Coupler:
                     gap_after=gap_after, accepted=accepted, proposed=proposed, hs=hs, Psi_out=Psi_out, V_mid_out=V_mid_out, rvec=rvec, tol_p=tol_p,
                     part_F_prop=part_F_prop)
 
+    def _m47_plan(self, dt, V, cells_all, exch_rate=None):
+        """W4b-2d M47 (prereg §10-1, amended §12-1): the planned capture P_k per segment [m^3], a predictor at the chunk-start state -- per
+        sump cell min(pond / dt, cap) * dt * area with the host step's cap at the network state V, the policy scale 1. Under
+        capacity_law 'axial' (M24) the cap adds the links' net outflow at V and the positive part of `exch_rate`, the last booked exchange
+        [m^3/d per segment] (zeros: none booked yet). The iteration books the cap the host evaluates."""
+        host, net = self.host, self.net
+        area = host.area
+        h_now = net.h_of_V(V)
+        q_out_now, _ = net.outlet_flows(h_now)
+        axial = self.capacity_law == "axial"
+        q_link_in = net.net_link_inflow(h_now) if axial else None
+        ex = np.zeros(net.n) if exch_rate is None else np.asarray(exch_rate, float)
+        P = {}
+        for k, s in enumerate(net.segments):
+            cs = self.seg_sump.get(s.sid, [])
+            if not cs:
+                P[s.sid] = 0.0
+                continue
+            q_out_seg = float(sum(q_out_now[m] for m, (idx, _o) in enumerate(net.outlets) if idx == k))
+            if axial:                                             # the host step's M24 cap, at the chunk-start state
+                q_extra = max(-float(q_link_in[k]), 0.0) + max(float(ex[k]), 0.0)
+                cap = ((s.V_max - V[k]) / dt + q_out_seg + q_extra) / (len(cs) * area)
+            else:
+                cap = ((s.V_max - V[k]) / dt + q_out_seg) / (len(cs) * area)      # m/d per cell
+            P[s.sid] = float(sum(min(host.pond[c] / dt, max(cap, 0.0)) for c in cs) * dt * area)
+            if not np.isfinite(P[s.sid]):
+                raise RuntimeError(f"interface: a nonfinite planned capture {P[s.sid]!r} m^3 at segment {s.sid} (W4b-2d M47)")
+        return P
+
+    def _m47_books(self, dt, hs, captured, A, carry):
+        """W4b-2d M47 (prereg §10-2, §10-3): one iterate's books from its checked read-back -- the capture R per segment, the clipped
+        target max(R + c, 0), the capture residual max_seg |A - target| [m^3] and the evaluated drain [m^3]."""
+        area = self.host.area
+        R, target, drain = {}, {}, {}
+        for s in self.net.segments:
+            cs = self.seg_sump.get(s.sid, [])
+            R[s.sid] = float(sum(captured[c] for c in cs))
+            if not np.isfinite(R[s.sid]):                         # a failure before the commit point (§10-6, §11-3)
+                raise RuntimeError(f"interface: a nonfinite capture {R[s.sid]!r} m^3 at segment {s.sid} (W4b-2d M47)")
+            target[s.sid] = max(R[s.sid] + carry[s.sid], 0.0)
+            drain[s.sid] = float(sum(hs["drain"][c] for c in cs) * dt * area)
+        gaps = {sid: abs(A[sid] - target[sid]) for sid in A}
+        sid_max = max(gaps, key=lambda q: gaps[q]) if gaps else None
+        resid = float(gaps[sid_max]) if gaps else 0.0
+        sids = [s.sid for s in self.net.segments]
+        rec = dict(delivered_m3=[float(A[q]) for q in sids], capture_m3=[float(R[q]) for q in sids],
+                   carry_in_m3=[float(carry[q]) for q in sids], target_m3=[float(target[q]) for q in sids],
+                   drain_evaluated_m3=[float(drain[q]) for q in sids], cap_resid_m3=resid,
+                   cap_resid_scaled=resid / self.m47_tol_cap, converged_capture=bool(resid / self.m47_tol_cap <= 1.0),
+                   cap_limiting=(None if sid_max is None else f"capture:{sid_max}"), tol_cap_m3=float(self.m47_tol_cap))
+        return R, target, rec
+
     def _aitken(self, om, r_prev, rvec):
         """The Aitken weight with the loop's clamp (W4b-2e M30: feedback['clamp']; absent: aitken_omega's own, bit-identical)."""
         fb = self.feedback
@@ -1708,7 +1796,9 @@ class Coupler:
                     overflow_rate=np.array(overflow_rate, float).copy(), exch_rate=np.array(exch_rate, float).copy(),
                     subs={sid: m.state() for sid, m in self.subs.items()}, dry={sid: m.state() for sid, m in self.dry.items()},
                     host=self.host.snapshot(), host_k=getattr(self.host, "k", None),
-                    dw_E={sid: np.asarray(dw["E"], float).copy() for sid, dw in self.drywells.items()})   # W4b-2n M29 (c)
+                    dw_E={sid: np.asarray(dw["E"], float).copy() for sid, dw in self.drywells.items()},   # W4b-2n M29 (c)
+                    **({} if self.native_handoff != "same" else
+                       dict(handoff="same", carry={sid: float(v) for sid, v in self._m47_carry.items()})))   # W4b-2d M47 (§10-2, §11-3)
 
     def _archive_iterate(self, k, attempt, it, t, dt, inflow, V_mid, Psi, V_mid_out, Psi_out, rvec, tol_p, omega_in,
                          E, Ew, Ed, F, accepted, gap_chunk, wets, cts, res, hs, cells_all, proposal=None):
@@ -1778,6 +1868,13 @@ class Coupler:
             rec["wl"] = self._wl_record(dt, inflow, E, accepted, proposal, wets, res, cts=cts, Ew=Ew, Ed=Ed)
         if self.correction_wall == "capped":                      # W4b-2c M35 (mean: no `m34` key, the record unchanged)
             rec["m34"] = [json.loads(json.dumps(self._m34[kk])) if kk in self._m34 else None for kk in range(net.n)]
+        if self.native_handoff == "same":                         # W4b-2d M47 (§10-3, §11-6): the capture part in m^3, apart (lag: no key)
+            m = dict(self._m47_iter)
+            cap_lim = m.pop("cap_limiting")
+            m["resid_max_all"] = float(max(rec["resid_max"], m["cap_resid_scaled"]))
+            m["converged"] = bool(rec["resid_max"] <= 1.0 and m["converged_capture"])
+            m["limiting"] = cap_lim if m["cap_resid_scaled"] > rec["resid_max"] else rec["limiting"]
+            rec["m47"] = m
         return rec
 
     def _emit(self, ev):
@@ -1829,6 +1926,9 @@ class Coupler:
             raise ValueError("network_record (M43) needs the interface loop (feedback=) and a host (not prescribed=)")
         if self.network_record:                                   # W4b-2j M43: this run's record
             self._m43 = dict(t=[], V=[])
+        m47 = self.native_handoff == "same"                       # W4b-2d M47 (lag: every branch below as before)
+        if m47 and probe is not None:
+            raise ValueError("probe= is refused under native_handoff='same' (W4b-2d M47, prereg §11-3: its map closes over a fixed inflow)")
         if self.prescribed is not None:                           # W4b-1e M21: the fixed-history mode (no host step)
             if start is not None or on_chunk_start is not None:
                 raise ValueError("prescribed= runs from t = 0 without checkpoints")
@@ -1844,9 +1944,21 @@ class Coupler:
         overflow_rate = np.zeros(n)
         exch_rate = np.zeros(n)                                  # m^3/d into the host soil, per segment
         t = 0.0
+        carry = {s.sid: 0.0 for s in net.segments}               # W4b-2d M47: the signed carry c_k per segment [m^3] (§10-2; c_0 = 0)
         if start is not None:
             if V0 is not None:
                 raise ValueError("start= and V0= are exclusive")
+            tag = start.get("handoff", "lag")                     # W4b-2d M47 (§10-2, §11-3): no tag = a lag checkpoint
+            if not m47 and (tag != "lag" or "carry" in start):
+                raise ValueError(f"start: a checkpoint written under handoff {tag!r} is refused under the lag")
+            if m47:
+                if tag != "same":
+                    raise ValueError(f"start: a checkpoint written under handoff {tag!r} is refused under native_handoff='same'")
+                ck_c = start.get("carry")
+                if not isinstance(ck_c, dict) or set(ck_c) != set(carry) or \
+                        not all(isinstance(v, (int, float, np.floating)) and not isinstance(v, bool) and np.isfinite(v) for v in ck_c.values()):
+                    raise ValueError("start: the checkpoint's M47 carry is missing or malformed")
+                carry = {s.sid: float(ck_c[s.sid]) for s in net.segments}
             t = float(start["t"])
             V = np.array(start["V"], float).copy()
             removed_prev = {sid: float(start["removed_prev"].get(sid, 0.0)) for sid in self.seg_sump}
@@ -1867,7 +1979,10 @@ class Coupler:
             if abs(float(host.t) - t) > 1e-9:
                 raise RuntimeError(f"start: host clock {host.t!r} != checkpoint {t!r}")
         V0_sum = float(V.sum())
-        pending0 = float(sum(removed_prev.values()))
+        pending0 = float(sum(removed_prev.values())) if not m47 else float(sum(carry.values()))
+        self._m47_carry = dict(carry) if m47 else None
+        if m47:                                                   # W4b-2d M47: R, A per chunk (row 0 zero), c after each chunk (row 0: c_0)
+            s_cap, s_del, s_car = [np.zeros(n)], [np.zeros(n)], [np.array([carry[s.sid] for s in net.segments], float)]
         quantize = getattr(host, "quantize", None)
         sched = None
         if schedule is not None:
@@ -1991,7 +2106,13 @@ class Coupler:
                 hold_carry = fb.get("halving", "registered") == "hold_rate"   # W4b-1d-diag X3: the pending delivered at the FIRST attempt's rate
                 arch = self.archive_iterates
                 while True:                                       # the halving loop
-                    inflow = np.array([removed_prev.get(s.sid, 0.0) / (dt_first if hold_carry else dt) for s in net.segments])
+                    if m47:                                       # W4b-2d M47 (§10-1, §10-2): iterate 0 delivers max(P + c, 0)
+                        plan = self._m47_plan(dt, V, cells_all, exch_rate)
+                        A = {s.sid: max(plan[s.sid] + carry[s.sid], 0.0) for s in net.segments}
+                        inflow = np.array([A[s.sid] / dt for s in net.segments])
+                        dwE0 = {sid: np.asarray(dw["E"], float).copy() for sid, dw in self.drywells.items()}
+                    else:
+                        inflow = np.array([removed_prev.get(s.sid, 0.0) / (dt_first if hold_carry else dt) for s in net.segments])
                     if self.supply is not None:
                         inflow = inflow + np.asarray(self.supply(t, t + dt), float) / dt
                     states0 = {k: (self.subs[s.sid].state(), self.dry[s.sid].state() if s.sid in self.dry else None)
@@ -2004,40 +2125,55 @@ class Coupler:
                     om, r_prev, E_first, converged, hist = float(fb["omega0"]), None, None, False, []
                     om_used = None
                     crash = lambda err: self._crash_dump(err, t, dt, V, np.array([0.0] * n), times, Vs, rseg, ews, eds, fars, spills, infl, ponds)
-                    for it in range(int(fb["max_iter"])):
-                        if it > 0:
-                            self._restore_submodels(states0)
-                        x = self._fb_iterate(dt, r, V, inflow, V_mid, Psi, fb_host, q_hat, cells_all, on_fail=crash)   # W4b-2e: the shared body
-                        cts, E, Ew, Ed, F, states, wets, res = (x[k_] for k_ in ("cts", "E", "Ew", "Ed", "F", "states", "wets", "res"))
-                        gap_chunk, gap_after, accepted, proposed = x["gap_chunk"], x["gap_after"], x["accepted"], x["proposed"]
-                        if E_first is None:
-                            E_first = E.copy()
-                        if fb_host:
-                            hs = x["hs"]
-                        Psi_out, V_mid_out, rvec, tol_p, prop = x["Psi_out"], x["V_mid_out"], x["rvec"], x["tol_p"], x["proposal"]
-                        fb_resid = float(np.abs(rvec).max()) if rvec.size else 0.0
-                        hist.append(fb_resid)
-                        self.fb_last = dict(V_mid=V_mid.copy(), V_mid_out=V_mid_out.copy(), Psi={k_: v_.copy() for k_, v_ in Psi.items()},
-                                            Psi_out={k_: np.array(v_, float).copy() for k_, v_ in Psi_out.items()}, E=E.copy(), dt=float(dt), resid=fb_resid)
-                        n_fb = it + 1
-                        if arch:
-                            self._archive_iterate(k_chunk, halvings, it, t, dt, inflow, V_mid, Psi, V_mid_out, Psi_out, rvec, tol_p, om_used,
-                                                  E, Ew, Ed, F, accepted, gap_chunk, wets, cts, res, hs, cells_all, proposal=prop)
-                        if fb_resid <= 1.0:
-                            converged = True
-                            break
-                        if it == int(fb["max_iter"]) - 1:
-                            break                                 # the limit: the last iterate stands unless the chunk is halved
-                        if fb.get("relax") == "aitken" and r_prev is not None:
-                            om = self._aitken(om, r_prev, rvec)
-                        if arch:
-                            self._iter_set(omega_out=float(om))
-                        om_used = om
-                        r_prev = rvec
-                        V_mid = self._fb_update(V_mid, om, V_mid_out)            # W4b-2w M32: projected with WL
-                        if fb_host:
-                            Psi = {sid: Psi[sid] + om * (Psi_out[sid] - Psi[sid]) for sid in Psi}
-                            host.restore(snap, reason="feedback"); n_rest += 1
+                    try:
+                        for it in range(int(fb["max_iter"])):
+                            if it > 0:
+                                self._restore_submodels(states0)
+                            x = self._fb_iterate(dt, r, V, inflow, V_mid, Psi, fb_host, q_hat, cells_all, on_fail=crash)   # W4b-2e: the shared body
+                            cts, E, Ew, Ed, F, states, wets, res = (x[k_] for k_ in ("cts", "E", "Ew", "Ed", "F", "states", "wets", "res"))
+                            gap_chunk, gap_after, accepted, proposed = x["gap_chunk"], x["gap_after"], x["accepted"], x["proposed"]
+                            if E_first is None:
+                                E_first = E.copy()
+                            if fb_host:
+                                hs = x["hs"]
+                            Psi_out, V_mid_out, rvec, tol_p, prop = x["Psi_out"], x["V_mid_out"], x["rvec"], x["tol_p"], x["proposal"]
+                            fb_resid = float(np.abs(rvec).max()) if rvec.size else 0.0
+                            hist.append(fb_resid)
+                            if m47:                                   # W4b-2d M47 (§10-3, §11-3): this iterate's checked read-back and books
+                                rb = self._readback(t, dt, hs, cells_all)
+                                R47, tgt47, self._m47_iter = self._m47_books(dt, hs, rb[0], A, carry)
+                                self._m47_iter["plan_m3"] = [float(plan[s.sid]) for s in net.segments]
+                            self.fb_last = dict(V_mid=V_mid.copy(), V_mid_out=V_mid_out.copy(), Psi={k_: v_.copy() for k_, v_ in Psi.items()},
+                                                Psi_out={k_: np.array(v_, float).copy() for k_, v_ in Psi_out.items()}, E=E.copy(), dt=float(dt), resid=fb_resid)
+                            n_fb = it + 1
+                            if arch:
+                                self._archive_iterate(k_chunk, halvings, it, t, dt, inflow, V_mid, Psi, V_mid_out, Psi_out, rvec, tol_p, om_used,
+                                                      E, Ew, Ed, F, accepted, gap_chunk, wets, cts, res, hs, cells_all, proposal=prop)
+                            if fb_resid <= 1.0 and (not m47 or self._m47_iter["converged_capture"]):
+                                converged = True
+                                break
+                            if it == int(fb["max_iter"]) - 1:
+                                break                                 # the limit: the last iterate stands unless the chunk is halved
+                            if fb.get("relax") == "aitken" and r_prev is not None:
+                                om = self._aitken(om, r_prev, rvec)
+                            if arch:
+                                self._iter_set(omega_out=float(om))
+                            om_used = om
+                            r_prev = rvec
+                            V_mid = self._fb_update(V_mid, om, V_mid_out)            # W4b-2w M32: projected with WL
+                            if fb_host:
+                                Psi = {sid: Psi[sid] + om * (Psi_out[sid] - Psi[sid]) for sid in Psi}
+                                host.restore(snap, reason="feedback"); n_rest += 1
+                            if m47:                                   # the next iterate delivers the clipped target, unrelaxed (omega = 1)
+                                A = dict(tgt47)
+                                inflow = np.array([A[s.sid] / dt for s in net.segments])
+                    except Exception:
+                        if m47:                                   # W4b-2d M47 (§10-3, §11-3): before the commit point -- the chunk start
+                            self._restore_submodels(states0)      # restored, no booked state, the incoming carry kept
+                            for sid_, e_ in dwE0.items():
+                                self.drywells[sid_]["E"] = e_.copy()
+                            host.restore(snap, reason="failure")
+                        raise
                     if converged or fb.get("on_limit") != "halve" or halvings >= int(fb["max_halvings"]):
                         break
                     dt2 = float(quantize(dt / 2.0)) if quantize is not None else dt / 2.0
@@ -2077,13 +2213,21 @@ class Coupler:
             rejected += hs["rejected"]; trips_accepted += hs["trips_accepted"]; over_pond_cum += hs["over_pond"]
             ret_total = hs["ret_total"]
             # ---- 3. read back ----
-            captured, captured_tot, spill_chunk = self._readback(t, dt, hs, cells_all)
+            captured, captured_tot, spill_chunk = self._readback(t, dt, hs, cells_all) if not m47 else rb   # M47: the committed iterate's
             spill_cum += spill_chunk
             for k, s in enumerate(net.segments):
                 cap_k = float(sum(captured[c] for c in self.seg_sump.get(s.sid, [])))
+                if m47:
+                    continue                                      # W4b-2d M47: no lag pending (removed_prev stays 0); the carry below
                 # the registered rule books the chunk's capture as the next chunk's pending; under hold_rate (X3) the part of
                 # the previous pending NOT delivered in a halved chunk is carried too
                 removed_prev[s.sid] = cap_k if not hold_carry else float(removed_prev.get(s.sid, 0.0) - inflow[k] * dt + cap_k)
+            if m47:                                               # W4b-2d M47 (§10-2): c_{k+1} = c_k + R_k - A_k, the committed iterate's books
+                for s in net.segments:
+                    carry[s.sid] = carry[s.sid] + R47[s.sid] - A[s.sid]
+                s_cap.append(np.array([R47[s.sid] for s in net.segments], float))
+                s_del.append(np.array([A[s.sid] for s in net.segments], float))
+                s_car.append(np.array([carry[s.sid] for s in net.segments], float))
             P_before = hs["P_before"]
             for c in cells_all:
                 dP = (host.pond[c] - P_before[c]) * area
@@ -2122,6 +2266,8 @@ class Coupler:
                 self._m44["substeps"].append(int(self.substeps))
             if self.archive_iterates:
                 self._chunk_commit(k_chunk, times[-2], dt, t, fb_flag)
+            if m47:                                               # W4b-2d M47 (§11-3, §11-6): the carry is published after the chunk's commit event
+                self._m47_carry = dict(carry)
             if stop_when is not None:                             # W4b-2n M29 (b)
                 why = stop_when(k_chunk, dict(t=float(t), flagged=bool(fb_flag), wall_s=time.perf_counter() - t_run0))
                 if why:
@@ -2131,7 +2277,7 @@ class Coupler:
             self._m40_detach()
         if final_checkpoint and on_chunk_start is not None:      # W4b-2v M39: the end state, as the next chunk's start would be
             on_chunk_start(len(times) - 1, self.checkpoint(t, V, removed_prev, q_hat, q_prev, overflow_rate, exch_rate))
-        pending = float(sum(removed_prev.values()))
+        pending = float(sum(removed_prev.values())) if not m47 else float(sum(carry.values()))   # W4b-2d M47: the carry
         led = dict(rain=rain_cum, dS_host=host.storage() - S_host0, dS_pond=host.pond_volume() - P0,
                    dS_network=float(V.sum()) - V0_sum, V_end=float(V.sum()), V0=V0_sum, runoff_out=host.runoff_out - runoff0, subsurf_out=host.subsurf_out - subsurf0,
                    runoff0=runoff0, subsurf0=subsurf0, ledger_version=2,            # the meters' start baselines (a replay's host carries the original run's); version 2 = start-relative
@@ -2147,7 +2293,7 @@ class Coupler:
             led["resid"] += supplied_cum
         closure = max([m.ledger_closure for m in self.subs.values()] + [m.ledger_closure for m in self.dry.values()],
                       default=float("nan"))
-        return CouplerResult(times=np.array(times), pond_sump=np.array(ponds), network_full=np.array(fulls),
+        out = CouplerResult(times=np.array(times), pond_sump=np.array(ponds), network_full=np.array(fulls),
                              return_rate=np.array(rets), runoff_rate=np.array(runs), outlet_rate=np.array(outs),
                              ledger=led, submodel_closure=closure, exchange_rate=np.array(exs), network_inflow=np.array(infl),
                              exchange_wet=np.array(ews), exchange_dry=np.array(eds), far_rate=np.array(fars),
@@ -2161,7 +2307,12 @@ class Coupler:
                              fb_omega=np.array(fbo), fb_shift=np.array(fbs), fb_host_restores=np.array(fbn),
                              link_vol=np.array(lvol).reshape(len(lvol), n_links),
                              part_dS=np.array(p_dS).reshape(len(p_dS), P), part_Q=np.array(p_Q).reshape(len(p_Q), P),
-                             part_F=np.array(p_F).reshape(len(p_F), P), part_src=np.array(p_src).reshape(len(p_src), P))
+                             part_F=np.array(p_F).reshape(len(p_F), P), part_src=np.array(p_src).reshape(len(p_src), P),
+                             **({} if not m47 else dict(seg_capture=np.array(s_cap).reshape(len(s_cap), n))))
+        if m47:                                                   # W4b-2d M47: the two series beside the dataclass fields
+            out.seg_delivered = np.array(s_del).reshape(len(s_del), n)
+            out.seg_carry = np.array(s_car).reshape(len(s_car), n)
+        return out
 
     # ---- W4b-1e M21 (prereg 2026-10-02 §2.1, §8-3, §8-4): the fixed-history mode -------------------------------------
     def _run_prescribed(self, t_end, schedule, V0=None):

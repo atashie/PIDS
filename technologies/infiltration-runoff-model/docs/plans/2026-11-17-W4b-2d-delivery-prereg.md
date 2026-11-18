@@ -9,7 +9,7 @@ prereg §7 leave the next step to Arik: a timing-intervention registration with 
 **Registered on Arik's** "Draft timing prereg (Recommended)" (2026-11-17). The order: this registration, a Codex review of it, the
 amendments, Arik's call, the build (tests first), the runs, the readings, the record, Codex's landed review and Arik's call.
 
-**Status:** DRAFT FOR REVIEW when committed; FINAL after the amendments of the Codex review. **Amended 2026-11-17** on Codex's prereg review (§10; review `validation/sanity/W4b-2d_prereg_critical_review__2026-11-17.md`, untracked, sha256 32ce0a86...: "Amend before building"). Where §10 and the text above differ, §10 governs. **Amended again 2026-11-17** on Codex's second prereg review (§11; review `validation/sanity/W4b-2d_prereg_critical_review2__2026-11-17.md`, untracked, sha256 4e8a9ceb...: "Amend again before building"). Where §11 and §10 differ, §11 governs. Deviations go in §8 before the affected gate or
+**Status:** DRAFT FOR REVIEW when committed; FINAL after the amendments of the Codex review. **Amended 2026-11-17** on Codex's prereg review (§10; review `validation/sanity/W4b-2d_prereg_critical_review__2026-11-17.md`, untracked, sha256 32ce0a86...: "Amend before building"). Where §10 and the text above differ, §10 governs. **Amended again 2026-11-17** on Codex's second prereg review (§11; review `validation/sanity/W4b-2d_prereg_critical_review2__2026-11-17.md`, untracked, sha256 4e8a9ceb...: "Amend again before building"). Where §11 and §10 differ, §11 governs. **Amended before B 2026-11-18** on Arik's "Amend: allow axial (Recommended)" (§12-1: the references run with the axial capacity law, which §11-3 had refused under M47); the build readings are in §8-1. Deviations go in §8 before the affected gate or
 reading is evaluated.
 
 **Label.** W4b-2d ("the delivery").
@@ -170,7 +170,50 @@ behaviour of the wall can break it.
 
 ## 8. Deviations
 
-None yet.
+None before B. The build readings follow.
+
+### 8-1 Build readings, before B (2026-11-17)
+
+These readings were made during the build, before B and before any native run. None changes a registered threshold, arm or reading.
+Each one is either a correction of my own test or code, found by a test, or a reading of a registered sentence that the code needs.
+
+1. **Two coupler-test fixtures corrected after the code's first run.** The fixture's `max_iter` is 16, not the default 8: at 8 the mock's
+   pressure part flags row 6 under both handoffs, the lag included, and the capture part was 0 at every iterate. D11 uses `tol_p` = 1e3 m:
+   on the mock the pressure part never passes at iterate 0, so D11's premise ("the pressure parts pass while the capture part fails") did
+   not occur. With the large `tol_p` only the capture part keeps a chunk iterating. Both corrections are written in the tests.
+2. **The result's schema (my design error, found by three golden tests).** `seg_delivered` and `seg_carry` were first dataclass fields
+   of `CouplerResult`. Three golden fingerprints (`test_w4b2t.py`, `test_w4b2w.py`, through `_coupler_fp`) hash every field, so the lag
+   result's fingerprint changed although no value changed. The two series are now plain class attributes, set on the result only under
+   M47. The lag result has exactly its former fields; the three golden tests pass.
+3. **A second batch of coupler tests, written after the first code.** The first batch (`dc90529`) did not cover every item of §10-6 and
+   §11-6. The second batch covers the rest (the end-state cap with a spill and a return, the policy scales 0.5 and 0, rain with and
+   without a starting pond, nonfinite captures, a positive start carry with an early stop, M44 with a restart, Aitken's inputs by value, a
+   failure after the commit point, the ladder's forwarding). It came with two code changes: a nonfinite plan or capture is a failure
+   before the commit point; the published carry advances after the chunk's `chunk_commit`. All 46 tests passed; with §12-1 (D14 without "axial", D26, D27) the file has 48, and all pass.
+4. **"A fixed schedule" (§10-3's scope).** The code refuses halving and `hold_rate`; it does not refuse M47 without `schedule=`. I read
+   "a fixed schedule" as "a chunk's length does not change inside the loop": the adaptive rule picks dt before the loop, so the mock tests
+   run without `schedule=`. Every native arm uses W4b-2u's fixed schedule.
+5. **D4's per-chunk clause.** §3's "|R_k − D_k| ≤ tol_cap at every converged chunk" uses §1's D_k = A_k − c_k. With §10-2's clipped
+   target this is the convergence residual |A_k − max(R_k + c_k, 0)|, and the driver reads it so. A plain |R_k − A_k| can reach 2 tol_cap on
+   converged chunks (a carry of +0.9 tol_cap, then −0.9 tol_cap), so it would fail chunks that the method accepts. The other book
+   clauses (§10-2, §10-5, §11-2) are read as written.
+6. **One meter per arm, the reference's.** C0, D80 and D160 take W4b-2u's registered meter M (as C_id and H); D320 takes M2, the
+   no-solve terminal-step rule (as Q, W4b-2u §8-7). Their deadlines (15, 15, 15 and 30 min) sum to §11-8's 75 min. W4b-2u ran M before M2
+   on Q only because M2 was a repair after M failed; here M2 is D320's registered meter from the start.
+7. **D3's timer.** It starts in the child just before the guarded run (the host is built inside `run_coupled`) and stops just after
+   the arm's record is written. The manifest's end check comes after the timer, in the timer's own record. Both arms do the same steps.
+8. **The disk check.** At each chunk end, the child adds a disk check (below 20 GB: stop, the reason recorded) to the inherited stop
+   rule, through the ladder's `Coupler_stop_rule`. The inherited rule's answer is unchanged otherwise.
+9. **The readers.** The parts and the comparisons are W4b-2u's (`_part_u`, `_compare`), with this package's arms registered under their
+   references' tables for the reading only. C_id's settings keep C_id's deck rule (its decks equal H32''s). A read-only probe on the
+   archive reproduced §11-5's inputs exactly: 1,640 keys, 652 above b, a maximum of 37.56763789411221 b, and D2's seven cells (wall 40 ×
+   4; storage 0, 39, 40, 33; outlet 0, 0, 0, 2). W4b-2f's per-arm gates run on the three views of §11-4 (delivered, captured, pending);
+   on a lag arm every view is the arm's own books, bit for bit. §10-11's pathway report runs W4b-2p's comparison reader on D80 − C0
+   under a temporary comparison name. It is reported only.
+10. **Budgets as a unit check.** The budgets b are frozen and the same on every arm (§11-5). A budget that differs between two
+    comparisons makes D1, D2 or R6 unread. This is how the driver reads §10-6's "unit errors".
+11. **The axial cap (§12-1).** I found while I drafted the driver that W4b-2u's C_id, H and Q run with `capacity_law="axial"`, which §11-3
+    refused under M47. §12-1 records Arik's amendment. The refusal test of "axial" is replaced by D26 and D27.
 
 ## 9. What this does not establish
 
@@ -445,3 +488,24 @@ be needed to reach 217). Neither is an established bound.
 - **The binding:** the ParFlow executable and its libraries by content hash (W4b-2z's manifest machinery), the source closure and the
   configuration, verified at each stage's start and end.
 
+## 12. Amendment before B (Arik's call, 2026-11-18)
+
+### 12-1 M47 under the axial capacity law
+
+**The conflict.** W4b-2u's C_id, H and Q run with `capacity_law="axial"` (M24): `w4b2.py:506` (`v4_kw`) sets it, and the iterate-stream
+headers of all three arms show it. §2 keeps each reference's settings except the handoff, but §11-3 refuses M47 with "axial", because the
+axial cap uses the accepted exchange, which the plan does not have. So D80, D160 and D320 would be refused at construction. I found this
+during the build, before B and before any native run. No gate has been read.
+
+**Arik's call:** "Amend: allow axial (Recommended)".
+
+**The amendment.** §11-3's refusal of `capacity_law="axial"` is withdrawn. Under "axial", the plan (§10-1) uses the host step's M24 cap
+at the chunk-start state: ((V_max − V_k) / dt + q_out(V_k) + max(−link inflow(V_k), 0) + max(E_k, 0)) / (n · area), with E_k the last
+booked accepted exchange (zero before the first booked chunk; a restart reads it from the checkpoint). The plan stays a predictor. Each
+iterate still books the capture that the host evaluates, at the network's end state with that iterate's accepted exchange (§10-3), so
+the carry, the residual, the commit, the books and every reading are unchanged. On the landed archive the cap never binds (§10-1), so
+there the plan equals the starting sump pond under either law.
+
+**The tests (written after the code change, before B):** D26, the axial plan against independent arithmetic, with a nonzero exchange and
+a binding cap; D27, an axial M47 run on the full and the partial mock: the books, convergence, the evaluated drain against the M24 cap at
+each iterate's end state with its accepted exchange, and the plan against the chunk-start arithmetic. D14 no longer lists "axial".
