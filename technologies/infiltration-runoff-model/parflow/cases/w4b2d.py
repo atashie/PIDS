@@ -173,6 +173,18 @@ def dense_index(values):
     return out, why
 
 
+def dense_kind_of_msg(msg):
+    """The dense kind a dense_index problem names (None: not known, so it counts against every kind)."""
+    for kd, (obs, row) in (("V_F totals", ("'V_F'", "'total'")), ("depth means", ("'depth_mm'", "'mean'"))):
+        if obs in msg and row in msg:
+            return kd
+    if "'V_F'" in msg:
+        return "V_F rows"
+    if "'depth_mm'" in msg:
+        return "depth rows"
+    return None
+
+
 def d1_dense(vals_T, vals_C):
     """D1-dense (§10-5): both rules within each kind, on the same keys per kind; a kind without values is unread."""
     iT, wT = dense_index(vals_T)
@@ -264,17 +276,45 @@ def signed_stats(idx):
     return dict(n=len(q), max=max(q), min=min(q), max_abs=max(abs(x) for x in q), n_exceed=sum(1 for d_, b_ in idx.values() if abs(d_) > b_))
 
 
-def d5(pairs_obs, pairs_dense):
+def d5(pairs_obs, pairs_dense, ref_obs=None, ref_dense=None):
     """D5 (reported, §10-5, §11-5): T - D160, D160 - D320, D320 - Q and T - H per population (OBS, each dense kind); 'decreasing' in a
-    population if max |T - D160| > max |D160 - D320| there. pairs_*: {name: rows | dense values}; missing pairs make the report unread."""
+    population if max |T - D160| > max |D160 - D320| there. pairs_*: {name: rows | dense values}. Codex's landed review, finding 2: a
+    missing pair, a parser error (a duplicate key, a nonfinite value), a key set other than the reference comparison's (ref_obs /
+    ref_dense: C_id - Q's) or a budget other than its frozen one makes that population 'report unread'."""
     need = ("T-D160", "D160-D320", "D320-Q", "T-H")
     out = {}
-    pops = {"OBS": {nm: obs_index(pairs_obs.get(nm))[0] if pairs_obs.get(nm) is not None else None for nm in need}}
+    pops, errs = {"OBS": {}}, {"OBS": []}
+    for nm in need:
+        if pairs_obs.get(nm) is None:
+            pops["OBS"][nm] = None
+            continue
+        ix, w_ = obs_index(pairs_obs[nm])
+        pops["OBS"][nm] = ix
+        errs["OBS"] += [f"{nm}: {x}" for x in w_]
     for kd in D_KINDS:
-        pops[kd] = {nm: (dense_index(pairs_dense.get(nm))[0][kd] if pairs_dense.get(nm) is not None else None) for nm in need}
+        pops[kd], errs[kd] = {}, []
+    for nm in need:
+        if pairs_dense.get(nm) is None:
+            for kd in D_KINDS:
+                pops[kd][nm] = None
+            continue
+        ix, w_ = dense_index(pairs_dense[nm])
+        for kd in D_KINDS:
+            pops[kd][nm] = ix[kd]
+            errs[kd] += [f"{nm}: {x}" for x in w_ if dense_kind_of_msg(x) in (None, kd)]
+    refs = {"OBS": (obs_index(ref_obs)[0] if ref_obs is not None else None)}
+    rd = dense_index(ref_dense)[0] if ref_dense is not None else None
+    for kd in D_KINDS:
+        refs[kd] = None if rd is None else rd[kd]
     for pop, by in pops.items():
-        if any(by[nm] is None or not by[nm] for nm in need):
-            out[pop] = dict(state="report unread", why=[nm for nm in need if not by.get(nm)])
+        ref = refs[pop]
+        for nm in need:
+            if by[nm] and ref is not None:
+                if set(by[nm]) != set(ref):
+                    errs[pop].append(f"{nm}: {len(set(by[nm]) ^ set(ref))} keys differ from the reference population")
+                errs[pop] += [f"{nm}: {x}" for x in same_budgets(by[nm], ref)]
+        if any(by[nm] is None or not by[nm] for nm in need) or errs[pop]:
+            out[pop] = dict(state="report unread", why=([nm for nm in need if not by.get(nm)] + errs[pop])[:10])
             continue
         st = {nm: signed_stats(by[nm]) for nm in need}
         out[pop] = dict(state="read", stats=st, sequence=("decreasing" if st["T-D160"]["max_abs"] > st["D160-D320"]["max_abs"] else "not decreasing"))
@@ -449,8 +489,16 @@ def gates_arm(A, cfg, src, handoff):
     if not z5["pass_"]:
         why.append(f"Z5: {z5.get('why')}")
     A["M46"] = M
+    try:                                                          # Codex's landed review, finding 1: Z9 on view c, reported apart (as W4b-2p's)
+        z9 = p.z9_arm(V["c"], ex, cfg)
+        z9 = dict(pass_=z9["pass_"], families=z9["families"], errors=z9.get("errors"))
+    except Exception as err:                                       # noqa: BLE001 -- recorded: every family unread
+        z9 = dict(pass_=False, families={f_: dict(pass_=False, max_m3=None, n=0, missing=0) for f_ in p.FAMILIES}, errors=[repr(err)])
     return dict(pass_=ok, why=why[:20], gates=p._with_tols(gates_), z4=dict(z4, tol=dict(capture_vs_W=p.TOL_CHUNK, sh_max=p.TOL_CHUNK)),
-                z5=dict(z5, tol="exact (zero)"), z7=M["z7"], z8=z8, z11=z11, views=dict(base="c", Z1="D", Z4="R", Z7="D", Z8="R", Z11="D"))
+                z5=dict(z5, tol="exact (zero)"), z7=M["z7"], z8=z8, z11=z11, z9=z9,
+                views=dict(base="c", Z1="D", Z4="R", Z7="D", Z8="R", Z9="c", Z11="D"),
+                inapplicable=dict(halves="no R_h arm (W4b-2p's Z10)", pairs="W4b-2p's pairs are its own comparisons; this package's are W4b-2u's"),
+                note="Z9 is reported apart from the per-arm Boolean, as W4b-2p's gates report it")
 
 
 def stream_check(path, n_chunks):
@@ -1154,12 +1202,14 @@ def config_d(out):
     return dict(cfg, meters=meters, nsub=dict(cfg["nsub"], **{a_: cfg["nsub"][REF[a_]] for a_ in ARMS}))
 
 
-def load_d(out, arm, cfg):
-    """W4b-2l's books and W4b-2p's extras of one arm in `out` (E's class items are not read: Z9 is not a gate here)."""
+def load_d(out, arm, cfg, E_items=None):
+    """W4b-2l's books and W4b-2p's extras of one arm in `out`; `E_items` (the arm's OBS items, from its part) feed Z9's class identities
+    (Codex's landed review, finding 1)."""
     with as_u():
         A = l2.load_arm(os.path.join(out, arm), arm, cfg)
-        A["extras"] = p.load_extras(A, cfg, out, E={}) if A.get("ok") else dict(problems=list(A["problems"]), ret={}, meter=None, E_items=[],
-                                                                                states={}, piece0={}, pieces=None, feedback=None)
+        A["extras"] = p.load_extras(A, cfg, out, E={arm: list(E_items or [])}) if A.get("ok") else dict(problems=list(A["problems"]), ret={},
+                                                                                                     meter=None, E_items=[], states={}, piece0={},
+                                                                                                     pieces=None, feedback=None)
     return A
 
 
@@ -1180,13 +1230,13 @@ def arm_evidence(out, arm, cfg=None, P=None):
     ev["n_flagged"] = int(np.asarray(Z["fb_flag"], bool)[1:].sum())
     ev["fb_iters_max"] = int(np.asarray(Z["fb_iters"], int)[1:].max()) if n else None
     ev["stream"] = stream_check(os.path.join(wd, "iterates.jsonl"), n)
+    P = P if P is not None else part_d(out, arm)
     try:
-        A = load_d(out, arm, cfg)
+        A = load_d(out, arm, cfg, E_items=(P.get("P") or {}).get("items"))
         with as_u():
             ev["Z"] = gates_arm(A, cfg, out, HANDOFF[arm])
     except Exception as err:                                       # noqa: BLE001 -- recorded: Z unread, D4 fails
         ev["Z"] = dict(pass_=False, why=[f"not read: {err!r}"])
-    P = P if P is not None else part_d(out, arm)
     ev["V"] = bool(P["V"][0])
     ev["V_why"] = list(P["V"][1])
     ev["books"] = m47_books(Z, json.loads(str(Z["coupler_ledger"]))) if HANDOFF[arm] == "same" else None
@@ -1290,7 +1340,8 @@ def readings(C, pt):
         D1_ = dict(state="unread", why=["T - Q or C_id - Q is incomplete"])
         D2_ = dict(state="unread", why=["T - Q or C_id - Q is incomplete"], cells={})
     D5_ = d5({k5: (C[nm]["rows"] if ok[nm] else None) for k5, nm in D5_PAIRS.items()},
-             {k5: (C[nm]["dense_values"] if ok[nm] else None) for k5, nm in D5_PAIRS.items()})
+             {k5: (C[nm]["dense_values"] if ok[nm] else None) for k5, nm in D5_PAIRS.items()},
+             ref_obs=(C["C_Q"]["rows"] if ok["C_Q"] else None), ref_dense=(C["C_Q"]["dense_values"] if ok["C_Q"] else None))
     R6_ = r6(C["T_Q"]["rows"], C["H_Q"]["rows"]) if ok["T_Q"] and ok["H_Q"] else dict(score="unscored", why=["T - Q or H - Q is incomplete"])
     return dict(D1=D1_, D2=D2_, D5=D5_, R6=R6_, readable=ok)
 
