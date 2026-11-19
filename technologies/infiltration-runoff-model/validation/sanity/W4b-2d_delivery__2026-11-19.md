@@ -20,8 +20,10 @@
 - **D2 passes all seven scored cells.** The wall cells score 40 of 40 at endpoints 24, 36, 48 and 60. The storage cells score 38 of 39,
   40 of 40 and 33 of 33.
 - **D3 passes:** D80's stage wall is 1.019 × C0's.
-- **D80 about ties H.** The median of |T − Q| / |H − Q| is 1.003 over 496 items (R6, a hit).
-- **The same-method sequence D80 → D160 → D320 is "decreasing" in every population.** OBS: 12.78 b, then 6.54 b, then 6.52 b to Q.
+- **D80's distance to Q about equals H's.** The median of |T − Q| / |H − Q| is 1.003 over 496 items (R6, a hit). This is a
+  distance-to-Q summary, not an equivalence: T − H itself reaches 3.37 b on the OBS items (139 above b) and 5.95 b on the dense ones. *[Corrected 2026-11-19 on Codex's landed review, finding 3.]*
+- **The same-method sequence D80 → D160 → D320 is "decreasing" in every population.** OBS: 12.78 b, then 6.54 b. D320 − Q (6.52 b) is
+  a distance between two methods, not another refinement step. *[Corrected 2026-11-19 on Codex's landed review, finding 7.]*
 - **M47's books are exact on every M47 arm.** The carry is 0.0 at every chunk and segment, the captured water equals the delivered
   water, and there are no flags. No chunk needs more than 5 iterates.
 
@@ -46,8 +48,11 @@
 | E | 2026-11-19 | bound to B2; 16 s; the readings below |
 | S | 2026-11-19 | the registered and the post hoc readings (§7) |
 
-The native runs used 80 min of the 16 h allowance. The meters used 6.5 min of 75 min. The manifest verified at the start and the end of
-every stage.
+The native runs used 80 min of the 16 h allowance. The meters used 6.5 min of 75 min. The run, meter and reading stages verified B's or
+B2's manifest at their start; the arms recorded an end check in their timer records. B and B2 build their manifest after their suites.
+The run and meter stages recorded the power at both ends; the reading stages (D0, the gates, E, S) record neither the power nor the
+caffeinate check. The chunk-end disk rule enforces the 20 GB stop; it keeps no per-chunk history, so the records show the 50 GB margin
+only at each launch (103.9–211.1 GB) and after each run (at least 103.5 GB). *[Corrected 2026-11-19 on Codex's landed review, finding 5.]*
 
 ## 2. The build (before B)
 
@@ -70,16 +75,19 @@ C0 equals W4b-2u's C_id bit for bit, with §10-8's exemptions only:
 
 R1: hit.
 
-*An observation, not a gate:* each child process's own caffeinate check reads `asserted: False`. Its record lists the parent's assertion
-(PreventUserIdleSystemSleep and PreventSystemSleep), which held for the whole run, so sleep was prevented. The child's inner
-`caffeinate` assertion was not listed at its check, although the same launch form, run alone, shows it. I cannot explain this yet.
+*An observation, not a gate:* each child process's own caffeinate check reads `asserted: False`. That check asks whether an assertion
+names the child's own PID. The child's record lists the parent's assertions (PreventUserIdleSystemSleep and PreventSystemSleep), and the
+parent ran under `caffeinate -s -i`. This supports the parent's protection, but it is not a continuous trace of the assertion; it is also
+no evidence that the Mac slept. The child's inner `caffeinate` assertion was not listed at its check, although the same launch form, run
+alone, shows it. I cannot explain this yet. *[Corrected 2026-11-19 on Codex's landed review, finding 5.]*
 
 ## 4. D4, the gates
 
 **The registered gate failed through my reader (§8-2).** I read D for C_id's settings with C_id's identity rule: every deck equal to
 H32''s of the same name. C0 meets it. D80 cannot, because M47 changes the iterate count of some chunks. So 48 of D80's 274 decks carry
 another accepted run name and another initial-pressure file name for the next chunk (for example `c0030r3a0` against H32''s
-`c0030r2a0`). Every other item passed on both arms. Before any change, read only: under W4b-2u's general deck gate, the rule that
+`c0030r2a0`). The identity reader counted 48 discrepancies: 37 shared-name decks that differ only in `Geom.domain.ICPressure.FileName`,
+plus 5 names only in D80 and 6 only in H32' (D80 has 274 decks, H32' 275). *[Corrected 2026-11-19 on Codex's landed review, finding 6.]* Every other item passed on both arms. Before any change, read only: under W4b-2u's general deck gate, the rule that
 W4b-2u applied to H and Q, C0 and D80 pass D and V.
 
 **Gate2 and E (post hoc, bound to B2).** Every D4 item passes on every arm:
@@ -92,6 +100,11 @@ W4b-2u applied to H and Q, C0 and D80 pass D and V.
 - M47's books hold (D80, D160, D320).
 
 D4-primary: pass. D4-sensitivity: pass.
+
+**Z9, reported apart** (W4b-2p's gates report the class identities apart from the per-arm Boolean; the landed reader did not read them).
+Read-only with the corrected driver (`a97a156`), not a stage: Z9 passes on C0, D80, D160 and D320 -- all six families (P, ii, iii, iv,
+X_c, T_c), no item missing, the largest discrepancy 1.1 × 10⁻¹⁶ m³. The review's own diagnostic RD7 found the same. W4b-2p's halves
+(Z10, R_h) and pairs do not apply here. *[Corrected 2026-11-19 on Codex's landed review, finding 1.]*
 
 ## 5. D1, D2 and D3
 
@@ -151,10 +164,13 @@ counts are nearly equal: mean 3.375 against 3.388.
   | 73 | +11.16 | +3.67 | +6.85 | +0.64 | −9.80 |
   | 80 | +1.39 | −1.16 | +4.08 | −1.54 | 0 |
 
-  - Through the first wetting (boundaries 14–30), every extra litre that D80 delivers goes into the soil exchange, and storage is the
+  - These are net partitions of the cumulative differences, not the fate of the same captured water. *[Corrected 2026-11-19 on Codex's landed review, finding 3.]*
+  - Through the first wetting (boundaries 14–30), the extra delivery equals the extra exchange (within 2.8 × 10⁻¹³ L), and storage is the
     same. This agrees with W4b-2l: the first wetting's exchange takes the timing water.
-  - From the cap transition (31) and through the filling, the extra water goes into storage.
-  - In the outlet phase, it goes to the outlet.
+  - At boundary 36, most of the cumulative extra delivery is still exchange (1.32 of 1.67 L). By boundary 48, storage holds more of it
+    (3.84 of 6.67 L).
+  - At boundary 60, the extra 10.07 L delivered is 1.22 L more capture and 8.85 L less pending. Its partition is 3.93 L exchange,
+    5.43 L outlet and 0.71 L storage.
   - At the end, neither arm has water pending, and D80 has captured and delivered 1.39 L more than C0 over the run (305.79 L against
     304.41 L). This report does not locate where the capture differs.
   - Here the pending is the lag's water in transit, against M47's carry of zero. The carry is a reconciliation balance, never water in
@@ -190,10 +206,20 @@ D1's two distance targets: the maximum misses by 0.28 b, and the count misses by
 4. **The deck rule** (§8-1 item 9, §8-2): my reader defect made the registered gate fail. On Arik's call, gate2 beside it. The registered
    row stays "not read".
 5. **D4's per-chunk clause** (§8-1 item 5) is read as the convergence residual. All M47 chunks have residual 0 here, so the reading did
-   not change any result.
+   not change any result. My claim that the two are equivalent was false: |R − D| with D = A − c is |c_out|, which equals the clipped
+   residual only when R + c ≥ 0 (prereg §8-1 item 5, corrected). *[Corrected 2026-11-19 on Codex's landed review, finding 4.]*
 6. **The caffeinate observation** (§3) is not explained.
 
 ## 10. What this does not establish
+
+**The limits that prereg §10-11 carries** (restored here): *[Corrected 2026-11-19 on Codex's landed review, finding 3.]*
+- The P11 and P12 misses and the mixed later P readings limit the prior inference that the timing hypothesis rests on.
+- W4b-2u's limits stand: event censoring, the growth of the host residual, and the I_Q, old T_Q and restart limitations.
+- W4b-2f §16.2's independence qualification: a recomputation that shares the definitions is not an independent physical validation. The
+  review's reproductions share this package's definitions too.
+- W4b-1e's precedent is in the prescribed mode only, and its review warns that prescribed histories cannot predict the coupled response.
+
+**And:**
 
 - That Q is converged: D1 and D2 measure the distance to the archived finest lagged arm. D5 shows that the M47 arms still move with the
   interval.
@@ -206,6 +232,29 @@ D1's two distance targets: the maximum misses by 0.28 b, and the count misses by
 ## 11. Next
 
 Arik's call. The Codex landed review comes first, as for every package. Possible next steps after it, none registered:
-- (a) Accept "partial": M47 at the coarse interval about ties H. Use it where it halves the cost.
+- (a) Accept "partial": at the coarse interval, M47's distance to Q about equals H's. The registered cost reading is C0 against D80
+  (D3, 1.019). The archived walls of D80 (1,183 s) and H (1,349 s) are historical measurements, not a registered cost comparison. *[Corrected 2026-11-19 on Codex's landed review, finding 3.]*
 - (b) A package on the remaining delay: the starting-pond drain's wait of about one chunk (§10-7), tested as M47 was.
 - (c) A finer M47 arm, to see whether the same-method sequence approaches Q or a different limit.
+
+## 12. Codex's landed review, integrated (2026-11-19)
+
+Review: `validation/sanity/W4b-2d_landed_critical_review__2026-11-19.md` (untracked; sha256 `2ffcef74...`), re-read from disk at
+integration. **Recommendation: "Accept with corrections".** The review found no defect that needs another native run. Its read-only
+rebuild of the seven parts and eight comparisons reproduces the entire archived readings object, D0's nine parts, D1–D3, D5, R6, M47's
+books (1,717 evaluated iterates; the clipped targets exact; inflow × duration against the delivery within 1.1 × 10⁻¹⁹ m³) and the whole
+pathway report. It agrees that the registered row is "not read" and the post hoc row "partial", and that §8-2's conduct was right.
+
+| finding | class | what was done |
+|---|---|---|
+| 1 [P2] D4's manifest omits Z9 | binding | Tests `75cb5b6`, driver `a97a156`: Z9 on the pending view, reported apart as W4b-2p's; the halves and pairs marked inapplicable. Z9 read on the archive: §4 (all pass, as RD7) |
+| 2 [P2] D5 reads malformed populations | scientific reading | Same commits: a parser error, a key set other than C_id − Q's or a changed budget makes the population "report unread". The landed D5 is unaffected (read again: equal) |
+| 3 [P2] the record omits §10-11's limits; "ties H" and the pathway prose overstated | record | §0, §6, §10, §11 corrected (marked) |
+| 4 [P3] §8-1 item 5's equivalence is false | method | prereg §8-1 item 5 and §9 item 5 corrected; no landed result changes |
+| 5 [P3] conduct claims beyond the records | conduct | §1 and §3 corrected (marked) |
+| 6 [P3] the "48 decks" explanation | record | §4 corrected: 37 + 5 + 6 |
+| 7 [P3] the readings reproduce; D320 − Q is a cross-method distance | scientific reading | §0 corrected |
+
+The landed stage records are unchanged. The driver's corrections are for reuse and for this record's Z9 reading; no stage was re-run.
+
+**Next:** Arik's call (§11).

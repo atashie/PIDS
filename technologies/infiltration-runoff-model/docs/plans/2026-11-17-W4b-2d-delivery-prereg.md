@@ -196,7 +196,11 @@ Each one is either a correction of my own test or code, found by a test, or a re
 5. **D4's per-chunk clause.** §3's "|R_k − D_k| ≤ tol_cap at every converged chunk" uses §1's D_k = A_k − c_k. With §10-2's clipped
    target this is the convergence residual |A_k − max(R_k + c_k, 0)|, and the driver reads it so. A plain |R_k − A_k| can reach 2 tol_cap on
    converged chunks (a carry of +0.9 tol_cap, then −0.9 tol_cap), so it would fail chunks that the method accepts. The other book
-   clauses (§10-2, §10-5, §11-2) are read as written.
+   clauses (§10-2, §10-5, §11-2) are read as written. **[Corrected 2026-11-19 on Codex's landed review, finding 4]:** the equivalence
+   claimed above is false. With D_k = A_k − c_k, |R_k − D_k| = |c_{k+1}|, which equals the clipped convergence residual only when
+   R_k + c_k ≥ 0 (for c = −2 tol_cap, R = A = 0, the first is 2 tol_cap and the second 0). The driver applies §10-2's clipped rule and,
+   apart from it, the debt check (no carry below −tol_cap), which rejects that example. No landed result changes: every carry and every
+   retained capture residual is zero.
 6. **One meter per arm, the reference's.** C0, D80 and D160 take W4b-2u's registered meter M (as C_id and H); D320 takes M2, the
    no-solve terminal-step rule (as Q, W4b-2u §8-7). Their deadlines (15, 15, 15 and 30 min) sum to §11-8's 75 min. W4b-2u ran M before M2
    on Q only because M2 was a repair after M failed; here M2 is D320's registered meter from the start.
