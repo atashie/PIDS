@@ -66,7 +66,7 @@ D_KINDS = ("V_F rows", "V_F totals", "depth rows", "depth means")
 R6_BAND = (0.67, 1.5)
 R5_FACTOR, D3_FACTOR = 1.2, 1.5
 R2_ITER = 8
-STAGE_JSON = dict(B="W4b2d_B", D0="W4b2d_D0", gate="W4b2d_gate", E="W4b2d_E", S="W4b2d_summary",
+STAGE_JSON = dict(B="W4b2d_B", B2="W4b2d_B2", D0="W4b2d_D0", gate="W4b2d_gate", gate2="W4b2d_gate2", E="W4b2d_E", S="W4b2d_summary",
                   **{a_: f"W4b2d_{a_}" for a_ in ARMS}, **{f"launch_{a_}": f"W4b2d_{a_}_launch" for a_ in ARMS},
                   **{f"timer_{a_}": f"W4b2d_{a_}_timer" for a_ in ARMS})
 TESTS = ("tests/test_w4b2d.py", "tests/test_w4b2d_coupler.py")
@@ -787,10 +787,20 @@ def _refuse(out, key):
         raise SystemExit(f"{key}.json exists (immutable): the stage is not re-run")
 
 
+POST_HOC_2 = ("§8-2 (Arik's call, 2026-11-19, after the registered gate failed): this package's arms read D through W4b-2u's general deck gate "
+              "(my reader defect: C_id's identity rule cannot hold for an M47 arm's run names); gate2 beside the registered gate; B2")
+
+
+def b_key(out):
+    """§8-2: the binding is B2's once B2 exists (a failed B2 refuses; B does not stand in for it)."""
+    return "B2" if os.path.exists(_path(out, STAGE_JSON["B2"])) else "B"
+
+
 def b_passed(out):
-    B = _load(out, STAGE_JSON["B"])
+    key = b_key(out)
+    B = _load(out, STAGE_JSON[key])
     if B is None or not B.get("all_pass"):
-        raise SystemExit("B has not passed: nothing runs (§2)")
+        raise SystemExit(f"{key} has not passed: nothing runs (§2, §8-2)")
     return B
 
 
@@ -820,9 +830,9 @@ def order_check(out, arm):
         if g_ is None or g_.get("state") != "pass":
             raise SystemExit("D0 has not passed: D80 does not run (§10-12; a failure is a deviation and Arik's call)")
     else:
-        g_ = _load(out, STAGE_JSON["gate"])
+        g_ = _load(out, STAGE_JSON["gate2"]) or _load(out, STAGE_JSON["gate"])          # §8-2: gate2 beside a failed registered gate
         if g_ is None or g_.get("D4_primary") != "pass":
-            raise SystemExit("D4-primary has not passed: D160 and D320 do not run (§11-5, §11-8)")
+            raise SystemExit("D4-primary has not passed: D160 and D320 do not run (§11-5, §11-8, §8-2)")
     used = 0.0
     for a_ in ARMS:
         L_ = _load(out, STAGE_JSON[f"launch_{a_}"])
@@ -1128,28 +1138,12 @@ def stage_D0(out, log=print):
 
 
 # ==== the evidence of one arm and E (§2, §10-4, §11-4, §11-5) ======================================================================================
-def _deck_cid(out, arm):
-    """W4b-2u's deck part for C_id's settings (its decks equal H32''s of the same name, key for key), on this arm's directory."""
-    wd, ref_dir = os.path.join(out, arm), os.path.join(u.SRC_K, u.TWIN)
-    try:
-        decks, rd = u._decks_of(wd), u._decks_of(ref_dir)
-        bad = sorted(set(decks) ^ set(rd)) + [nm for nm in sorted(set(decks) & set(rd)) if decks[nm] != rd[nm]]
-        return dict(pass_=bool(decks and not bad), n_decks=len(decks), bad=bad[:20], n_bad=len(bad), why=([f"{len(bad)} decks differ"] if bad else []))
-    except (OSError, ValueError, IndexError, KeyError) as err:
-        return dict(pass_=False, why=[f"the decks are not read: {err!r}"], n_decks=0, bad=[], n_bad=0)
-
-
 def part_d(out, arm, ref=False):
-    """One run's evidence through W4b-2u's _part_u (§10-4's adapters): this package's arms in `out` under their references' tables; a
-    reference (ref=True: Cid, H, Q) in W4b-2u's archive as W4b-2u reads it. C_id's settings keep C_id's deck rule."""
+    """One run's evidence through W4b-2u's _part_u (§10-4's adapters): this package's arms in `out` under their references' tables, their
+    decks through W4b-2u's general deck gate (§8-2: C_id's identity rule cannot hold for an M47 arm's run names; C0's identity is D0's);
+    a reference (ref=True: Cid, H, Q) in W4b-2u's archive as W4b-2u reads it."""
     with as_u():
-        P = u._part_u(out, arm)
-        if not ref and REF.get(arm) == "Cid" and os.path.exists(os.path.join(out, arm, "coupled.npz")):
-            D = _deck_cid(out, arm)
-            V = u.coupled_valid_u(D, P["X"], P["M"], len(P["recs"]))
-            rc = h.run_complete(P["P"].get("acc") or {})
-            P.update(D=D, V=V, complete=bool(rc[0] and D.get("pass_") and V[0]), complete_why=list(rc[1]))
-    return P
+        return u._part_u(out, arm)
 
 
 def config_d(out):
@@ -1253,9 +1247,12 @@ def pathway_report(out, cfg, ev):
         return dict(state="report unread", why=[repr(err)])
 
 
-def stage_gate(out, log=print):
-    """§11-5: D4-primary on C0 and D80 (after D80's meter), before D160 and D320 run."""
-    _refuse(out, STAGE_JSON["gate"])
+def stage_gate(out, log=print, key="gate"):
+    """§11-5: D4-primary on C0 and D80 (after D80's meter), before D160 and D320 run. §8-2: gate2 is the same reading under this package's
+    deck rule, written beside the registered gate (which must exist)."""
+    _refuse(out, STAGE_JSON[key])
+    if key == "gate2" and _load(out, STAGE_JSON["gate"]) is None:
+        raise SystemExit("the registered gate has not run: gate2 is written beside it (§8-2)")
     b_passed(out)
     for a_ in ("C0", "D80"):
         if _load(out, STAGE_JSON[a_]) is None or _load(out, _m_key(a_)) is None:
@@ -1264,9 +1261,10 @@ def stage_gate(out, log=print):
     cfg = config_d(out)
     ev = {a_: arm_evidence(out, a_, cfg) for a_ in ("C0", "D80")}
     st = d4({a_: ev[a_]["d4"] for a_ in ev}, ("C0", "D80"))
-    rec = dict(prereg=PREREG, D4_primary=st, arms=ev, manifest_check=mv, manifest_end=manifest_verify(b_passed(out)["manifest"]))
-    _save(out, STAGE_JSON["gate"], rec)
-    log(f"  gate: D4-primary {st}; " + "; ".join(f"{a_} {ev[a_]['d4']['failing']}" for a_ in ev))
+    rec = dict(prereg=PREREG, D4_primary=st, arms=ev, manifest_check=mv, manifest_end=manifest_verify(b_passed(out)["manifest"]), stage=key,
+               post_hoc=(POST_HOC_2 if key == "gate2" else None), binding=b_key(out))
+    _save(out, STAGE_JSON[key], rec)
+    log(f"  {key}: D4-primary {st}; " + "; ".join(f"{a_} {ev[a_]['d4']['failing']}" for a_ in ev))
 
 
 COMPARE = dict(T_Q=("D80", "Q"), C_Q=("Cid", "Q"), H_Q=("H", "Q"), T_H=("D80", "H"), T_D160=("D80", "D160"), D160_D320=("D160", "D320"),
@@ -1326,7 +1324,8 @@ def stage_E(out, log=print):
     rec = dict(prereg=PREREG, ran=ran, runs=runs, comparisons=slim, evidence=ev, readings=R_, pathway=pw_,
                D4_sensitivity=d4({a_: (ev.get(a_) or {}).get("d4") for a_ in ("D160", "D320")}, ("D160", "D320")),
                D4_primary=d4({a_: (ev.get(a_) or {}).get("d4") for a_ in ("C0", "D80")}, ("C0", "D80")),
-               manifest_check=mv, wall_s=time.perf_counter() - t0, manifest_end=manifest_verify(b_passed(out)["manifest"]), units=UNITS)
+               manifest_check=mv, wall_s=time.perf_counter() - t0, manifest_end=manifest_verify(b_passed(out)["manifest"]), units=UNITS,
+               binding=b_key(out), deck_rule="W4b-2u's general deck gate for this package's arms (§8-2)")
     _save(out, STAGE_JSON["E"], rec)
     log(f"  E: D1 {R_['D1']['state']}; D2 {R_['D2']['state']}; D4 primary {rec['D4_primary']}, sensitivity {rec['D4_sensitivity']}; "
         f"R6 {R_['R6'].get('score')} ({R_['R6'].get('median')}); {rec['wall_s']:.0f} s")
@@ -1347,31 +1346,49 @@ def stage_S(out, log=print):
     mv = require_manifest(out, "S")
     D0r = _load(out, STAGE_JSON["D0"]) or {}
     G = _load(out, STAGE_JSON["gate"]) or {}
+    G2 = _load(out, STAGE_JSON["gate2"])
     T = {a_: (_load(out, STAGE_JSON[f"timer_{a_}"]) or {}).get("stage_wall_s") for a_ in ("C0", "D80")}
     D0s = D0r.get("state", "unread")
-    D4p = E.get("D4_primary") if G.get("D4_primary") == E.get("D4_primary") else "unread"
+    D4reg = G.get("D4_primary", "unread")                         # the registered gate's reading
+    D4p = D4reg if G2 is None else (E.get("D4_primary") if G2.get("D4_primary") == E.get("D4_primary") else "unread")
     D3_ = d3(T["C0"], T["D80"])
     R_ = E["readings"]
-    dec = decision(D0s, D4p, R_["D1"]["state"], R_["D2"]["state"], D3_["state"])
     D5u = E.get("D4_sensitivity") != "pass"
     iters = {a_: ((E.get("evidence") or {}).get(a_) or {}).get("fb_iters_max") for a_ in ("D80", "D160", "D320")}
-    pr = score_predictions(D0s, D4p, E.get("D4_sensitivity", "unread"), R_["D2"], T, iters, R_["R6"])
-    rec = dict(prereg=PREREG, decision=dec, D0=D0s, D1=R_["D1"], D2=R_["D2"], D3=D3_, D4=dict(primary=D4p, sensitivity=E.get("D4_sensitivity"),
-               gate_record=G.get("D4_primary")), D5=("report unread (D4-sensitivity)" if D5u else R_["D5"]), predictions=pr, fb_iters_max=iters,
+    dec = decision(D0s, D4reg, R_["D1"]["state"], R_["D2"]["state"], D3_["state"])
+    pr = score_predictions(D0s, D4reg, E.get("D4_sensitivity", "unread"), R_["D2"], T, iters, R_["R6"])
+    ph = {}
+    if G2 is not None:                                            # §8-2: the post hoc reading, beside the registered one
+        ph = dict(decision_post_hoc=decision(D0s, D4p, R_["D1"]["state"], R_["D2"]["state"], D3_["state"]),
+                  predictions_post_hoc=score_predictions(D0s, D4p, E.get("D4_sensitivity", "unread"), R_["D2"], T, iters, R_["R6"]), post_hoc=POST_HOC_2)
+    rec = dict(prereg=PREREG, decision=dec, D0=D0s, D1=R_["D1"], D2=R_["D2"], D3=D3_, D4=dict(registered_gate=D4reg, post_hoc=(D4p if G2 is not None else None),
+               primary_E=E.get("D4_primary"), sensitivity=E.get("D4_sensitivity"), gate2_record=(None if G2 is None else G2.get("D4_primary"))),
+               D5=("report unread (D4-sensitivity)" if D5u else R_["D5"]), predictions=pr, fb_iters_max=iters, **ph,
                manifest_check=mv, manifest_end=manifest_verify(b_passed(out)["manifest"]), units=UNITS,
                means=("at the coarse interval, same-chunk delivery moves the named observables toward the finest lagged arm's by at least the "
                       "registered factors at a registered cost (§3); Q is a fixed comparator, not a converged reference (§9, §10-9)"))
     _save(out, STAGE_JSON["S"], rec)
-    log(f"  S: {dec['row']}; failing {dec['failing']}; predictions {pr}")
+    log(f"  S: registered {dec['row']}; failing {dec['failing']}; predictions {pr}"
+        + (f"; post hoc {ph['decision_post_hoc']['row']}, {ph['predictions_post_hoc']}" if ph else ""))
 
 
 # ==== B (§2: the tests and the source closure) ===============================================================================================
-def stage_B(out, deviation=None, log=print):
+def stage_B(out, deviation=None, log=print, key="B"):
     """The package's test files, the network suite (the coupler and the ladder changed) and the cases suite; no test skipped in the
-    package's files; then the manifest (the source closure clean in git)."""
+    package's files; then the manifest (the source closure clean in git). §8-2: B2 runs the package's test files only, after a check that
+    the shared run path is unchanged since B (B's suite results stand), and rebuilds the manifest."""
     import concurrent.futures as cf
     import xml.etree.ElementTree as ET
-    _refuse(out, STAGE_JSON["B"])
+    _refuse(out, STAGE_JSON[key])
+    shared = None
+    if key == "B2":
+        B0 = _load(out, STAGE_JSON["B"])
+        if B0 is None or not B0.get("all_pass"):
+            raise SystemExit("B has not passed: B2 needs the registered B (§8-2)")
+        shared = [x for x in h._git("diff", "--name-only", str((B0.get("provenance") or {}).get("git_head")), "--", *RUN_PATH).splitlines()
+                  if x.strip() and not x.endswith("w4b2d.py")]
+        if shared:
+            raise SystemExit(f"B2 refuses: the shared run path changed since B ({shared[:3]}): every suite must run again (§8-2)")
     pw = power_gate(deviation, log)
     os.makedirs(out, exist_ok=True)
     prov = provenance()
@@ -1379,7 +1396,7 @@ def stage_B(out, deviation=None, log=print):
     t0 = time.perf_counter()
 
     def suite(key_, cwd, args):
-        xml = os.path.join(out, f"B_{key_}_junit.xml")
+        xml = os.path.join(out, f"{key}_{key_}_junit.xml")
         if os.path.exists(xml):
             raise SystemExit(f"{xml} exists (immutable)")
         p_ = subprocess.run([sys.executable, "-m", "pytest", "-p", "no:cacheprovider", f"--junitxml={xml}"] + args, cwd=cwd, capture_output=True, text=True)
@@ -1390,7 +1407,7 @@ def stage_B(out, deviation=None, log=print):
         counts = {x: sum(1 for w_ in cases.values() if w_ == x) for x in ("passed", "failed", "skipped")}
         return key_, dict(returncode=p_.returncode, counts=counts, failed=[x for x, w_ in cases.items() if w_ == "failed"], tail=p_.stdout.splitlines()[-3:],
                           cases=(cases if key_ == "D" else None), wall_s=time.perf_counter() - t0)
-    jobs = [("D", net_dir, list(TESTS)), ("network", net_dir, ["tests"] + [f"--ignore={t_}" for t_ in TESTS]), ("cases", HERE, ["."])]
+    jobs = [("D", net_dir, list(TESTS))] + ([] if key == "B2" else [("network", net_dir, ["tests"] + [f"--ignore={t_}" for t_ in TESTS]), ("cases", HERE, ["."])])
     with cf.ThreadPoolExecutor(max_workers=len(jobs)) as ex:
         res = dict(f_.result() for f_ in [ex.submit(suite, *jb) for jb in jobs])
     for x, w_ in res.items():
@@ -1411,17 +1428,18 @@ def stage_B(out, deviation=None, log=print):
     except Exception as e_:                                        # noqa: BLE001 -- recorded: B fails
         err = repr(e_)
     rec = dict(prereg=PREREG, power=pw, power_end=power(), provenance=prov, wall_s=time.perf_counter() - t0, results=res, tests_pass=tests_pass,
-               manifest=mf, manifest_error=err, all_pass=bool(tests_pass and mf and mf.get("pass_")))
-    _save(out, STAGE_JSON["B"], rec)
-    log(f"  B: tests {tests_pass}; manifest {(mf or {}).get('pass_')} ({(mf or {}).get('n_source')} source, {(mf or {}).get('n_comparators')} comparators; "
+               manifest=mf, manifest_error=err, all_pass=bool(tests_pass and mf and mf.get("pass_")), stage=key, shared_since_B=shared,
+               post_hoc=(POST_HOC_2 if key == "B2" else None))
+    _save(out, STAGE_JSON[key], rec)
+    log(f"  {key}: tests {tests_pass}; manifest {(mf or {}).get('pass_')} ({(mf or {}).get('n_source')} source, {(mf or {}).get('n_comparators')} comparators; "
         f"{(mf or {}).get('why')}; {err}); all pass {rec['all_pass']}")
     if not rec["all_pass"]:
-        raise SystemExit("B failed: nothing runs (§2)")
+        raise SystemExit(f"{key} failed: nothing runs (§2)")
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--stage", required=True, choices=["B", "run", "child", "M", "D0", "gate", "E", "S"])
+    ap.add_argument("--stage", required=True, choices=["B", "B2", "run", "child", "M", "D0", "gate", "gate2", "E", "S"])
     ap.add_argument("--arm", choices=list(ARMS))
     ap.add_argument("--out", default=OUT)
     ap.add_argument("--battery-deviation", default=None)
@@ -1430,8 +1448,8 @@ def main():
     dev = a.battery_deviation
     if a.stage in ("run", "child", "M") and not a.arm:
         raise SystemExit(f"--stage {a.stage} needs --arm")
-    if a.stage == "B":
-        stage_B(out, deviation=dev)
+    if a.stage in ("B", "B2"):
+        stage_B(out, deviation=dev, key=a.stage)
     elif a.stage == "run":
         stage_run(out, a.arm, deviation=dev)
     elif a.stage == "child":
@@ -1440,8 +1458,8 @@ def main():
         stage_M(out, a.arm, deviation=dev)
     elif a.stage == "D0":
         stage_D0(out)
-    elif a.stage == "gate":
-        stage_gate(out)
+    elif a.stage in ("gate", "gate2"):
+        stage_gate(out, key=a.stage)
     elif a.stage == "E":
         stage_E(out)
     else:
