@@ -852,3 +852,74 @@ def test_8_2_S_reports_the_registered_and_the_post_hoc_decision(tmp_path, monkey
     assert S["decision_post_hoc"]["row"] == "partial" and S["D4"]["post_hoc"] == "pass"
     assert S["predictions"]["R2"] == "miss" and S["predictions_post_hoc"]["R2"] == "hit"
     assert "§8-2" in S["post_hoc"]
+
+
+# ==== Codex's landed review (2026-11-19), findings 1 and 2: Z9 reported beside D4; D5 refuses malformed populations ==========================
+def test_review1_gates_arm_reports_Z9_on_the_pending_view_beside_the_aggregate(monkeypatch):
+    """Finding 1: W4b-2p's gates report Z9 (the class identities) apart from the per-arm Boolean; gates_arm reports it the same way, on the
+    pending view c (class P = V + Pend + W + tau), and marks the halves and pairs inapplicable here."""
+    d = _d()
+    seen = {}
+
+    def z_arm(A, cfg):
+        return dict(pass_=True, gates=dict(Z0=dict(pass_=True), Z1=dict(pass_=True)), z4=dict(pass_=True), z5=dict(pass_=True), why=[])
+    monkeypatch.setattr(d.l2, "z_arm", z_arm)
+    monkeypatch.setattr(d.p, "m46_arm", lambda A, ex, cfg: dict(chunks=[], z7=dict(pass_=True, why=[])))
+    monkeypatch.setattr(d.p, "z8_arm", lambda A, ex, cfg, src: dict(pass_=True, why=[]))
+    monkeypatch.setattr(d.p, "z11_arm", lambda A, ex, cfg, base: dict(pass_=True, why=[]))
+    monkeypatch.setattr(d.p, "z9_arm", lambda A, ex, cfg: seen.__setitem__("z9", A["view"]) or dict(pass_=False, families=dict(P=dict(pass_=False)), errors=[]))
+    g = d.gates_arm(_toy_A(), {}, "/nonexistent", "lag")
+    assert seen["z9"] == "c" and g["z9"]["pass_"] is False and g["pass_"] is True             # reported apart, not folded into the Boolean
+    assert "halves" in g["inapplicable"] and "pairs" in g["inapplicable"]
+
+
+def test_review1_Z9_on_W4b2u_C_id_through_the_views_equals_W4b2p_z9():
+    d = _d()
+    cfg = d.p.config()
+    A = d.l2.load_arm(os.path.join(SRC_U, "Cid"), "Cid", cfg)
+    A["extras"] = d.p.load_extras(A, cfg, SRC_U)
+    B_ = copy.deepcopy({kk: w_ for kk, w_ in A.items() if kk not in ("Z",)})
+    B_["Z"] = A["Z"]
+    ref = d.p.z9_arm(B_, B_["extras"], cfg)
+    g = d.gates_arm(A, cfg, SRC_U, "lag")
+    assert g["z9"]["pass_"] is True and json.dumps(d.z.canon(g["z9"]["families"]), sort_keys=True) == json.dumps(d.z.canon(ref["families"]), sort_keys=True)
+
+
+def test_review1_load_d_carries_the_arm_E_items_into_the_extras(tmp_path):
+    d = _d()
+    out = _toy_C0(tmp_path)
+    cfg = d.config_d(out)
+    items = [it for it in json.load(open(os.path.join(SRC_U, "W4b2u_E.json")))["runs"]["Cid"]["items"]]
+    items = [dict(it, values={"C0": (it.get("values") or {}).get("Cid")}) for it in items]
+    A = d.load_d(out, "C0", cfg, E_items=items)
+    assert len(A["extras"]["E_items"]) == len(items) and len(A["extras"]["states"]) > 1
+
+
+@pytest.mark.parametrize("how", ["ok", "duplicate", "nan", "missing", "budget"])
+def test_review2_D5_refuses_a_malformed_population(how):
+    """Finding 2: a duplicate key, a nonfinite difference, a missing item or a changed budget makes the population 'report unread' (the
+    expected keys and the frozen budgets are the reference comparison's)."""
+    d = _d()
+    k_ = [("P", "row", n_, "0.333316") for n_ in range(4)]
+    mk = lambda xs, b=1.0: _rows({kk: (x, b) for kk, x in zip(k_, xs)})            # noqa: E731
+    obs = {"T-D160": mk([3.0, -2.0, 0.5, 0.0]), "D160-D320": mk([1.0, -1.5, 0.2, 0.0]), "D320-Q": mk([0.5, 0.5, 0.5, 0.5]), "T-H": mk([1, 1, 1, 1])}
+    ref = mk([9, 9, 9, 9])
+    rows = copy.deepcopy(obs["T-H"])
+    if how == "duplicate":
+        rows = rows + [rows[0]]
+    elif how == "nan":
+        rows[1]["d"] = float("nan")
+    elif how == "missing":
+        rows = rows[1:]
+    elif how == "budget":
+        rows[2]["b"] = 2.0
+    obs["T-H"] = rows
+    dn = {nm: _dense(d_=w_) for nm, w_ in (("T-D160", 2.0), ("D160-D320", 1.0), ("D320-Q", 0.5), ("T-H", 0.5))}
+    r = d.d5(obs, dn, ref_obs=ref, ref_dense=_dense(d_=3.0))
+    assert r["OBS"]["state"] == ("read" if how == "ok" else "report unread"), (how, r["OBS"])
+    assert all(r[kd]["state"] == "read" for kd in d.D_KINDS)
+    dn2 = dict(dn)
+    v_ = dict(dn2["T-D160"])
+    v_[next(iter(v_))] = (float("nan"), 1.0)
+    dn2["T-D160"] = v_
+    assert d.d5(obs if how == "ok" else {nm: mk([0, 0, 0, 0]) for nm in obs}, dn2, ref_obs=ref, ref_dense=_dense(d_=3.0))["V_F rows"]["state"] == "report unread"
