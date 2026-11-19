@@ -9,7 +9,7 @@ prereg §7 leave the next step to Arik: a timing-intervention registration with 
 **Registered on Arik's** "Draft timing prereg (Recommended)" (2026-11-17). The order: this registration, a Codex review of it, the
 amendments, Arik's call, the build (tests first), the runs, the readings, the record, Codex's landed review and Arik's call.
 
-**Status:** DRAFT FOR REVIEW when committed; FINAL after the amendments of the Codex review. **Amended 2026-11-17** on Codex's prereg review (§10; review `validation/sanity/W4b-2d_prereg_critical_review__2026-11-17.md`, untracked, sha256 32ce0a86...: "Amend before building"). Where §10 and the text above differ, §10 governs. **Amended again 2026-11-17** on Codex's second prereg review (§11; review `validation/sanity/W4b-2d_prereg_critical_review2__2026-11-17.md`, untracked, sha256 4e8a9ceb...: "Amend again before building"). Where §11 and §10 differ, §11 governs. **Amended before B 2026-11-18** on Arik's "Amend: allow axial (Recommended)" (§12-1: the references run with the axial capacity law, which §11-3 had refused under M47); the build readings are in §8-1. Deviations go in §8 before the affected gate or
+**Status:** DRAFT FOR REVIEW when committed; FINAL after the amendments of the Codex review. **Amended 2026-11-17** on Codex's prereg review (§10; review `validation/sanity/W4b-2d_prereg_critical_review__2026-11-17.md`, untracked, sha256 32ce0a86...: "Amend before building"). Where §10 and the text above differ, §10 governs. **Amended again 2026-11-17** on Codex's second prereg review (§11; review `validation/sanity/W4b-2d_prereg_critical_review2__2026-11-17.md`, untracked, sha256 4e8a9ceb...: "Amend again before building"). Where §11 and §10 differ, §11 governs. **Amended before B 2026-11-18** on Arik's "Amend: allow axial (Recommended)" (§12-1: the references run with the axial capacity law, which §11-3 had refused under M47); the build readings are in §8-1. **Deviation §8-2 (2026-11-19, Arik's call, after the registered gate failed):** the deck rule (my reader defect), gate2 beside the registered gate, B2. Deviations go in §8 before the affected gate or
 reading is evaluated.
 
 **Label.** W4b-2d ("the delivery").
@@ -214,6 +214,32 @@ Each one is either a correction of my own test or code, found by a test, or a re
     comparisons makes D1, D2 or R6 unread. This is how the driver reads §10-6's "unit errors".
 11. **The axial cap (§12-1).** I found while I drafted the driver that W4b-2u's C_id, H and Q run with `capacity_law="axial"`, which §11-3
     refused under M47. §12-1 records Arik's amendment. The refusal test of "axial" is replaced by D26 and D27.
+
+### 8-2 Deviation after the registered gate failed (Arik's call, 2026-11-19): the deck rule, gate2 and B2
+
+**What happened.** B passed. C0 ran, its meter passed and D0 passed on every part. D80 ran (80 chunks, no flag, at most 5 iterates; the
+carry 0.0 at every chunk). D80's meter passed. The registered gate (`W4b2d_gate.json`) read D4-primary **fail**: C0 passed every item;
+D80 passed every item except V, and V failed only on D ("D fails").
+
+**The cause (my reader defect, build reading 9 of §8-1).** I read C_id's settings with C_id's identity rule for D: every deck equal to
+H32''s deck of the same name. That rule holds for C0. It cannot hold for an M47 arm: M47 changes the iterate count of some chunks, so the
+accepted native run's name changes (for example `c0030r3a0` in D80, `c0030r2a0` in H32'), and so does the next chunk's initial-pressure
+file name. 48 of D80's 274 decks differ from H32''s only in this way. W4b-2u's general deck gate (`deck_gate_u`, the rule W4b-2u applied
+to H and Q) reads them: under it, C0 and D80 both pass D (275 and 274 decks) and V. This was read before any change, on the archive, read
+only.
+
+**Arik's call:** "Post hoc gate2 (Recommended)".
+
+**The deviation.** (1) The driver reads D for this package's arms with W4b-2u's general deck gate. C0's identity with C_id stays D0's
+job (D0 passed). (2) Gate2 (`W4b2d_gate2.json`) is the same reading as the registered gate with this deck rule, written beside it. The
+registered gate stays "fail". (3) D160 and D320 run after gate2's D4-primary passes. (4) The driver change breaks B's binding, so B2
+reruns the package's tests and rebuilds the manifest, after a check that the shared run path is unchanged since B. Gate2, D160, D320, E
+and S bind to B2. (5) S writes the registered reading (its D4-primary from the registered gate: "fail", so the decision is "not read")
+and, beside it, the post hoc reading (D4-primary from gate2, which must equal E's), each with its predictions. Both are reported. The post
+hoc reading is post-failure: it does not replace the registered one.
+
+**The tests (written first, failing on the old driver):** the deck rule through W4b-2u's general gate; the fine arms after gate2; gate2
+and B2 refusing without their registered stage; the binding following B2; S's two readings.
 
 ## 9. What this does not establish
 

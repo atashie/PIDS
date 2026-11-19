@@ -765,3 +765,90 @@ def test_E_and_S_run_end_to_end_on_a_toy_archive_linked_to_C_id(tmp_path, monkey
     assert S["D5"].startswith("report unread") and S["predictions"]["R2"] == "miss"
     with pytest.raises(SystemExit):
         d.stage_S(out, log=quiet)                                                    # written once
+
+
+# ==== §8-2 (Arik's 'Post hoc gate2', 2026-11-19): the deck rule, gate2 beside the registered gate, B2 ================================================
+def _toy_C0(tmp_path):
+    out = str(tmp_path / "w4b2d")
+    os.makedirs(out)
+    os.symlink(os.path.join(SRC_U, "Cid"), os.path.join(out, "C0"))
+    for src_, dst in (("W4b2u_Cid.json", "W4b2d_C0.json"), ("W4b2u_M_Cid.json", "W4b2d_M_C0.json")):
+        os.symlink(os.path.join(SRC_U, src_), os.path.join(out, dst))
+    os.symlink(os.path.join(SRC_U, "M_Cid_meter.npz"), os.path.join(out, "M_C0_meter.npz"))
+    return out
+
+
+def test_8_2_part_d_reads_this_packages_arms_with_W4b2u_general_deck_gate(tmp_path):
+    """§8-2: an M47 arm's native runs carry other names than H32''s (its iterate counts differ), so C_id's identity rule (decks equal to
+    H32''s by name) cannot hold; this package's arms read D through W4b-2u's general deck gate, the rule W4b-2u applied to H and Q. C0's
+    identity with C_id is D0's job."""
+    d = _d()
+    out = _toy_C0(tmp_path)
+    durs = d.u._durs_of_twin()
+    with d.as_u():
+        recs = d.u.booked_native(os.path.join(out, "C0"), "C0", durs)
+        want = d.u._deck_part(out, "C0", recs, durs)
+    P = d.part_d(out, "C0")
+    assert json.dumps(d.z.canon(P["D"]), sort_keys=True) == json.dumps(d.z.canon(want), sort_keys=True)
+    assert P["D"]["pass_"] and P["V"][0]
+    assert not hasattr(d, "_deck_cid")                                             # the identity rule is no longer a reader of D
+
+
+def test_8_2_the_fine_arms_follow_gate2_when_the_registered_gate_failed(tmp_path):
+    d = _d()
+    out = _toy_out(tmp_path, {"W4b2d_gate": dict(D4_primary="fail")})
+    with pytest.raises(SystemExit):
+        d.order_check(out, "D160")
+    out = _toy_out(tmp_path, {"W4b2d_gate": dict(D4_primary="fail"), "W4b2d_gate2": dict(D4_primary="fail")})
+    with pytest.raises(SystemExit):
+        d.order_check(out, "D320")
+    out = _toy_out(tmp_path, {"W4b2d_gate": dict(D4_primary="fail"), "W4b2d_gate2": dict(D4_primary="pass")})
+    d.order_check(out, "D160")
+    d.order_check(out, "D320")
+
+
+def test_8_2_gate2_and_B2_need_their_registered_stage(tmp_path, monkeypatch):
+    d = _d()
+    out = _toy_out(tmp_path, {"W4b2d_B": dict(all_pass=True, manifest={})})
+    monkeypatch.setattr(d, "require_manifest", lambda out_, st: dict(pass_=True))
+    with pytest.raises(SystemExit):
+        d.stage_gate(out, log=quiet, key="gate2")                                  # no registered gate
+    out2 = _toy_out(tmp_path / "x", {})
+    with pytest.raises(SystemExit):
+        d.stage_B(out2, log=quiet, key="B2")                                       # no registered B
+    assert d.STAGE_JSON["gate2"] == "W4b2d_gate2" and d.STAGE_JSON["B2"] == "W4b2d_B2"
+
+
+def test_8_2_the_binding_follows_B2_once_it_exists(tmp_path):
+    d = _d()
+    out = _toy_out(tmp_path, {"W4b2d_B": dict(all_pass=True, manifest=dict(a=1))})
+    assert d.b_key(out) == "B" and d.b_passed(out)["manifest"] == dict(a=1)
+    out = _toy_out(tmp_path, {"W4b2d_B": dict(all_pass=True, manifest=dict(a=1)), "W4b2d_B2": dict(all_pass=False, manifest=dict(a=2))})
+    assert d.b_key(out) == "B2"
+    with pytest.raises(SystemExit):
+        d.b_passed(out)                                                            # a failed B2 refuses; B does not stand in
+    out = _toy_out(tmp_path, {"W4b2d_B": dict(all_pass=True, manifest=dict(a=1)), "W4b2d_B2": dict(all_pass=True, manifest=dict(a=2))})
+    assert d.b_passed(out)["manifest"] == dict(a=2)
+
+
+def test_8_2_S_reports_the_registered_and_the_post_hoc_decision(tmp_path, monkeypatch):
+    """S keeps the registered gate's reading ('fail': the decision 'not read') and writes the post hoc reading beside it (gate2's D4-primary,
+    which must equal E's), with both sets of predictions."""
+    d = _d()
+    out = str(tmp_path / "w4b2d")
+    os.makedirs(out)
+    E = dict(readings=dict(D1=dict(state="pass"), D2=dict(state="fail", wall_pass=True), D5={}, R6=dict(score="hit")), D4_primary="pass",
+             D4_sensitivity="pass", evidence=dict(D80=dict(fb_iters_max=5), D160=dict(fb_iters_max=6), D320=dict(fb_iters_max=4)))
+    for kk, rec in (("W4b2d_E", E), ("W4b2d_D0", dict(state="pass")), ("W4b2d_gate", dict(D4_primary="fail")), ("W4b2d_gate2", dict(D4_primary="pass")),
+                    ("W4b2d_C0_timer", dict(stage_wall_s=1000.0)), ("W4b2d_D80_timer", dict(stage_wall_s=1100.0))):
+        with open(os.path.join(out, kk + ".json"), "w") as f_:
+            json.dump(rec, f_)
+    monkeypatch.setattr(d, "b_passed", lambda out_: dict(all_pass=True, manifest={}))
+    monkeypatch.setattr(d, "require_manifest", lambda out_, st: dict(pass_=True))
+    monkeypatch.setattr(d, "manifest_verify", lambda Mf: dict(pass_=True))
+    d.stage_S(out, log=quiet)
+    S = json.load(open(os.path.join(out, "W4b2d_summary.json")))
+    assert S["decision"]["row"] == "not read" and S["D4"]["registered_gate"] == "fail"
+    assert S["decision_post_hoc"]["row"] == "partial" and S["D4"]["post_hoc"] == "pass"
+    assert S["predictions"]["R2"] == "miss" and S["predictions_post_hoc"]["R2"] == "hit"
+    assert "§8-2" in S["post_hoc"]
