@@ -9,7 +9,7 @@ cost, and its distance to Q about equals H's. Record §11 named the remaining de
 **Registered on Arik's** "Pond-wait package (Recommended)" (2026-11-19). The order: this registration, a Codex review of it, the
 amendments, Arik's call, the build (tests first), the runs, the readings, the record, Codex's landed review and Arik's call.
 
-**Status:** DRAFT FOR REVIEW.
+**Status:** DRAFT FOR REVIEW when committed (`74c8b5b`). **Amended 2026-11-19** on Codex's prereg review (§10; review `validation/sanity/W4b-2g_prereg_critical_review__2026-11-19.md`, untracked, sha256 3f68a792...: "Amend before building"). Where §10 and the text above differ, §10 governs: in particular the arms (§10-2), M49's contract (§10-3, §10-4), I2's statistic (§10-6) and the resources (§10-9).
 
 ## 0. The question and the facts
 
@@ -143,3 +143,175 @@ None yet.
 - That the pond-only drain per piece is the right physics: it is a numerical scheme for the same drain law.
 - That the coupling interval of the exchange is or is not adequate: I2 attributes a share, it does not qualify an interval.
 - Anything about other storms, soils or geometries.
+
+## 10. Amendments before the build (Codex's prereg review, 2026-11-19)
+
+Codex reviewed the draft at `74c8b5b` (`validation/sanity/W4b-2g_prereg_critical_review__2026-11-19.md`, untracked, sha256
+`3f68a792...`): **"Amend before building."** These amendments are registered before any build. Where §10 and the text above differ, §10
+governs.
+
+### 10-1 F1–F4, corrected (review 1)
+
+- **F1** is a property of the requested volume: with β = 0 the requested drain over a chunk (here, over a piece) cannot exceed its
+  starting pond. It says nothing about where the removed water comes from. W4a's own later note (§8.5) says that its zero-by-construction
+  policy diagnostic does not measure soil extraction.
+- **F2:** `removed` is the requested net negative flux. The drain is a volumetric sink in the top soil cell, so the host **can book
+  extraction supplied by soil without a provenance error**. Other arrivals can supply the sink, and solver failures or the policy can
+  intervene.
+- **F3** (the review's RD-F reproduces the four dry-out chunks: C0 and D80 chunk 74, D160 chunk 147, D320 chunk 293, each with 19 cells).
+  The stored step-by-row meters of these chunks have no negative infiltration. In D80, 313 step-by-row entries ask more of the sink than
+  the infiltration of the same step (by more than 1e-10 m³; 0.2023 L in all); earlier infiltration covers them, and the cumulative
+  infiltration covers the cumulative drain in every row, to round-off. **This shows a net surface-supply balance, not the identity of
+  the water that the sink removed from the soil cell.**
+- **F4** is a conditional balance identity: W_end = W_0 + A − D Δt = 0 holds when no other net pond gain or loss acts, and safety needs the
+  cumulative balance to stay nonnegative throughout the chunk. Late arrivals can break that; uniform arrivals need not. This registration
+  does not test the arrival drain.
+
+### 10-2 Restart controls; the matching qualified (review 2)
+
+- **The arms become:**
+
+  | arm | pieces | the drain in each piece | M47 | role |
+  |---|---|---|---|---|
+  | **G1** | 1 | the chunk's (pond-only) | same | the identity with D80 |
+  | **R2** | 2 | the chunk-start drain, held for every piece | same | the restart control for G2 |
+  | **G2** | 2 | refreshed per piece (M49) | same | the treatment |
+  | **R4** | 4 | the chunk-start drain, held for every piece | same | the restart control for G4 |
+  | **G4** | 4 | refreshed per piece (M49) | same | the treatment |
+
+  The R arms run the same piece boundaries and restart machinery as their G arms, with every prescribed flux rate of the chunk held for the
+  whole chunk. R_m − G1 reads the restart effect; G_m − R_m reads the refreshed drain.
+- **F5 is a hypothesis, not a fact.** G2 and D160 (G4 and D320) are matched only in **ideal mean delay** (constant durations, uniform
+  arrivals, full starting-pond capture: W4b-2d §10-7's assumptions). M47 spreads G's capture over the whole coarse chunk, while the fine
+  arms spread theirs over fine chunks and update the network, the contacts and the exchange at each fine boundary. Under uniform
+  arrivals and coarse uniform delivery, the four cohorts of G4 have delays 3Δ/8, Δ/8, −Δ/8 and 5Δ/8 (the review's RD-D), against Δ/4 for
+  every cohort of D320. G4 can credit some water before it arrives.
+- **The reading is the response to a numerical intervention**, not a uniquely separated physical contribution.
+
+### 10-3 M49 as an executable contract (review 3)
+
+- **Units.** W_c is the sump cell's pond depth [m] (`host.pond`). The drain rate of piece i [m/d] is s · min(W_c(piece start) / d_i,
+  max(cap_c, 0)), with s the policy scale (1, 0.5 or 0).
+- **The piece boundaries** are the references' recursive halving: W4b-2u's `fine_schedule(durs, m)` on each coarse chunk (m = 2: ⌊n/2⌋ and
+  n − ⌊n/2⌋ base units; m = 4: each half halved again). Every coarse chunk is at least 1,736 base units long.
+- **The frozen coarse cap.** cap_c is computed once per iterate as now: its denominator is the coarse chunk's Δ, at the iterate's network
+  end state, with the iterate's accepted exchange under "axial". The same rate bound applies in every piece. Replacing Δ by d_i would offer
+  the same network storage repeatedly.
+- **The forcing per piece.** The rain share, the return rates and the exchange-source rates are fixed over the chunk, as computed now, and
+  integrated over each d_i. The drain and the spill are recomputed from each piece's starting pond. The rim is chosen as now, from the
+  unscaled capped request: d_s_full when that request · d_i < W_c(piece start) · (1 − 1e-9), else d_s.
+- **The combined withdrawal.** For every piece and sump cell, (drain_i + spill_i) · d_i ≤ W_c(piece start) (with a nonnegative rim). This
+  is a checked invariant.
+- **The read-back per piece.** Each piece is checked as `_readback` checks a chunk (the removed volume within the request; no negative
+  capture). Its capture is removed_i + min(pos, drain_i + spill_i) · d_i · area − spill_i · d_i · area. The chunk's capture and spill are
+  the sums. Applying the single-chunk formula to averaged rates is wrong and is not used. `q_hat` takes the chunk's summed books and the
+  chunk's pond change.
+- **The exports.** The first piece's starting pond, the last piece's end state and terminal rates, and the sums of the additive quantities.
+  Rate fields that the existing records hold are duration-weighted means, named so. Every piece's starting pond, request, cap, scale,
+  positive flux, spill and read-back go into the iterate record and into `coupled.npz` (new keys only when m > 1).
+- **The narrower statement.** M49 keeps the coarse coupling schedule (the network solve, the sub-models, the exchange and its sources per
+  coarse chunk). It changes the host's restart cadence, the drain forcing, the spill opportunities and the pressure observations that the
+  policy reads.
+
+### 10-4 The predictor, the ladder, the transaction and the restarts (review 4)
+
+- **The predictor** (iterate 0) per sump cell is an algebraic recurrence over the pieces with no arrivals, no infiltration and no
+  spill-chain transfer: W_1 = W_c(t_k); drain_i = min(W_i / d_i, max(cap0_c, 0)); spill_i by the rim rule; W_{i+1} = W_i − (drain_i + spill_i)
+  · d_i. P = Σ_i drain_i · d_i · area. cap0 is M47's chunk-start cap (with the last booked exchange under "axial"). P is a predictor only:
+  later arrivals and iterate-dependent caps change the capture.
+- **M47's iteration is unchanged:** the checked, unrelaxed capture update; the capture residual apart from Aitken; the clipped residual
+  and the separate debt check; the commit of the evaluated delivery. More pieces can change the capture-feedback map; nothing guarantees
+  convergence, and the cap oscillation of W4b-2d §11-1 stays possible.
+- **The policy ladder.** A trip in any piece (a drained sump cell's top cell below p_trip at that piece's end) restores the whole
+  evaluation to the chunk start and reruns every piece at the next scale, every pond-dependent request recomputed. A trip that survives
+  the last scale is accepted and counted, as now. The native solver's retry ladder (per native run) is separate and unchanged.
+- **The transaction.** From the first piece's start to the chunk's read-back, any exception restores the chunk-start host (by its
+  snapshot, unconditionally, also after an early state change) and the sub-models, and keeps the incoming carry. After the logical commit
+  point (W4b-2d §11-3) a failure stops the run.
+- **Checkpoints** are at coarse boundaries only. They carry `drain_pieces` and the mode ("refresh" or "restart"); a checkpoint with another
+  value is refused; the m = 1 schema is unchanged. The last piece's pressure and its last native step seed are carried as M45 carries
+  them; the schedule and M44's controls are re-indexed from the restart chunk. M44's parent host cap applies to every piece, and each
+  piece's step seed comes from its actual predecessor.
+- **One host mechanism.** The host runs m pieces in either mode; M45's `restart_split` = 2 is its restart mode at m = 2. M47's refusal of
+  `restart_split` > 1 is replaced by an explicit contract: M47 accepts this mechanism at m ∈ {2, 4} in either mode, and refuses any other
+  combination.
+
+### 10-5 The piece-aware readers and meters (review 5)
+
+Registered before the build, with tests:
+- the host's aggregation of m pieces (additive terms summed; the first piece's starting state, the last piece's end state and native
+  identity; `dry_out` per piece);
+- W4b-2u's deck reader for m pieces (the durations by the recursive halving; for every piece i ≥ 1, its initial pressure is piece i − 1's
+  output);
+- the meter for every pieced arm: `piece_rows` (not only for "Rh"), the m piece meters aggregated per coupled chunk, and the corrected
+  terminal no-solve rule (W4b-2u §8-7's M2) prospectively for every arm of this package;
+- the completeness, ordering, predecessor, source-file, clock and aggregation checks for the retained and the discarded evaluations;
+- I1's per-piece archive fields (§10-3), so that its inequalities are read from the archive, not from the aggregate rows;
+- `dry_out` reported, not invalid (G1 must reproduce D80's chunk 74). A per-piece balance diagnostic is reported for every sump cell: the
+  sink's volume against the infiltration out of the pond, per step and cumulatively (as §10-1's F3).
+
+### 10-6 I2, a residual-distance statistic (review 6)
+
+- **The populations are frozen before any G or R arm runs:** the eligible sets of D80 − D160 and D80 − D320 (|D80 − Y| > b; the review's
+  RD-P: OBS 413 and 505; V_F rows 23,760 and 29,857; V_F totals 1,256 and 1,535; depth rows 26,381 and 32,224; depth means 1,375 and 1,713),
+  their canonical keys and their budgets, by hash.
+- **Signed progress** s_j = (D80_j − G_j) / (D80_j − Y_j). The item ratio is |1 − s_j|, and ρ its median over the eligible items.
+- **Labels (descriptive, declared):** ρ ≤ 1/3 "small residual distance"; ρ ≥ 2/3 "large residual distance"; between, "intermediate". A
+  small ρ means that G is close to Y for the typical eligible item. It is not a fraction of water and not a causal decomposition.
+- **Reported beside ρ:** the share of items with s_j < 0 (the wrong direction) and with s_j > 1 (an overshoot), the quantiles of s_j, and
+  the maxima and the counts above b over both the eligible and the full populations.
+- **The controls in the same form:** ρ of R_m against Y, and the restart effect R_m − G1 and the refresh effect G_m − R_m (maxima / b and
+  counts, per population).
+- The OBS and each dense kind are labelled apart. No overall percentage; G2 and G4 are not independent replications. The 20-item floor is
+  a descriptive convention: the dense samples and the related OBS items are dependent.
+
+### 10-7 The scoring and the unread rules (review 7)
+
+| input | rule |
+|---|---|
+| a missing, duplicate, unexpected, nonfinite or incomplete key; a changed or nonpositive budget | the affected reading is **unread**, before the eligibility filter |
+| I0 and I1 | must pass on evidence; missing evidence makes the decision "not read" |
+| a valid population with fewer than 20 eligible items | **unscored (insufficient eligible items)**, apart from malformed input; shown so in the decision row |
+| I3 | its populations named (OBS and each dense kind); read or unread apart from I2; the quoted D80 numbers (12.806 b, 403) are OBS only |
+| I4 | the stage wall from before the host's construction to after the arm's record is written (W4b-2d's timer), discarded work and retries included; meters and B reported apart |
+| a prediction | hit, miss or unscored from its own dependencies; an incomplete run is not an efficacy miss |
+
+- **I0** is W4b-2d's D0 with its frozen exemptions (wall times, timestamps, provenance, the stream header's prereg, arm, change and
+  creation time), with D80 as the reference: the scientific arrays, the checkpoints, the iterate values, the native evidence and the meter
+  results equal. The separate m = 1 regression test against the code before the option stays.
+- **H** is bound as a reference (I3 uses it): D80 − Q is 12.805833 b with 403 items above b; H − Q is 12.810423 b with 496 (RD-R).
+- **P2 reworded:** I1 holds on every arm and no chunk is flagged; the iteration counts are reported (the configured maximum is 8).
+- **P6 (new): the restart effect is small:** max |R_m − G1| / b ≤ 0.1 on the OBS items and ≤ 0.2 on each dense kind, for m = 2 and 4. Basis: R_h − C_id
+  was 0.011 b (OBS) and 0.033 b (dense) in W4b-2u (two pieces, the lag).
+- **P3 and P4** are reworded to the new labels: G4's (G2's) OBS ρ is a "small residual distance".
+
+### 10-8 The tests and the order (review 8)
+
+- **Tests, in addition to §5:** unequal recursive pieces; invalid piece types and counts; the parent's caps kept for every piece; the native
+  step carried; binding axial caps; rain and returns to both destinations; spill chains; partial acceptance; flux signs changing between
+  pieces; later arrivals and exchange-dependent capture; positive and negative carries, clipping, the debt and an expected
+  nonconvergence; failures before a piece row exists, in later pieces, in the aggregation, the read-back and the publication; the
+  checkpoint suffix equivalence; four-piece deck and meter completeness; rejected evaluations; the terminal no-solve handling; malformed
+  populations before any deduplication; the restart-control invariants; signed-progress examples with overshoot; unread propagation. The
+  predictor and the evaluated capture are checked against **different independent arithmetic oracles** (W4b-2d §11-1's lesson).
+- **The order:** B → G1 → its meter → I0 and I1(G1), both required → R2 → G2 → R4 → G4 (each with its meter, one at a time) → E → S.
+  The treatment's efficacy does not gate a later valid arm.
+
+### 10-9 Enforceable resources; the carry list complete (review 9)
+
+- **The native allowance is 10 h, enforced cumulatively:** each launch's hard deadline is the smaller of its arm's cap (G1 180 min; R2 and G2
+  240 min; R4 and G4 360 min) and the allowance left; a running child is terminated when the allowance ends. Expected: about 2.5 h. The
+  meters are outside it: M2 for every arm, deadlines 15, 15, 15, 30 and 30 min (105 min at most). R_h's ratio (1.31 ×) is a planning
+  precedent, not evidence for M47 with four pieces.
+- **Conduct carried from W4b-2d:** fresh directories and record refusals; the run lock; the disk checks (50 GB at launch, the 20 GB
+  chunk-end stop); process-group deadlines with the termination recorded; the source, executable, library, configuration and comparator
+  hashes; the manifest verified at each stage's start, with the end checks recorded; the test source closure frozen **before** B's suites
+  and verified after (W4b-2d built B's manifest after its suites); Codex awaited by its sentinel; the child's PID assertion check kept
+  apart from the evidence of the parent's caffeinate protection.
+- **The qualifications carried:** W4b-2d's registered row "not read" and post hoc row "partial", its failed records kept; Q a fixed,
+  cross-method comparator; "about H's distance to Q" one statistic, not an equivalence; the P11 and P12 misses and the mixed later
+  predictions; event censoring, host residual growth, the I_Q, old T_Q and restart limitations; the shared reader definitions (not an
+  independent physical validation); the prescribed-mode-only precedent; the pathway results as net partitions.
+- **The mechanism reports (reported, never clauses):** the first wetting, the transitions and onsets, the named peaks and windows, the
+  piece boundaries, rain-off and dry-out, binding caps, policy scales, spills and returns, with "unread (applicability)" where their
+  assumptions fail. Residual-distance medians alone do not explain why an arm moved.
