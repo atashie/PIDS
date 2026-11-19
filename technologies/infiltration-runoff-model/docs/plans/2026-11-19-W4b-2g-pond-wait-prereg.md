@@ -9,7 +9,7 @@ cost, and its distance to Q about equals H's. Record §11 named the remaining de
 **Registered on Arik's** "Pond-wait package (Recommended)" (2026-11-19). The order: this registration, a Codex review of it, the
 amendments, Arik's call, the build (tests first), the runs, the readings, the record, Codex's landed review and Arik's call.
 
-**Status:** DRAFT FOR REVIEW when committed (`74c8b5b`). **Amended 2026-11-19** on Codex's prereg review (§10; review `validation/sanity/W4b-2g_prereg_critical_review__2026-11-19.md`, untracked, sha256 3f68a792...: "Amend before building"). Where §10 and the text above differ, §10 governs: in particular the arms (§10-2), M49's contract (§10-3, §10-4), I2's statistic (§10-6) and the resources (§10-9).
+**Status:** DRAFT FOR REVIEW when committed (`74c8b5b`). **Amended 2026-11-19** on Codex's prereg review (§10; review `validation/sanity/W4b-2g_prereg_critical_review__2026-11-19.md`, untracked, sha256 3f68a792...: "Amend before building"). Where §10 and the text above differ, §10 governs: in particular the arms (§10-2), M49's contract (§10-3, §10-4), I2's statistic (§10-6) and the resources (§10-9). **Amended again 2026-11-19** on Codex's second prereg review (§11; review `validation/sanity/W4b-2g_prereg_critical_review2__2026-11-19.md`, untracked, sha256 084c0066...: "Amend again before building"). Where §11 and §10 differ, §11 governs.
 
 ## 0. The question and the facts
 
@@ -315,3 +315,73 @@ Registered before the build, with tests:
 - **The mechanism reports (reported, never clauses):** the first wetting, the transitions and onsets, the named peaks and windows, the
   piece boundaries, rain-off and dry-out, binding caps, policy scales, spills and returns, with "unread (applicability)" where their
   assumptions fail. Residual-distance medians alone do not explain why an arm moved.
+
+## 11. Amendments before the build (Codex's second prereg review, 2026-11-19)
+
+Codex reviewed the amended registration at `fed226f` (`validation/sanity/W4b-2g_prereg_critical_review2__2026-11-19.md`, untracked,
+sha256 `084c0066...`): **"Amend again before building."** First-round amendments 1, 6 and 9 are resolved, 5 and 8 resolved as
+specifications, and 2, 3, 4 and 7 partly. These amendments are registered before any build. Where §11 and §10 differ, §11 governs.
+
+### 11-1 The two modes, separate formulas (review 1)
+
+| | refresh mode (G2, G4) | restart mode (R2, R4) |
+|---|---|---|
+| the drain and spill | per piece, from the piece's starting pond (§10-3) | once per evaluation and policy scale, from the chunk-start pond with Δ (the current coarse rule: the capped request, the rim, the scaled drain, the spill and its chain), then held for every piece |
+| the predictor | §10-4's recurrence over the pieces | M47's coarse predictor, unchanged |
+| the invariants | (drain_i + spill_i) · d_i ≤ W_c(piece start), per piece | the coarse requested-volume bound (drain · Δ ≤ W_c(chunk start)) and the held rates (every piece's top flux equals the chunk's) |
+| a later piece's pond deficit | cannot be requested | reported by the per-piece balance diagnostic (§10-5), never refreshed |
+
+With m = 1 both modes are the current scheme.
+
+### 11-2 The policy observes the chunk end only (review 2)
+
+In both modes the rejection policy keeps its current rule: it reads the **last piece's end pressure** of each drained sump cell, with the
+existing net-flux predicate (the cell's top flux in the last piece < 0, and its top pressure < p_trip). An intermediate piece's pressure
+never trips; every piece's end pressure is reported (an audit). R − G1 then reads the restart cadence only. G − R reads the registered
+refresh, with its spill and its consequences for the policy. On a trip, every piece is rerun at the next scale (§10-4), in either mode.
+
+### 11-3 I0's meter part with M2 against D80's M (review 3)
+
+Every arm of this package uses M2; D80's archived meter is M. M2 adds a `no_solve` record. **I0's meter part passes** when G1's M2
+reports zero converted terminal steps (its `no_solve` check passing), and every other record field and every meter array equals D80's M;
+then the `no_solve` field's presence in G1 against its absence in D80 is the only exempt difference. A nonzero conversion makes the
+meter part a readable failure. (The review's RD-I0: D80's booked meter runs have zero converted terminal steps.) No other evidence of
+terminal-step validity is exempt.
+
+### 11-4 Checkpoints and the option mapping (review 4)
+
+| checkpoint | run with m = 1 | run with m > 1 |
+|---|---|---|
+| untagged (legacy, including W4b-2d's) | accepted (the current scheme) | refused |
+| `drain_pieces` and `mode` equal to the run's | accepted | accepted |
+| either tag different, missing on one side or malformed | refused | refused |
+
+- A resumed run starts its host's row history empty (`restore_from`, as now); its piece records are indexed from the restart chunk. A
+  resumed run is required to equal the uninterrupted one on the booked series and checkpoints from the restart chunk on; archive-history
+  equivalence (the discarded evaluations before the restart) is not claimed.
+- **The mapping:** the legacy `restart_split = 2` is the restart mode at m = 2. Giving both `restart_split` and `drain_pieces` with
+  values that disagree is refused. §5's refusal of "`drain_pieces` > 1 with `restart_split` > 1" is superseded by this rule.
+
+### 11-5 The predictions' dependencies (review 5)
+
+| | hit | miss | unscored |
+|---|---|---|---|
+| **P1** | I0 read, every part passing | I0 read with a readable mismatch | any part of I0 unread |
+| **P2** | I1 passes and no chunk is flagged, on all five arms | a readable I1 failure or a flag on any arm (also when another arm is unread) | otherwise |
+| **P3 / P4** | G1's I0 and I1 pass, G4's (G2's) I1 passes, its OBS I2 is read with at least 20 eligible items, and ρ ≤ 1/3 | the same prerequisites with ρ > 1/3 | a prerequisite unmet or the OBS I2 unread or insufficient |
+| **P5** | both stage timings complete (the child exited normally, not terminated; its records complete; AC at both ends), and the ratio within the limit | the same with the ratio above the limit | a timing incomplete or terminated, or the conduct evidence missing |
+| **P6** | G1, R2 and R4 valid (I0 or I1 passing), the full OBS and dense populations of R2 − G1 and R4 − G1 read, and every maximum within its bound | the same with any maximum above its bound | any of these unread |
+
+- **The decision row's "an I2 reading"** means the G arms' ρ readings (OBS and each dense kind). The controls' statistics are reported;
+  they do not make the decision row unread.
+- The driver's scorer is new for this table: W4b-2d's scorer is not reused unchanged (it maps a gate's "fail" to a miss and scores the
+  cost without checking completion).
+
+### 11-6 Tests, added (review 6)
+
+Before any native run, in addition to §5 and §10-8: the restart mode's held forcing with a later piece's pond deficit (reported, not
+refreshed); the two predictors under a binding cap and a spill; an intermediate-only pressure dip (no trip) and the net-flux predicate;
+M2 against M with zero conversions (I0's normalization) and with one conversion (a readable failure); legacy, missing, malformed,
+cross-mode and cross-count checkpoints; the resumed run's piece-record indexing; the P1–P6 table, including terminated runtimes and
+mixed failure and unread states; launches whose deadline is the remaining allowance, and an allowance that expires during an active
+child (W4b-2d's driver refuses a launch whose full cap exceeds the remainder; this package's driver sets the smaller deadline instead).
