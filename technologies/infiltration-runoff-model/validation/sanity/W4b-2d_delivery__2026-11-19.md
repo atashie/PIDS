@@ -258,3 +258,9 @@ pathway report. It agrees that the registered row is "not read" and the post hoc
 The landed stage records are unchanged. The driver's corrections are for reuse and for this record's Z9 reading; no stage was re-run.
 
 **Next:** Arik's call (§11).
+
+## 13. Closed (2026-11-19)
+
+Arik's call: "Pond-wait package (Recommended)". W4b-2d is closed: registered row "not read", post hoc row "partial", with §10's limits.
+The next package registers a test of removing the starting-pond wait on top of M47, against the same references; it touches the
+registered drain law (W4a §8), so it gets a full Codex prereg review before any build.
