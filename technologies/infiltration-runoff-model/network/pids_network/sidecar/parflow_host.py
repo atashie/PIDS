@@ -1095,6 +1095,20 @@ class ParFlowHost:
                 agg[f] = first[f]
         return agg
 
+    def piece_lengths(self, dt):
+        """W4b-2g §10-3: the pieces of a chunk of length dt [d] -- `restart_split` native runs by recursive halving on the base unit (n units
+        into floor(n/2) and the rest; for 4 pieces each half again). One piece: [dt]."""
+        if abs(rnd(dt) - dt) > 1e-12:
+            raise ValueError(f"chunk length {dt!r} d is not a multiple of the base unit {BASE} (use host.quantize)")
+        m = int(self.restart_split)
+        n = int(round(dt / BASE))
+        if n < m:
+            raise ValueError(f"a chunk of {dt!r} d cannot be split into {m} native runs")
+        units = [n]
+        for _ in range({1: 0, 2: 1, 4: 2}[m]):
+            units = [x for u_ in units for x in (u_ // 2, u_ - u_ // 2)]
+        return [rnd(u_ * BASE) for u_ in units]
+
     def _run_split(self, dt, top_flux, sub_source, top_of_piece=None):
         """W4b-2u M45 (prereg 2026-11-12 §2.2, §9-3, §8-1), generalized in W4b-2g (§10-3, §10-4, §11-1): the chunk as m = restart_split native
         runs back to back, the pieces by recursive halving (n units into floor(n/2) and the rest, then each half again for m = 4), each from
@@ -1104,16 +1118,8 @@ class ParFlowHost:
         otherwise (W4b-2g) any failure restores it unconditionally. `rows` gets one coupled row (`_aggregate_all`); `piece_rows` gets every
         piece; `removed` and `inflow` are the pieces' integrals (each piece's in `removed_pieces` / `inflow_pieces`); `dry_out` counts the
         coarse end only."""
-        if abs(rnd(dt) - dt) > 1e-12:
-            raise ValueError(f"chunk length {dt!r} d is not a multiple of the base unit {BASE} (use host.quantize)")
-        m = int(self.restart_split)
-        n = int(round(dt / BASE))
-        if n < m:
-            raise ValueError(f"a chunk of {dt!r} d cannot be split into {m} native runs")
-        units = [n]
-        for _ in range({2: 1, 4: 2}[m]):
-            units = [x for u_ in units for x in (u_ // 2, u_ - u_ // 2)]
-        pieces = [rnd(u_ * BASE) for u_ in units]
+        pieces = self.piece_lengths(dt)
+        m = len(pieces)
         if self.max_step_abs is not None:
             cap = float(self.max_step_abs)
         elif self.max_step_frac is not None:
