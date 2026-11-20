@@ -749,16 +749,21 @@ class ParFlowHost:
         W4b-2u M44 (prereg 2026-11-12 §2.1): `max_step_abs` (an attribute, None by default) is a cap in days set per chunk by the coupler
         (`chunk_controls`); when set it replaces M41''s rnd(dt * f), with the same once-only clamp of the start step.
         restart_split (W4b-2u M45, prereg 2026-11-12 §2.2, §9-3, §8-1): 1 (the default) is one native run per chunk, bit for bit; 2 runs
-        each chunk as two native runs back to back (`_run_split`)."""
+        each chunk as two native runs back to back (`_run_split`). W4b-2g (prereg 2026-11-19 §10-3, §10-4, §11-1): 4 runs four pieces by
+        recursive halving; `run_chunk(..., top_of_piece=fn)` gives each piece its own top flux (the refresh mode); `atomic_all` (an
+        attribute, False by default: M45's conditional rollback, bit for bit) makes any failure inside a pieced chunk restore its start."""
         if max_step_frac is not None and not (isinstance(max_step_frac, (int, float)) and 0.0 < float(max_step_frac) <= 1.0):
             raise ValueError(f"max_step_frac must be None or in (0, 1], not {max_step_frac!r}")
-        if isinstance(restart_split, bool) or restart_split not in (1, 2):
-            raise ValueError(f"restart_split must be 1 or 2, not {restart_split!r}")
+        if isinstance(restart_split, bool) or not isinstance(restart_split, (int, np.integer)) or int(restart_split) not in (1, 2, 4):
+            raise ValueError(f"restart_split must be 1, 2 or 4, not {restart_split!r}")
         self.cfg = cfg
         self.tol_factor = float(tol_factor)
         self.max_step_frac = None if max_step_frac is None else float(max_step_frac)
         self.max_step_abs = None                                    # W4b-2u M44: set per chunk by the coupler
-        self.restart_split = int(restart_split)                     # W4b-2u M45
+        self.restart_split = int(restart_split)                     # W4b-2u M45; W4b-2g: 1, 2 or 4 pieces
+        self.atomic_all = False                                     # W4b-2g §10-4: set by the coupler for M49's transaction
+        self.removed_pieces = None                                  # W4b-2g: each piece's removed / inflow field of the last pieced chunk
+        self.inflow_pieces = None
         self.nx, self.ny, self.dx, self.dy, self.area = cfg.nx, cfg.ny, cfg.dx, cfg.dy, cfg.area
         self.work_dir = work_dir
         os.makedirs(work_dir, exist_ok=True)
@@ -890,6 +895,8 @@ class ParFlowHost:
         self.source_total, self.source_booked, self.dry_out = snap["source_total"], snap["source_booked"], snap["dry_out"]
         if "vconv" in snap:
             self.vconv = snap["vconv"]
+        if self.removed_pieces is not None:                          # W4b-2g: a restored chunk has no piece fields
+            self.removed_pieces = self.inflow_pieces = None
         self.rej += 1
 
     def restore_from(self, snap, src_dir=None):
@@ -920,10 +927,14 @@ class ParFlowHost:
         self._S0 = None
 
     # ---- one chunk ----
-    def run_chunk(self, dt, top_flux, sub_source):
+    def run_chunk(self, dt, top_flux, sub_source, top_of_piece=None):
+        """One coupled chunk. W4b-2g: with `top_of_piece` (the refresh mode) each piece's top flux is top_of_piece(i, d_i, pond) with the
+        pond at the piece's start (a copy); without it every piece takes `top_flux` (the restart mode; M45 at two pieces)."""
         if self.restart_split == 1:
+            if top_of_piece is not None:
+                top_flux = top_of_piece(0, dt, self.pond.copy())
             return self._run_native(dt, top_flux, sub_source)
-        return self._run_split(dt, top_flux, sub_source)
+        return self._run_split(dt, top_flux, sub_source, top_of_piece=top_of_piece)
 
     def _run_native(self, dt, top_flux, sub_source, piece=None, h_cap=None, advance=True):
         """One native run of length dt (today's chunk; under M45 one piece: `piece` tags its names, `h_cap` is its whole chunk's cap,
@@ -1059,31 +1070,50 @@ class ParFlowHost:
 
     @staticmethod
     def _aggregate_pieces(p0, p1, dt):
-        """§8-1: the coupled row of a two-piece chunk: the additive terms summed; t0 from piece 0 and dt the chunk's; the end state, the
-        terminal face rates (`faces_top`, `faces_col`: rates at the chunk end, not integrals) and the native identity from piece 1; the
-        before-storages from piece 0."""
-        agg = {kk: v_ for kk, v_ in p1.items() if kk not in ("piece", "dry_out_piece")}
+        """§8-1: the coupled row of a two-piece chunk (W4b-2g: `_aggregate_all` of the two)."""
+        return ParFlowHost._aggregate_all([p0, p1], dt)
+
+    @staticmethod
+    def _aggregate_all(ps, dt):
+        """The coupled row of a pieced chunk (W4b-2u §8-1; W4b-2g §10-5 for m pieces): the additive terms summed in piece order; t0 from
+        the first piece and dt the chunk's; the end state, the terminal face rates (`faces_top`, `faces_col`: rates at the chunk end, not
+        integrals) and the native identity from the last piece; the before-storages from the first."""
+        first, last = ps[0], ps[-1]
+        agg = {kk: v_ for kk, v_ in last.items() if kk not in ("piece", "dry_out_piece")}
         for f in ParFlowHost._M45_ADD:
-            agg[f] = p0[f] + p1[f]
-        agg["edge_out"] = [float(a_) + float(b_) for a_, b_ in zip(p0["edge_out"], p1["edge_out"])]
-        agg["t0"], agg["dt"], agg["pieces"] = p0["t0"], dt, [p0["name"], p1["name"]]
+            v_ = first[f]
+            for p_ in ps[1:]:
+                v_ = v_ + p_[f]
+            agg[f] = v_
+        eo = [float(x) for x in first["edge_out"]]
+        for p_ in ps[1:]:
+            eo = [a_ + float(b_) for a_, b_ in zip(eo, p_["edge_out"])]
+        agg["edge_out"] = eo
+        agg["t0"], agg["dt"], agg["pieces"] = first["t0"], dt, [p_["name"] for p_ in ps]
         for f in ("store_top_before", "store_col_before"):
-            if f in p0:
-                agg[f] = p0[f]
+            if f in first:
+                agg[f] = first[f]
         return agg
 
-    def _run_split(self, dt, top_flux, sub_source):
-        """W4b-2u M45 (prereg 2026-11-12 §2.2, §9-3, §8-1): the chunk as two native runs back to back, the pieces halve([dt]) (n units into
-        floor(n/2) and the rest), each from the previous piece's pressure output with the same top flux and source rates, at the whole
-        chunk's cap; piece 1 starts from piece 0's printed last step. Booked only when both succeed (a stall in piece 1 rolls piece 0
-        back, then raises). `rows` gets one coupled row (the additive terms summed, the end state and the native identity of piece 1);
-        `piece_rows` gets both pieces; `removed` and `inflow` are the two-piece integrals; `dry_out` counts the coarse end only."""
+    def _run_split(self, dt, top_flux, sub_source, top_of_piece=None):
+        """W4b-2u M45 (prereg 2026-11-12 §2.2, §9-3, §8-1), generalized in W4b-2g (§10-3, §10-4, §11-1): the chunk as m = restart_split native
+        runs back to back, the pieces by recursive halving (n units into floor(n/2) and the rest, then each half again for m = 4), each from
+        the previous piece's pressure output and printed last step, at the whole chunk's cap, with the same source rates; the top flux is
+        `top_flux` for every piece (the restart mode) or top_of_piece(i, d_i, pond) (the refresh mode). Booked only when every piece
+        succeeds: under M45 (m = 2, no callback, `atomic_all` False) a failure restores the chunk start when a piece was booked, as before;
+        otherwise (W4b-2g) any failure restores it unconditionally. `rows` gets one coupled row (`_aggregate_all`); `piece_rows` gets every
+        piece; `removed` and `inflow` are the pieces' integrals (each piece's in `removed_pieces` / `inflow_pieces`); `dry_out` counts the
+        coarse end only."""
         if abs(rnd(dt) - dt) > 1e-12:
             raise ValueError(f"chunk length {dt!r} d is not a multiple of the base unit {BASE} (use host.quantize)")
+        m = int(self.restart_split)
         n = int(round(dt / BASE))
-        if n < 2:
-            raise ValueError(f"a chunk of {dt!r} d cannot be split into two native runs")
-        pieces = [rnd((n // 2) * BASE), rnd((n - n // 2) * BASE)]
+        if n < m:
+            raise ValueError(f"a chunk of {dt!r} d cannot be split into {m} native runs")
+        units = [n]
+        for _ in range({2: 1, 4: 2}[m]):
+            units = [x for u_ in units for x in (u_ // 2, u_ - u_ // 2)]
+        pieces = [rnd(u_ * BASE) for u_ in units]
         if self.max_step_abs is not None:
             cap = float(self.max_step_abs)
         elif self.max_step_frac is not None:
@@ -1093,28 +1123,34 @@ class ParFlowHost:
         snap = self.snapshot()
         n_rows0, n_att0, dry0 = len(self.rows), len(self.attempts), self.dry_out
         removed, inflow = np.zeros_like(self.removed), np.zeros_like(self.inflow)
+        rp, ip = [], []
+        unconditional = bool(self.atomic_all or top_of_piece is not None or m != 2)
         try:                                              # the pieces, the aggregation and the booking are atomic (review 2026-11-12 §4)
             for i, d in enumerate(pieces):
-                self._run_native(d, top_flux, sub_source, piece=i, h_cap=cap, advance=(i == len(pieces) - 1))
+                top_i = top_flux if top_of_piece is None else top_of_piece(i, d, self.pond.copy())
+                self._run_native(d, top_i, sub_source, piece=i, h_cap=cap, advance=(i == len(pieces) - 1))
                 removed += self.removed
                 inflow += self.inflow
+                rp.append(self.removed.copy())
+                ip.append(self.inflow.copy())
             prs = self.rows[n_rows0:]
             att = self.attempts[n_att0:]
-            if len(prs) != 2 or len(att) != 2:
-                raise RuntimeError(f"M45: {len(prs)} piece rows and {len(att)} attempts for one chunk")
+            if len(prs) != m or len(att) != m:
+                raise RuntimeError(f"M45: {len(prs)} piece rows and {len(att)} attempts for one chunk of {m} pieces")
             for i, r_ in enumerate(prs):
                 r_["piece"], r_["dry_out_piece"] = i, r_["dry_out"]
-            agg = self._aggregate_pieces(prs[0], prs[1], dt)
+            agg = self._aggregate_all(prs, dt)
             rung = max(a_[1] for a_ in att)
         except BaseException:
-            if len(self.rows) > n_rows0 or len(self.attempts) > n_att0:   # piece 0 (or both) was booked: roll the chunk back
+            if unconditional or len(self.rows) > n_rows0 or len(self.attempts) > n_att0:   # piece 0 (or more) was booked: roll back
                 self.restore(snap, reason="m45_partial")
             raise
         del self.rows[n_rows0:]
         del self.attempts[n_att0:]
         self.removed[:] = removed
         self.inflow[:] = inflow
-        self.dry_out = dry0 + int(prs[1]["dry_out"])
+        self.removed_pieces, self.inflow_pieces = rp, ip
+        self.dry_out = dry0 + int(prs[-1]["dry_out"])
         self.attempts.append((att[0][0], rung, LADDER_NAMES[rung]))
         self.rows.append(agg)
         self.piece_rows.extend(prs)
