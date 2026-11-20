@@ -136,7 +136,31 @@ wetting's exchange takes the timing water.
 
 ## 8. Deviations
 
-None yet.
+None before B. The build readings follow.
+
+### 8-1 Build readings, before B (2026-11-20)
+
+Made during the build, before B and before any native run. None changes a registered threshold, arm or reading.
+
+1. **My error, found by a test:** the host's m-piece commit (`7b89f96`) was made after W4b-2u's two U3 tests only. The full
+   `test_w4b2u.py` run then found U23 failing: `_run_split` no longer reached the `_aggregate_pieces` seam that U23 replaces. Fixed in
+   `02a0fdb` (two pieces call `_aggregate_pieces` again); every W4b-2u test passes.
+2. **A test of mine corrected before the code:** G9 first assumed a `no_solve` record of the form {pass_, converted}. W4b-2u's real
+   record is {n, all_ok, uses} (read from W4b-2d's `W4b2d_M2_D320.json`, n = 1). "Zero converted terminal steps" (§11-3) is n = 0 with
+   all_ok; a missing `no_solve` fails.
+3. **The pieced arms' booked native runs** come from W4b-2u's own reader through its R_h path (the piece rows); R_h's tables (one coupled
+   chunk per parent, the host cap C_id's) equal C_id's. Their decks go through `deck_gate_g`, W4b-2u's gate for m pieces, equal to it on
+   R_h's and C_id's archived decks (a test).
+4. **W4b-2u's clock reading** (a one-piece step model) is an audit label, not a gate. For the pieced arms it is kept from raising; its
+   label is reported as it comes.
+5. **P6's dense maximum** is the largest of the four dense kinds' maxima, for each m.
+6. **The decision row** reads "not read", "read", or "unscored (insufficient eligible items) in part" with the labels per G arm and
+   population beside it.
+7. **The mechanism reports** (§10-9) are W4b-2p's pathway reader on G4 − R4, G2 − R2 and R4 − G1 through the views (net partitions).
+8. **A test hook:** `stage_run(..., child_cmd=...)` (a test's toy child) skips the parent's freeze check; the real child checks it again
+   before any run.
+9. **The manifest** binds 60 source files and 611,465 comparator files (W4b-2d's D80, D160 and D320 with their meters and records, and
+   W4b-2d's own comparators). It builds in about 94 s and verifies in about 36 s.
 
 ## 9. What this does not establish
 
