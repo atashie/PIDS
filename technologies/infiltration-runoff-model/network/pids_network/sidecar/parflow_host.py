@@ -1145,7 +1145,7 @@ class ParFlowHost:
                 raise RuntimeError(f"M45: {len(prs)} piece rows and {len(att)} attempts for one chunk of {m} pieces")
             for i, r_ in enumerate(prs):
                 r_["piece"], r_["dry_out_piece"] = i, r_["dry_out"]
-            agg = self._aggregate_all(prs, dt)
+            agg = self._aggregate_pieces(prs[0], prs[1], dt) if m == 2 else self._aggregate_all(prs, dt)   # M45's seam kept at two pieces
             rung = max(a_[1] for a_ in att)
         except BaseException:
             if unconditional or len(self.rows) > n_rows0 or len(self.attempts) > n_att0:   # piece 0 (or more) was booked: roll back
