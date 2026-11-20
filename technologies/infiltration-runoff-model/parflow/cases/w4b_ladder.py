@@ -1089,14 +1089,15 @@ def coupler_for(cfg, kind, S_drain, host, far="ring", r_out=R_OUT, refine=1.0, e
                 elevation=False, profile="continuous", picard=None, drain_down=None, feedback=None, archive_iterates=False, prescribed=None,
                 capacity_law="registered", min_chunk_frac=None, contact="lumped", rain_schedule=None, extra_switches=(), chain_kw=None,
                 water_limited=False, correction_wall="mean", wet_gain_diag=False, contact_override="registered", substeps=None,
-                substep_record=False, network_record=False, native_handoff="lag"):
+                substep_record=False, network_record=False, native_handoff="lag", drain_pieces=1, drain_mode="refresh"):
     """The coupled run's Coupler on `host` (run_coupled's construction; W4b-1e M21 builds its fixed-history coupler here with
     `prescribed`, so the two cannot drift apart). Returns (coupler, net, chain info, rain, drain_down?). W4b-2 B1:
     `rain_schedule` ((t0, t1, rate), ...) replaces the single storm (None: `rain_of`, switch [STORM], bit-identical);
     `extra_switches` are registered schedule boundaries without a rain change. W4b-2i (prereg 2026-10-29 §9-1, §9-3): `substeps`
     (M42) = the network's backward-Euler substeps per chunk, handed to the Coupler only when given (None: its default 20, bit for
     bit); `substep_record` (M40) is handed to the Coupler. W4b-2j: `network_record` (M43) is handed to the Coupler. W4b-2d:
-    `native_handoff` (M47) is handed to the Coupler only when it is not "lag" (the default: no keyword, bit for bit)."""
+    `native_handoff` (M47) is handed to the Coupler only when it is not "lag" (the default: no keyword, bit for bit). W4b-2g:
+    `drain_pieces` and `drain_mode` (M49) are handed to the Coupler only when drain_pieces > 1."""
     if substeps is not None and (isinstance(substeps, bool) or not isinstance(substeps, (int, np.integer)) or int(substeps) < 1):
         raise ValueError(f"network_substeps must be None or an integer >= 1, not {substeps!r}")
     net, seg_sump, seg_kernel, z_rim, spill_to, far_field, info, return_to = chain(cfg, kind, S_drain, r_out=r_out, far=far, profile=profile,
@@ -1126,7 +1127,8 @@ def coupler_for(cfg, kind, S_drain, host, far="ring", r_out=R_OUT, refine=1.0, e
                 substep_record=substep_record,                            # W4b-2i M40 (False = no record)
                 network_record=network_record,                            # W4b-2j M43 (False = no record)
                 **({} if substeps is None else dict(substeps=int(substeps))),   # W4b-2i M42 (None = the default 20)
-                **({} if native_handoff == "lag" else dict(native_handoff=native_handoff)))   # W4b-2d M47 ("lag" = the recorded runs)
+                **({} if native_handoff == "lag" else dict(native_handoff=native_handoff)),   # W4b-2d M47 ("lag" = the recorded runs)
+                **({} if int(drain_pieces) == 1 else dict(drain_pieces=int(drain_pieces), drain_mode=drain_mode)))   # W4b-2g M49
     return c, net, info, rain, dd
 
 
@@ -1137,7 +1139,7 @@ def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, ent
                 top_cells=None, chain_kw=None, incremental=False, stop_flagged=None, wall_cap_s=None, stop_t=None, log_header=None, probe=None,
                 water_limited=False, probe_attempt=0, correction_wall="mean", wet_gain_diag=False, contact_override="registered",
                 final_checkpoint=False, substep_record=False, host_max_step_frac=None, network_substeps=None, network_record=False,
-                chunk_controls=None, host_restart_split=1, native_handoff="lag"):
+                chunk_controls=None, host_restart_split=1, native_handoff="lag", drain_pieces=1, drain_mode="refresh"):
     """One coupled run (prereg §2): the pond-only drain with the ladder, the adaptive chunk on the extrapolated
     inflow with the 5 % margin, snapped to the rain switch, one clock; the chain with the two-part wall and the
     exchange correction; the far-field option `far` (ring | kernel | ring_uniform | ring_1m). `refine` scales the
@@ -1168,12 +1170,16 @@ def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, ent
     `schedule`) and writes `m44_radial_frac`, `m44_host_cap`, `m44_substeps`; `host_restart_split` 2 (M45) runs each chunk as two native
     runs (ParFlowHost restart_split) and writes the host's `piece_rows`. Each default is bit-identical (no key, no keyword passed).
     W4b-2d (prereg 2026-11-17 §1, §10-2, §10-4): `native_handoff` "same" (M47) delivers each chunk's capture in the same chunk and writes
-    `seg_capture`, `seg_delivered` and `seg_carry` to coupled.npz; "lag" (the default) passes no keyword and writes no key."""
+    `seg_capture`, `seg_delivered` and `seg_carry` to coupled.npz; "lag" (the default) passes no keyword and writes no key.
+    W4b-2g (prereg 2026-11-19 §10-3, §10-4): `drain_pieces` (M49; equal to `host_restart_split`, 1, 2 or 4) and `drain_mode` go to
+    coupler_for; with several pieces coupled.npz gets `m49_pieces` (every retained iterate's per-piece books)."""
     if network_substeps is not None and (isinstance(network_substeps, bool) or not isinstance(network_substeps, (int, np.integer))
                                          or int(network_substeps) < 1):
         raise ValueError(f"network_substeps must be None or an integer >= 1, not {network_substeps!r}")
-    if isinstance(host_restart_split, bool) or host_restart_split not in (1, 2):
-        raise ValueError(f"host_restart_split must be 1 or 2, not {host_restart_split!r}")
+    if isinstance(host_restart_split, bool) or host_restart_split not in (1, 2, 4):
+        raise ValueError(f"host_restart_split must be 1, 2 or 4, not {host_restart_split!r}")
+    if int(drain_pieces) > 1 and int(drain_pieces) != int(host_restart_split):
+        raise ValueError(f"drain_pieces={drain_pieces!r} needs host_restart_split={drain_pieces!r} (W4b-2g M49), not {host_restart_split!r}")
     if chunk_controls is not None and schedule is None:
         raise ValueError("chunk_controls (W4b-2u M44) needs schedule=")
     if final_checkpoint and (not checkpoints or top_cells is not None):
@@ -1194,7 +1200,7 @@ def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, ent
                                          extra_switches=extra_switches, chain_kw=chain_kw, water_limited=water_limited,
                                          correction_wall=correction_wall, wet_gain_diag=wet_gain_diag, contact_override=contact_override,
                                          substeps=network_substeps, substep_record=substep_record, network_record=network_record,
-                                         native_handoff=native_handoff)
+                                         native_handoff=native_handoff, drain_pieces=drain_pieces, drain_mode=drain_mode)
     t_end = (T_DD if dd else T_END) if t_end is None else float(t_end)
     storm_end = STORM if rain_schedule is None else schedule_end(rain_schedule)
     on_start = None
@@ -1281,6 +1287,8 @@ def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, ent
                network_substeps_used=int(c.substeps), network_record=bool(network_record))   # W4b-2i: M40 / M41' / M42; W4b-2j M43 (provenance)
     if chunk_controls is not None:                                # W4b-2u M44 (provenance; off: no key)
         out["m44_chunks"] = len(chunk_controls)
+    if int(drain_pieces) > 1:                                     # W4b-2g M49 (provenance; off: no key)
+        out.update(drain_pieces=int(drain_pieces), drain_mode=drain_mode)
     if native_handoff != "lag":                                   # W4b-2d M47 (provenance; off: no key)
         out.update(native_handoff=native_handoff, m47_carry_end_m3=[float(x) for x in res.seg_carry[-1]],
                    m47_tol_cap_m3=float(c.m47_tol_cap))
@@ -1333,7 +1341,9 @@ def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, ent
               **(c.m43_arrays() if network_record else {}),                    # W4b-2j M43 (off: no key)
               **((c.m44_arrays() or {}) if chunk_controls is not None else {}),   # W4b-2u M44 (off: no key)
               **(dict(seg_capture=res.seg_capture, seg_delivered=res.seg_delivered, seg_carry=res.seg_carry)
-                 if native_handoff != "lag" else {}))                          # W4b-2d M47 (off: no key)
+                 if native_handoff != "lag" else {}),                          # W4b-2d M47 (off: no key)
+              **(dict(m49_pieces=json.dumps([r_.get("m49") for r_ in c.fb_iterates if r_.get("retained")]))
+                 if int(drain_pieces) > 1 else {}))                            # W4b-2g M49 (off: no key)
     out["stopped"] = c.stopped
     if top_cells is not None:
         out["top_storage"] = [[float(a), float(b)] for a, b in top_series]
