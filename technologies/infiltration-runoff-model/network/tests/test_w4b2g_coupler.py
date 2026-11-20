@@ -326,3 +326,36 @@ def test_C11_spills_per_piece_respect_the_combined_withdrawal(r_c):
                 assert (pc["drain_m_d"][n_] + pc["spill_m_d"][n_]) * pc["d"] <= pc["W_start_m"][n_] + 1e-15
                 seen += pc["spill_m_d"][n_]
     assert seen > 0.0
+
+
+def test_C12_the_ladder_forwards_the_pieces_only_when_there_are_several(monkeypatch):
+    from test_w4b_extensions import _ladder
+    w = _ladder()
+    got = []
+
+    class Spy:
+        def __init__(self, *a, **kw):
+            got.append(kw)
+    monkeypatch.setattr(w, "Coupler", Spy)
+    cfg = w.box("pad", "loam", 0.25, sumps=True)
+    w.coupler_for(cfg, "pad", 0.21, host=None, native_handoff="same")
+    w.coupler_for(cfg, "pad", 0.21, host=None, native_handoff="same", drain_pieces=2, drain_mode="restart")
+    assert "drain_pieces" not in got[0] and "drain_mode" not in got[0]
+    assert got[1]["drain_pieces"] == 2 and got[1]["drain_mode"] == "restart"
+
+    class Stop(Exception):
+        pass
+    seen = {}
+
+    def fake_for(*a, **kw):
+        seen.update(kw)
+        raise Stop
+    monkeypatch.setattr(w, "coupler_for", fake_for)
+    monkeypatch.setattr(w.ph, "ParFlowHost", lambda *a, **kw: None)
+    for m, mode in ((1, "refresh"), (4, "refresh")):
+        seen.clear()
+        with pytest.raises(Stop):
+            w.run_coupled(cfg, "pad", 0.21, "/nonexistent", native_handoff="same", drain_pieces=m, drain_mode=mode, host_restart_split=m)
+        assert seen["drain_pieces"] == m and seen["drain_mode"] == mode
+    with pytest.raises(ValueError):
+        w.run_coupled(cfg, "pad", 0.21, "/nonexistent", native_handoff="same", drain_pieces=2, drain_mode="refresh", host_restart_split=1)
