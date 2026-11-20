@@ -5,6 +5,7 @@ normalization (§11-3), the decision and P1-P6's table (§11-5), the arm records
 §11-6), the stage order (§10-8), and read-only integrations on the archives (the frozen populations reproduce RD-P). No ParFlow.
 Written before the code."""
 import copy
+import sys
 import json
 import os
 
@@ -317,3 +318,41 @@ def test_G15_the_frozen_populations_reproduce_RD_P_on_the_archives():
     assert fz["D160"]["depth rows"]["n"] == 26381 and fz["D320"]["depth rows"]["n"] == 32224
     assert fz["D160"]["depth means"]["n"] == 1375 and fz["D320"]["depth means"]["n"] == 1713
     assert all(len(fz[y_][pop]["sha256"]) == 64 for y_ in ("D160", "D320") for pop in fz[y_])
+
+
+# ==== the stages (§2, §10-8, §10-9, §11-6) =====================================================================================================
+def test_G16_the_stages_refuse_without_B_and_records_are_written_once(tmp_path):
+    g = _g()
+    out = _toy_out(tmp_path, {})
+    for fn in (lambda: g.stage_freeze(out, log=quiet), lambda: g.stage_I0(out, log=quiet), lambda: g.stage_gate(out, log=quiet),
+               lambda: g.stage_E(out, log=quiet), lambda: g.stage_S(out, log=quiet), lambda: g.stage_M(out, "G1", log=quiet)):
+        with pytest.raises(SystemExit):
+            fn()
+    g._save(out, "W4b2g_x", dict(a=1))
+    with pytest.raises(SystemExit):
+        g._save(out, "W4b2g_x", dict(a=2))
+
+
+def test_G17_a_launch_ends_at_the_remaining_allowance_and_is_recorded(tmp_path, monkeypatch):
+    g = _g()
+    out = _toy_out(tmp_path, {"W4b2g_B": dict(all_pass=True, manifest=dict(source={}))})
+    monkeypatch.setattr(g, "require_manifest", lambda out_, st: dict(pass_=True))
+    monkeypatch.setattr(g.d, "POWER_FN", lambda: dict(source="AC", text=""))
+    monkeypatch.setattr(g.d, "FREE_GB_FN", lambda path: 100.0)
+    monkeypatch.setattr(g, "ALLOW_NATIVE_MIN", 1.0 / 60.0)                            # one second left of the allowance
+    g.stage_run(out, "G1", log=quiet, child_cmd=[sys.executable, "-c", "import time; time.sleep(30)"])
+    L = json.load(open(os.path.join(out, "W4b2g_G1_launch.json")))
+    X = json.load(open(os.path.join(out, "W4b2g_G1.json")))
+    assert L["child"]["killed"] and L["child"]["deadline_s"] <= 1.0 + 1e-9 and X["outcome"].startswith("terminated")
+    with pytest.raises(SystemExit):
+        g.stage_run(out, "G1", log=quiet, child_cmd=[sys.executable, "-c", "pass"])   # written once
+
+
+def test_G18_the_freeze_stage_reproduces_the_registered_counts(tmp_path, monkeypatch):
+    g = _g()
+    out = _toy_out(tmp_path, {"W4b2g_B": dict(all_pass=True, manifest=dict(source={}))})
+    monkeypatch.setattr(g, "require_manifest", lambda out_, st: dict(pass_=True))
+    monkeypatch.setattr(g, "manifest_verify", lambda Mf: dict(pass_=True))
+    g.stage_freeze(out, log=quiet)
+    F = json.load(open(os.path.join(out, "W4b2g_freeze.json")))
+    assert F["pass_"] and F["populations"]["D320"]["OBS"]["n"] == 505 and F["registered"] == g.RD_P
