@@ -137,3 +137,14 @@ def test_H6_the_saved_archive_carries_the_piece_rows_for_every_pieced_host(monke
     z = np.load(p_, allow_pickle=True)
     pr = json.loads(str(z["piece_rows"]))
     assert [x["piece"] for x in pr] == [0, 1, 2, 3] and host.ledger()["native_runs"] == 4
+
+
+def test_H7_piece_lengths_are_the_recursive_halving_the_host_runs(monkeypatch, tmp_path):
+    for m, want in ((1, [20833]), (2, [10416, 10417]), (4, [5208, 5208, 5208, 5209])):
+        host, nv, cfg, top, src, ph = _split_host(monkeypatch, tmp_path / f"m{m}", split=m)
+        dt = ph.rnd(20833e-6)
+        assert [_n(x, ph) for x in host.piece_lengths(dt)] == want
+        host.run_chunk(dt, top, src)
+        assert [x["stop"] for x in nv.decks] == host.piece_lengths(dt)
+    with pytest.raises(ValueError):
+        host.piece_lengths(ph.rnd(3e-6))                                       # m = 4: fewer units than pieces
