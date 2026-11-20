@@ -217,7 +217,7 @@ class Coupler:
                  elevation=False, picard=None, feedback=None, archive_iterates=False, prescribed=None, capacity_law="registered",
                  supply=None, min_chunk_frac=None, footprint_sealed=False, contact="lumped", drywells=None, sump_rain_frac=None,
                  spill_chain=False, water_limited=False, correction_wall="mean", wet_gain_diag=False, contact_override="registered",
-                 substep_record=False, network_record=False, native_handoff="lag"):
+                 substep_record=False, network_record=False, native_handoff="lag", drain_pieces=1, drain_mode="refresh"):
         """spill_to / d_s (plan §3.4 rev. 3.1): the SIDECAR spills -- at each chunk boundary the pond above the rim
         d_s in a sump cell (after the drain) is moved to spill_to[cell] as a positive top flux over the next chunk
         and removed from the sump by an equal negative flux (a kinematic pit never overtops by itself). dt_h_fn(t)
@@ -441,6 +441,19 @@ class Coupler:
         # the interface loop, with a signed carry. Its scope is the registered one; everything else is refused.
         if native_handoff not in ("lag", "same"):
             raise ValueError(f"native_handoff must be 'lag' or 'same', not {native_handoff!r}")
+        # W4b-2g M49 (prereg 2026-11-19 §1, §10-3, §10-4, §11-1, §11-4): the host's m pieces per coupled chunk, on top of M47 -- "refresh"
+        # drains each piece's own starting pond; "restart" holds the coarse chunk's drain for every piece. 1 (the default): bit for bit.
+        if isinstance(drain_pieces, bool) or not isinstance(drain_pieces, (int, np.integer)) or int(drain_pieces) not in (1, 2, 4):
+            raise ValueError(f"drain_pieces must be 1, 2 or 4, not {drain_pieces!r}")
+        if drain_mode not in ("refresh", "restart"):
+            raise ValueError(f"drain_mode must be 'refresh' or 'restart', not {drain_mode!r}")
+        self.drain_pieces, self.drain_mode = int(drain_pieces), drain_mode
+        if self.drain_pieces > 1:
+            if native_handoff != "same":
+                raise ValueError("drain_pieces > 1 (W4b-2g M49) needs native_handoff='same' (M47)")
+            if not hasattr(host, "piece_lengths") or int(getattr(host, "restart_split", 1)) != self.drain_pieces:
+                raise ValueError(f"drain_pieces={self.drain_pieces} (W4b-2g M49) needs a host with restart_split={self.drain_pieces}")
+            host.atomic_all = True                                 # §10-4: the transaction, unconditional
         self.native_handoff = native_handoff
         self.m47_tol_cap = 1e-7                                    # m^3 (prereg §1 item 3)
         self._m47_iter = None
@@ -462,8 +475,8 @@ class Coupler:
                 why.append("drain_q_hat_weight = 0")
             if self.prescribed is not None:
                 why.append("a host (not prescribed=)")
-            if int(getattr(host, "restart_split", 1)) != 1:
-                why.append("one host piece per chunk (M45 restart_split = 1)")
+            if int(getattr(host, "restart_split", 1)) != self.drain_pieces:
+                why.append("the host's pieces only through drain_pieces (M45 restart_split = drain_pieces, W4b-2g §10-4)")
             if why:
                 raise ValueError(f"native_handoff='same' (W4b-2d M47) needs: {'; '.join(why)}")
         if mapping == "layers":
@@ -1271,6 +1284,8 @@ class Coupler:
         axial = self.capacity_law == "axial"
         q_link_in = net.net_link_inflow(h_now) if axial else None
         ex = np.zeros(net.n) if exch_rate is None else np.asarray(exch_rate, float)
+        refresh = self.drain_pieces > 1 and self.drain_mode == "refresh"            # W4b-2g §10-4: the no-arrival recurrence
+        ds = host.piece_lengths(dt) if refresh else None
         P = {}
         for k, s in enumerate(net.segments):
             cs = self.seg_sump.get(s.sid, [])
@@ -1283,7 +1298,21 @@ class Coupler:
                 cap = ((s.V_max - V[k]) / dt + q_out_seg + q_extra) / (len(cs) * area)
             else:
                 cap = ((s.V_max - V[k]) / dt + q_out_seg) / (len(cs) * area)      # m/d per cell
-            P[s.sid] = float(sum(min(host.pond[c] / dt, max(cap, 0.0)) for c in cs) * dt * area)
+            if refresh:
+                tot = 0.0
+                for c in cs:
+                    W = float(host.pond[c])
+                    for d in ds:
+                        req = min(W / d, max(cap, 0.0))
+                        spill = 0.0
+                        if self.spill_to and c in self.spill_to:
+                            rim = (self.d_s_full if req * d < W * (1 - 1e-9) else self.d_s) if self.d_s is not None else 0.0
+                            spill = max(W - req * d - rim, 0.0) / d
+                        tot += req * d * area
+                        W = W - (req + spill) * d
+                P[s.sid] = float(tot)
+            else:
+                P[s.sid] = float(sum(min(host.pond[c] / dt, max(cap, 0.0)) for c in cs) * dt * area)
             if not np.isfinite(P[s.sid]):
                 raise RuntimeError(f"interface: a nonfinite planned capture {P[s.sid]!r} m^3 at segment {s.sid} (W4b-2d M47)")
         return P
@@ -1571,6 +1600,7 @@ class Coupler:
         extra = {}                                                                   # return to non-sump cells, m/d
         ret_total = 0.0
         cap_bound = [False] * net.n                                                  # W4b-1d-diag M17: the capacity cap binds
+        cap_cell = {}                                                                # W4b-2g M49: the frozen coarse cap per sump cell [m/d]
         h_now = net.h_of_V(V)
         q_out_now, _ = net.outlet_flows(h_now)
         q_link_in = net.net_link_inflow(h_now) if self.capacity_law == "axial" else None
@@ -1589,6 +1619,7 @@ class Coupler:
                 cap_bound[k] = bool(any(drain_req[c] > max(cap, 0.0) for c in cs))
                 for c in cs:
                     drain_req[c] = min(drain_req[c], max(cap, 0.0))
+                    cap_cell[c] = max(cap, 0.0)
             if overflow_rate[k] > 0:                    # every overflow the network booked returns to the host (prereg §7-6)
                 tgt = self.return_to.get(s.sid)
                 if tgt is not None:                                              # W4b prereg §7-4: to the exit cell, like the spill
@@ -1625,6 +1656,8 @@ class Coupler:
                 for (j, i) in kc:
                     src[host.band, j, i] += lay / len(kc)
         P_before = {c: host.pond[c] for c in cells_all}
+        if self.drain_pieces > 1 and self.drain_mode == "refresh":                   # W4b-2g M49: each piece's own starting pond
+            return self._host_refresh(dt, r, cells_all, cap_cell, pos, extra, src, P_before, ret_total, scales, policy)
         # the rim: d_s where the (unscaled) drain takes the whole pond, d_s_full where the segment's capacity caps it
         rim = ({c: (self.d_s_full if drain_req[c] * dt < P_before[c] * (1 - 1e-9) else self.d_s) for c in cells_all}
                if self.d_s is not None else {})
@@ -1667,9 +1700,82 @@ class Coupler:
             else:
                 trips_accepted += 1
                 over_pond += float(sum(max(drain[c] * dt * area - P_before[c] * area, 0.0) for c in tripped))
-        return dict(top=top, pos=pos_s, drain=drain, spill=spill, extra=extra, P_before=P_before, ret_total=ret_total,
-                    rejected=rejected, trips_accepted=trips_accepted, over_pond=over_pond, src=src,
-                    cap_bound=cap_bound, scale_index=si, drain_req_m3_per_d=float(sum(drain_req.values()) * area))
+        hs = dict(top=top, pos=pos_s, drain=drain, spill=spill, extra=extra, P_before=P_before, ret_total=ret_total,
+                  rejected=rejected, trips_accepted=trips_accepted, over_pond=over_pond, src=src,
+                  cap_bound=cap_bound, scale_index=si, drain_req_m3_per_d=float(sum(drain_req.values()) * area))
+        if self.drain_pieces > 1:                                 # W4b-2g M49, the restart mode: the coarse drain held for every piece
+            tops = {c: float(top[c]) for c in cells_all}
+            hs.update(mode="restart", scale=float(scales[si]),
+                      pieces=[dict(d=float(d), W=({c: float(P_before[c]) for c in cells_all} if i == 0 else {c: None for c in cells_all}),
+                                   req=dict(drain_req), drain=dict(drain), spill=dict(spill), pos=dict(pos_s), top=tops)
+                              for i, d in enumerate(host.piece_lengths(dt))])
+        return hs
+
+    def _host_refresh(self, dt, r, cells_all, cap_cell, pos, extra, src, P_before, ret_total, scales, policy):
+        """W4b-2g M49, the refresh mode (prereg §10-3, §10-4, §11-1, §11-2): the host runs the chunk's pieces, each piece's top flux from the
+        pond at its start -- per sump cell the drain s * min(W / d_i, cap) with the frozen coarse cap, the rim from the unscaled capped
+        request, the spill what the piece's drain leaves above the rim, the rain share and the returns as the chunk's; the policy reads the
+        last piece's end with its net flux, and a trip reruns every piece at the next scale."""
+        host, net = self.host, self.net
+        area = host.area
+        rejected = trips_accepted = 0
+        over_pond = 0.0
+        for si, scale in enumerate(scales):
+            recs = []
+
+            def fn(i, d, pond, scale=scale, recs=recs):
+                pos_s = dict(pos) if self.spill_chain else pos
+                top = np.full((host.ny, host.nx), r)
+                for (tj, ti), v in extra.items():
+                    top[tj, ti] += v
+                W = {c: float(pond[c]) for c in cells_all}
+                req = {c: min(W[c] / d, cap_cell[c]) for c in cells_all}
+                drain = {c: req[c] * scale for c in cells_all}
+                spill = {c: 0.0 for c in cells_all}
+                if self.spill_to:
+                    for c in cells_all:
+                        if c in self.spill_to:
+                            rim = (self.d_s_full if req[c] * d < W[c] * (1 - 1e-9) else self.d_s) if self.d_s is not None else 0.0
+                            excess = max(W[c] - drain[c] * d - rim, 0.0)
+                            if excess > 0.0:
+                                spill[c] = excess / d
+                                tgt = self.spill_to[c]
+                                if self.spill_chain and tgt in pos_s:
+                                    pos_s[tgt] += spill[c]
+                                else:
+                                    tj, ti = tgt
+                                    top[tj, ti] += spill[c]
+                for c in cells_all:
+                    top[c] = pos_s[c] - drain[c] - spill[c]
+                    if (drain[c] + spill[c]) * d > W[c] * (1 + 1e-12) + 1e-15:          # §10-3: the combined withdrawal
+                        raise RuntimeError(f"interface: piece {i} withdraws {(drain[c] + spill[c]) * d!r} m > its starting pond {W[c]!r} at {c}")
+                recs.append(dict(d=float(d), W=W, req=req, drain=drain, spill=spill, pos=dict(pos_s), top={c: float(top[c]) for c in cells_all},
+                                 field=top))
+                return top
+            snap = host.snapshot() if policy else None
+            tw = time.perf_counter()
+            host.run_chunk(dt, np.full((host.ny, host.nx), r), src, top_of_piece=fn)
+            self.timing["host"] += time.perf_counter() - tw
+            last = recs[-1]
+            tripped = []
+            if policy:
+                p_top = host.top_pressure(cells_all)
+                tripped = [c for c, p in zip(cells_all, p_top) if last["top"][c] < 0.0 and p < policy["p_trip"]]
+            if not tripped:
+                break
+            if si < len(scales) - 1:
+                host.restore(snap)
+                rejected += 1
+            else:
+                trips_accepted += 1
+                over_pond += float(sum(max(rc["drain"][c] * rc["d"] * area - rc["W"][c] * area, 0.0) for rc in recs for c in tripped))
+        cap_bound = [bool(any(rc["W"][c] / rc["d"] > cap_cell[c] for rc in recs for c in self.seg_sump.get(s.sid, [])))
+                     for s in net.segments]
+        mean = lambda key: {c: float(sum(rc[key][c] * rc["d"] for rc in recs) / dt) for c in cells_all}   # noqa: E731 -- duration-weighted
+        return dict(top=last["field"], pos=last["pos"], drain=mean("drain"), spill=mean("spill"), extra=extra, P_before=P_before,
+                    ret_total=ret_total, rejected=rejected, trips_accepted=trips_accepted, over_pond=over_pond, src=src, cap_bound=cap_bound,
+                    scale_index=si, drain_req_m3_per_d=float(sum(mean("req").values()) * area), mode="refresh", scale=float(scales[si]),
+                    pieces=[{kk: w_ for kk, w_ in rc.items() if kk != "field"} for rc in recs])
 
     def _readback(self, t, dt, hs, cells_all):
         """Step 3: the drain captured what the host removed from the pond PLUS the part of the positive top flux
@@ -1679,6 +1785,8 @@ class Coupler:
         top, pos, drain, spill = hs["top"], hs["pos"], hs["drain"], hs["spill"]
         if abs(host.t - (t + dt)) > 1e-9:
             raise RuntimeError(f"interface: host clock {host.t!r} != coupler clock {t + dt!r}")
+        if hs.get("mode") == "refresh":                           # W4b-2g §10-3: each piece checked, then summed
+            return self._readback_pieces(hs, cells_all, check=True)
         captured_tot = {}
         for c in cells_all:
             req = max(-top[c], 0.0) * dt * area
@@ -1779,10 +1887,38 @@ class Coupler:
                 self.dry[self.net.segments[k].sid].restore(st[1])
 
     # ---- W4b-1d-diag (prereg 2026-09-30 §2.1-2.2): the per-iterate archive and the chunk-start checkpoint --------------
+    def _readback_pieces(self, hs, cells_all, check=True):
+        """W4b-2g §10-3: the refresh mode's read-back -- per piece the removed volume within its request (checked), its capture
+        removed_i + min(pos_i, drain_i + spill_i) d_i area - spill_i d_i area (no negative capture, checked), summed over the pieces."""
+        host, area = self.host, self.host.area
+        rp = host.removed_pieces
+        if rp is None or len(rp) != len(hs["pieces"]):
+            raise RuntimeError("interface: the host's piece fields do not match the coupler's pieces")
+        captured_tot = {c: 0.0 for c in cells_all}
+        captured = {c: 0.0 for c in cells_all}
+        spill_chunk = 0.0
+        for i, (rc, rem) in enumerate(zip(hs["pieces"], rp)):
+            d = rc["d"]
+            for c in cells_all:
+                req = max(-rc["top"][c], 0.0) * d * area
+                if check and rem[c] > req * (1 + 1e-12) + 1e-15:
+                    raise RuntimeError(f"interface: piece {i}: host removed {rem[c]!r} > requested {req!r} at {c}")
+                ct = rem[c] + min(rc["pos"][c], rc["drain"][c] + rc["spill"][c]) * d * area
+                v = ct - rc["spill"][c] * d * area
+                if check and v < -1e-10:
+                    raise RuntimeError(f"interface: piece {i}: negative capture {v!r} m^3 at {c}")
+                captured_tot[c] += ct
+                captured[c] += max(v, 0.0)
+            spill_chunk += float(sum(rc["spill"][c] for c in cells_all)) * d * area
+        return captured, captured_tot, spill_chunk
+
     def _capture_diag(self, dt, hs, cells_all):
         """The read-back's arithmetic (step 3) on the CURRENT host state, without its checks: the capture per segment
         [m^3] an iterate's host run would book. A reading only; the booked capture is the retained iterate's `_readback`."""
         host, area = self.host, self.host.area
+        if hs.get("mode") == "refresh":                           # W4b-2g: per piece
+            cap, _t, _s = self._readback_pieces(hs, cells_all, check=False)
+            return {s.sid: float(sum(cap[c] for c in self.seg_sump.get(s.sid, []))) for s in self.net.segments}
         top, pos, drain, spill = hs["top"], hs["pos"], hs["drain"], hs["spill"]
         cap = {c: max(host.removed[c] + min(pos[c], drain[c] + spill[c]) * dt * area - spill[c] * dt * area, 0.0) for c in cells_all}
         return {s.sid: float(sum(cap[c] for c in self.seg_sump.get(s.sid, []))) for s in self.net.segments}
@@ -1798,7 +1934,8 @@ class Coupler:
                     host=self.host.snapshot(), host_k=getattr(self.host, "k", None),
                     dw_E={sid: np.asarray(dw["E"], float).copy() for sid, dw in self.drywells.items()},   # W4b-2n M29 (c)
                     **({} if self.native_handoff != "same" else
-                       dict(handoff="same", carry={sid: float(v) for sid, v in self._m47_carry.items()})))   # W4b-2d M47 (§10-2, §11-3)
+                       dict(handoff="same", carry={sid: float(v) for sid, v in self._m47_carry.items()})),   # W4b-2d M47 (§10-2, §11-3)
+                    **({} if self.drain_pieces == 1 else dict(drain_pieces=int(self.drain_pieces), drain_mode=self.drain_mode)))   # W4b-2g §10-4
 
     def _archive_iterate(self, k, attempt, it, t, dt, inflow, V_mid, Psi, V_mid_out, Psi_out, rvec, tol_p, omega_in,
                          E, Ew, Ed, F, accepted, gap_chunk, wets, cts, res, hs, cells_all, proposal=None):
@@ -1868,6 +2005,14 @@ class Coupler:
             rec["wl"] = self._wl_record(dt, inflow, E, accepted, proposal, wets, res, cts=cts, Ew=Ew, Ed=Ed)
         if self.correction_wall == "capped":                      # W4b-2c M35 (mean: no `m34` key, the record unchanged)
             rec["m34"] = [json.loads(json.dumps(self._m34[kk])) if kk in self._m34 else None for kk in range(net.n)]
+        if self.drain_pieces > 1 and hs is not None and hs.get("pieces") is not None:   # W4b-2g §10-3: every piece's books
+            cl = list(cells_all)
+            fv = lambda x: None if x is None else float(x)                     # noqa: E731
+            rec["m49"] = dict(mode=hs["mode"], m=len(hs["pieces"]), scale=hs.get("scale"), cells=[[int(a_) for a_ in c] for c in cl],
+                              pieces=[dict(d=float(pc["d"]), W_start_m=[fv(pc["W"].get(c)) for c in cl], request_m_d=[float(pc["req"][c]) for c in cl],
+                                           drain_m_d=[float(pc["drain"][c]) for c in cl], spill_m_d=[float(pc["spill"][c]) for c in cl],
+                                           pos_m_d=[float(pc["pos"][c]) for c in cl], top_m_d=[float(pc["top"][c]) for c in cl])
+                                      for pc in hs["pieces"]])
         if self.native_handoff == "same":                         # W4b-2d M47 (§10-3, §11-6): the capture part in m^3, apart (lag: no key)
             m = dict(self._m47_iter)
             cap_lim = m.pop("cap_limiting")
@@ -1948,6 +2093,13 @@ class Coupler:
         if start is not None:
             if V0 is not None:
                 raise ValueError("start= and V0= are exclusive")
+            dp, dm = start.get("drain_pieces"), start.get("drain_mode")    # W4b-2g §11-4: the checkpoint table
+            if self.drain_pieces == 1:
+                if dp is not None or dm is not None:
+                    raise ValueError(f"start: a checkpoint with drain_pieces={dp!r} / drain_mode={dm!r} is refused by a one-piece run")
+            elif isinstance(dp, bool) or not isinstance(dp, (int, np.integer)) or int(dp) != self.drain_pieces or dm != self.drain_mode:
+                raise ValueError(f"start: a checkpoint with drain_pieces={dp!r} / drain_mode={dm!r} is refused by a run with "
+                                 f"drain_pieces={self.drain_pieces} / drain_mode={self.drain_mode!r}")
             tag = start.get("handoff", "lag")                     # W4b-2d M47 (§10-2, §11-3): no tag = a lag checkpoint
             if not m47 and (tag != "lag" or "carry" in start):
                 raise ValueError(f"start: a checkpoint written under handoff {tag!r} is refused under the lag")
