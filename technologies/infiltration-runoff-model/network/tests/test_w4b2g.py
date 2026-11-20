@@ -203,12 +203,15 @@ def test_G9_I0s_meter_part_exempts_a_zero_use_no_solve_and_fails_a_conversion(tm
     pa, pb = str(tmp_path / "g.npz"), str(tmp_path / "d.npz")
     np.savez(pa, c0000_t=np.array([0.1]))
     np.savez(pb, c0000_t=np.array([0.1]))
-    Mg = dict(copy.deepcopy(Md), prereg="y", arm="G1", no_solve=dict(pass_=True, converted=0, chunks=[]))
+    # the real schema of W4b-2u's `_no_solve_check`: {n, all_ok, uses} (W4b2d_M2_D320.json holds n = 1)
+    Mg = dict(copy.deepcopy(Md), prereg="y", arm="G1", no_solve=dict(n=0, all_ok=True, uses=[]))
     assert g.meter_identity_g(Mg, Md, pa, pb)["pass_"]
-    Mg1 = dict(Mg, no_solve=dict(pass_=True, converted=1, chunks=[5]))
-    assert not g.meter_identity_g(Mg1, Md, pa, pb)["pass_"]
-    Mg2 = dict(Mg, no_solve=dict(pass_=False, converted=0, chunks=[]))
+    Mg1 = dict(Mg, no_solve=dict(n=1, all_ok=True, uses=[dict(k=5, name="c0005a0", ok=True)]))
+    assert not g.meter_identity_g(Mg1, Md, pa, pb)["pass_"]                           # a conversion: a readable failure
+    Mg2 = dict(Mg, no_solve=dict(n=1, all_ok=False, uses=[dict(k=5, name="c0005a0", ok=False)]))
     assert not g.meter_identity_g(Mg2, Md, pa, pb)["pass_"]
+    Mg4 = {kk: w_ for kk, w_ in Mg.items() if kk != "no_solve"}
+    assert not g.meter_identity_g(Mg4, Md, pa, pb)["pass_"]                           # an M2 record without its check
     Mg3 = copy.deepcopy(Mg)
     Mg3["chunks"][1]["steps"] = 5
     assert not g.meter_identity_g(Mg3, Md, pa, pb)["pass_"]
