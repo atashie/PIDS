@@ -10,6 +10,11 @@ writes its JSON once.
 
     PARFLOW_DIR=~/parflow/install caffeinate -s -i ../../.venv/bin/python w4b2g.py --stage B
     ... --stage freeze ; --stage run --arm G1 ; --stage M --arm G1 ; --stage I0 ; --stage gate ; --stage run --arm R2 ; ... ; --stage E ; --stage S
+
+§8-2 (post hoc, Arik's call, 2026-11-20): B2, E2 and S2 beside B, E and S -- A5's identity carry-aware and, for the refresh arms, Z4
+without its coarse drain-law clause.
+
+    ... --stage B2 ; --stage E2 ; --stage S2
 """
 import argparse
 import contextlib
@@ -58,6 +63,7 @@ P6_OBS, P6_DENSE = 0.1, 0.2
 RD_P = {"D160": dict(OBS=413, **{"V_F rows": 23760, "V_F totals": 1256, "depth rows": 26381, "depth means": 1375}),
         "D320": dict(OBS=505, **{"V_F rows": 29857, "V_F totals": 1535, "depth rows": 32224, "depth means": 1713})}   # §10-6, RD-P
 STAGE_JSON = dict(B="W4b2g_B", freeze="W4b2g_freeze", I0="W4b2g_I0", gate="W4b2g_gate", E="W4b2g_E", S="W4b2g_summary",
+                  B2="W4b2g_B2", E2="W4b2g_E2", S2="W4b2g_S2",                                    # §8-2
                   **{a_: f"W4b2g_{a_}" for a_ in ARMS}, **{f"launch_{a_}": f"W4b2g_{a_}_launch" for a_ in ARMS},
                   **{f"timer_{a_}": f"W4b2g_{a_}_timer" for a_ in ARMS})
 TESTS = ("tests/test_w4b2g.py", "tests/test_w4b2g_coupler.py", "tests/test_w4b2g_host.py")
@@ -704,8 +710,20 @@ def _config_sha():
     return hashlib.sha256(json.dumps(z.canon({a_: arm_record(a_) for a_ in ARMS}), sort_keys=True).encode()).hexdigest()
 
 
-def build_manifest(source_hashes):
-    cmp_ = comparator_files()
+def own_archive_files(out):
+    """§8-2: this package's own archive as E read it (the arms' run and meter directories, their meters and records), bound at B2."""
+    fs = set()
+    for a_ in ARMS:
+        for d_ in (a_, f"M2_{a_}"):
+            for dp, _dn, fn in os.walk(os.path.join(out, d_)):
+                fs |= {os.path.join(dp, f_) for f_ in fn if os.path.isfile(os.path.join(dp, f_)) and not os.path.islink(os.path.join(dp, f_))}
+    for pat in ("W4b2g_*.json", "M2_*_meter.npz"):
+        fs |= set(glob.glob(os.path.join(out, pat)))
+    return sorted(os.path.realpath(p_) for p_ in fs)
+
+
+def build_manifest(source_hashes, extra=()):
+    cmp_ = sorted(set(comparator_files()) | set(extra))           # §8-2: B2 adds this package's own archive
     en = z.exe_now()
     libs = d.exe_libs()
     why = []
@@ -742,10 +760,16 @@ def _refuse(out, key):
         raise SystemExit(f"{key}.json exists (immutable): the stage is not re-run")
 
 
+def b_key(out):
+    """§8-2: the binding is B2's once B2 exists (a failed B2 refuses; B does not stand in for it)."""
+    return "B2" if os.path.exists(os.path.join(out, STAGE_JSON["B2"] + ".json")) else "B"
+
+
 def b_passed(out):
-    B = _load(out, STAGE_JSON["B"])
+    key = b_key(out)
+    B = _load(out, STAGE_JSON[key])
     if B is None or not B.get("all_pass"):
-        raise SystemExit("B has not passed: nothing runs (§2)")
+        raise SystemExit(f"{key} has not passed: nothing runs (§2, §8-2)")
     return B
 
 
@@ -772,13 +796,25 @@ def _end_check(out):
 
 
 # ==== the stages ==================================================================================================================================
-def stage_B(out, deviation=None, log=print):
+def stage_B(out, deviation=None, log=print, key="B"):
     """The package's test files (none skipped), the network and cases suites; the source closure hashed before the suites and verified after
-    (§10-9); then the manifest (the source closure clean in git)."""
+    (§10-9); then the manifest (the source closure clean in git). §8-2: B2 runs the package's test files only, after the registered E and S
+    and a check that the shared run path is unchanged since B (B's suite results stand); its manifest adds this package's own archive."""
     import concurrent.futures as cf
     import subprocess
     import xml.etree.ElementTree as ET
-    _refuse(out, STAGE_JSON["B"])
+    _refuse(out, STAGE_JSON[key])
+    shared = None
+    if key == "B2":
+        B0 = _load(out, STAGE_JSON["B"])
+        if B0 is None or not B0.get("all_pass"):
+            raise SystemExit("B has not passed: B2 needs the registered B (§8-2)")
+        if _load(out, STAGE_JSON["E"]) is None or _load(out, STAGE_JSON["S"]) is None:
+            raise SystemExit("the registered E and S have not run: B2 comes after them (§8-2)")
+        shared = [x for x in h._git("diff", "--name-only", str((B0.get("provenance") or {}).get("git_head")), "--", *RUN_PATH).splitlines()
+                  if x.strip() and not x.endswith("w4b2g.py")]
+        if shared:
+            raise SystemExit(f"B2 refuses: the shared run path changed since B ({shared[:3]}): every suite must run again (§8-2)")
     pw = d.power_gate(deviation, log)
     os.makedirs(out, exist_ok=True)
     for a_ in ARMS:
@@ -790,7 +826,7 @@ def stage_B(out, deviation=None, log=print):
     t0 = time.perf_counter()
 
     def suite(key_, cwd, args):
-        xml = os.path.join(out, f"B_{key_}_junit.xml")
+        xml = os.path.join(out, f"{key}_{key_}_junit.xml")
         if os.path.exists(xml):
             raise SystemExit(f"{xml} exists (immutable)")
         p_ = subprocess.run([sys.executable, "-m", "pytest", "-p", "no:cacheprovider", f"--junitxml={xml}"] + args, cwd=cwd, capture_output=True, text=True)
@@ -801,7 +837,8 @@ def stage_B(out, deviation=None, log=print):
         counts = {x: sum(1 for w_ in cases.values() if w_ == x) for x in ("passed", "failed", "skipped")}
         return key_, dict(returncode=p_.returncode, counts=counts, failed=[x for x, w_ in cases.items() if w_ == "failed"], tail=p_.stdout.splitlines()[-3:],
                           cases=(cases if key_ == "G" else None), wall_s=time.perf_counter() - t0)
-    jobs = [("G", net_dir, list(TESTS)), ("network", net_dir, ["tests"] + [f"--ignore={t_}" for t_ in TESTS]), ("cases", HERE, ["."])]
+    jobs = [("G", net_dir, list(TESTS))] + ([] if key == "B2" else [("network", net_dir, ["tests"] + [f"--ignore={t_}" for t_ in TESTS]),
+                                                                        ("cases", HERE, ["."])])
     with cf.ThreadPoolExecutor(max_workers=len(jobs)) as ex:
         res = dict(f_.result() for f_ in [ex.submit(suite, *jb) for jb in jobs])
     for x, w_ in res.items():
@@ -812,7 +849,7 @@ def stage_B(out, deviation=None, log=print):
     frozen = dict(pass_=src0 == src1, changed=sorted(p_ for p_ in src0 if src0[p_] != src1.get(p_))[:20], n=len(src0))
     mf, err = None, None
     try:
-        mf = build_manifest(src0)
+        mf = build_manifest(src0, extra=(own_archive_files(out) if key == "B2" else ()))
         rel = [os.path.relpath(p_, REPO) for p_ in mf["source"]]
         dirty = [x for x in h._git("status", "--porcelain", "--", *rel).splitlines() if x.strip()]
         mf["dirty"] = dirty
@@ -822,12 +859,13 @@ def stage_B(out, deviation=None, log=print):
     except Exception as e_:                                        # noqa: BLE001 -- recorded: B fails
         err = repr(e_)
     rec = dict(prereg=PREREG, power=pw, power_end=d.power(), provenance=prov, wall_s=time.perf_counter() - t0, results=res, tests_pass=tests_pass,
-               source_frozen=frozen, manifest=mf, manifest_error=err, all_pass=bool(tests_pass and frozen["pass_"] and mf and mf.get("pass_")))
-    _save(out, STAGE_JSON["B"], rec)
-    log(f"  B: tests {tests_pass}; source frozen {frozen['pass_']}; manifest {(mf or {}).get('pass_')} ({(mf or {}).get('n_source')} source, "
+               source_frozen=frozen, manifest=mf, manifest_error=err, all_pass=bool(tests_pass and frozen["pass_"] and mf and mf.get("pass_")),
+               stage=key, shared_since_B=shared, post_hoc=(POST_HOC_2 if key == "B2" else None))
+    _save(out, STAGE_JSON[key], rec)
+    log(f"  {key}: tests {tests_pass}; source frozen {frozen['pass_']}; manifest {(mf or {}).get('pass_')} ({(mf or {}).get('n_source')} source, "
         f"{(mf or {}).get('n_comparators')} comparators; {(mf or {}).get('why')}; {err}); all pass {rec['all_pass']}")
     if not rec["all_pass"]:
-        raise SystemExit("B failed: nothing runs (§2)")
+        raise SystemExit(f"{key} failed: nothing runs (§2)")
 
 
 def stage_freeze(out, log=print):
@@ -1093,8 +1131,9 @@ def readings_g(C, F):
     return dict(i2=i2, p6=p6, maxima=rep)
 
 
-def pathway_pair(out, cfg, x, y_, ev):
-    """§10-9's mechanism report (reported, never a clause): W4b-2p's pathway reader on x - y through the views, as W4b-2d's on D80 - C0."""
+def pathway_pair(out, cfg, x, y_, ev, post=False):
+    """§10-9's mechanism report (reported, never a clause): W4b-2p's pathway reader on x - y through the views, as W4b-2d's on D80 - C0.
+    §8-2: post reads Z4′ (z_post) for the refresh arms."""
     zs = {a_: (ev.get(a_) or {}).get("Z") or {} for a_ in (x, y_)}
     if not all(zs[a_].get("pass_") and (zs[a_].get("z4") or {}).get("pass_") and (zs[a_].get("z5") or {}).get("pass_") for a_ in zs):
         return dict(state="report unread (applicability)", why=[f"{a_}: {zs[a_].get('why')}" for a_ in zs])
@@ -1107,6 +1146,8 @@ def pathway_pair(out, cfg, x, y_, ev):
                 D, R, c = d.series(A, "same")
                 Vc = d.views(A, D, R, c)["c"]
                 g_ = d.gates_arm(A, cfg, out, "same")
+            if post:
+                g_ = z_post(g_, MODE[a_])                           # §8-2 (2)
             Vc.update(M46=A["M46"], Zbase=dict(pass_=g_["pass_"], gates=g_["gates"], z4=g_["z4"], z5=g_["z5"]))
             arms[a_] = (Vc, g_)
         nm = f"L_{x}{y_}"
@@ -1184,9 +1225,180 @@ def stage_S(out, log=print):
     log(f"  S: {dec['row']}; predictions {pr}")
 
 
+# ==== §8-2: the post hoc readers (Arik's call, 2026-11-20, after G2's read-only evidence diagnostic and before E) =========================
+POST_HOC_2 = ("§8-2 (Arik's call, 2026-11-20, after G2's read-only evidence diagnostic, before E): the registered E and S stand; E2 and S2 "
+              "read beside them with (1) W4b-2v's A5 identity carry-aware -- the booked T (delivered) minus the metered T (captured) is "
+              "M47's pending carry, nonzero only when the capture depends on the iterate (my registration error: A5 was written for "
+              "arms whose carry is exactly 0) -- and (2) for the refresh arms, Z4 without its coarse drain-law clause (the capture equals "
+              "the chunk-start pond), I1's per-piece law in its place (my registration error); B2")
+Z4_COARSE = "the capture differs from the sump pond at the chunk's start"
+
+
+def carry_identity(dT, c):
+    """§8-2 (1): max over rows |T_booked - T_metered + c| at one boundary (c the archived seg_carry there); None when either is missing,
+    the shapes differ or a value is nonfinite (fail-closed: A5 then fails)."""
+    if dT is None or c is None:
+        return None
+    dT, c = np.asarray(dT, float), np.asarray(c, float)
+    if dT.shape != c.shape or dT.size == 0 or not (np.all(np.isfinite(dT)) and np.all(np.isfinite(c))):
+        return None
+    return float(np.abs(dT + c).max())
+
+
+@contextlib.contextmanager
+def carry_aware():
+    """§8-2 (1): W4b-2v's obs_at with each boundary's identity read against the arm's archived carry; the registered identity is kept
+    beside it as identity_registered; the OBS values are unchanged. Restored on exit."""
+    orig = v.obs_at
+
+    def obs_at_c(kdir, contract_at, meter_path, metered):
+        o_, bk, cc = orig(kdir, contract_at, meter_path, metered)
+        zp = os.path.join(kdir, "coupled.npz")
+        car = None
+        if os.path.exists(zp):
+            zz = np.load(zp, allow_pickle=True)
+            car = np.asarray(zz["seg_carry"], float) if "seg_carry" in zz.files else None
+        for x in o_.values():
+            x["identity_registered"] = x.get("identity")
+            if x.get("mt") is None:
+                continue
+            dT = np.asarray(x["at"]["T"], float) - np.asarray(x["mt"]["T_rep_metered"], float)
+            ci = None if (car is None or car.ndim != 2 or not 0 <= int(x["i"]) < car.shape[0]) else car[int(x["i"])]
+            x["identity"] = carry_identity(dT, ci)
+            x["carry_max"] = None if ci is None else float(np.abs(ci).max())
+        return o_, bk, cc
+    v.obs_at = obs_at_c
+    try:
+        yield
+    finally:
+        v.obs_at = orig
+
+
+def part_g2(out, arm):
+    """§8-2: part_g with A5's identity carry-aware."""
+    with carry_aware():
+        return part_g(out, arm)
+
+
+def z4_post(z4, mode):
+    """§8-2 (2): a refresh arm's Z4 without its coarse drain-law clause; every other clause, and every other arm, as registered."""
+    z4 = dict(z4 or {})
+    if mode != "refresh":
+        return dict(z4, post_hoc=False)
+    why = [w_ for w_ in (z4.get("why") or []) if not str(w_).startswith(Z4_COARSE)]
+    drop = [w_ for w_ in (z4.get("why") or []) if str(w_).startswith(Z4_COARSE)]
+    ok = bool(z4.get("why") is not None and not why)
+    return dict(z4, pass_=ok, why=why, dropped=drop, post_hoc=True, pass_registered=z4.get("pass_"))
+
+
+def z_post(Z, mode):
+    """§8-2 (2): W4b-2d's Z record with z4_post (its pass: the gates, Z4, Z5, Z7, Z8 and Z11, as gates_arm composes it); an unread Z stays
+    failing."""
+    Z = dict(Z or {})
+    need = ("gates", "z4", "z5", "z7", "z8", "z11")
+    if any(not isinstance(Z.get(k_), dict) for k_ in need):
+        return dict(Z, pass_=False, post_hoc=True, pass_registered=Z.get("pass_"))
+    z4p = z4_post(Z["z4"], mode)
+    ok = bool(all(bool(g_.get("pass_")) for g_ in Z["gates"].values()) and z4p["pass_"]
+              and all(bool(Z[k_].get("pass_")) for k_ in ("z5", "z7", "z8", "z11")))
+    return dict(Z, pass_=ok, z4=z4p, z4_registered=Z["z4"], pass_registered=Z.get("pass_"), post_hoc=True)
+
+
+def carry_report(out, arm):
+    """§8-2: the arm's archived carry (reported beside tol_cap; M47's books item stays the carry's gate)."""
+    zp = os.path.join(out, arm, "coupled.npz")
+    if not os.path.exists(zp):
+        return dict(state="no run")
+    zz = np.load(zp, allow_pickle=True)
+    if "seg_carry" not in zz.files:
+        return dict(state="no carry record")
+    c = np.asarray(zz["seg_carry"], float)
+    return dict(state="read", max_abs_m3=float(np.abs(c).max()), boundaries_nonzero=int((np.abs(c).sum(axis=-1) > 0).sum()),
+                boundaries=int(c.shape[0]), min_sum_m3=float(c.sum(axis=-1).min()), max_sum_m3=float(c.sum(axis=-1).max()),
+                end_max_abs_m3=float(np.abs(c[-1]).max()), tol_cap_m3=1e-7)
+
+
+def evidence_g2(out, arm, cfg=None, P=None):
+    """§8-2: I1 with the carry-aware parts and, for a refresh arm, z_post; the registered d4 kept beside it."""
+    P = P if P is not None else part_g2(out, arm)
+    ev = evidence_g(out, arm, cfg, P=P)
+    ev["Z_registered_pass"] = (ev.get("Z") or {}).get("pass_")
+    ev["Z"] = z_post(ev.get("Z"), MODE[arm])
+    d4r = ev["d4"]
+    items = dict(d4r.get("items") or {}, Z=ev["Z"]["pass_"])
+    failing = [k_ for k_, ok in items.items() if not ok]
+    ev["d4_registered"] = d4r
+    ev["d4"] = dict(d4r, items=items, failing=failing, pass_=bool(items and not failing), post_hoc=True)
+    ev["carry"] = carry_report(out, arm)
+    return ev
+
+
+# ---- the stages E2 and S2 (§8-2) ---------------------------------------------------------------------------------------------------------
+def stage_E2(out, log=print):
+    """§8-2: E's readings with part_g2 and evidence_g2 for this package's arms (the archived comparators as E read them), beside E."""
+    _refuse(out, STAGE_JSON["E2"])
+    if b_key(out) != "B2":
+        raise SystemExit("B2 has not run: E2 is bound to B2 (§8-2)")
+    b_passed(out)
+    if _load(out, STAGE_JSON["E"]) is None or _load(out, STAGE_JSON["S"]) is None:
+        raise SystemExit("the registered E and S have not run: E2 is written beside them (§8-2)")
+    F = _load(out, STAGE_JSON["freeze"])
+    if F is None or not F.get("pass_"):
+        raise SystemExit("the populations are not frozen")
+    mv = require_manifest(out, "E2")
+    t0 = time.perf_counter()
+    ran = [a_ for a_ in ARMS if _load(out, STAGE_JSON[a_]) is not None]
+    parts = {a_: part_g2(out, a_) for a_ in ran}
+    parts.update({a_: d.part_d(SRC_D, a_) for a_ in ("D80", "D160", "D320")})
+    parts.update({r_: d.part_d(SRC_U, r_, ref=True) for r_ in ("H", "Q")})
+    with d.as_u(), as_g():
+        C = {nm: u._compare(parts, x, y_, 1.0, "same") for nm, (x, y_) in COMPARE_G.items()}
+    cfg = config_g(out)
+    ev = {a_: evidence_g2(out, a_, cfg, P=parts[a_]) for a_ in ran}
+    R_ = readings_g(C, F["populations"])
+    pw_ = {f"{x}-{y_}": pathway_pair(out, cfg, x, y_, ev, post=True) for x, y_ in (("G4", "R4"), ("G2", "R2"), ("R4", "G1")) if x in ran and y_ in ran}
+    slim = {nm: {kk: w_ for kk, w_ in c_.items() if kk not in ("dense_values", "exceed", "dense_maxima", "rows")} for nm, c_ in C.items()}
+    acc = {a_: dict(acceptance=(parts[a_].get("P") or {}).get("acc", {}).get("acceptance"),
+                    A5={se: dict(identity=x_) for se, x_ in ((((parts[a_].get("P") or {}).get("acc") or {}).get("A") or {}).get("A5") or {})
+                        .get("identity_by_endpoint", {}).items()}) for a_ in ran}
+    rec = dict(prereg=PREREG, post_hoc=POST_HOC_2, ran=ran, comparisons=slim, evidence=ev, acceptance=acc, readings=R_, pathway=pw_,
+               frozen=F["populations"], manifest_check=mv, binding="B2", wall_s=time.perf_counter() - t0, manifest_end=_end_check(out),
+               units={"rho, s, d / b": "multiples or ratios of each item's budget b", "*_m3": "m^3", "*_s": "s"})
+    _save(out, STAGE_JSON["E2"], rec)
+    log(f"  E2: I1 " + "; ".join(f"{a_} {ev[a_]['d4']['pass_']}" for a_ in ran) + "; I2 "
+        + "; ".join(f"{a_} OBS {(R_['i2'][a_].get('OBS') or {}).get('label') or (R_['i2'][a_].get('OBS') or {}).get('state')}" for a_ in TREAT + CONTROL)
+        + f"; {rec['wall_s']:.0f} s")
+
+
+def stage_S2(out, log=print):
+    """§8-2: S's decision row and predictions on E2, labelled post hoc, beside S."""
+    _refuse(out, STAGE_JSON["S2"])
+    b_passed(out)
+    E2 = _load(out, STAGE_JSON["E2"])
+    if E2 is None or _load(out, STAGE_JSON["S"]) is None:
+        raise SystemExit("E2 or the registered S has not run")
+    mv = require_manifest(out, "S2")
+    I0r = _load(out, STAGE_JSON["I0"]) or {}
+    evs = E2.get("evidence") or {}
+    I1 = {a_: (("pass" if (evs[a_].get("d4") or {}).get("pass_") else "fail") if a_ in evs else "unread") for a_ in ARMS}
+    flags = {a_: (evs.get(a_) or {}).get("n_flagged") for a_ in ARMS}
+    S = _load(out, STAGE_JSON["S"])
+    R_ = E2["readings"]
+    ev = dict(I0=I0r.get("state", "unread"), I0_parts_read=I0r.get("parts_read"), I1=I1, flags=flags, i2=R_["i2"], timing=S["timing"],
+              p6={int(kk): w_ for kk, w_ in (R_.get("p6") or {}).items()})
+    dec = decision_g(ev["I0"], I1, {a_: R_["i2"].get(a_) for a_ in TREAT})
+    pr = score_g(ev)
+    rec = dict(prereg=PREREG, post_hoc=POST_HOC_2, decision=dec, decision_registered=S.get("decision"), I0=ev["I0"], I1=I1,
+               I1_registered=S.get("I1"), flags=flags, i2=R_["i2"], p6=R_.get("p6"), timing=S["timing"], predictions=pr,
+               predictions_registered=S.get("predictions"), maxima=R_.get("maxima"), manifest_check=mv, manifest_end=_end_check(out),
+               means=S.get("means"))
+    _save(out, STAGE_JSON["S2"], rec)
+    log(f"  S2 (post hoc): {dec['row']}; predictions {pr}")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--stage", required=True, choices=["B", "freeze", "run", "child", "M", "I0", "gate", "E", "S"])
+    ap.add_argument("--stage", required=True, choices=["B", "freeze", "run", "child", "M", "I0", "gate", "E", "S", "B2", "E2", "S2"])
     ap.add_argument("--arm", choices=list(ARMS))
     ap.add_argument("--out", default=OUT)
     ap.add_argument("--battery-deviation", default=None)
@@ -1197,7 +1409,8 @@ def main():
         raise SystemExit(f"--stage {a.stage} needs --arm")
     fn = dict(B=lambda: stage_B(out, deviation=dev), freeze=lambda: stage_freeze(out), run=lambda: stage_run(out, a.arm, deviation=dev),
               child=lambda: stage_child(out, a.arm, deviation=dev), M=lambda: stage_M(out, a.arm, deviation=dev), I0=lambda: stage_I0(out),
-              gate=lambda: stage_gate(out), E=lambda: stage_E(out), S=lambda: stage_S(out))
+              gate=lambda: stage_gate(out), E=lambda: stage_E(out), S=lambda: stage_S(out),
+              B2=lambda: stage_B(out, deviation=dev, key="B2"), E2=lambda: stage_E2(out), S2=lambda: stage_S2(out))    # §8-2
     fn[a.stage]()
 
 
