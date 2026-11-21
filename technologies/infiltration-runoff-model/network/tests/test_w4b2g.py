@@ -3,7 +3,8 @@ m-piece readers (the deck gate generalized from W4b-2u's, equal to it at one and
 pieces; the booked native runs from the piece rows), I1's piece checks, I2's signed progress over frozen populations (§10-6), I0's meter
 normalization (§11-3), the decision and P1-P6's table (§11-5), the arm records and calls, the remaining-allowance deadline (§10-9,
 §11-6), the stage order (§10-8), and read-only integrations on the archives (the frozen populations reproduce RD-P). No ParFlow.
-Written before the code."""
+Written before the code. §8-2 (post hoc, Arik's call): G19-G24, the carry-aware A5 identity, Z4 without its coarse clause for the
+refresh arms, the E2/S2/B2 order and binding, and G2's acceptance on the archive -- also written before their code."""
 import copy
 import sys
 import json
@@ -356,3 +357,130 @@ def test_G18_the_freeze_stage_reproduces_the_registered_counts(tmp_path, monkeyp
     g.stage_freeze(out, log=quiet)
     F = json.load(open(os.path.join(out, "W4b2g_freeze.json")))
     assert F["pass_"] and F["populations"]["D320"]["OBS"]["n"] == 505 and F["registered"] == g.RD_P
+
+
+# ==== §8-2: the post hoc readers (Arik's call, 2026-11-20; written before their code) =========================================================
+def test_G19_the_carry_aware_identity():
+    g = _g()
+    c = np.array([1e-8, -7e-8, 0.0])
+    assert g.carry_identity(-c, c) == 0.0
+    bad = -c + np.array([0.0, 1e-9, 0.0])
+    assert abs(g.carry_identity(bad, c) - 1e-9) < 1e-18 and g.carry_identity(bad, c) > g.v.TOL_METERED
+    dT = np.array([2e-13, -3e-13, 1e-13])
+    assert g.carry_identity(dT, np.zeros(3)) == float(np.abs(dT).max())           # c = 0: the registered identity
+    for a_, b_ in ((None, c), (c, None), (c, c[:2]), (np.array([np.nan, 0, 0]), c), (np.array([]), np.array([]))):
+        assert g.carry_identity(a_, b_) is None                                   # fail-closed
+
+
+def _obs_stub(T, Tm, i):
+    def orig(kdir, contract_at, meter_path, metered):
+        return {"0.1": dict(at=dict(T=list(T)), mt=dict(T_rep_metered=np.asarray(Tm, float)), identity=float(np.abs(np.subtract(T, Tm)).max()), i=i),
+                "0.2": dict(at=dict(T=list(T)), mt=None, identity=None, i=i)}, None, None
+    return orig
+
+
+def test_G20_carry_aware_reads_the_archived_carry_at_the_boundary_and_restores(tmp_path, monkeypatch):
+    g = _g()
+    car = np.zeros((4, 3))
+    car[2] = [1e-8, -7e-8, 0.0]
+    kd = tmp_path / "G2"
+    kd.mkdir()
+    np.savez(kd / "coupled.npz", seg_carry=car)
+    T, Tm = np.array([1.0, 2.0, 3.0]), np.array([1.0, 2.0, 3.0]) + car[2]
+    orig = _obs_stub(T, Tm, 2)
+    monkeypatch.setattr(g.v, "obs_at", orig)
+    with g.carry_aware():
+        assert g.v.obs_at is not orig
+        o_, _b, _c = g.v.obs_at(str(kd), {}, None, True)
+    assert g.v.obs_at is orig                                                      # restored
+    assert o_["0.1"]["identity"] <= 1e-15 and abs(o_["0.1"]["identity_registered"] - 7e-8) < 1e-15 and o_["0.1"]["carry_max"] == 7e-8
+    assert o_["0.2"]["identity"] is None and o_["0.2"]["identity_registered"] is None  # an unmetered boundary stays unread
+    with pytest.raises(RuntimeError):
+        with g.carry_aware():
+            raise RuntimeError("x")
+    assert g.v.obs_at is orig                                                      # restored after an exception
+    kd2 = tmp_path / "X"
+    kd2.mkdir()
+    np.savez(kd2 / "coupled.npz", other=np.zeros(1))
+    with g.carry_aware():
+        o2, _b, _c = g.v.obs_at(str(kd2), {}, None, True)
+    assert o2["0.1"]["identity"] is None                                           # no carry record: A5 fails
+    monkeypatch.setattr(g.v, "obs_at", _obs_stub(T, Tm, 9))
+    with g.carry_aware():
+        o3, _b, _c = g.v.obs_at(str(kd), {}, None, True)
+    assert o3["0.1"]["identity"] is None                                           # a boundary outside the record: A5 fails
+
+
+def _Z(z4why, **fails):
+    gates = {k_: dict(pass_=not fails.get(k_, False)) for k_ in ("Z0", "Z1", "Z2", "Z3")}
+    return dict(pass_=False, gates=gates, z4=dict(pass_=not z4why, why=list(z4why)),
+                **{k_: dict(pass_=not fails.get(k_, False)) for k_ in ("z5", "z7", "z8", "z11")})
+
+
+def test_G21_Z4_without_the_coarse_clause_for_refresh_arms_only():
+    g = _g()
+    coarse = g.Z4_COARSE + " by 0.000294 m³"
+    zp = g.z_post(_Z([coarse]), "refresh")
+    assert zp["pass_"] and zp["z4"]["pass_"] and zp["z4"]["dropped"] == [coarse] and zp["z4"]["post_hoc"] and zp["post_hoc"]
+    assert not g.z_post(_Z([coarse, "a drain-policy scale index above 0"]), "refresh")["pass_"]
+    assert not g.z_post(_Z([coarse]), "restart")["pass_"]                         # the restart arms and G1 as registered
+    assert not g.z_post(_Z([coarse], z8=True), "refresh")["pass_"]
+    assert not g.z_post(_Z([coarse], Z2=True), "refresh")["pass_"]
+    assert not g.z_post(dict(pass_=False, why=["not read"]), "refresh")["pass_"]  # an unread Z stays failing
+    for why in ([], [coarse], ["a binding capacity cap"]):
+        for fl_ in ({}, dict(z5=True), dict(Z1=True)):
+            Z = _Z(why, **fl_)
+            Z["pass_"] = bool(all(x["pass_"] for x in Z["gates"].values()) and Z["z4"]["pass_"] and all(Z[k_]["pass_"] for k_ in ("z5", "z7", "z8", "z11")))
+            assert g.z_post(Z, "restart")["pass_"] == Z["pass_"]                   # gates_arm's composition, unchanged off refresh
+
+
+def test_G22_evidence_g2_replaces_only_the_Z_item(tmp_path, monkeypatch):
+    g = _g()
+    coarse = g.Z4_COARSE + " by 0.000294 m³"
+    items = dict(reached=True, not_stopped=True, flags=True, stream=True, M43=True, Z=False, V=True, books=True, pieces=True)
+    ev0 = dict(Z=_Z([coarse]), d4=dict(pass_=False, failing=["Z"], items=dict(items)))
+    monkeypatch.setattr(g, "evidence_g", lambda out, arm, cfg=None, P=None: copy.deepcopy(ev0))
+    e2 = g.evidence_g2(str(tmp_path), "G2", cfg={}, P={})
+    assert e2["d4"]["pass_"] and e2["d4"]["failing"] == [] and e2["d4_registered"]["failing"] == ["Z"] and e2["d4"]["post_hoc"]
+    assert e2["carry"]["state"] == "no run"
+    ev1 = copy.deepcopy(ev0)
+    ev1["d4"]["items"]["books"] = False
+    monkeypatch.setattr(g, "evidence_g", lambda out, arm, cfg=None, P=None: copy.deepcopy(ev1))
+    assert g.evidence_g2(str(tmp_path), "G2", cfg={}, P={})["d4"]["failing"] == ["books"]
+    assert not g.evidence_g2(str(tmp_path), "R2", cfg={}, P={})["d4"]["pass_"]   # a restart arm keeps Z4's clause
+
+
+def test_G23_B2_E2_and_S2_refuse_out_of_order_and_write_once(tmp_path, monkeypatch):
+    g = _g()
+    out = _toy_out(tmp_path, {})
+    for fn in (lambda: g.stage_E2(out, log=quiet), lambda: g.stage_S2(out, log=quiet), lambda: g.stage_B(out, log=quiet, key="B2")):
+        with pytest.raises(SystemExit):
+            fn()                                                                   # no B
+    out = _toy_out(tmp_path / "b", {"W4b2g_B": dict(all_pass=True, manifest=dict(source={}), provenance=dict(git_head="HEAD"))})
+    with pytest.raises(SystemExit, match="B2"):
+        g.stage_E2(out, log=quiet)                                                 # E2 is bound to B2
+    with pytest.raises(SystemExit, match="registered E and S"):
+        g.stage_B(out, log=quiet, key="B2")                                        # B2 only after the registered E and S
+    out = _toy_out(tmp_path / "c", {"W4b2g_B": dict(all_pass=True, manifest=dict(source={}), provenance=dict(git_head="HEAD")),
+                                    "W4b2g_E": dict(a=1), "W4b2g_summary": dict(a=1)})
+    monkeypatch.setattr(g.h, "_git", lambda *a: "parflow/cases/w4b_ladder.py\nparflow/cases/w4b2g.py\n")
+    with pytest.raises(SystemExit, match="shared run path"):
+        g.stage_B(out, log=quiet, key="B2")
+    out = _toy_out(tmp_path / "d", {"W4b2g_B": dict(all_pass=True), "W4b2g_B2": dict(all_pass=False)})
+    assert g.b_key(out) == "B2"
+    with pytest.raises(SystemExit, match="B2 has not passed"):
+        g.b_passed(out)                                                            # a failed B2 refuses; B does not stand in
+    assert g.b_key(_toy_out(tmp_path / "e", {"W4b2g_B": dict(all_pass=True)})) == "B"
+
+
+@pytest.mark.skipif(not os.path.exists(os.path.expanduser("~/parflow-runs/w4b2g/W4b2g_summary.json")), reason="the W4b-2g archive")
+def test_G24_on_the_archive_G2_is_accepted_carry_aware_and_the_restart_arms_unchanged():
+    g = _g()
+    out = g.OUT
+    r2, r2c = g.part_g(out, "R2"), g.part_g2(out, "R2")
+    a5, a5c = r2["P"]["acc"]["A"]["A5"], r2c["P"]["acc"]["A"]["A5"]
+    assert a5["pass_"] and a5c["pass_"] and a5["identity_by_endpoint"] == a5c["identity_by_endpoint"]   # c = 0: the registered identity
+    g2, g2c = g.part_g(out, "G2"), g.part_g2(out, "G2")
+    assert g2["P"]["acc"]["acceptance"] == "incomplete (meters)" and not g2["P"]["acc"]["A"]["A5"]["pass_"]
+    assert g2c["P"]["acc"]["accepted"] and all(x <= g.v.TOL_METERED for x in g2c["P"]["acc"]["A"]["A5"]["identity_by_endpoint"].values())
+    assert g.carry_report(out, "G2")["max_abs_m3"] <= 1e-7 and g.carry_report(out, "R2")["max_abs_m3"] == 0.0
