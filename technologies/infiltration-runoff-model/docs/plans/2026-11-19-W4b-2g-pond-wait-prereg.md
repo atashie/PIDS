@@ -162,6 +162,40 @@ Made during the build, before B and before any native run. None changes a regist
 9. **The manifest** binds 60 source files and 611,465 comparator files (W4b-2d's D80, D160 and D320 with their meters and records, and
    W4b-2d's own comparators). It builds in about 94 s and verifies in about 36 s.
 
+### 8-2 The post hoc readers E2 and S2 (Arik's call, 2026-11-20, before E)
+
+I found this after G2's run and its meter, before E. The finding came from a read-only evidence check of G2 that writes no file.
+Arik chose "Post hoc reader": R4, G4, their meters, E and S run unchanged, and the registered decision row stands as E and S read it.
+The cause is two of my registration errors:
+
+1. **A5's meter identity is not carry-aware.** W4b-2v's A5 compares the booked T (the delivered view) with the metered T (the
+   captured meter, through `cap_src`). Their difference is M47's pending carry c. In G2, T_booked − T_metered = −c on every row at
+   every endpoint, to 2e-17 m³. G2's carry is not zero: its maximum is 8.65e-08 m³ per segment, below tol_cap (1e-7 m³). It is
+   nonzero at 48 of 81 boundaries and zero at the end. In the refresh mode the capture depends on the iterate, so M47 converges to
+   within tol_cap and not exactly. In every W4b-2d arm and in G1 and R2 the carry is exactly 0, so A5 held there. In G2, A5 fails at
+   four storm endpoints (3.9e-12 to 7.1e-08 m³ against 1e-12 m³). G2 is then "incomplete (meters)", every P item is unread, I2 is
+   unread, and Z9 stops on the missing values.
+2. **Z4's coarse drain-law clause cannot hold in the refresh mode.** W4b-2l's Z4 requires the chunk's capture to equal the sump pond
+   at the chunk's start. In the refresh mode each piece drains its own starting pond. That pond includes the water that arrived in the
+   earlier pieces (§1, §10-3), so the clause fails by design (G2: 0.000294 m³). The refresh mode's own law is I1's per-piece law: each
+   piece's withdrawal is within its starting pond and within its request. This law passes on G2.
+
+The post hoc readers have tests that I write before their code. They stand beside the registered E and S, not in their place:
+- **A5′.** At each endpoint boundary i: the maximum over rows of |T_booked − T_metered + c_i| ≤ 1e-12 m³, where c_i is the archived
+  `seg_carry` at i. A missing carry record, a shape difference or a nonfinite value fails A5′. With c = 0, A5′ is the registered
+  identity. The OBS values do not change. The carry is reported beside tol_cap. M47's books item (in D4, registered) stays the
+  carry's gate.
+- **Z4′ (the refresh arms only).** Z4 without its coarse clause. Every other clause stays: the retained coverage, the scale index 0,
+  no binding cap, and the removal-to-capture booking. G1 and the restart arms read Z4 as registered.
+- **E2 and S2.** E's and S's readings with A5′ and Z4′ for this package's arms. The archived comparators are read as E read them.
+  The populations, the thresholds, the labels, the predictions and the decision rule do not change. Both records are labelled post
+  hoc. The mechanism reports read Z4′ for the refresh arms.
+- **B2.** It runs the package's test files only, after a check that the shared run path has not changed since B. B's network and
+  cases results stand. Its manifest binds the source, the comparators and this package's own archive as E read it.
+
+The record gives the registered row and the registered prediction scores, and the post hoc ones beside them. I wrote this section after the registered
+E and S ran (2026-11-20). S reads "not read": I1 fails on Z for G2 and G4, and I1 passes for G1, R2 and R4.
+
 ## 9. What this does not establish
 
 - That the pond-only drain per piece is the right physics: it is a numerical scheme for the same drain law.
