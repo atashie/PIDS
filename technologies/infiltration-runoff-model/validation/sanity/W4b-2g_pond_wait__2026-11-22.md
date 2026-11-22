@@ -306,3 +306,22 @@ they ran on 2026-11-20 on AC. From now on, a launch is gated on the `pmset` line
 The registered row stays "not read", and the post hoc row stays "read".
 
 **The integration is complete (2026-11-22).** Next: Arik's call on the next package (§11).
+
+## 13. Closed (2026-11-22)
+
+Arik chose "Adopt G2, return to V4/V8".
+
+- **The adopted coarse-run configuration:** G2's. That is M47 (the same-chunk delivery, `native_handoff="same"`) with M49 in the refresh
+  mode at two pieces (`drain_pieces=2`, `drain_mode="refresh"`, `host_restart_split=2`), at C_id's 80 coupled chunks with D80's other
+  settings. Its cost is 1.21 × G1's stage wall.
+- **Its known limits, carried with it:**
+  - On the median, it is within 0.5 % of D80's distance from D160.
+  - The tail is up to 2.61 b on OBS and 12.17 b on the dense kinds against D160. It is largest at the chunk-73 dry-out and continues
+    after it.
+  - D160 is an M47 arm at a finer interval, not a converged reference.
+  - Q is a fixed cross-method comparator.
+  - The registered row of this package is "not read"; the adoption rests on the post hoc row (§8-2).
+- **Built into the next driver:** the carry-forward list of §11.
+- **Next:** the approved order (2026-10-02) resumes: loam physics, then V4 and V8, then the sparse-vs-dense comparison. Its
+  registration comes first, as for every package.
+
