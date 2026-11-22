@@ -5,8 +5,9 @@
 `efe95da`). **Build:** host tests `fb39862`, `b3a03e4`; host `7b89f96`, `b888717`, my fix `02a0fdb`; coupler tests `a6cbb4c`; coupler
 M49 `47be373`; ladder test `f4be77a`, ladder `e5d07ad`; driver tests `bbabc00`, `76736a3`, `fa7a786`; driver `9d60c12`. **§8-2 (post
 hoc):** tests `dfe3da8`, driver `037d7f5`. **Archive:** `~/parflow-runs/w4b2g/`. **References:** W4b-2d's D80, D160 and D320
-(`~/parflow-runs/w4b2d/`) and W4b-2u's C_id, H and Q (`~/parflow-runs/w4b2u/`), read only. Every native run, meter and reading ran on
-AC under `caffeinate -s -i`, with `pmset -g batt` read before each launch.
+(`~/parflow-runs/w4b2d/`) and W4b-2u's C_id, H and Q (`~/parflow-runs/w4b2u/`), read only. Every native run and meter ran on AC under
+`caffeinate -s -i`, with `pmset -g batt` read before each launch; their records hold the power at both ends. The E, S, E2 and S2
+records hold no power or assertion evidence, so for those stages this is my report, not an audited fact. *[Corrected 2026-11-22 on Codex's landed review, finding 9.]*
 
 ## 0. The result
 
@@ -22,12 +23,16 @@ AC under `caffeinate -s -i`, with `pmset -g batt` read before each launch.
   differences remain:
   - G4 − D320 reaches **2.90 b** on OBS, with 109 of 1,640 items above b (D80 − D320: 19.32 b, 505 items).
   - On the dense kinds, G4 − D320 reaches **10.16 b**, with 12,218 items above b (D80 − D320: 34.20 b, 65,329). The maximum is at
-    depth row 8 in chunk 73 (0.251 d), the chunk where the refresh arms' sump pond dries out.
+    depth row 8 in chunk 73 (0.251 d), the chunk where the refresh arms' sump pond dries out. The maxima and nearly all values above
+    5 b are in chunk 73, but most dense items above b are later (G2 8,098 of 12,587; G4 8,680 of 12,218), and both OBS maxima are at
+    0.29165 d. The tail persists after the dry-out. *[Corrected 2026-11-22 on Codex's landed review, finding 7.]*
   - G2 − D160: 2.61 b on OBS (109 above b); 12.17 b on the dense kinds (12,587 above b).
-- **The restart controls change nothing.** R2 and R4 read ρ between 0.9998 and 1.0000 in every population. Their largest difference from G1 is 0.011 b on
-  OBS and 0.034 b on the dense kinds. So the host's restart split alone does not move the result. The refresh drain does.
-- **The pieces' books are exact.** I0 passes (G1 equals D80 bit for bit). Every meter replays exactly, and every per-piece check
-  passes. In the refresh arms, M47's carry is nonzero but within tol_cap: the maximum per segment is 8.65e-08 m³ (G2) and 9.98e-08 m³
+- **The restart effects are small relative to the budgets.** R2 and R4 read ρ between 0.9998 and 1.0000 in every population. Their
+  largest difference from G1 is 0.011 b on OBS and 0.034 b on the dense kinds. So the host's restart split alone moves the result very
+  little; the refresh drain moves it. *[Corrected 2026-11-22 on Codex's landed review, finding 7.]*
+- **The pieces' books close.** I0 passes (G1 equals D80 bit for bit). Every meter replays exactly, and every per-piece check
+  passes. The per-piece checks are upper bounds only (§4), and some registered per-piece exports and one registered report are missing
+  (§12). *[Corrected 2026-11-22 on Codex's landed review, finding 3.]* In the refresh arms, M47's carry is nonzero but within tol_cap: the maximum per segment is 8.65e-08 m³ (G2) and 9.98e-08 m³
   (G4), against 1e-7 m³. The carry is zero at the end.
 - **The cost:** G2's stage wall is 1.209 × G1's and G4's is 1.382 × G1's (P5's limits: 1.4 and 2.2).
 
@@ -92,7 +97,9 @@ Arik chose "Post hoc reader". R4, G4, their meters, E and S then ran unchanged. 
 code and pass after it.
 
 **Post hoc (E2, S2):** A5′ adds the archived carry to the identity, and Z4′ removes only the coarse clause for the refresh arms. I1
-passes for all five arms:
+passes for all five arms. The code also applied Z4′ to G1, whose mode is labelled "refresh" with one piece; §8-2 keeps G1 on the
+registered Z4. G1 passes the registered Z4, so no reading changes. *[Corrected 2026-11-22 on Codex's landed review, finding 2.]*
+
 
 | arm | A5′ max identity (m³) | carry max per segment (m³) | boundaries with a carry | the carry summed over segments (m³) |
 |---|---|---|---|---|
@@ -107,7 +114,12 @@ G4's largest carry is 99.8 % of tol_cap. M47's books item (registered, in D4) pa
 **The pieces (I1, registered, every pieced arm passes):**
 - In the refresh arms, the drain is active in 62 of 80 chunks. The last piece drains more than the first in 57 (G2) and 59 (G4) of
   them. No piece spills, and the policy scale is 1.0 everywhere.
-- The restart arms hold the coarse drain in every piece (per-piece drain sums equal to 1e-4 m).
+- The restart arms hold the coarse drain rate in every piece. Their records leave the later pieces' starting ponds null (R2 80 of
+  160, R4 240 of 320): the restart mode does not read them. *[Corrected 2026-11-22 on Codex's landed review, finding 8.]*
+- The per-piece checks are upper bounds. They do not establish the drain law: Codex's memory-only counterexample with every G2 drain set
+  to zero (and the tops adjusted) passes them, and so does a record with its cells deleted. So they do not fully replace Z4's coarse
+  clause. The law held on the archive by Codex's arithmetic: in all 960 retained pieces the drain is W_start / d_i exactly (no cap
+  binds), and the drains agree with the metered sinks within 2.17e-19 m³. *[Corrected 2026-11-22 on Codex's landed review, finding 3.]*
 - `dry_out` per piece: G1 at chunk 74 (as D80); G2 and G4 at chunk 73, piece 1; R2 at chunk 74, pieces 0–1; R4 at chunk 74,
   pieces 0–3. The refresh arms' sump pond dries one chunk earlier.
 
@@ -145,7 +157,9 @@ reads "large residual distance" (ρ ≥ 2/3).
 | G4 − D320 | 2.90 | 109 | 10.16 | 12,218 |
 
 The dense maxima of G2 − D160 and G4 − D320 are at depth row 8 in chunk 73 (0.251–0.252 d), the chunk in which the refresh arms'
-pond dries out (§4). So the remaining large differences concentrate at the dry-out.
+pond dries out (§4). The maxima and nearly all values above 5 b are in chunk 73. But most dense items above b come after it (G2 8,098
+of 12,587; G4 8,680 of 12,218), and both OBS maxima are at 0.29165 d. So the largest differences are at the dry-out, and the tail
+continues after it. *[Corrected 2026-11-22 on Codex's landed review, finding 7.]*
 
 ## 6. Reported: I3, I4, P6, Z9 and the pathway
 
@@ -176,8 +190,9 @@ pond dries out (§4). So the remaining large differences concentrate at the dry-
     D80 − C0.
   - During the storm the refresh arms capture earlier. By boundary 73, G4 has delivered 8.54 L more than R4. The restart arm catches up
     later. Over the run, G4 captures 1.12 L more than R4 and G2 0.74 L more than R2.
-  - The pending difference is zero to 0.001 L at every boundary.
-  - R4 − G1 is at most 0.002 L at every boundary.
+  - The pending difference is at most 0.0015 L (G4 − R4) and 0.0013 L (G2 − R2) at the named boundaries. *[Corrected 2026-11-22 on Codex's landed review, finding 8.]*
+  - R4 − G1's delivery differs by at most 0.002 L at every boundary. Its exchange and storage differ by up to 0.0040 L and 0.0039 L
+    (boundary 45). *[Corrected 2026-11-22 on Codex's landed review, finding 8.]*
 
 ## 7. The decision
 
@@ -190,13 +205,14 @@ pond dries out (§4). So the remaining large differences concentrate at the dry-
 | | prediction | registered (S) | post hoc (S2) |
 |---|---|---|---|
 | P1 | I0 holds | hit | hit |
-| P2 | I1 holds; no chunk needs more than 8 iterates | **miss** (I1 fails for G2 and G4; at most 5 iterates) | hit |
+| P2 | I1 passes and no chunk is flagged, on all five arms (§11-5) | **miss** (I1 fails for G2 and G4) | hit |
 | P3 | G4's OBS ρ ≤ 1/3 | unscored | hit (0.0038) |
 | P4 | G2's OBS ρ ≤ 1/3 | unscored | hit (0.0052) |
 | P5 | G2's wall ≤ 1.4 × G1's and G4's ≤ 2.2 × | hit (1.209, 1.382) | hit |
 | P6 | the restart effects (§11-5) | hit | hit |
 
-P2's registered miss is my registration error, not a physics result.
+P2's registered miss is my registration error, not a physics result. The iterates are reported apart: at most 5 per chunk on every
+arm. *[Corrected 2026-11-22 on Codex's landed review, finding 8.]*
 
 ## 9. Deviations and my errors
 
@@ -206,15 +222,30 @@ P2's registered miss is my registration error, not a physics result.
 3. **My registration error:** I1 carried W4b-2l's Z4 coarse clause to the refresh arms, whose drain law replaces it by design (§4, item
    2). I wrote in prereg §3 that I1 carries "W4b-2f's Z gates on the three views" without checking each gate against the refresh law.
 4. **Not corrected:** Z9's P family is also not carry-aware (§6). It is reported only, so it does not change a reading.
-5. Every launch was on AC; `pmset -g batt` was read before each; no record was rewritten; no closure file changed during B, a run or a
-   meter; no commit was made between B and S.
+5. Every launch was on AC; `pmset -g batt` was read before each; no record was rewritten; no commit was made between B and S. That no
+   closure file changed during B, a run or a meter is my report; the endpoint hashes support it but cannot prove it. *[Added 2026-11-22 on Codex's landed review, finding 9.]*
+6. **My binding gaps.** The manifests do not bind 85 files that the readers open: the 80 H32' decks that the deck gates read (their
+   hashes match the bound W4b-2u B records, but `manifest_verify` does not check nested hashes), and five files opened through
+   configuration helpers (W4b-2n's `D_rc_fo` coupled archive, iterates, checkpoint `c0019.npz` and run record; `W4b2w_A_fo.json`),
+   with no hash evidence. S2 reads E2 without recording E2's digest. All 1,107,530 files that B2 lists still match. A passing
+   manifest check therefore says less than full input coverage. *[Added 2026-11-22 on Codex's landed review, finding 1.]*
+7. **My omissions in the M49 exports and reports.** §10-3 promised each piece's numeric cap and read-back in the record; neither is
+   exported. §10-5 registered a per-cell, per-step balance report (the sink against the infiltration out of the pond); I did not
+   produce it. *[Added 2026-11-22 on Codex's landed review, finding 3.]*
+8. **My contract gaps (no effect on these runs).** At m = 1 the coupler refuses every tagged checkpoint, where §11-4 accepts tags
+   equal to the run's; an explicit null tag is read as no tag. The ladder converts `drain_pieces` with `int()` before the Coupler's
+   validator sees it (2.5 becomes 2). *[Added 2026-11-22 on Codex's landed review, finding 4.]*
+9. **My test gaps.** B and B2 freeze the three package test files but not the six test-helper files that they import. Test C1
+   compares the current code with the option omitted against the option set to 1, not against pre-M49 goldens or checkpoint
+   contents; the actual identity evidence is I0, which Codex recomputed (all nine parts pass). *[Added 2026-11-22 on Codex's landed review, finding 5.]*
 
 ## 10. What this does not establish
 
 - That the refresh drain is the right physics: it is a numerical scheme for the same drain law (prereg §9).
 - A separated physical contribution: I2 is the response of a numerical intervention, read as a residual distance (§10-2, §10-6).
-- That the coupling interval of the exchange is adequate: at the median it carries about 1 % of D80's distance from D160 or D320. But
-  the tail (§5) is up to 2.90 b on OBS and 12.17 b on the dense kinds, so the interval is not qualified.
+- An attribution of the remainder. The residual distance of G from D160 or D320 is about 1 % on the median, but it includes every
+  remaining difference between the coarse refresh scheme and the finer M47 arm, not only the exchange's coupling interval. *[Corrected 2026-11-22 on Codex's landed review, finding 7.]*
+- That the coupling interval of the exchange is adequate: the tail (§5) is up to 2.90 b on OBS and 12.17 b on the dense kinds.
 - That D160 or D320 is converged: they are M47 arms at finer coupling intervals, not references. Q is a fixed cross-method comparator.
 - Anything about other storms, soils or geometries.
 - The post hoc rows rest on readers chosen after G2 was seen. The A5′ correction is exact on the archive (to 3e-17 m³). It still is
@@ -222,7 +253,52 @@ P2's registered miss is my registration error, not a physics result.
 
 ## 11. Next
 
-Arik's call. The Codex landed review comes first, as for every package. Possible next steps after it, none registered:
-- The remaining tail at the dry-out (chunk 73, depth row 8): a bounded localization on the archives.
-- A carry-aware Z9 and A5 for any later package with the refresh mode, registered before its runs.
+Arik's call. Possible next steps, none registered:
+- The remaining tail: a bounded localization on the archives. Its maxima are at the chunk-73 dry-out (depth row 8), but most items
+  above b come later (§5).
 - M49 refresh as the default for coarse coupled runs, to be decided with its cost (1.2–1.4 ×) against M47 at finer intervals.
+
+**The carry-forward list for any later package with M49** (from §9 and §12):
+- Every reader that compares the delivered view with the captured view is carry-aware before the runs: A5 (done post hoc here) and
+  Z9's P family (not corrected).
+- §10-5's per-cell, per-step balance report (the sink against the infiltration out of the pond), produced and read.
+- The piece checks as now fixed (the law, the cells, the exported cap and read-back), with the realized sink linked to the drains
+  through the piece meter (Codex's RD-PIECE: within 2.17e-19 m³ here).
+- A pre-M49 golden regression for one piece, with the checkpoint contents.
+- The binding traces every file that the readers open (here 85 were outside the manifests), binds the test helpers, and records the
+  digest of every stage record that a later stage reads.
+
+## 12. Codex's landed review, integrated (2026-11-22)
+
+**The review:** `validation/sanity/W4b-2g_landed_critical_review__2026-11-22.md` (untracked; sha256 9a58c345...). **Verdict:** "Accept
+with corrections". It reproduces the archived numbers. It keeps the registered "not read" and the post hoc "read" apart. It confirms
+§8-2's carry diagnosis (A5′ is exact to 3.1e-17 m³, with no hidden discrepancy), the ten I2 medians (exactly), I0 (all nine parts,
+recomputed), I3, I4, P6, the pathway table (to 1.2e-13 L) and the registered order. It finds no error that changes a reading.
+
+| finding | class | action |
+|---|---|---|
+| 1 [P2] 85 reader inputs outside both manifests (80 H32' decks, 5 configuration files); S2 reads E2 without its digest | binding | §9 item 6; the carry-forward list (§11) |
+| 2 [P2] Z4′ also applied to G1 (mode "refresh", one piece) | scientific reading | §4 noted (no reading changes: G1 passes Z4); fixed: `post_mode` (`92eb0eb`; test G25 `bf20272`) |
+| 3 [P2] the piece audit incomplete: no exported cap or read-back, no §10-5 balance report; the piece checks are upper bounds (zeroed drains pass) | method | §0, §4, §9 item 7; the coupler exports the cap and each refresh piece's read-back (`d060468`; test C14 `62ddc64`); the piece checks establish the law (`92eb0eb`; tests G26, G26b); the balance report is carried forward |
+| 4 [P2] the checkpoint table at one piece and explicit nulls; the ladder's `int()` before validation | method | §9 item 8; fixed (`d060468`; tests C13, C15 `62ddc64`) |
+| 5 [P2] the source closure omits the test helpers; C1 is not a pre-M49 regression | tests | §9 item 9; `source_files` binds the helpers (`92eb0eb`; test G27); the golden regression is carried forward |
+| 6 [P3] the carry diagnosis confirmed | scientific reading | none |
+| 7 [P2] "the exchange interval carries about 1 %" not identified; the dry-out localization; "change nothing" | scientific reading | §0, §5, §10 corrected |
+| 8 [P3] the pending bound, R4 − G1's components, the restart "drain sums", P2's wording | record | §4, §6, §8 corrected |
+| 9 [P3] the E, S, E2 and S2 records hold no power evidence; the absence of transient edits is a report | conduct | the header and §9 item 5 corrected |
+
+**My error during the integration:** my first G26 test defined a helper `_piece_rows` that replaced the module's own helper of the
+same name, so G4 and G5 built wrong rows and failed. I renamed it (`fd34423`) before the driver code. On the old driver, G25–G27 fail
+and G4 and G5 pass.
+
+**The tests after the fixes:** `test_w4b2g_coupler.py`, `test_w4b2g_host.py` and `test_w4b2d_coupler.py` 91 passed; `test_w4b2g.py` 40
+passed. The full suites: the cases suite 207 passed; I stopped the network suite at about 40 % (608 passed, none failed) because it
+ran on battery (below). The full network suite is to run again on AC.
+
+**My conduct error during the integration.** From 13:22 on 2026-11-22 the machine was on battery. After that I launched the Codex
+review (13:28; its `pmset` line read battery, and I did not stop), the coupler test runs (13:47–14:10, with no `pmset` read) and the
+full suites (14:12) on battery, with no logged deviation and no authorization from Arik. I saw it at 15:13 and stopped the network
+suite. Power does not change these test results or the review's content. No native run, meter or registered reading was affected:
+they ran on 2026-11-20 on AC. From now on, a launch is gated on the `pmset` line, not only preceded by it.
+
+The registered row stays "not read", and the post hoc row stays "read".
