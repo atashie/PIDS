@@ -484,3 +484,85 @@ def test_G24_on_the_archive_G2_is_accepted_carry_aware_and_the_restart_arms_unch
     assert g2["P"]["acc"]["acceptance"] == "incomplete (meters)" and not g2["P"]["acc"]["A"]["A5"]["pass_"]
     assert g2c["P"]["acc"]["accepted"] and all(x <= g.v.TOL_METERED for x in g2c["P"]["acc"]["A"]["A5"]["identity_by_endpoint"].values())
     assert g.carry_report(out, "G2")["max_abs_m3"] <= 1e-7 and g.carry_report(out, "R2")["max_abs_m3"] == 0.0
+
+
+# ==== Codex's landed review (2026-11-22), findings 2, 3 and 5: written before their code ===================================================
+def test_G25_Z4_prime_is_for_the_pieced_refresh_arms_only(tmp_path, monkeypatch):
+    g = _g()
+    coarse = g.Z4_COARSE + " by 0.000294 m³"
+    items = dict(reached=True, not_stopped=True, flags=True, stream=True, M43=True, Z=False, V=True, books=True, pieces=True)
+    ev0 = dict(Z=_Z([coarse]), d4=dict(pass_=False, failing=["Z"], items=dict(items)))
+    monkeypatch.setattr(g, "evidence_g", lambda out, arm, cfg=None, P=None: copy.deepcopy(ev0))
+    assert g.MODE["G1"] == "refresh" and g.PIECES["G1"] == 1
+    assert not g.evidence_g2(str(tmp_path), "G1", cfg={}, P={})["d4"]["pass_"]   # §8-2: G1 keeps the registered Z4
+    assert g.evidence_g2(str(tmp_path), "G2", cfg={}, P={})["d4"]["pass_"]
+    assert g.evidence_g2(str(tmp_path), "G4", cfg={}, P={})["d4"]["pass_"]
+    assert [a_ for a_ in g.ARMS if g.post_mode(a_) == "refresh"] == ["G2", "G4"]
+
+
+def _m49_rec(W, d=0.5, cap=None, scale=1.0, pos=2.0):
+    """A refresh record of two pieces on one cell, consistent with the coupler's law (request = min(W / d, cap), drain = scale x request,
+    top = pos - drain - spill); `cap` None leaves the cap unexported (the archived records)."""
+    pcs = []
+    for w_ in W:
+        rq = w_ / d if cap is None else min(w_ / d, cap)
+        dr = scale * rq
+        pcs.append(dict(d=d, W_start_m=[w_], request_m_d=[rq], drain_m_d=[dr], spill_m_d=[0.0], pos_m_d=[pos], top_m_d=[pos - dr]))
+    return dict(mode="refresh", m=2, scale=scale, cells=[[0, 6]], cap_m_d=(None if cap is None else [cap]), pieces=pcs)
+
+
+def _piece_rows(n, m=2):
+    rows = [dict(chunk=c, name=f"c{c:04d}", **{f_: 0.0 for f_ in _g().ADD}) for c in range(n)]
+    prs = [dict(chunk=c, piece=i, name=f"c{c:04d}p{i}", **{f_: 0.0 for f_ in _g().ADD}) for c in range(n) for i in range(m)]
+    return rows, prs
+
+
+def test_G26_the_refresh_piece_checks_establish_the_law_not_only_its_bounds(monkeypatch):
+    g = _g()
+    monkeypatch.setattr(g.u, "native_name", lambda nm: dict(chunk=int(nm[1:5]), piece=int(nm.split("p")[1])) if "p" in nm else None)
+    rows, prs = _piece_rows(2)
+    good = [_m49_rec([0.4, 0.3]), _m49_rec([0.2, 0.25], cap=0.45)]
+    assert g.piece_checks(rows, prs, 2, "refresh", good)["pass_"]
+    zero = copy.deepcopy(good)
+    for pc in zero[0]["pieces"]:
+        pc["drain_m_d"], pc["top_m_d"] = [0.0], [pc["pos_m_d"][0]]                # Codex's counterexample: the drains zeroed, the tops adjusted
+    assert not g.piece_checks(rows, prs, 2, "refresh", zero)["pass_"]
+    nocell = copy.deepcopy(good)
+    nocell[0]["cells"] = []                                                       # the cells deleted
+    assert not g.piece_checks(rows, prs, 2, "refresh", nocell)["pass_"]
+    moved = copy.deepcopy(good)
+    moved[1]["cells"] = [[1, 6]]                                                  # another chunk's cells
+    assert not g.piece_checks(rows, prs, 2, "refresh", moved)["pass_"]
+    top = copy.deepcopy(good)
+    top[1]["pieces"][0]["top_m_d"] = [top[1]["pieces"][0]["top_m_d"][0] + 1e-6]    # the forcing not the record's law
+    assert not g.piece_checks(rows, prs, 2, "refresh", top)["pass_"]
+    req = copy.deepcopy(good)
+    for pc in req[1]["pieces"]:                                                   # with the cap exported: the request zeroed with its drain
+        pc["request_m_d"], pc["drain_m_d"], pc["top_m_d"] = [0.0], [0.0], [pc["pos_m_d"][0]]
+    assert not g.piece_checks(rows, prs, 2, "refresh", req)["pass_"]
+
+
+@pytest.mark.skipif(not os.path.exists(os.path.expanduser("~/parflow-runs/w4b2g/W4b2g_summary.json")), reason="the W4b-2g archive")
+def test_G26b_the_archived_pieced_arms_pass_the_stronger_checks():
+    g = _g()
+    for a_ in ("R2", "G2", "R4", "G4"):
+        zz = np.load(os.path.join(g.OUT, a_, "coupled.npz"), allow_pickle=True)
+        r_ = g.piece_checks(json.loads(str(zz["rows"])), json.loads(str(zz["piece_rows"])), g.PIECES[a_], g.MODE[a_],
+                            json.loads(str(zz["m49_pieces"])))
+        assert r_["pass_"], (a_, r_["why"][:3])
+
+
+def test_G27_the_source_closure_includes_the_imported_test_helpers():
+    g = _g()
+    import re
+    tdir = os.path.join(g.REPO, "network", "tests")
+    want, todo = set(), [os.path.join(g.REPO, "network", t_) for t_ in g.TESTS]
+    while todo:                                                                    # an independent scan: the transitive local imports
+        f_ = todo.pop()
+        for nm in re.findall(r"^\s*(?:from|import)\s+(test_\w+)", open(f_).read(), flags=re.M):
+            p_ = os.path.realpath(os.path.join(tdir, nm + ".py"))
+            if os.path.isfile(p_) and p_ not in want:
+                want.add(p_)
+                todo.append(p_)
+    assert len(want) >= 6
+    assert want <= set(g.source_files())
