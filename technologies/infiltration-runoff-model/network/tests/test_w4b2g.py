@@ -511,7 +511,7 @@ def _m49_rec(W, d=0.5, cap=None, scale=1.0, pos=2.0):
     return dict(mode="refresh", m=2, scale=scale, cells=[[0, 6]], cap_m_d=(None if cap is None else [cap]), pieces=pcs)
 
 
-def _piece_rows(n, m=2):
+def _piece_rows_g26(n, m=2):
     rows = [dict(chunk=c, name=f"c{c:04d}", **{f_: 0.0 for f_ in _g().ADD}) for c in range(n)]
     prs = [dict(chunk=c, piece=i, name=f"c{c:04d}p{i}", **{f_: 0.0 for f_ in _g().ADD}) for c in range(n) for i in range(m)]
     return rows, prs
@@ -520,7 +520,7 @@ def _piece_rows(n, m=2):
 def test_G26_the_refresh_piece_checks_establish_the_law_not_only_its_bounds(monkeypatch):
     g = _g()
     monkeypatch.setattr(g.u, "native_name", lambda nm: dict(chunk=int(nm[1:5]), piece=int(nm.split("p")[1])) if "p" in nm else None)
-    rows, prs = _piece_rows(2)
+    rows, prs = _piece_rows_g26(2)
     good = [_m49_rec([0.4, 0.3]), _m49_rec([0.2, 0.25], cap=0.45)]
     assert g.piece_checks(rows, prs, 2, "refresh", good)["pass_"]
     zero = copy.deepcopy(good)
