@@ -252,13 +252,35 @@ def piece_checks(rows, piece_rows, m, mode, m49):
     if m49 is None or len(m49) != len(rows):
         why.append(f"{0 if m49 is None else len(m49)} per-piece records for {len(rows)} chunks")
     else:
+        cells0 = None
+        close = lambda a_, b_: abs(a_ - b_) <= 1e-12 * max(1.0, abs(a_), abs(b_)) + 1e-15     # noqa: E731
         for c, rec in enumerate(m49):
             if not rec or rec.get("mode") != mode or int(rec.get("m", -1)) != m or len(rec.get("pieces") or []) != m:
                 why.append(f"chunk {c}: the per-piece record is not {mode} with {m} pieces")
                 continue
             pcs = rec["pieces"]
-            ncell = len(rec.get("cells") or [])
+            cells = rec.get("cells") or []
+            ncell = len(cells)
+            if cells0 is None:
+                cells0 = cells
+            if not cells or cells != cells0:                      # Codex's landed review, finding 3: the same sump cells in every chunk
+                why.append(f"chunk {c}: the record's cells {cells[:2]!r} are empty or differ from chunk 0's")
+                continue
+            keys = ("W_start_m", "request_m_d", "drain_m_d", "spill_m_d", "pos_m_d", "top_m_d")
+            if any(len(pc.get(kk) or []) != ncell for pc in pcs for kk in keys):
+                why.append(f"chunk {c}: a per-piece array does not cover the record's {ncell} cells")
+                continue
+            sc = rec.get("scale")
+            cap = rec.get("cap_m_d")
             for n_ in range(ncell):
+                for q, pc in enumerate(pcs):                      # finding 3: the law, not only its bounds (both modes)
+                    dr, sp, rq, ps, tp = (pc[kk][n_] for kk in ("drain_m_d", "spill_m_d", "request_m_d", "pos_m_d", "top_m_d"))
+                    if not all(_finite(x) for x in (dr, sp, rq, ps, tp)) or not _finite(sc):
+                        why.append(f"chunk {c} piece {q}: a missing or nonfinite book")
+                    elif not close(dr, sc * rq) or not close(tp, ps - dr - sp):
+                        why.append(f"chunk {c} piece {q}: the drain {dr!r} is not scale x request or the top {tp!r} not pos - drain - spill")
+                    elif cap is not None and not (_finite(cap[n_]) and rq <= cap[n_] * (1 + 1e-12) + 1e-15):
+                        why.append(f"chunk {c} piece {q}: the request {rq!r} exceeds the exported cap {cap[n_]!r}")
                 if mode == "refresh":
                     for q, pc in enumerate(pcs):
                         W, dr, sp, rq, dd = pc["W_start_m"][n_], pc["drain_m_d"][n_], pc["spill_m_d"][n_], pc["request_m_d"][n_], pc["d"]
@@ -266,6 +288,8 @@ def piece_checks(rows, piece_rows, m, mode, m49):
                             why.append(f"chunk {c} piece {q}: a missing or nonfinite book")
                         elif (dr + sp) * dd > W * (1 + 1e-12) + 1e-15 or dr > rq * (1 + 1e-12) + 1e-15:
                             why.append(f"chunk {c} piece {q}: the withdrawal {(dr + sp) * dd!r} exceeds its starting pond {W!r} or its request")
+                        elif cap is not None and not close(rq, min(W / dd, cap[n_])):
+                            why.append(f"chunk {c} piece {q}: the request {rq!r} is not min(W / d, cap)")
                 else:
                     if any(pc["top_m_d"][n_] != pcs[0]["top_m_d"][n_] for pc in pcs):
                         why.append(f"chunk {c}: the restart mode's tops are not held at cell {n_}")
@@ -690,8 +714,27 @@ def source_files():
             if f_.startswith(root) and not f_.startswith(venv) and f_.endswith(".py"):
                 fs.add(f_)
     fs |= {os.path.realpath(os.path.join(REPO, "network", t_)) for t_ in TESTS}
+    fs |= set(_test_helpers())                                    # Codex's landed review, finding 5
     fs.add(os.path.realpath(os.path.join(REPO, PREREG)))
     return sorted(fs)
+
+
+def _test_helpers():
+    """The network/tests modules that the package's test files import, transitively (Codex's landed review, finding 5)."""
+    import ast
+    tdir = os.path.join(REPO, "network", "tests")
+    out, todo = set(), [os.path.join(REPO, "network", t_) for t_ in TESTS]
+    while todo:
+        tree = ast.parse(open(todo.pop()).read())
+        for node in ast.walk(tree):
+            names = ([a_.name for a_ in node.names] if isinstance(node, ast.Import)
+                     else ([node.module] if isinstance(node, ast.ImportFrom) and node.module else []))
+            for nm in names:
+                f_ = os.path.realpath(os.path.join(tdir, nm.split(".")[0] + ".py"))
+                if os.path.isfile(f_) and f_ not in out:
+                    out.add(f_)
+                    todo.append(f_)
+    return sorted(out)
 
 
 def comparator_files():
@@ -1147,7 +1190,7 @@ def pathway_pair(out, cfg, x, y_, ev, post=False):
                 Vc = d.views(A, D, R, c)["c"]
                 g_ = d.gates_arm(A, cfg, out, "same")
             if post:
-                g_ = z_post(g_, MODE[a_])                           # §8-2 (2)
+                g_ = z_post(g_, post_mode(a_))                      # §8-2 (2); finding 2
             Vc.update(M46=A["M46"], Zbase=dict(pass_=g_["pass_"], gates=g_["gates"], z4=g_["z4"], z5=g_["z5"]))
             arms[a_] = (Vc, g_)
         nm = f"L_{x}{y_}"
@@ -1280,6 +1323,11 @@ def part_g2(out, arm):
         return part_g(out, arm)
 
 
+def post_mode(arm):
+    """§8-2 (Codex's landed review, finding 2): Z4' applies to the pieced refresh arms only (G2, G4); G1 has one piece."""
+    return MODE[arm] if PIECES[arm] > 1 else "one piece"
+
+
 def z4_post(z4, mode):
     """§8-2 (2): a refresh arm's Z4 without its coarse drain-law clause; every other clause, and every other arm, as registered."""
     z4 = dict(z4 or {})
@@ -1323,7 +1371,7 @@ def evidence_g2(out, arm, cfg=None, P=None):
     P = P if P is not None else part_g2(out, arm)
     ev = evidence_g(out, arm, cfg, P=P)
     ev["Z_registered_pass"] = (ev.get("Z") or {}).get("pass_")
-    ev["Z"] = z_post(ev.get("Z"), MODE[arm])
+    ev["Z"] = z_post(ev.get("Z"), post_mode(arm))
     d4r = ev["d4"]
     items = dict(d4r.get("items") or {}, Z=ev["Z"]["pass_"])
     failing = [k_ for k_, ok in items.items() if not ok]
