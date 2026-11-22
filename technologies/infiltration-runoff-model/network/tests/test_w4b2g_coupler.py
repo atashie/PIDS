@@ -359,3 +359,80 @@ def test_C12_the_ladder_forwards_the_pieces_only_when_there_are_several(monkeypa
         assert seen["drain_pieces"] == m and seen["drain_mode"] == mode
     with pytest.raises(ValueError):
         w.run_coupled(cfg, "pad", 0.21, "/nonexistent", native_handoff="same", drain_pieces=2, drain_mode="refresh", host_restart_split=1)
+
+
+# ==== Codex's landed review (2026-11-22), findings 3 and 4: written before their code ======================================================
+@pytest.mark.parametrize("how", ["tag_equal", "tag_mode", "null_count", "null_mode", "null_under_m2"])
+def test_C13_the_checkpoint_table_at_one_piece_and_explicit_null_tags(r_c, how):
+    """§11-4: a one-piece run accepts a checkpoint tagged with its own drain_pieces (1) and mode; an explicit null tag is malformed."""
+    _c1, _n1, _h1, full, cks1 = _run(r_c, m=1, n_chunks=4)
+    _c2, _n2, _h2, _r2, cks2 = _run(r_c, m=2, n_chunks=2)
+    m = 1
+    if how == "tag_equal":
+        ck = dict(cks1[2], drain_pieces=1, drain_mode="refresh")
+    elif how == "tag_mode":
+        ck = dict(cks1[2], drain_pieces=1, drain_mode="restart")
+    elif how == "null_count":
+        ck = dict(cks1[2], drain_pieces=None)
+    elif how == "null_mode":
+        ck = dict(cks1[2], drain_mode=None)
+    else:
+        ck, m = dict(cks2[1], drain_mode=None), 2
+    c, net2, cfg, host = _chain("pad", "loam", 0.25, 0.21, host=_make(r_c, m=m), feedback=FB, archive_iterates=True,
+                                native_handoff="same", drain_pieces=m, drain_mode="refresh")
+    c.dt_h = DT
+    if how == "tag_equal":
+        res = c.run(t_end=4 * DT, rain=lambda t: 0.0, start=ck)
+        assert np.array_equal(res.V_seg, full.V_seg[2:]) and np.array_equal(res.seg_carry, full.seg_carry[2:])
+    else:
+        with pytest.raises(ValueError):
+            c.run(t_end=4 * DT, rain=lambda t: 0.0, start=ck)
+
+
+@pytest.mark.parametrize("m,mode", [(2, "refresh"), (4, "refresh"), (2, "restart")])
+def test_C14_the_record_exports_the_frozen_cap_and_each_refresh_pieces_read_back(r_c, m, mode):
+    """§10-3: the per-cell frozen coarse cap in both modes; in the refresh mode each piece's removed volume and capture, the request
+    equal to min(W / d_i, cap), and the pieces' captures summing to M47's booked capture per segment."""
+    c, net, host, res, cks = _run(r_c, m=m, mode=mode)
+    area = host.area
+    for r_ in [x for x in c.fb_iterates if x["retained"]]:
+        m49 = r_["m49"]
+        V0 = np.asarray(cks[r_["k"]]["V"], float)
+        caps = _cap_of(c, net, 2.0 * np.asarray(r_["V_mid_out"]) - V0, DT, area)
+        cap_seg = {cc: max(caps[s.sid], 0.0) for s in net.segments for cc in c.seg_sump.get(s.sid, [])}
+        assert len(m49["cap_m_d"]) == len(m49["cells"])
+        for n_, cc in enumerate(m49["cells"]):
+            want = cap_seg[tuple(cc)]
+            assert abs(m49["cap_m_d"][n_] - want) <= 1e-12 * max(1.0, want)
+        if mode == "restart":
+            assert all("capture_m3" not in pc for pc in m49["pieces"])        # the restart mode's read-back is the coarse one
+            continue
+        for pc in m49["pieces"]:
+            for n_ in range(len(m49["cells"])):
+                want = min(pc["W_start_m"][n_] / pc["d"], m49["cap_m_d"][n_])
+                assert abs(pc["request_m_d"][n_] - want) <= 1e-15 * max(1.0, want)
+                assert 0.0 <= pc["removed_m3"][n_] <= max(-pc["top_m_d"][n_], 0.0) * pc["d"] * area * (1 + 1e-12) + 1e-15
+                assert pc["capture_m3"][n_] >= 0.0
+        for k_, s in enumerate(net.segments):
+            idx = [n_ for n_, cc in enumerate(m49["cells"]) if tuple(cc) in set(c.seg_sump.get(s.sid, []))]
+            got = sum(pc["capture_m3"][n_] for pc in m49["pieces"] for n_ in idx)
+            assert abs(r_["m47"]["capture_m3"][k_] - got) <= 1e-15 * max(1.0, got)
+
+
+@pytest.mark.parametrize("bad", [2.5, True, "2"])
+def test_C15_the_ladder_refuses_a_non_integer_piece_count_before_any_conversion(monkeypatch, bad):
+    from test_w4b_extensions import _ladder
+    w = _ladder()
+    got = []
+
+    class Spy:
+        def __init__(self, *a, **kw):
+            got.append(kw)
+    monkeypatch.setattr(w, "Coupler", Spy)
+    cfg = w.box("pad", "loam", 0.25, sumps=True)
+    with pytest.raises(ValueError):
+        w.coupler_for(cfg, "pad", 0.21, host=None, native_handoff="same", drain_pieces=bad, drain_mode="refresh")
+    with pytest.raises(ValueError):
+        w.run_coupled(cfg, "pad", 0.21, "/nonexistent", native_handoff="same", drain_pieces=bad, drain_mode="refresh", host_restart_split=2)
+    w.coupler_for(cfg, "pad", 0.21, host=None, native_handoff="same", drain_pieces=np.int64(2), drain_mode="refresh")
+    assert not got[:-1] and got[-1]["drain_pieces"] == 2
