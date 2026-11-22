@@ -293,7 +293,9 @@ and G4 and G5 pass.
 
 **The tests after the fixes:** `test_w4b2g_coupler.py`, `test_w4b2g_host.py` and `test_w4b2d_coupler.py` 91 passed; `test_w4b2g.py` 40
 passed. The full suites: the cases suite 207 passed; I stopped the network suite at about 40 % (608 passed, none failed) because it
-ran on battery (below). The full network suite is to run again on AC.
+ran on battery (below). On Arik's "Wait for AC", the full network suite ran again on AC (15:39–18:10, the launch gated on the
+`pmset` line): 1,458 passed, 0 failed, 2 strict xfails (the 2 that B counts as skipped). That is B's 62 package tests and 1,375 network
+tests plus the 21 new ones.
 
 **My conduct error during the integration.** From 13:22 on 2026-11-22 the machine was on battery. After that I launched the Codex
 review (13:28; its `pmset` line read battery, and I did not stop), the coupler test runs (13:47–14:10, with no `pmset` read) and the
@@ -302,3 +304,5 @@ suite. Power does not change these test results or the review's content. No nati
 they ran on 2026-11-20 on AC. From now on, a launch is gated on the `pmset` line, not only preceded by it.
 
 The registered row stays "not read", and the post hoc row stays "read".
+
+**The integration is complete (2026-11-22).** Next: Arik's call on the next package (§11).
