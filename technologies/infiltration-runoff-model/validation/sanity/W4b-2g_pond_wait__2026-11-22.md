@@ -322,6 +322,13 @@ Arik chose "Adopt G2, return to V4/V8".
   - Q is a fixed cross-method comparator.
   - The registered row of this package is "not read"; the adoption rests on the post hoc row (§8-2).
 - **Built into the next driver:** the carry-forward list of §11.
-- **Next:** the approved order (2026-10-02) resumes: loam physics, then V4 and V8, then the sparse-vs-dense comparison. Its
-  registration comes first, as for every package.
+- **Next:** the approved climb (plan §12, 2026-10-02) resumes. Its loam physics registration is already done (W4b-1f, 2026-10-03).
+  What remains is V4 and V8 and, in parallel, the sparse-mode closure and W5's quarter-acre dense-vs-sparse comparison. Their
+  registration comes first, as for every package. *[Corrected 2026-11-22: I first wrote "loam physics, then V4 and V8, then the
+  sparse-vs-dense comparison", which misstates the approved order.]*
+- **The adopted configuration does not transfer directly.** It exists for the FO window only (K_fo's 80 forced chunks to 0.375 d,
+  loam, a dry start). V4 (the RC drywell boxes, clay and loam, dry and wet starts, 0.9–1.5 d) and V8 (the clay pad, 1.1 d) need
+  their own schedules under its rules. The drivers of W4b-2 and W5-i also conflict with it: M47 refuses on_limit "halve";
+  `final_checkpoint` refuses `top_cells`; M47 refuses the sparse `supply`. The open conditions from W4b-2n and W4b-2q stand: the
+  3 m hosts' books, convergence on dry loam, a qualified reference, and book tolerances set against the decision metric.
 
