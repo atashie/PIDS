@@ -1705,7 +1705,7 @@ class Coupler:
                   cap_bound=cap_bound, scale_index=si, drain_req_m3_per_d=float(sum(drain_req.values()) * area))
         if self.drain_pieces > 1:                                 # W4b-2g M49, the restart mode: the coarse drain held for every piece
             tops = {c: float(top[c]) for c in cells_all}
-            hs.update(mode="restart", scale=float(scales[si]),
+            hs.update(mode="restart", scale=float(scales[si]), cap=dict(cap_cell),     # Codex's landed review, finding 3: the cap exported
                       pieces=[dict(d=float(d), W=({c: float(P_before[c]) for c in cells_all} if i == 0 else {c: None for c in cells_all}),
                                    req=dict(drain_req), drain=dict(drain), spill=dict(spill), pos=dict(pos_s), top=tops)
                               for i, d in enumerate(host.piece_lengths(dt))])
@@ -1775,6 +1775,7 @@ class Coupler:
         return dict(top=last["field"], pos=last["pos"], drain=mean("drain"), spill=mean("spill"), extra=extra, P_before=P_before,
                     ret_total=ret_total, rejected=rejected, trips_accepted=trips_accepted, over_pond=over_pond, src=src, cap_bound=cap_bound,
                     scale_index=si, drain_req_m3_per_d=float(sum(mean("req").values()) * area), mode="refresh", scale=float(scales[si]),
+                    cap=dict(cap_cell),                                  # Codex's landed review, finding 3: the cap exported
                     pieces=[{kk: w_ for kk, w_ in rc.items() if kk != "field"} for rc in recs])
 
     def _readback(self, t, dt, hs, cells_all):
@@ -1909,6 +1910,9 @@ class Coupler:
                     raise RuntimeError(f"interface: piece {i}: negative capture {v!r} m^3 at {c}")
                 captured_tot[c] += ct
                 captured[c] += max(v, 0.0)
+                if check:                                         # Codex's landed review, finding 3: the booked read-back per piece
+                    rc.setdefault("removed", {})[c] = float(rem[c])
+                    rc.setdefault("capture", {})[c] = float(max(v, 0.0))
             spill_chunk += float(sum(rc["spill"][c] for c in cells_all)) * d * area
         return captured, captured_tot, spill_chunk
 
@@ -2009,9 +2013,12 @@ class Coupler:
             cl = list(cells_all)
             fv = lambda x: None if x is None else float(x)                     # noqa: E731
             rec["m49"] = dict(mode=hs["mode"], m=len(hs["pieces"]), scale=hs.get("scale"), cells=[[int(a_) for a_ in c] for c in cl],
+                              cap_m_d=([float(hs["cap"][c]) for c in cl] if hs.get("cap") is not None else None),   # Codex's landed review, finding 3
                               pieces=[dict(d=float(pc["d"]), W_start_m=[fv(pc["W"].get(c)) for c in cl], request_m_d=[float(pc["req"][c]) for c in cl],
                                            drain_m_d=[float(pc["drain"][c]) for c in cl], spill_m_d=[float(pc["spill"][c]) for c in cl],
-                                           pos_m_d=[float(pc["pos"][c]) for c in cl], top_m_d=[float(pc["top"][c]) for c in cl])
+                                           pos_m_d=[float(pc["pos"][c]) for c in cl], top_m_d=[float(pc["top"][c]) for c in cl],
+                                           **({} if "capture" not in pc else dict(removed_m3=[float(pc["removed"][c]) for c in cl],
+                                                                                  capture_m3=[float(pc["capture"][c]) for c in cl])))
                                       for pc in hs["pieces"]])
         if self.native_handoff == "same":                         # W4b-2d M47 (§10-3, §11-6): the capture part in m^3, apart (lag: no key)
             m = dict(self._m47_iter)
@@ -2094,9 +2101,14 @@ class Coupler:
             if V0 is not None:
                 raise ValueError("start= and V0= are exclusive")
             dp, dm = start.get("drain_pieces"), start.get("drain_mode")    # W4b-2g §11-4: the checkpoint table
+            if ("drain_pieces" in start and dp is None) or ("drain_mode" in start and dm is None):   # Codex's landed review, finding 4
+                raise ValueError("start: an explicit null drain_pieces / drain_mode tag is malformed (W4b-2g §11-4)")
             if self.drain_pieces == 1:
-                if dp is not None or dm is not None:
-                    raise ValueError(f"start: a checkpoint with drain_pieces={dp!r} / drain_mode={dm!r} is refused by a one-piece run")
+                legacy = "drain_pieces" not in start and "drain_mode" not in start
+                equal = (not isinstance(dp, bool) and isinstance(dp, (int, np.integer)) and int(dp) == 1 and dm == self.drain_mode)
+                if not (legacy or equal):
+                    raise ValueError(f"start: a checkpoint with drain_pieces={dp!r} / drain_mode={dm!r} is refused by a one-piece run "
+                                     f"with drain_mode={self.drain_mode!r}")
             elif isinstance(dp, bool) or not isinstance(dp, (int, np.integer)) or int(dp) != self.drain_pieces or dm != self.drain_mode:
                 raise ValueError(f"start: a checkpoint with drain_pieces={dp!r} / drain_mode={dm!r} is refused by a run with "
                                  f"drain_pieces={self.drain_pieces} / drain_mode={self.drain_mode!r}")

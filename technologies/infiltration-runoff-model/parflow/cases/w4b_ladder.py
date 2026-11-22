@@ -1128,8 +1128,15 @@ def coupler_for(cfg, kind, S_drain, host, far="ring", r_out=R_OUT, refine=1.0, e
                 network_record=network_record,                            # W4b-2j M43 (False = no record)
                 **({} if substeps is None else dict(substeps=int(substeps))),   # W4b-2i M42 (None = the default 20)
                 **({} if native_handoff == "lag" else dict(native_handoff=native_handoff)),   # W4b-2d M47 ("lag" = the recorded runs)
-                **({} if int(drain_pieces) == 1 else dict(drain_pieces=int(drain_pieces), drain_mode=drain_mode)))   # W4b-2g M49
+                **({} if _pieces(drain_pieces) == 1 else dict(drain_pieces=_pieces(drain_pieces), drain_mode=drain_mode)))   # W4b-2g M49
     return c, net, info, rain, dd
+
+
+def _pieces(drain_pieces):
+    """W4b-2g M49 (Codex's landed review, finding 4): the piece count checked as an integer before any conversion."""
+    if isinstance(drain_pieces, bool) or not isinstance(drain_pieces, (int, np.integer)):
+        raise ValueError(f"drain_pieces must be an integer 1, 2 or 4, not {drain_pieces!r} (W4b-2g M49)")
+    return int(drain_pieces)
 
 
 def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, entry_gate=True, log=None, mapping="band",
@@ -1178,7 +1185,7 @@ def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, ent
         raise ValueError(f"network_substeps must be None or an integer >= 1, not {network_substeps!r}")
     if isinstance(host_restart_split, bool) or host_restart_split not in (1, 2, 4):
         raise ValueError(f"host_restart_split must be 1, 2 or 4, not {host_restart_split!r}")
-    if int(drain_pieces) > 1 and int(drain_pieces) != int(host_restart_split):
+    if _pieces(drain_pieces) > 1 and int(drain_pieces) != int(host_restart_split):
         raise ValueError(f"drain_pieces={drain_pieces!r} needs host_restart_split={drain_pieces!r} (W4b-2g M49), not {host_restart_split!r}")
     if chunk_controls is not None and schedule is None:
         raise ValueError("chunk_controls (W4b-2u M44) needs schedule=")
