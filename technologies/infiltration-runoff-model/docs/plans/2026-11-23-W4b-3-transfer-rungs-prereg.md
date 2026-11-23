@@ -14,7 +14,7 @@ is V4 / V8 and, in parallel, the sparse-mode closure and W5's quarter-acre dense
 - W4b-2g (record above): the adopted configuration and its known limits; record §11's carry-forward list.
 - The W4b prereg (`docs/plans/2026-09-28-W4b-coupled-ladder-prereg.md`) §4: the V8 and V4 criteria and predictions.
 
-**Status:** DRAFT FOR REVIEW when committed. The order: this registration, a Codex prereg review, the amendments, Arik's call, the
+**Status:** DRAFT FOR REVIEW when committed (`1d84cb1`). **Amended 2026-11-23** on Codex's prereg review (§11; "Amend before building"); where §11 and the text above differ, §11 governs. The order: this registration, a Codex prereg review, the amendments, Arik's call, the
 build (tests first), stage A, stage A's reading, stage B (only where §4 allows it), the readings, the record, Codex's landed review,
 Arik's call.
 
@@ -340,3 +340,166 @@ Stage A's total is about 7 h of runs plus A-R's 10 h at most. Stage B's is about
 ## 10. Deviations
 
 None before the Codex prereg review.
+
+## 11. Amendments before the build (Codex's prereg review, 2026-11-23)
+
+The review is `validation/sanity/W4b-3_prereg_critical_review__2026-11-23.md` (untracked; sha256 4d55491b...): "Amend before building",
+13 findings (seven P1). It verified G2's settings, C_id's provenance, W4b-2's readings and costs, the code blockers and the reference
+decks. Where §11 and the text above differ, §11 governs.
+
+### 11-1 G2r as an executable configuration (finding 1)
+
+- **The chunk rule, exactly as the ladder runs it:** the nominal chunk 5 min raining and 30 min dry, × refine; the adaptive cap with
+  `adaptive_ratio` = 0.3 × refine (the ladder scales both); q_max extrapolated as the coupler does; the 1e-4 d adaptive floor;
+  rounding to the host's base unit; the `min_chunk_frac` 0.5 remainder split; snapping to every rain switch and reading time; the
+  recursive integer-unit piece lengths (`piece_lengths`). The build reads each of these from the code and cites it (§8-1).
+- **The carried-step algorithm, not a history:** G2's `carries` array is an observed history. G2r uses the host's M41′ algorithm as
+  implemented, including the piece-to-piece carry, the retries and the restoration. The build cites the code.
+- **Every inherited setting is listed in the driver's arm record:** `profile="discrete"`, `mapping="layers"`, `capacity_law="axial"`,
+  `min_chunk_frac` 0.5, the lumped contact with M32, M34 and M36, the feedback dictionary, the host tolerance factor 0.001, the inner
+  fractions, `substep_record`, `network_record`, `checkpoints` and `final_checkpoint`, `stop_flagged` 3.
+- **`elevation` follows the construction (W4b-2 §2.1):** True on the terrain-following hosts (the pad, FO) and False on RC, where the
+  M9 face rule's jumps are zero by construction. "Every other setting is G2's" in §2.1 does not override this.
+
+### 11-2 A0 split into an exact identity and an endpoint comparison (findings 2, 3)
+
+- **A0a, the controls' identity on the archived schedule:** G2r's controls and carried-step algorithm, run with `schedule=` C_id's 80
+  chunks. It must equal G2 bit for bit: results, iterates, checkpoints and the native evidence (W4b-2g's I0 parts, with G2 as the
+  reference). This separates the controls' form from the schedule rule. (W4b-2u: C_id, in the M44 form, equalled H32′, in the M41′
+  form, on the same schedule.)
+- **A0b, the adaptive rule on the FO window:** G2r on the adaptive rule, the FO window's storm and reading times, to t_b. It is
+  compared with G2 at the eight registered endpoints only. These are chunk boundaries in both runs, so no interpolation is needed.
+  - The reader is W4b-2v's own-schedule arm reader (`arm_read`, `arm_acceptance`), with A5′ (carry-aware) and the M2 meter. The
+    population is W4b-2u E's 1,640 comparable OBS keys, frozen, with their budgets b (W4b-2q's τ / 9). The constants are exact:
+    G2 − D160's OBS maximum **2.606604330443991 b** and count above b **109**.
+  - **A0b passes when** both hold: (i) the departure, max |A0b − G2| / b ≤ 2.606604330443991, with at most 109 items above b; and
+    (ii) no deterioration, max |A0b − D160| / b ≤ 2.606604330443991, with at most 109 items above b. Clause (ii) closes the
+    triangle-inequality gap that the review found.
+  - The dense kinds are not read on A0b: their reader needs the fixed parent/sample structure (`w4b2u.py:889`, `:956`). They are
+    reported as "not read (schedule-bound reader)".
+  - A pass is **FO-window continuity evidence**. It is not evidence that G2r stands for G2 on other storms; that evidence is the
+    other arms'.
+- **P1 is corrected:** the schedules differ at more than the two halvings. The review's RD-SCHEDULE finds three different proposed
+  lengths at G2's archived states: chunks 62 and 68 (0.001736 → 0.003472 d) and chunk 73 (0.004066 → 0.004189 d), the dry-out.
+  After the first difference, more differences can follow. **The new P1:** A0a passes (bit for bit), and A0b passes.
+
+### 11-3 Conservation, numerical sensitivity and representation, kept apart (finding 4)
+
+- **The books at the decision times:** |resid_ss| over each decision window ≤ the rung's tolerance. For V8 the windows are (0, 0.5)
+  and (0.5, 1.0) d (CQ), the state at 0.5 d (S_eq), and (0, 1.1) d. For V4 the window is (0, 0.9) d. The tolerances are exact:
+  V8 0.0070 × 0.49450 / 10 = 3.4615e-4 m³; V4 (0.05 × 3.3921 − 0.0361) / 10 = 1.33505e-2 m³.
+- **Joint allowances:** a criterion that combines runs (V4's) needs the sum of their |resid_ss| ≤ the tolerance.
+- **The numerical sensitivity:** L1 against L2 on each criterion's quantity. W4b-2's rule stays: a criterion whose pass or fail
+  differs between the levels is "chunk-sensitive" and fails. **New:** when the levels agree but |L1 − L2| is more than one third of
+  the criterion's margin at L1, the reading is "numerically unresolved".
+- **"A miss is a representation finding"** holds only when the run's gates, the books at the decision times and the sensitivity all
+  pass. Otherwise a miss is "numerically unresolved" or "not readable".
+- **Event budgets are reported** beside the end readings: for each storm, gap and recession window, the rain, runoff, exchange,
+  network storage, outflow and host storage change.
+- These are conservation and sensitivity tolerances, not bounds on the observables' errors (the review's W4b-2 counterexample:
+  FO deficits of 150.7–202.2 L beside residuals of 3.7–21.1 L).
+
+### 11-4 The construction gates restored and completed (finding 5)
+
+- **G-M26:** C_top as built equals W4b-2 §2.2 and §2.4's values to 1e-6 m³, and Σ V_max = S_eff to 1e-9, for every construction and
+  antecedent state run.
+- **G-M5:** W4b-2's B6 and B7 tests pass. The drywell's geometry, backing-up, contact, placement, conservation and host-seal checks
+  are kept, beside T5.
+- **C_sub, exactly** (`network/pids_network/exchange/closure.py:29`): E = Σ |e_chunk,part| over the complete part inventory (every
+  segment's sub-models and all 43 drywell slices), with E ≤ 1e-6 m³ + 1e-8 G once per run. A missing part fails.
+- **Every gate** requires finite values, complete records and full time coverage. A missing value fails.
+- **The matched control's host** is checked too: its books, its completeness and its schedule identity.
+- **S5's exchange gap** uses the existing numerator and denominator (W4b's definitions). A zero cumulative exchange with a zero gap
+  passes; a nonfinite value fails. The gross exchanges and the gap per decision window are reported beside the cumulative ratio.
+
+### 11-5 The M47 / M49 audit on each constructed network, and the meters (finding 6)
+
+- **The audit is bound to the construction:** the segment IDs, sump-cell ownership, links, sub-model parts and drywell geometry come
+  from the constructed network, not from fixed counts. Archived networks: V8 open and RC have 21 segments and 20 links; V8 blocked and
+  FO have 19 and 18 (the review's RD-NETWORK).
+- **M47's full contract:** the recurrence, the clipped residual, the debt, the final carry, the ledger's pending, nonnegative
+  delivery and the network inflow reconciliation. The drywell (no sump cells, zero native capture) has its junction transfers and its
+  wall exchange accounted separately.
+- **M49 on new runs:** the exported cap and per-piece read-back are required (`d060468`); the refresh law is exact (request =
+  min(W / d_i, cap)); the piece captures reconcile to each segment's booked capture; the host's removal is within each piece's
+  request. The cell inventory is checked against the constructed sump cells. Archived G2 (no exported cap) is read on a labelled
+  legacy path.
+- **The meters:** an M2 meter stage (W4b-2u §8-7's replay, the pieces aggregated) runs for A0b and A4, the FO networks its reader
+  supports. On them: the metered sink equals the booked capture per chunk (|cap + src_R| ≤ 1e-12 m³), and **the per-cell, per-step
+  sump balance** is read from the meter's per-step terms (`cls_src_R` against `cls_infil`, per row and step). On V8 and RC the meter
+  reader is fixed to the FO network: the meter link and the balance report read "not available (FO-fixed meter)", a stated limit.
+  The meters' deadlines are 30 min each.
+
+### 11-6 A-R as chained reruns with identified baselines (findings 7, 8)
+
+- **The decks:** the ten references are 24 phase decks under `~/parflow-runs/trench_v1/runs/`: four phases for each V8 reference and
+  two for each V4 reference, 14 of them restart-dependent. All use ResidualTol 1e-6 (the review's RD-REF-DECKS). A-R runs them at
+  **1e-7**.
+- **The chain:** each tightened phase starts from its tightened predecessor's output. T8 separates the unchanged deck settings from the
+  restart contents that must change. The driver binds the phase order, the decks, the input hashes, the executable, the meters, and a
+  complete-run requirement per chain.
+- **The baselines:** first, each reference meter on the archived local output must reproduce the local series. For example, RC loam
+  dry is 3.4291109 m³ locally against the July constant 3.4282 m³. Then the tightened chain is compared with the local archive. The
+  registered targets (§0.2's constants) are unchanged for the criteria.
+- **The rule:** §3.4's one-third margins, with unrounded margins. Also, the complete tightened tuples are evaluated against the
+  criteria.
+- **The claim is limited:** one tolerance pair shows sensitivity to that perturbation, not convergence. A-R does not test the native
+  time step, V8's CQ integration and output cadence (dumps every 0.015 d in storms and 0.01 d in the gap and recession), the sampling
+  of the blocked vessel's maximum, the spatial resolution or the geometry.
+- **The storage convention:** the reference R is a θ integral. The represented R includes specific storage, which is reported
+  separately.
+
+### 11-7 The screen arms and the proceed rule (finding 9)
+
+- A1–A4 are **selected screens**: the pad, the drywell on both soils, and the dry-loam FO case. They are not evidence that blocked V8,
+  the wet starts or clay FO are easier. S1–S5 on every stage B run protect those cases.
+- **The proceed rule is whole-rung:** one failed screen arm or one reference that does not stand blocks the whole rung at SA ("not
+  run (screen)" or "not run (reference)"). §3.4's "no target" wording is withdrawn for stage B.
+- **Reusing A1–A4 as stage B's L1 runs** holds only while their construction, controls, meters and gates remain applicable. Any
+  amendment after SA states whether they remain admissible, and why.
+
+### 11-8 Stopping, outcomes and the predictions' scoring (finding 10)
+
+- `stop_flagged` 3 is **three flagged chunks in a row** (`coupler.stop_rule`). S2 still fails on the first flag.
+- **Outcome categories:** criterion pass; criterion fail (a representation finding, §11-3); chunk-sensitive; numerically
+  unresolved; construction failure (not readable); not run (screen); not run (reference); not attempted.
+- **P4's first wetting:** the chunks before the reference's t_fill, that is V8 0.075 d and RC clay dry 0.27 d (W4b-2 §0.2, §0.3).
+- **P3's cost:** the coupled run's wall per chunk, without its matched control.
+- **P7 and P8** are "unscored" when their rung does not reach stage B or a prerequisite reading is unreadable.
+- **The screen sequence:** each A arm runs whatever the earlier arms read. A screen failure is a reading, not a stage failure. A
+  stage failure (a crash, a refusal, a binding failure) stops the sequence and needs Arik's call.
+
+### 11-9 The build and the binding (finding 11)
+
+- **Added to §6:** the endpoint reader for A0b (11-2); the M2 meter stages (11-5); the restored gates (11-4); and the failure modes
+  above.
+- **T4:** W4b-2's V8 directories hold no checkpoints (the review's RD-CHECKPOINT). T4's evidence is the mock comparison, plus a native
+  self-check on A1: the end value from the final checkpoint equals the one from the run's end fields.
+- **T9:** the pre-M49 goldens are the fingerprints in `test_w4b2c.py`, `test_w4b2t.py` and `test_w4b2w.py`, recorded before M49's
+  commit `47be373`, together with W4b-2g's I0 (G1 = D80 bit for bit, checkpoints included). T9 cites them and runs them.
+- **The binding:** the manifest adds the executable, its libraries and the configuration identities. The source closure is hashed
+  before the build suites and verified after them, and the manifest is verified at every stage's entry and exit. After SA, a stage-B
+  binding (B2) re-hashes the closure and binds the admitted A runs by their digests.
+- **Carried forward and mandatory:** the carry-aware delivered and captured readers (A5′, and Z9's P family if Z9 is used); the
+  piece-meter link (11-5).
+
+### 11-10 Resources (finding 12)
+
+- **Deadlines** cover the coupled run and its matched control together. The meter stages and the reference chains have their own.
+  A hard deadline is the parent's process-group termination with a termination record (W4b-2g's launch mechanism), not
+  `wall_cap_s`.
+- **Stage A's allowance:** at most 30 h of native runs, references included. That is the sum of: A0a 75 min, A0b 75 min, A4 3 h,
+  A2 6 h, A3 6 h, A1 2 h, and the ten reference chains at 3 h each. The deadlines' sum is about 49.5 h, so the allowance, not a single
+  deadline, is the limit. A launch's deadline is min(its cap, the allowance left).
+- **Stage B's estimate:** about 34 h for the new runs before their controls (the review's arithmetic), with a 50 h allowance.
+- **The run lock and the disk thresholds** (50 GB at a launch, 20 GB stop) are restored from W4b-2g. "One native run at a time" is
+  enforced by the lock.
+- The AC gate's evidence (the `pmset` line) is recorded for every launch.
+
+### 11-11 §0's shorthand corrected (finding 13)
+
+- "Within 0.5 % of D80's distance" is the median residual-distance ratio ρ: 0.52 % on OBS (G2 − D160) and 1.27–1.50 % across the
+  dense kinds. The signed progress s is a different statistic.
+- The executable thresholds use the exact maxima (11-2). The prose keeps the rounded values.
+- The old relative closure clause failed on the channel and FO cases too, not only on the empty drywell (W4b-2n A: 11 runs).
+- §0.2's V4 constants are the July record's; the local W0 reference outputs differ slightly (11-6).
