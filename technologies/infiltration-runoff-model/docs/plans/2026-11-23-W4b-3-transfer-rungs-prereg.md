@@ -14,7 +14,7 @@ is V4 / V8 and, in parallel, the sparse-mode closure and W5's quarter-acre dense
 - W4b-2g (record above): the adopted configuration and its known limits; record §11's carry-forward list.
 - The W4b prereg (`docs/plans/2026-09-28-W4b-coupled-ladder-prereg.md`) §4: the V8 and V4 criteria and predictions.
 
-**Status:** DRAFT FOR REVIEW when committed (`1d84cb1`). **Amended 2026-11-23** on Codex's prereg review (§11; "Amend before building"); where §11 and the text above differ, §11 governs. The order: this registration, a Codex prereg review, the amendments, Arik's call, the
+**Status:** DRAFT FOR REVIEW when committed (`1d84cb1`). **Amended 2026-11-23** on Codex's prereg review (§11; "Amend before building"); where §11 and the text above differ, §11 governs. **Amended again 2026-11-23** on Codex's second prereg review (§12; "Amend again before building"); where §12 and §11 differ, §12 governs. The order: this registration, a Codex prereg review, the amendments, Arik's call, the
 build (tests first), stage A, stage A's reading, stage B (only where §4 allows it), the readings, the record, Codex's landed review,
 Arik's call.
 
@@ -503,3 +503,106 @@ decks. Where §11 and the text above differ, §11 governs.
 - The executable thresholds use the exact maxima (11-2). The prose keeps the rounded values.
 - The old relative closure clause failed on the channel and FO cases too, not only on the empty drywell (W4b-2n A: 11 runs).
 - §0.2's V4 constants are the July record's; the local W0 reference outputs differ slightly (11-6).
+
+## 12. Amendments before the build (Codex's second prereg review, 2026-11-23)
+
+The review is `validation/sanity/W4b-3_prereg_critical_review2__2026-11-23.md` (untracked; sha256 ca024609...): "Amend again before
+building". Six findings resolved, seven partly. It verified, read only: all 639 of G2's native decks pass the deck audit; W4b-2v's
+own-schedule readers read an 80-chunk M47/M49 archive and a 160-chunk one; the frozen OBS constants reproduce exactly (2.606604330443991
+b at depth row 8, t = 0.29165 d; 109 items above b); the 24 reference decks and 14 restart dependencies are present. Where §12 and
+§11 differ, §12 governs.
+
+### 12-1 A0a's identity on a frozen common schema, with its meter (review 2)
+
+- **The compared schema** is frozen in the driver before A0a runs: the results arrays (V_seg, seg_capture, seg_delivered, seg_carry,
+  the ledger, the host rows and the piece rows), the iterates' scientific fields, the checkpoints' scientific state, and the native
+  decks and logs. Three groups are excluded by design: the `m44_*` arrays (M41′ has none), and the M49 exports added after G2
+  (`cap_m_d`, `removed_m3`, `capture_m3`). Every other field must be equal bit for bit.
+- **Verified independently on A0a:** the new exports (the cap equal to the coarse cap recomputed from the chunk's state; the per-piece
+  read-back reconciling to the booked capture) and the realized controls (the deck audit: host caps rnd(chunk / 32), radial 1/128, 40
+  network steps).
+- **A0a's meter:** an M2 meter, compared with G2's M2 meter under W4b-2g §11-3's normalization (the `no_solve` field exempt; zero
+  conversions).
+- A0a is the regression test for changing the controls' form. It is not a transfer test.
+
+### 12-2 G-M26 for RC (review 5)
+
+On RC, M26's capacity check is three equations: the channel's Σ V_max = S_eff (the channel's), the drywell's V_max = S_dw, and the
+network total = S_eff + S_dw, each to 1e-9 m³ (W4b-2's V4 gate, `w4b2.py:554`). On the pad and FO, Σ V_max = S_eff as before.
+
+### 12-3 The meters, narrowed and completed (review 6)
+
+- **The report is "sink against infiltration", labelled as such.** It is not a cell balance. Per region-row (five cells, one top cell)
+  and per step: `cls_src_R` against `cls_infil`. The build proves the source-to-sump mapping first: the native source field is nonzero
+  only on the sump top cells. The full cell balance (storage, specific storage, pond change, rain, lateral and boundary transfers) is
+  not claimed.
+- **An M2 meter runs for every FO run:** A0a, A0b, A4 and every stage B FO run. On each one, the independent link is required **per
+  piece and per row** (one sump cell per row on FO): the piece's booked capture plus its metered source is within 1e-12 m³, for every
+  piece and row (complete coverage; a missing piece or row fails). The chunk-level identity is reported beside it.
+- **On V8 and RC** the meter reader is fixed to the FO network. The piece audit there is the coupler's own exported read-back only.
+  The interpretation is narrowed to match: the piece law on V8 and RC is checked against the coupler's books, not against an
+  independent meter.
+- The build verifies the M2 meter on a run of another chunk count before stage A (W4b-2v's 160-chunk S1 was metered).
+
+### 12-4 The numerical-sensitivity rule, exactly (review 4)
+
+For each criterion: a scalar q, a pass predicate, and a nonnegative distance d(q) to the decision boundary:
+
+| criterion | q | passes when | d(q) |
+|---|---|---|---|
+| V8 open ratio | CQ_2 / CQ_1 | 1.07 ≤ q ≤ 1.37 | distance from q to the nearer of 1.07 and 1.37 |
+| V8 open vessel | S_eq(0.50) | q ≥ 0.98 | \|q − 0.98\| |
+| V8 blocked | the storm-2 gain | q ≤ 0.05 | \|q − 0.05\| |
+| V4 RC > FO (each of four) | R_RC − R_FO | q > 0 | \|q\| |
+| V4 clay | R_RC,dry − R_RC,wet | q > 0 | \|q\| |
+| V4 loam | \|R_dry − R_wet\| / R_wet (RC) | q < 0.05 | \|q − 0.05\| |
+
+A denominator (CQ_1, R_wet) that is not finite and positive makes the criterion "not readable". With q1 and q2 at L1 and L2:
+
+1. **Not readable:** a contributing run fails S1–S5 or the decision-window books (11-3). This has precedence over everything below.
+2. **Chunk-sensitive (fails):** the pass predicate differs between L1 and L2.
+3. **Numerically unresolved:** the predicate agrees, but |q1 − q2| > min(d(q1), d(q2)) / 3. When d = 0, any nonzero |q1 − q2| is
+   unresolved.
+4. **Pass or fail:** otherwise. A fail is a "representation finding (screened)". It survived the conservation and the L1 / L2 checks.
+   It does not separate representation error from the reference's own, spatial or shared numerical errors.
+
+**The books at the gain's maximum:** for V8 blocked, the books over (0, t_max) are also within the tolerance, where t_max is the
+sampled time of max V_tot[0, 0.50].
+
+### 12-5 T9, the checkpoint regression (review 11)
+
+T9 is a new test. The mock one-piece M47 run's checkpoint contents (every key; arrays exact) must equal an immutable fixture generated by
+the coupler at `47be373^` (the commit before M49). The build generates the fixture once from a temporary copy of that revision,
+records the generation command and the fixture's sha256, and commits the fixture before the test runs against the current code. The
+inherited `_coupler_fp` goldens (results and iterates) and W4b-2g's historical I0 stay as separate evidence.
+
+### 12-6 The decision table (review 10)
+
+- **Precedence** of a criterion's outcome: 12-4's order. A rung's outcome is "not run (screen)", "not run (reference)" or "not run
+  (allowance)" when SA blocks it.
+- **A deadline termination** is a completed negative screen reading (S1 fails), recorded as terminated. **Allowance exhaustion**
+  before a launch is "not attempted (allowance)", recorded. **A stage crash** (an exception, a refusal, a binding failure) stops the
+  sequence; Arik's call.
+- **The predictions:**
+
+  | | hit | miss | unscored |
+  |---|---|---|---|
+  | P1 | A0a and A0b pass | either is read and fails | either is not attempted or crashed |
+  | P2 | A4 passes S1–S5 with no flag | A4 is read and fails S1–S5 (a termination included) | A4 not attempted or crashed |
+  | P3 | A2 passes S1–S5 and its coupled wall ≤ 40 s per chunk | A2 is read and fails either | A2 not attempted or crashed |
+  | P4 | A1 and A3 each flag a chunk that starts before t_fill (V8 0.075 d; RC clay dry 0.27 d; a chunk straddling t_fill counts) | both are read and either has no such flag | either not attempted or crashed |
+  | P5 | all eight V4 references stand | one is read and does not stand | a chain incomplete |
+  | P6 | both V8 references stand | one is read and does not stand | a chain incomplete |
+  | P7 | V8 readable at both levels: the ratio passes and S_eq fails at both | readable and otherwise (chunk-sensitive included) | V8 not run, not readable, or numerically unresolved |
+  | P8 | all three V4 criteria pass at both levels | readable and any fails (chunk-sensitive included) | V4 not run, not readable, or numerically unresolved |
+
+### 12-7 The meters, the allowances and the order (review 12)
+
+- **The M2 replays are outside the native allowances.** Each has its own deadline (30 min at L1, 60 min at L2) and is reported. About
+  11 FO meters in all (A0a, A0b, A4, three B FO runs at L1 and four at L2): at most about 9 h of meter deadlines.
+- **The reference chains' order:** the two V8 chains first (the cheaper complete rung), then the eight V4 chains (RC loam dry, RC loam
+  wet, RC clay dry, RC clay wet, FO loam dry, FO loam wet, FO clay dry, FO clay wet).
+- **§11-10's "That is the sum of" is corrected:** the deadlines sum to about 49.5 h. The 30 h allowance is a separate cumulative cap,
+  which can leave later chains unattempted.
+- **The package total:** B with its suites (about 2.5 h, as W4b-2g's B), stage A within 30 h of native runs plus its meters, B2 (about
+  20 min), stage B within 50 h of native runs plus its meters.
