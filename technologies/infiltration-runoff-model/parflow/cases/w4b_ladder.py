@@ -1365,15 +1365,22 @@ def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, ent
     return out, res, host
 
 
-def control_host(cfg_featureless, wd, ic=None, host_tol_factor=1.0):
-    """The featureless control's host (W4b-2n M29 (e): at the coupled run's host tolerance factor; 1.0 = the registered deck)."""
-    return ph.ParFlowHost(cfg_featureless, wd, ic=(("hydrostatic", Z_WT) if ic is None else ic), tol_factor=host_tol_factor)
+def control_host(cfg_featureless, wd, ic=None, host_tol_factor=1.0, max_step_frac=None, restart_split=1):
+    """The featureless control's host (W4b-2n M29 (e): at the coupled run's host tolerance factor; 1.0 = the registered deck).
+    W4b-3 §2.2: the coupled run's host step cap (M41') and restart split (M45 / M49's pieces); off, no keyword (bit-identical)."""
+    if isinstance(restart_split, bool) or restart_split not in (1, 2, 4):
+        raise ValueError(f"restart_split must be 1, 2 or 4, not {restart_split!r}")
+    return ph.ParFlowHost(cfg_featureless, wd, ic=(("hydrostatic", Z_WT) if ic is None else ic), tol_factor=host_tol_factor,
+                          **({} if max_step_frac is None else dict(max_step_frac=max_step_frac)),
+                          **({} if restart_split == 1 else dict(restart_split=int(restart_split))))
 
 
-def run_control(cfg_featureless, kind, wd, times, log=None, ic=None, rain_schedule=None, host_tol_factor=1.0):
+def run_control(cfg_featureless, kind, wd, times, log=None, ic=None, rain_schedule=None, host_tol_factor=1.0, host_max_step_frac=None,
+                host_restart_split=1):
     """The matched featureless control: the same host without the sump line, replaying the coupled run's chunks (W4b-2 B1:
-    under `rain_schedule` when given)."""
-    host = control_host(cfg_featureless, wd, ic=ic, host_tol_factor=host_tol_factor)
+    under `rain_schedule` when given). W4b-3 §2.2: with the coupled run's host step cap and restart split."""
+    host = control_host(cfg_featureless, wd, ic=ic, host_tol_factor=host_tol_factor, max_step_frac=host_max_step_frac,
+                        restart_split=host_restart_split)
     t0 = time.perf_counter()
     rows = ph.drive_schedule(host, times, rain_of if rain_schedule is None else rain_fn(rain_schedule))
     wall = time.perf_counter() - t0
@@ -1400,7 +1407,8 @@ def pair(out, tag, cfg, kind, S_drain, log, control=True, ic_of=None, **kw):
         return dict(coupled=cpl)
     cfg_ctl = box(kind, cfg.soil, cfg.dx, sumps=False, liner=True, skin=(cfg.thick[0] < 0.01))
     ctl = run_control(cfg_ctl, kind, fresh(os.path.join(out, tag + "_ctl")), res.times, log=log, ic=(ic_of(cfg_ctl) if ic_of else None),
-                      rain_schedule=kw.get("rain_schedule"), host_tol_factor=kw.get("host_tol_factor", 1.0))
+                      rain_schedule=kw.get("rain_schedule"), host_tol_factor=kw.get("host_tol_factor", 1.0),
+                      host_max_step_frac=kw.get("host_max_step_frac"), host_restart_split=kw.get("host_restart_split", 1))   # W4b-3 §2.2
     d = dict(coupled=cpl, control=ctl)
     if kind in ("pad", "pad_open"):
         d["dQ_gap_m3"] = ctl["gap_m3"] - cpl["gap_m3"]
