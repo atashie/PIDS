@@ -307,3 +307,58 @@ def _r_c():
         for j_ in rows:
             r[j_] = 2.0 / max(float(g_[k_]), 1e-9)
     return r
+
+
+# ==== T4: V8's top storage from the chunk-boundary checkpoints (§2.3, §11-9) ==================================================================
+def _ck_run(r_c, tmp_path, n_chunks=4):
+    """A two-piece M47/M49 mock run with run_coupled's checkpoint writer (c<row>.npz, the state at the start of row `row`; M39's end state
+    last) beside the top_cells hook's samples (chunk starts, then the end state)."""
+    from test_w4b1d_stability import _chain
+    from test_w4b2g_coupler import PiecedHost, Q_ON, FB, DT
+    b = _b3()
+    mk = lambda cfg: PiecedHost(cfg, 0.25, r_c=r_c, kernel_cols=(5, 6, 7), ring_cols=(4, 8), q_on=Q_ON, m=2)   # noqa: E731
+    c, net, cfg, host = _chain("pad", "loam", 0.25, 0.21, host=mk, feedback=FB, archive_iterates=True, native_handoff="same",
+                               drain_pieces=2, drain_mode="refresh")
+    c.dt_h = DT
+    cells = tuple(b.w2.v8_top_cells("open")) + tuple((j_, 4) for j_ in range(6))      # the ring cells respond on the mock
+    ckdir = tmp_path / "checkpoints"
+    ckdir.mkdir()
+    hook = []
+
+    def on_start(k_, ck):
+        np.savez(str(ckdir / f"c{k_ + 1:04d}.npz"), ck=np.array(ck, dtype=object))
+        hook.append((float(ck["t"]), b.w.top_storage(cfg, ck["host"]["press"], ck["host"].get("satur"), cells)))
+    res = c.run(t_end=n_chunks * DT, rain=lambda t: 0.0, on_chunk_start=on_start, final_checkpoint=True)
+    np.savez(str(tmp_path / "coupled.npz"), times=np.asarray(res.times), press=host.press)
+    return b, cfg, cells, res, hook, host
+
+
+def test_T4a_the_checkpoint_series_equals_the_hooks_samples_with_the_end_once(r_c, tmp_path):
+    b, cfg, cells, res, hook, host = _ck_run(r_c, tmp_path)
+    got = b.top_series(cfg, str(tmp_path), cells, times=res.times)
+    assert got.shape == (len(res.times), 2)
+    assert got.tolist() == [list(x) for x in hook]                                       # exact
+    assert np.all(np.diff(got[:, 0]) > 0) and abs(got[-1, 0] - res.times[-1]) < 1e-12
+    end = b.w.top_storage(cfg, host.press, None, cells)                                 # the top_cells path's end sample (host.press)
+    assert got[-1, 1] == end and len(np.unique(got[:, 0])) == got.shape[0]
+    assert np.ptp(got[:, 1]) > 0.0                                                       # the series moves on the mock
+
+
+def test_T4b_the_series_refuses_a_missing_checkpoint_or_times_off_the_run(r_c, tmp_path):
+    b, cfg, cells, res, hook, host = _ck_run(r_c, tmp_path)
+    with pytest.raises(ValueError):
+        b.top_series(cfg, str(tmp_path), cells, times=list(res.times[:-1]))
+    with pytest.raises(ValueError):
+        b.top_series(cfg, str(tmp_path), cells, times=list(res.times[:-1]) + [res.times[-1] + 1e-6])
+    os.remove(str(tmp_path / "checkpoints" / "c0002.npz"))
+    with pytest.raises(ValueError):
+        b.top_series(cfg, str(tmp_path), cells, times=res.times)
+
+
+def test_T4c_the_end_self_check_reads_the_run_end_fields(r_c, tmp_path):
+    """§11-9: the end value from the final checkpoint equals the one from coupled.npz's end fields (A1's native self-check)."""
+    b, cfg, cells, res, hook, host = _ck_run(r_c, tmp_path)
+    chk = b.top_end_check(cfg, str(tmp_path), cells)
+    assert chk["pass_"] and chk["from_checkpoint"] == chk["from_end_fields"]
+    np.savez(str(tmp_path / "coupled.npz"), times=np.asarray(res.times), press=host.press + 0.01)
+    assert not b.top_end_check(cfg, str(tmp_path), cells)["pass_"]
