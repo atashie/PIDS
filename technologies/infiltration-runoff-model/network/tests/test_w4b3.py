@@ -1367,3 +1367,56 @@ def test_T10r_the_run_names_and_their_specs():
                                                    cap_s=6 * 3600.0, fo=True)
     with pytest.raises(SystemExit):
         b.run_spec("rc_loam_dry_L1")                                         # A2's run: not a stage B run
+
+
+# ==== T10d: A-R, SA, B2, E and S as stages (§7, §11-6, §11-9, §12-7) ===========================================================================
+def test_T10s_the_reference_chains_run_after_A1_in_order_within_stage_As_allowance(drv, monkeypatch):
+    b, out, calls = drv
+    with pytest.raises(SystemExit, match="A1"):
+        b.stage_AR(out, "v8_open")
+    _put(out, "W4b3_A1", dict(outcome="ran"))
+    with pytest.raises(SystemExit, match="v8_open"):
+        b.stage_AR(out, "v8_amp")                                            # §12-7's order: the open chain first
+    seen = []
+    monkeypatch.setattr(b, "ar_chain", lambda out_, key, root, tag, phases, runner=None, deadline_s=None:
+                        seen.append((key, deadline_s)) or dict(complete=False, why=["a phase failed"], wall_s=5.0, phases=[], dir=""))
+    monkeypatch.setattr(b, "ar_baseline", lambda ref: dict(pass_=True, q=dict(ratio=1.2225, s_eq=0.987), why=[]))
+    b.stage_AR(out, "v8_open")
+    X = json.load(open(os.path.join(out, "W4b3_AR_v8_open.json")))
+    assert seen == [("v8_open", b.AR_DEADLINE_S)] and X["complete"] is False and X["stands"] is None and X["wall_s"] == 5.0
+    assert b.used_s(out, "A") == 5.0
+    _put(out, "W4b3_launch_A1", dict(child=dict(wall_s=30 * 3600.0)))
+    b.stage_AR(out, "v8_amp")
+    assert json.load(open(os.path.join(out, "W4b3_AR_v8_amp.json")))["outcome"] == "not attempted (allowance)" and len(seen) == 1
+
+
+def test_T10t_SA_needs_every_stage_A_record(drv):
+    b, out, calls = drv
+    for a_ in b.ORDER_A:
+        _put(out, f"W4b3_{a_}", dict(outcome="not attempted (allowance)"))
+    with pytest.raises(SystemExit, match="AR_"):
+        b.stage_SA(out)                                                      # the reference chains' records are missing
+
+
+def test_T10u_E_needs_every_stage_B_run_of_a_proceeding_rung(drv):
+    b, out, calls = drv
+    _put(out, "W4b3_SA", dict(table=dict(V4=dict(proceeds=False, outcome="not run (screen)"), V8=dict(proceeds=True, outcome="proceeds"))))
+    _put(out, "W4b3_B2", dict(pass_=True))
+    with pytest.raises(SystemExit, match="v8_amp_L1"):
+        b.stage_E(out)
+    with pytest.raises(SystemExit, match="E"):
+        b.stage_S(out)
+
+
+def test_T10v_B2_needs_SA_and_a_proceeding_rung(drv):
+    b, out, calls = drv
+    with pytest.raises(SystemExit, match="SA"):
+        b.stage_B2(out)
+    _put(out, "W4b3_SA", dict(table=dict(V4=dict(proceeds=False, outcome="not run (screen)"), V8=dict(proceeds=False, outcome="not run (reference)"))))
+    with pytest.raises(SystemExit, match="no rung"):
+        b.stage_B2(out)
+
+
+def test_T10w_the_command_line_names_every_stage():
+    b = _b3()
+    assert set(b.STAGES) == {"B", "run", "child", "M", "AR", "SA", "B2", "E", "S"}
