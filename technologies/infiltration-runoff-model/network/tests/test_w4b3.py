@@ -629,3 +629,170 @@ def test_T6k_M47s_books_on_a_21_segment_network():
     Z2 = copy.deepcopy(Z)
     Z2["seg_carry"][3, 20] += 1e-12
     assert not b.d.m47_books(Z2, led)["pass_"]
+
+
+# ==== T7: A0's readings (§3.2, §11-2, §12-1) ==================================================================================================
+def _need_archive(*paths):
+    for p_ in paths:
+        if not os.path.exists(p_):
+            pytest.skip(f"archive absent: {p_}")
+
+
+@pytest.fixture(scope="module")
+def g2_d160_items():
+    b = _b3()
+    _need_archive(os.path.join(b.G2_DIR, "coupled.npz"), os.path.join(b.g.SRC_D, "D160", "coupled.npz"))
+    PG = b.g.part_g2(b.g.OUT, "G2")
+    PD = b.d.part_d(b.g.SRC_D, "D160")
+    return PG["P"]["items"], PD["P"]["items"]
+
+
+def test_T7a_the_own_schedule_reader_reproduces_W4b2gs_G2_items(g2_d160_items):
+    """§11-2: A0b's reader (W4b-2h's acceptance through this package's adapter, carry-aware, then W4b-2i's items) on G2's archive equals
+    W4b-2g's E2 items for G2, value, budget and read status, item by item."""
+    b = _b3()
+    Xa, items = b.obs_items(b.g.OUT, "G2", b.g.STAGE_JSON["G2"], "W4b2g_M2_G2", os.path.join(b.g.OUT, "M2_G2_meter.npz"))
+    want = {b.obs_key(x): x for x in g2_d160_items[0]}
+    got = {b.obs_key(x): x for x in items}
+    assert set(got) == set(want) and len(got) == 1800
+    for k_, x in want.items():
+        y_ = got[k_]
+        assert (y_["b"], y_["comparable"], y_["values"]) == (x["b"], x["comparable"], x["values"]), k_
+    assert Xa["accepted"] and Xa["A"]["A5"]["pass_"]
+
+
+def test_T7b_the_comparison_reproduces_G2_minus_D160_on_the_frozen_population(g2_d160_items):
+    b = _b3()
+    iG, iD = g2_d160_items
+    pop = b.obs_population(iG, "G2", iD, "D160")
+    assert len(pop) == b.A0B_N == 1640
+    r_ = b.obs_distance(iG, "G2", iD, "D160", pop)
+    assert r_["complete"] and r_["n"] == 1640 and r_["max_over_b"] == b.A0B_MAX == 2.606604330443991 and r_["n_exceed"] == b.A0B_COUNT == 109
+    assert r_["at"] == ["depth_mm", "row", 8, "0.29164999999999996"]
+    assert b.pop_sha(pop) == b.pop_sha(b.obs_population(iG, "G2", iD, "D160"))
+
+
+def _items(arm, vals, b_=1.0):
+    return [dict(id="V", level="row", row=j_, e="0.1", b=b_, comparable=True, values={arm: v_}) for j_, v_ in enumerate(vals)]
+
+
+def test_T7c_A0bs_reading_at_the_thresholds():
+    """§11-2: A0b passes when max |A0b - G2| / b <= 2.606604330443991 with <= 109 items above b, and the same against D160; a key A0b does
+    not read fails (incomplete)."""
+    b = _b3()
+    n = 200
+    base = [0.0] * n
+    pop = b.obs_population(_items("G2", base), "G2", _items("D160", base), "D160")
+    ok = [b.A0B_MAX if j_ == 0 else (1.5 if j_ <= 108 else 0.5) for j_ in range(n)]
+    dG = b.obs_distance(_items("A0b", ok), "A0b", _items("G2", base), "G2", pop)
+    dD = b.obs_distance(_items("A0b", ok), "A0b", _items("D160", base), "D160", pop)
+    assert dG["n_exceed"] == 109 and dG["max_over_b"] == b.A0B_MAX
+    assert b.a0b_reading(dG, dD)["pass_"]
+    hi = list(ok)
+    hi[0] = b.A0B_MAX * (1 + 1e-12)
+    assert not b.a0b_reading(b.obs_distance(_items("A0b", hi), "A0b", _items("G2", base), "G2", pop), dD)["pass_"]
+    assert not b.a0b_reading(dG, b.obs_distance(_items("A0b", hi), "A0b", _items("D160", base), "D160", pop))["pass_"]
+    many = list(ok)
+    many[150] = 1.2
+    assert not b.a0b_reading(b.obs_distance(_items("A0b", many), "A0b", _items("G2", base), "G2", pop), dD)["pass_"]
+    miss = _items("A0b", ok)
+    miss[7]["values"]["A0b"] = None
+    dm = b.obs_distance(miss, "A0b", _items("G2", base), "G2", pop)
+    assert not dm["complete"] and not b.a0b_reading(dm, dD)["pass_"]
+    r_ = b.a0b_reading(dG, dD)
+    assert r_["dense"] == "not read (schedule-bound reader)"
+
+
+def test_T7d_the_schedule_difference_report():
+    b = _b3()
+    ref = [0.1, 0.1, 0.05, 0.05, 0.2]
+    t = np.concatenate([[0.0], np.cumsum([0.1, 0.1, 0.1, 0.2])])
+    r_ = b.schedule_diff(t, ref)
+    assert r_["chunks"] == 4 and r_["chunks_ref"] == 5 and r_["first_diff"] == 2
+    assert r_["only_ref"] == [0.25] and r_["only_new"] == [] and r_["differing"][0] == [2, 0.1, 0.05]
+    assert b.schedule_diff(np.concatenate([[0.0], np.cumsum(ref)]), ref)["first_diff"] is None
+
+
+def _arch(dirp, m44=False, exports=False, wall=1.0, extra=None, hdr_cap=14400.0, header_more=None):
+    """A minimal archive: coupled.npz (times, V_seg, the ledger with its wall time, m49_pieces, optional m44_*), iterates.json and iterates.jsonl
+    with one retained record carrying M47's capture_m3 and the M49 record, one checkpoint."""
+    os.makedirs(dirp, exist_ok=True)
+    m49 = dict(mode="refresh", m=2, scale=1.0, cells=[[0, 6]], pieces=[dict(d=0.5, W_start_m=[0.1], top_m_d=[-0.2]) for _ in range(2)])
+    if exports:
+        m49["cap_m_d"] = [0.3]
+        for pc in m49["pieces"]:
+            pc.update(removed_m3=[0.01], capture_m3=[0.01])
+    rec = dict(k=0, retained=True, m47=dict(capture_m3=[0.02], delivered_m3=[0.02]), m49=m49)
+    arrs = dict(times=np.array([0.0, 0.1]), V_seg=np.array([[0.0], [0.5]]), ledger=json.dumps(dict(resid=1e-9, wall_s=wall)),
+                m49_pieces=json.dumps([m49]))
+    if m44:
+        arrs["m44_host_cap"] = np.array([0.003])
+    arrs.update(extra or {})
+    np.savez(os.path.join(dirp, "coupled.npz"), **arrs)
+    json.dump(dict(names=["fill:0"], sids=[0], schema=3, records=[rec]), open(os.path.join(dirp, "iterates.json"), "w"))
+    hdr = dict(settings=dict(kind="rc_fo", stop=dict(stop_flagged=3, wall_cap_s=hdr_cap)), caller=dict(prereg="p", arm="a", change="c", window="fo"),
+               created="now")
+    hdr.update(header_more or {})
+    with open(os.path.join(dirp, "iterates.jsonl"), "w") as f_:
+        f_.write(json.dumps(hdr) + "\n" + json.dumps(dict(event="iterate", record=rec)) + "\n")
+
+
+def test_T7e_A0as_frozen_schema_excludes_only_m44_and_the_M49_exports(tmp_path):
+    b = _b3()
+    r_, n_ = str(tmp_path / "G2"), str(tmp_path / "A0a")
+    _arch(r_, m44=True, exports=False, wall=5.0)
+    _arch(n_, m44=False, exports=True, wall=7.0, hdr_cap=None)
+    for part in (b.a0a_series, b.a0a_records, b.a0a_stream):
+        assert part(n_, r_)["pass_"], part.__name__
+    n2_ = str(tmp_path / "A0a_m44")
+    _arch(n2_, m44=True, exports=True, hdr_cap=None)
+    assert not b.a0a_series(n2_, r_)["pass_"]                                 # the new run has no m44 arrays
+    n3_ = str(tmp_path / "A0a_V")
+    _arch(n3_, exports=True, hdr_cap=None, extra=dict(V_seg=np.array([[0.0], [0.5000000001]])))
+    assert not b.a0a_series(n3_, r_)["pass_"]
+    n4_ = str(tmp_path / "A0a_hdr")
+    _arch(n4_, exports=True, hdr_cap=None, header_more=dict(start=dict(t=0.1)))
+    assert not b.a0a_stream(n4_, r_)["pass_"]
+
+
+def test_T7f_the_M49_normalization_keeps_M47s_capture(tmp_path):
+    """capture_m3 is also M47's per-segment record: only the M49 record's exports are dropped."""
+    b = _b3()
+    r_, n_ = str(tmp_path / "G2"), str(tmp_path / "A0a")
+    _arch(r_, m44=True)
+    _arch(n_, exports=True, hdr_cap=None)
+    J = json.load(open(os.path.join(n_, "iterates.json")))
+    J["records"][0]["m47"]["capture_m3"] = [0.03]
+    json.dump(J, open(os.path.join(n_, "iterates.json"), "w"))
+    assert not b.a0a_records(n_, r_)["pass_"]
+
+
+def test_T7g_the_controls_audit_on_G2s_archive_and_a_wrong_cap(monkeypatch):
+    """§12-1: the realized controls from the run's own evidence -- every booked native deck's MaxStep = rnd(chunk / 32), every booked sub-model
+    march's cap = chunk / 128 with its steps within it, 40 network substeps per chunk (M43)."""
+    b = _b3()
+    _need_archive(os.path.join(b.G2_DIR, "coupled.npz"))
+    r_ = b.controls_audit(b.G2_DIR)
+    assert r_["pass_"], r_["why"]
+    assert r_["decks"] == 160 and r_["chunks"] == 80                         # the booked natives: 80 chunks x 2 pieces
+    real = b.pf_logs.read_pfidb
+
+    def bad(p_):
+        d_ = real(p_)
+        if os.path.basename(p_).startswith("c0005"):
+            d_ = dict(d_, **{"TimeStep.MaxStep": "0.000109"})
+        return d_
+    monkeypatch.setattr(b.pf_logs, "read_pfidb", bad)
+    assert not b.controls_audit(b.G2_DIR)["pass_"]
+
+
+def test_T7h_the_exported_cap_equals_the_coarse_cap_recomputed_from_the_chunks_state(dw_run):
+    b, c, net, info, host, res, cks, _e = dw_run
+    ret = [r_ for r_ in c.fb_iterates if r_["retained"]]
+    recs = [r_["m49"] for r_ in ret]
+    acc = [r_["accepted"] for r_ in ret]
+    chk = b.cap_check(recs, acc, np.asarray(res.V_seg), np.asarray(res.times), net, c.seg_sump, host.area)
+    assert chk["pass_"], chk["why"]
+    bad = copy.deepcopy(recs)
+    bad[1]["cap_m_d"][2] *= 1 + 1e-9
+    assert not b.cap_check(bad, acc, np.asarray(res.V_seg), np.asarray(res.times), net, c.seg_sump, host.area)["pass_"]
