@@ -879,3 +879,128 @@ def test_TM4_the_sink_against_infiltration_report(tmp_path):
     assert r_["label"] == "sink against infiltration (not a cell balance)"
     assert r_["n_steps_rows"] == 6 * 4 * 3 and r_["n_sink_above_infil"] == 0 and abs(r_["ratio_total"] - 1 / 1.01) < 1e-12
     assert len(r_["sink_by_row_m3"]) == 3 and r_["max_sink_minus_infil_m3"] < 0.0
+
+
+# ==== T8: A-R, the references' tolerance pair (§3.4, §11-6, §12-7) ===========================================================================
+def test_T8a_the_registry_of_reference_chains():
+    """§11-6, §12-7: ten references, 24 phase decks (four for each V8 reference, two for each V4), 14 restart-dependent; every archived deck at
+    ResidualTol 1e-6; the order (the V8 chains first, then RC loam dry ... FO clay wet); each later phase reads its predecessor's final press."""
+    b = _b3()
+    assert [r_["ref"] for r_ in b.AR_REFS] == ["v8_open", "v8_amp", "rc_loam_dry", "rc_loam_wet", "rc_clay_dry", "rc_clay_wet", "rc_fo_loam_dry",
+                                              "rc_fo_loam_wet", "rc_fo_clay_dry", "rc_fo_clay_wet"]
+    _need_archive(b.AR_RUNS)
+    reg = b.ar_registry()
+    assert reg["pass_"], reg["why"]
+    assert reg["decks"] == 24 and reg["restart_dependent"] == 14 and reg["tolerances"] == ["1e-06"]
+
+
+def test_T8b_the_tightened_deck_changes_ResidualTol_only():
+    b = _b3()
+    db = {"Solver.Nonlinear.ResidualTol": "1e-06", "TimingInfo.StopTime": "0.3", "Geom.domain.ICPressure.FileName": "x_s1.out.press.00020.pfb"}
+    new, ch = b.ar_deck(db)
+    assert new["Solver.Nonlinear.ResidualTol"] == "1e-07" and set(ch) == {"Solver.Nonlinear.ResidualTol"}
+    assert {k_: v_ for k_, v_ in new.items() if k_ != "Solver.Nonlinear.ResidualTol"} == {k_: v_ for k_, v_ in db.items() if k_ != "Solver.Nonlinear.ResidualTol"}
+    assert b.ar_deck_check(db, new)["pass_"]
+    assert not b.ar_deck_check(db, dict(new, **{"TimingInfo.StopTime": "0.31"}))["pass_"]
+    assert not b.ar_deck_check(db, dict(db))["pass_"]                         # unchanged tolerance fails
+
+
+@pytest.mark.parametrize("ref", ["v8_open", "rc_loam_dry", "rc_fo_clay_wet"])
+def test_T8c_the_summary_rebuilt_from_the_archived_outputs_is_the_archived_summary(ref):
+    """§11-6, T8: the summary arrays rebuilt from a chain's outputs (the phases' press, satur x porosity, overland sums, the meter plane) equal
+    the archived summary bit for bit; every other entry is the archived construction."""
+    b = _b3()
+    _need_archive(b.AR_RUNS)
+    r_ = b.ar_by_ref(ref)
+    S = b.rebuild_summary(os.path.join(b.AR_RUNS, r_["tag"]), r_["tag"], r_["phases"], b.ar_archived_summary(r_["tag"]))
+    Z = b.ar_archived_summary(r_["tag"])
+    for k_ in b.AR_REBUILT:
+        if k_ in Z:
+            assert b.v._arr_eq(S[k_], Z[k_]), k_
+
+
+@pytest.mark.parametrize("ref", ["v8_open", "v8_amp", "rc_loam_dry", "rc_clay_dry"])
+def test_T8d_each_reference_meter_reproduces_its_local_series_on_the_archived_output(ref):
+    """§11-6: the meter on the archived local output reproduces the banked local series (e.g. RC loam dry 3.4291108977751596 m^3)."""
+    b = _b3()
+    _need_archive(b.AR_RUNS)
+    r_ = b.ar_by_ref(ref)
+    base = b.ar_baseline(ref)
+    assert base["pass_"], base["why"]
+    want = dict(rc_loam_dry=3.4291108977751596, rc_clay_dry=2.7705720292315776)
+    if ref in want:
+        assert base["q"]["R"] == want[ref]
+    else:
+        ser = np.load(os.path.join(b.w2.SERIES, r_["series"] + ".npz"), allow_pickle=True)
+        assert set(base["q"]) == set(b.AR_Q[ref])
+        if ref == "v8_open":
+            assert abs(base["q"]["ratio"] - 1.2225) < 5e-5 and abs(base["q"]["s_eq"] - 0.9870) < 5e-5
+        else:
+            assert abs(base["q"]["gain"] - 0.0166) < 5e-5
+        assert ser["times"].size > 0
+
+
+def test_T8e_a_reference_stands_within_one_third_of_its_smallest_margin():
+    """§3.4 with §11-6's unrounded margins from the registered constants: |tight - local| <= margin / 3 per quantity, at equality inclusive."""
+    b = _b3()
+    assert abs(b.AR_TOL[("rc_loam_dry", "R")] - 0.04450166666666674) < 1e-15
+    assert abs(b.AR_TOL[("rc_clay_wet", "R")] - (2.7702 - 2.2541) / 3) < 1e-15
+    assert abs(b.AR_TOL[("v8_open", "s_eq")] - (0.9870 - 0.98) / 3) < 1e-15
+    assert abs(b.AR_TOL[("rc_fo_loam_wet", "R")] - (3.3921 - 2.4740) / 3) < 1e-15
+    tol = b.AR_TOL[("rc_loam_dry", "R")]
+    assert b.ar_reading("rc_loam_dry", dict(R=3.0), dict(R=3.0 + tol))["stands"]
+    assert not b.ar_reading("rc_loam_dry", dict(R=3.0), dict(R=3.0 + tol * (1 + 1e-9)))["stands"]
+    assert not b.ar_reading("v8_open", dict(ratio=1.2, s_eq=0.99), dict(ratio=1.2, s_eq=None))["stands"]
+    r_ = b.ar_reading("v8_open", dict(ratio=1.2, s_eq=0.99), dict(ratio=1.21, s_eq=0.9901))
+    assert r_["stands"] and set(r_["by_q"]) == {"ratio", "s_eq"}
+
+
+def _fake_arch(root, tag, phases, ic_tail="00040"):
+    import pf_logs as _pl
+    d_ = os.path.join(root, tag)
+    os.makedirs(d_, exist_ok=True)
+    for n_, p_ in enumerate(phases):
+        db = {"Solver.Nonlinear.ResidualTol": "1e-06", "TimingInfo.StopTime": "0.3", "TimingInfo.DumpInterval": "0.0075"}
+        if n_:
+            db.update({"ICPressure.Type": "PFBFile", "Geom.domain.ICPressure.FileName": f"{tag}_{phases[n_ - 1]}.out.press.{ic_tail}.pfb"})
+        b = _b3()
+        b.u.q.write_db(os.path.join(d_, f"{tag}_{p_}.pfidb"), db)
+        open(os.path.join(d_, f"{tag}_{p_}.out.press.{ic_tail}.pfb"), "w").write("archived")
+    assert _pl.read_pfidb(os.path.join(d_, f"{tag}_{phases[0]}.pfidb"))["Solver.Nonlinear.ResidualTol"] == "1e-06"
+    return d_
+
+
+def test_T8f_a_chain_runs_its_phases_in_order_each_from_its_tightened_predecessor(tmp_path):
+    b = _b3()
+    tag, phases = "t_ref", ("storm", "rec")
+    _fake_arch(str(tmp_path / "arch"), tag, phases)
+    calls = []
+
+    def runner(name, d_, limit_s):
+        db = b.pf_logs.read_pfidb(os.path.join(d_, f"{name}.pfidb"))
+        icf = db.get("Geom.domain.ICPressure.FileName")
+        calls.append((name, db["Solver.Nonlinear.ResidualTol"], None if icf is None else open(os.path.join(d_, icf)).read()))
+        open(os.path.join(d_, f"{name}.out.press.00040.pfb"), "w").write(f"tight {name}")
+        return dict(rc=0, capped=False, complete=True, wall_s=1.0, limit_s=limit_s)
+    rec = b.ar_chain(str(tmp_path / "out"), "x", str(tmp_path / "arch"), tag, phases, runner, deadline_s=100.0)
+    assert rec["complete"] and [c_[0] for c_ in calls] == [f"{tag}_storm", f"{tag}_rec"]
+    assert all(c_[1] == "1e-07" for c_ in calls) and calls[1][2] == f"tight {tag}_storm"      # the restart is the tightened output
+    assert [p_["deck"]["pass_"] for p_ in rec["phases"]] == [True, True] and rec["phases"][1]["restart_sha256"] is not None
+    with pytest.raises(SystemExit):
+        b.ar_chain(str(tmp_path / "out"), "x", str(tmp_path / "arch"), tag, phases, runner, deadline_s=100.0)   # fresh directory
+
+
+def test_T8g_an_incomplete_phase_ends_the_chain_incomplete(tmp_path):
+    b = _b3()
+    tag, phases = "t_ref", ("s1", "gap", "s2", "rec")
+    _fake_arch(str(tmp_path / "arch"), tag, phases)
+    seen = []
+
+    def runner(name, d_, limit_s):
+        seen.append(name)
+        ok = not name.endswith("_gap")
+        if ok:
+            open(os.path.join(d_, f"{name}.out.press.00040.pfb"), "w").write("t")
+        return dict(rc=(0 if ok else 1), capped=False, complete=ok, wall_s=1.0, limit_s=limit_s)
+    rec = b.ar_chain(str(tmp_path / "out"), "y", str(tmp_path / "arch"), tag, phases, runner, deadline_s=100.0)
+    assert not rec["complete"] and seen == [f"{tag}_s1", f"{tag}_gap"] and rec["why"]
