@@ -118,3 +118,51 @@ def coupler_kw(kw):
     if "network_substeps" in kw:
         out["substeps"] = kw["network_substeps"]
     return out
+
+
+# ---- §2.3, §11-9 (T4): V8's top storage from the chunk-boundary checkpoints -----------------------------------------------------------
+def _ck_files(wd):
+    """The run's checkpoints c0001 ... c<n+1> (c<row> = the state at the start of row `row`; with M39 the last is the end state), contiguous."""
+    d_ = os.path.join(wd, "checkpoints")
+    names = sorted(f for f in os.listdir(d_) if f.startswith("c") and f.endswith(".npz")) if os.path.isdir(d_) else []
+    rows = [int(f[1:-4]) for f in names]
+    if not rows or rows != list(range(1, len(rows) + 1)):
+        raise ValueError(f"{d_}: the checkpoints are not c0001 ... c{len(rows):04d} without a gap")
+    return [os.path.join(d_, f) for f in names]
+
+
+def _ck_load(path):
+    import numpy as np
+    return np.load(path, allow_pickle=True)["ck"].item()
+
+
+def top_series(cfg, wd, cells, times=None):
+    """§2.3: [(t, S_top)] at every chunk boundary from the run's checkpoints (w.top_storage over the top-layer `cells`), each boundary once,
+    in time order. With `times` (the run's) the samples must sit on them one for one (to 1e-9 d)."""
+    import numpy as np
+    rows = []
+    for p_ in _ck_files(wd):
+        ck = _ck_load(p_)
+        h_ = ck["host"]
+        rows.append((float(ck["t"]), w.top_storage(cfg, h_["press"], h_.get("satur"), cells)))
+    out = np.array(rows, float)
+    if out.shape[0] > 1 and not np.all(np.diff(out[:, 0]) > 0):
+        raise ValueError("the checkpoints' times do not increase")
+    if times is not None:
+        t_ = np.asarray(times, float)
+        if t_.size != out.shape[0] or np.abs(t_ - out[:, 0]).max() > 1e-9:
+            raise ValueError(f"{out.shape[0]} checkpoint samples are not on the run's {t_.size} chunk boundaries")
+    return out
+
+
+def top_end_check(cfg, wd, cells):
+    """§11-9: the end value from the final checkpoint against the one from coupled.npz's end fields (press; satur when archived)."""
+    import numpy as np
+    last = _ck_load(_ck_files(wd)[-1])
+    zz = np.load(os.path.join(wd, "coupled.npz"), allow_pickle=True)
+    sat = zz["satur"] if "satur" in zz.files and zz["satur"].dtype != object else None
+    a_ = w.top_storage(cfg, last["host"]["press"], last["host"].get("satur"), cells)
+    b_ = w.top_storage(cfg, np.asarray(zz["press"], float), sat, cells)
+    t_end = float(np.asarray(zz["times"], float)[-1])
+    return dict(pass_=bool(a_ == b_ and abs(float(last["t"]) - t_end) <= 1e-9), from_checkpoint=a_, from_end_fields=b_,
+                t_checkpoint=float(last["t"]), t_end=t_end)
