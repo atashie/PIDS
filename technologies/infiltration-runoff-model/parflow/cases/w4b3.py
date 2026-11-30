@@ -770,3 +770,228 @@ def sink_report(pieces_npz, n):
                 sink_by_row_m3=[float(x) for x in S.sum(axis=0)], infil_by_row_m3=[float(x) for x in I.sum(axis=0)],
                 n_sink_above_infil=int(np.sum(ex > 1e-15)), max_sink_minus_infil_m3=float(ex.max()),
                 ratio_total=(float(S.sum() / I.sum()) if I.sum() != 0 else None))
+
+
+# ---- §3.4, §11-6, §12-7 (T8): A-R, the references' tolerance pair ----------------------------------------------------------------------
+import time                                                        # noqa: E402
+
+import extract_reference_series as er                             # noqa: E402  (the references' own meters)
+import feature_analysis as fa                                      # noqa: E402
+
+AR_RUNS = os.path.expanduser("~/parflow-runs/trench_v1/runs")
+AR_SUMS = os.path.expanduser("~/parflow-runs/trench_v1/summaries")
+AR_DEADLINE_S = 3 * 3600.0                                         # §7, §11-10: each chain
+TOLK = "Solver.Nonlinear.ResidualTol"
+_V8P, _V4P = ("s1", "gap", "s2", "rec"), ("storm", "rec")
+
+
+def _v4tag(kind, soil, ic):
+    mid = "well0.25_nogw" if kind == "rc" else "fo_toe0.35"
+    return f"{soil}_feat_w0.3_td0.3_{mid}_ic{dict(dry='-150', wet='-3.3')[ic]}_sd0.6_h3_g48x20x48"
+
+
+AR_REFS = ([dict(ref="v8_open", tag="clay_feat_w0.3_sb1_pad_ps0.1_2storm_g48x24x16", family="pad", phases=_V8P, series="bp1_2s_open"),
+            dict(ref="v8_amp", tag="clay_feat_w0.3_sb3_pad_ps0.1_2storm_g48x24x16", family="pad", phases=_V8P, series="bp1_2s_amp")]
+           + [dict(ref=f"{kd}_{s}_{i}", tag=_v4tag(kd, s, i), family="rc", phases=_V4P, series=f"rc_{s}_{i}_{'ref' if kd == 'rc' else 'ctl'}")
+              for kd in ("rc", "rc_fo") for s in ("loam", "clay") for i in ("dry", "wet")])   # §12-7's order
+AR_Q = {r_["ref"]: (("ratio", "s_eq") if r_["ref"] == "v8_open" else ("gain",) if r_["ref"] == "v8_amp" else ("R",)) for r_ in AR_REFS}
+_RR, _RC = w2.V4_REF_R, w2.V4_REF_R_CTL
+AR_TOL = {("v8_open", "ratio"): min(1.2225 - 1.07, 1.37 - 1.2225) / 3, ("v8_open", "s_eq"): (0.9870 - 0.98) / 3,   # §3.4: the registered
+          ("v8_amp", "gain"): (0.05 - 0.0166) / 3}                                                               # values, unrounded / 3
+for _s in ("clay", "loam"):
+    for _i in ("dry", "wet"):
+        AR_TOL[(f"rc_{_s}_{_i}", "R")] = ((_RR[(_s, "dry")] - _RR[(_s, "wet")]) / 3 if _s == "clay"
+                                          else (w2.V4_LOAM_TOL * _RR[("loam", "wet")] - (_RR[("loam", "dry")] - _RR[("loam", "wet")])) / 3)
+        AR_TOL[(f"rc_fo_{_s}_{_i}", "R")] = (_RR[(_s, _i)] - _RC[(_s, _i)]) / 3
+AR_REBUILT = ("times", "press", "theta", "overlandsum", "vely_plane", "vely_mode", "vely_missing")
+AR_SERIES_KEYS = ("times", "s_drain", "vessel_V", "vessel_S", "cq_cum", "recharge", "recharge_end")
+
+
+def ar_by_ref(ref):
+    return next(dict(r_) for r_ in AR_REFS if r_["ref"] == ref)
+
+
+def ar_registry(runs=AR_RUNS):
+    """§11-6: every reference's phase decks in the archive -- each at its archived ResidualTol; the first phase reads no file; each later phase
+    reads only its predecessor's final press (a restart dependency)."""
+    why, decks, deps, tols = [], 0, 0, set()
+    for r_ in AR_REFS:
+        d_ = os.path.join(runs, r_["tag"])
+        for n_, p_ in enumerate(r_["phases"]):
+            pdb = os.path.join(d_, f"{r_['tag']}_{p_}.pfidb")
+            if not os.path.exists(pdb):
+                why.append(f"{r_['ref']} {p_}: no deck")
+                continue
+            db = pf_logs.read_pfidb(pdb)
+            decks += 1
+            tols.add(db.get(TOLK))
+            files = [x for k_, x in db.items() if k_.endswith(".FileName")]
+            if n_ == 0:
+                if files:
+                    why.append(f"{r_['ref']} {p_}: the first phase reads {files}")
+            else:
+                pre = f"{r_['tag']}_{r_['phases'][n_ - 1]}.out.press."
+                if not (len(files) == 1 and files[0].startswith(pre) and db.get("ICPressure.Type") == "PFBFile" and os.path.exists(os.path.join(d_, files[0]))):
+                    why.append(f"{r_['ref']} {p_}: not a restart from its predecessor's press ({files})")
+                else:
+                    deps += 1
+    return dict(pass_=not why and decks == 24 and deps == 14, why=why, decks=decks, restart_dependent=deps, tolerances=sorted(tols))
+
+
+def ar_deck(db, factor=10.0):
+    """§3.4: the archived deck with ResidualTol `factor` times tighter (read from the deck); nothing else changed."""
+    new = dict(db)
+    new[TOLK] = repr(float(db[TOLK]) / float(factor))
+    return new, {TOLK: (db[TOLK], new[TOLK])}
+
+
+def ar_deck_check(arch, new, factor=10.0):
+    """T8: the written deck differs from the archived one in ResidualTol only, which is the archived value / factor."""
+    arch, new = dict(arch), dict(new)
+    other = sorted(k_ for k_ in set(arch) | set(new) if k_ != TOLK and arch.get(k_) != new.get(k_))
+    tol_ok = TOLK in arch and TOLK in new and new[TOLK] == repr(float(arch[TOLK]) / float(factor)) and new[TOLK] != arch[TOLK]
+    return dict(pass_=bool(not other and tol_ok), other_keys=other[:10], tol=(arch.get(TOLK), new.get(TOLK)))
+
+
+def ar_archived_summary(tag, sums=AR_SUMS):
+    return fa.load(os.path.join(sums, f"trench_{tag}.npz"))
+
+
+def rebuild_summary(run_dir, tag, phases, Z):
+    """The deck script's summary (its _read_series and phase concatenation) rebuilt from a chain's outputs: per phase the press, theta = the
+    phase's porosity output x satur, the overland sums and the meter plane's vely (pad: the face meter_jpair[1]; FO: the last interior face);
+    each later phase's shared t = 0 frame dropped; the times t_off + i x DumpInterval, t_off the earlier phases' StopTime. Every other entry
+    is the archived construction `Z`."""
+    from parflow.tools.io import read_pfb
+    NX, NY, NZ = (np.asarray(Z[k_]).size for k_ in ("x", "y", "z"))
+    pad_on, fo_on = bool(np.asarray(Z["pad_on"])), bool(np.asarray(Z["fo_mode"]))
+    vely_on = pad_on or fo_on
+    ja, jb = ((int(np.asarray(Z["meter_jpair"])[0]), int(np.asarray(Z["meter_jpair"])[1])) if pad_on else (NY - 2, NY - 1))
+    all_t, all_p, all_th, all_os, all_v = [], [], [], [], []
+    vmode, vmiss, t_off = ("off" if not vely_on else "absent"), 0, 0.0
+    for pn in phases:
+        run = f"{tag}_{pn}"
+        db = pf_logs.read_pfidb(os.path.join(run_dir, f"{run}.pfidb"))
+        dump, stop = float(db["TimingInfo.DumpInterval"]), float(db["TimingInfo.StopTime"])
+        files = sorted((f_ for f_ in os.listdir(run_dir) if f_.startswith(f"{run}.out.press.") and f_.endswith(".pfb")),
+                       key=lambda p_: int(p_.split(".")[-2]))
+        if not files:
+            raise ValueError(f"{run}: no pressure output")
+        por = np.asarray(read_pfb(os.path.join(run_dir, f"{run}.out.porosity.pfb")))
+        ts, ps, ths, oss, vs = [], [], [], [], []
+        for pf in files:
+            i2 = int(pf.split(".")[-2])
+            P = np.asarray(read_pfb(os.path.join(run_dir, pf)))
+            S_ = np.asarray(read_pfb(os.path.join(run_dir, f"{run}.out.satur.{i2:05d}.pfb")))
+            ts.append(i2 * dump)
+            ps.append(P.copy())
+            ths.append(por * S_)
+            of = os.path.join(run_dir, f"{run}.out.overlandsum.{i2:05d}.pfb")
+            oss.append(np.asarray(read_pfb(of)) if os.path.exists(of) else np.zeros((1, NY, NX)))
+            if vely_on:
+                vf = os.path.join(run_dir, f"{run}.out.vely.{i2:05d}.pfb")
+                if os.path.exists(vf):
+                    V = np.asarray(read_pfb(vf))
+                    if V.shape[1] == NY + 1:
+                        vmode = "faces"
+                        vs.append(V[:, jb, :].copy())
+                    else:
+                        vmode = "cells"
+                        vs.append(0.5 * (V[:, ja, :] + V[:, jb, :]))
+                else:
+                    vmiss += 1
+                    vs.append(np.zeros((NZ, NX)))
+        k0 = 0 if not all_t else 1
+        all_t.append(t_off + np.array(ts, float)[k0:])
+        all_p.append(np.array(ps, float)[k0:])
+        all_th.append(np.array(ths, float)[k0:])
+        all_os.append(np.array(oss, float)[k0:])
+        if vely_on:
+            all_v.append(np.array(vs, float)[k0:])
+        t_off += stop
+    S = dict(Z)
+    S.update(times=np.concatenate(all_t), press=np.concatenate(all_p, axis=0), theta=np.concatenate(all_th, axis=0),
+             overlandsum=np.concatenate(all_os, axis=0),
+             vely_plane=(np.concatenate(all_v, axis=0) if vely_on else np.zeros((0, NZ, NX))), vely_mode=np.asarray(vmode), vely_missing=np.asarray(vmiss))
+    return S
+
+
+def ar_quantities(ser, ref):
+    """The registered quantities from a reference's series (W4b-2's ref_v8 meters; R = the soil recharge at t_end)."""
+    t = np.asarray(ser["times"], float)
+    if ref == "v8_open":
+        return dict(ratio=float(w2.cq_windows(t, ser["cq_cum"])["ratio"]), s_eq=float(np.asarray(ser["vessel_S"], float)[w2._exact_index(t, 0.5)]))
+    if ref == "v8_amp":
+        return dict(gain=float(w2.storm2_gain(t, np.asarray(ser["vessel_V"], float), float(ser["s_drain"]))["formula"]))
+    return dict(R=float(ser["recharge_end"]))
+
+
+def ar_baseline(ref):
+    """§11-6: the meter on the archived local output -- the summary rebuilt from the archived outputs equals the archived summary, and the
+    series extracted from it equals the banked local series (validation/sanity/reference_series) array for array."""
+    r_ = ar_by_ref(ref)
+    Z = ar_archived_summary(r_["tag"])
+    S = rebuild_summary(os.path.join(AR_RUNS, r_["tag"]), r_["tag"], r_["phases"], Z)
+    why = [f"rebuilt {k_} differs from the archived summary" for k_ in AR_REBUILT if k_ in Z and not v._arr_eq(S[k_], Z[k_])]
+    ser = er.extract(S, r_["family"])
+    bank = np.load(os.path.join(w2.SERIES, r_["series"] + ".npz"), allow_pickle=True)
+    for k_ in AR_SERIES_KEYS:
+        if k_ in bank.files and (k_ not in ser or not v._arr_eq(np.asarray(ser[k_], float), np.asarray(bank[k_], float))):
+            why.append(f"series {k_} differs from the banked local series")
+    return dict(pass_=not why, why=why, q=ar_quantities(ser, ref), series=r_["series"])
+
+
+def ar_reading(ref, q_local, q_tight):
+    """§3.4, §11-6: a reference stands when each registered quantity it supplies changes (tightened - local archive) by at most one third of
+    the smallest margin of a criterion that uses it (unrounded, from the registered constants); a missing value does not stand."""
+    by = {}
+    for q_ in AR_Q[ref]:
+        a_, b_ = (q_local or {}).get(q_), (q_tight or {}).get(q_)
+        tol = AR_TOL[(ref, q_)]
+        d_ = abs(float(b_) - float(a_)) if (_finite_num(a_) and _finite_num(b_)) else None
+        by[q_] = dict(local=a_, tightened=b_, change=d_, tol=tol, stands=bool(d_ is not None and d_ <= tol))
+    return dict(ref=ref, stands=bool(by and all(x["stands"] for x in by.values())), by_q=by)
+
+
+def ar_runner(name, d_, limit_s):
+    """One phase deck: `$PARFLOW_DIR/bin/run <name> 1` in its own process group, bounded (W4b-2k's run_replay_bounded); complete = rc 0, not
+    capped, the step table at the deck's StopTime."""
+    return k.run_replay_bounded(d_, name, limit_s)
+
+
+def ar_chain(out, key, arch_root, tag, phases, runner=ar_runner, deadline_s=AR_DEADLINE_S):
+    """§11-6: one reference's chain in a fresh directory -- each phase's deck the archived one with ResidualTol / 10 (checked), run in order;
+    a later phase's restart is its tightened predecessor's final press, read in the chain directory (never the archive's; hashed); the chain
+    is complete only when every phase is. The deadline covers the whole chain."""
+    import hashlib as _h
+    cd = os.path.join(out, f"AR_{key}")
+    if os.path.exists(cd):
+        raise SystemExit(f"{cd} exists: a chain directory is fresh")
+    os.makedirs(cd)
+    t0 = time.perf_counter()
+    recs, why = [], []
+    for p_ in phases:
+        name = f"{tag}_{p_}"
+        arch_db = pf_logs.read_pfidb(os.path.join(arch_root, tag, f"{name}.pfidb"))
+        new, ch = ar_deck(arch_db)
+        u.q.write_db(os.path.join(cd, f"{name}.pfidb"), new)
+        chk = ar_deck_check(arch_db, pf_logs.read_pfidb(os.path.join(cd, f"{name}.pfidb")))
+        ics = [x for k_, x in new.items() if k_.endswith(".FileName")]
+        missing = [f_ for f_ in ics if not os.path.exists(os.path.join(cd, f_))]
+        rsha = (_h.sha256(open(os.path.join(cd, ics[0]), "rb").read()).hexdigest() if (len(ics) == 1 and not missing) else None)
+        rec = dict(phase=p_, name=name, deck=chk, changed={k_: list(x) for k_, x in ch.items()}, restart=ics, restart_sha256=rsha)
+        recs.append(rec)
+        if not chk["pass_"] or missing:
+            why.append(f"{name}: " + ("the deck check fails" if not chk["pass_"] else f"its restart is missing in the chain ({missing})"))
+            break
+        rem = float(deadline_s) - (time.perf_counter() - t0)
+        if rem <= 0.0:
+            why.append(f"{name}: the chain's deadline passed before its launch")
+            break
+        rr = runner(name, cd, rem)
+        rec["run"] = rr
+        if not rr.get("complete"):
+            why.append(f"{name}: not complete (rc {rr.get('rc')}, capped {rr.get('capped')})")
+            break
+    complete = bool(not why and len(recs) == len(phases) and all((x.get("run") or {}).get("complete") for x in recs))
+    return dict(ref=key, tag=tag, dir=cd, complete=complete, why=why, phases=recs, wall_s=time.perf_counter() - t0, deadline_s=float(deadline_s))
