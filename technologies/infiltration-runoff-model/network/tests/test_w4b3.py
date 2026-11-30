@@ -362,3 +362,113 @@ def test_T4c_the_end_self_check_reads_the_run_end_fields(r_c, tmp_path):
     assert chk["pass_"] and chk["from_checkpoint"] == chk["from_end_fields"]
     np.savez(str(tmp_path / "coupled.npz"), times=np.asarray(res.times), press=host.press + 0.01)
     assert not b.top_end_check(cfg, str(tmp_path), cells)["pass_"]
+
+
+# ==== T5: the drywell under M47 and M49 (§6 T5, §11-5) ======================================================================================
+def _dw_run(r_c, n_chunks=4, fail=None):
+    """The RC construction's chain (20 channel segments, the drywell with its 43 slices, the junction, the backing-up rule) under G2r's coupler
+    settings on a two-piece ponding mock (a dry host, run-on for 1 h). For speed only: 24 sub-model nodes and a sub-model step of 1/8 chunk
+    (the controls are T1's and T2's subject, not T5's)."""
+    from test_w4b2g_coupler import PolicyPieced
+    b = _b3()
+    w = b.w
+    sp = b.case_spec("rc_loam_dry")
+    cfg = sp["cfg"]
+    hk = {} if fail is None else dict(fail_piece=fail[0], fail_chunk=fail[1])
+    host = PolicyPieced(cfg, 3.0, r_c=r_c, kernel_cols=(5, 6, 7), ring_cols=(4, 8), q_on=(lambda t: 3.0 if t < 2 / 48 - 1e-12 else 0.0), m=2,
+                        p_end=-1.0, **hk)
+    kw = b.coupler_kw(b.g2r_kw("rc_loam_dry", "L1"))
+    kw.update(elevation=False, submodel_dt_frac=1 / 8)
+    saved = w.N_SUB
+    w.N_SUB = 24
+    try:
+        c, net, info, rain, dd = w.coupler_for(cfg, "rc", sp["S_eff"], host, **kw)
+    finally:
+        w.N_SUB = saved
+    c.dt_h_fn, c.dt_h, c.adaptive_ratio = None, 1 / 48, None
+    cks = {}
+    res = None
+    try:
+        res = c.run(t_end=n_chunks / 48, rain=lambda t: 0.0, on_chunk_start=lambda k_, ck: cks.__setitem__(k_, ck))
+    except RuntimeError as err:
+        if fail is None:
+            raise
+        return b, c, net, info, host, None, cks, err
+    return b, c, net, info, host, res, cks, None
+
+
+def _Z(res):
+    return {k_: np.asarray(getattr(res, k_)) for k_ in ("seg_capture", "seg_delivered", "seg_carry", "network_inflow", "fb_flag", "V_seg",
+                                                       "link_vol", "part_Q", "part_F", "part_dS", "part_src", "times")}
+
+
+@pytest.fixture(scope="module")
+def dw_run(r_c):
+    return _dw_run(r_c)
+
+
+def test_T5a_the_drywell_fills_only_through_the_junction_and_the_M47_M49_books_hold_on_the_RC_chain(dw_run):
+    b, c, net, info, host, res, cks, _e = dw_run
+    Z = _Z(res)
+    sids = [s_.sid for s_ in net.segments]
+    dw = sids.index(20)
+    assert len(sids) == 21 and len(net.links) == 20 and info["drywells"] and 20 in info["drywells"]
+    m47 = b.d.m47_books(Z, res.ledger)
+    assert m47["pass_"], m47["why"]
+    for k_ in ("seg_capture", "seg_delivered", "seg_carry"):
+        assert np.all(Z[k_][:, dw] == 0.0), k_
+    assert not c.seg_sump.get(20)
+    rep = b.drywell_report(Z, dw, len(net.links) - 1, c.part_slices[dw], V_max=float(net.V_max()[dw]))
+    assert rep["pass_"], rep["why"]
+    assert rep["junction_m3"] > 0.0 and Z["V_seg"][-1, dw] > 0.0 and rep["n_full"] == 0
+    recs = [r_["m49"] for r_ in c.fb_iterates if r_["retained"]]
+    link = b.m49_link(recs, Z["seg_capture"], c.seg_sump, sids, host.area)
+    assert link["pass_"], link["why"]
+    cells = {tuple(x) for x in recs[0]["cells"]}
+    assert cells == set(map(tuple, host.cfg.sump_cells)) and (19, 6) not in cells and len(cells) == 19
+    pieces = {(e_[0], e_[1]) for e_ in host.piece_log}
+    assert pieces == {(k_, i_) for k_ in range(4) for i_ in (0, 1)}
+
+
+def test_T5b_a_failure_in_a_piece_restores_the_chunk_start_with_the_carry_on_the_RC_chain(r_c):
+    b, c, net, info, host, res, cks, err = _dw_run(r_c, n_chunks=4, fail=(1, 2))
+    assert err is not None and res is None
+    last = cks[max(cks)]
+    assert max(cks) == 2 and abs(host.t - last["t"]) <= 1e-12 and c._m47_carry == last["carry"] and host.atomic_all is True
+
+
+@pytest.mark.parametrize("how", ["capture", "cap_missing", "cells", "removal", "missing_chunk", "readback_missing", "no_sump_capture"])
+def test_T5c_the_piece_link_fails_on_each_defect(dw_run, how):
+    b, c, net, info, host, res, cks, _e = dw_run
+    sids = [s_.sid for s_ in net.segments]
+    recs = copy.deepcopy([r_["m49"] for r_ in c.fb_iterates if r_["retained"]])
+    R = np.asarray(res.seg_capture, float).copy()
+    if how == "capture":
+        recs[1]["pieces"][0]["capture_m3"][3] += 1e-9
+    elif how == "cap_missing":
+        recs[2]["cap_m_d"] = None
+    elif how == "cells":
+        recs[0]["cells"][5] = [19, 6]
+    elif how == "removal":
+        pc = recs[1]["pieces"][1]
+        pc["removed_m3"][0] = max(-pc["top_m_d"][0], 0.0) * pc["d"] * host.area * (1 + 1e-9) + 1e-12
+    elif how == "missing_chunk":
+        recs = recs[:-1]
+    elif how == "readback_missing":
+        del recs[0]["pieces"][1]["capture_m3"]
+    elif how == "no_sump_capture":
+        R[1, sids.index(19)] = 1e-9                                      # segment 19 has no sump cell: its capture is zero
+    assert not b.m49_link(recs, R, c.seg_sump, sids, host.area)["pass_"]
+
+
+def test_T5d_the_drywell_report_fails_when_its_books_do_not_close_on_a_chunk_below_V_max(dw_run):
+    b, c, net, info, host, res, cks, _e = dw_run
+    Z = _Z(res)
+    dw = [s_.sid for s_ in net.segments].index(20)
+    Z["link_vol"] = Z["link_vol"].copy()
+    Z["link_vol"][2, -1] += 1e-9
+    assert not b.drywell_report(Z, dw, len(net.links) - 1, c.part_slices[dw], V_max=float(net.V_max()[dw]))["pass_"]
+    Z = _Z(res)
+    Z["seg_capture"] = Z["seg_capture"].copy()
+    Z["seg_capture"][1, dw] = 1e-12
+    assert not b.drywell_report(Z, dw, len(net.links) - 1, c.part_slices[dw], V_max=float(net.V_max()[dw]))["pass_"]
