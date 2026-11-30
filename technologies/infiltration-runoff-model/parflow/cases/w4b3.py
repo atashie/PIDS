@@ -166,3 +166,76 @@ def top_end_check(cfg, wd, cells):
     t_end = float(np.asarray(zz["times"], float)[-1])
     return dict(pass_=bool(a_ == b_ and abs(float(last["t"]) - t_end) <= 1e-9), from_checkpoint=a_, from_end_fields=b_,
                 t_checkpoint=float(last["t"]), t_end=t_end)
+
+
+# ---- §11-5 (T5, T6): the M47 / M49 audit bound to the constructed network ----------------------------------------------------------------
+d = g.d                                                            # W4b-2d: m47_books (the carry recurrence, the clipped residual, the debt)
+
+
+def _close(a_, b_, rel=1e-12, abs_=1e-15):
+    return abs(float(a_) - float(b_)) <= rel * max(1.0, abs(float(a_)), abs(float(b_))) + abs_
+
+
+def m49_link(recs, R, seg_sump, sids, area):
+    """§11-5: the per-piece books of every chunk against the constructed network -- one record per chunk with the exported cap and every
+    piece's read-back (removed_m3, capture_m3); the record's cells are the constructed sump cells (each once); each segment's booked capture
+    R[k + 1] is the sum of its cells' piece captures (a segment without sump cells captures nothing); each piece's removal is within its
+    request max(-top, 0) d area."""
+    import numpy as np
+    R = np.asarray(R, float)
+    why = []
+    n = R.shape[0] - 1
+    if len(recs) != n:
+        why.append(f"{len(recs)} per-piece records for {n} chunks")
+    want = sorted({tuple(int(a_) for a_ in c_) for k_ in sids for c_ in (seg_sump.get(k_) or [])})
+    for kc, rec in enumerate(recs[:n]):
+        if not rec or rec.get("cap_m_d") is None:
+            why.append(f"chunk {kc}: no exported cap")
+            continue
+        cells = [tuple(int(a_) for a_ in c_) for c_ in rec.get("cells") or []]
+        if sorted(cells) != want or len(set(cells)) != len(cells):
+            why.append(f"chunk {kc}: the record's cells are not the constructed sump cells")
+            continue
+        pos = {c_: i_ for i_, c_ in enumerate(cells)}
+        pcs = rec.get("pieces") or []
+        if any(len(pc.get(kk) or []) != len(cells) for pc in pcs for kk in ("removed_m3", "capture_m3", "top_m_d")):
+            why.append(f"chunk {kc}: a piece without its read-back")
+            continue
+        for q, pc in enumerate(pcs):
+            for i_, c_ in enumerate(cells):
+                req = max(-float(pc["top_m_d"][i_]), 0.0) * float(pc["d"]) * float(area)
+                if not float(pc["removed_m3"][i_]) <= req * (1 + 1e-12) + 1e-15:
+                    why.append(f"chunk {kc} piece {q}: removed {pc['removed_m3'][i_]!r} above the request {req!r} at {c_}")
+        for col, sid in enumerate(sids):
+            own = [tuple(int(a_) for a_ in c_) for c_ in (seg_sump.get(sid) or [])]
+            tot = sum(float(pc["capture_m3"][pos[c_]]) for pc in pcs for c_ in own)
+            if not (np.isfinite(R[kc + 1, col]) and (_close(R[kc + 1, col], tot) if own else R[kc + 1, col] == 0.0)):
+                why.append(f"chunk {kc} segment {sid}: booked capture {R[kc + 1, col]!r} against the pieces' {tot!r}")
+    return dict(pass_=not why, why=why[:20], n_why=len(why), cells=len(want), chunks=n)
+
+
+def drywell_report(Z, dw, link, part_slice, V_max, tol=1e-12):
+    """§11-5: the drywell's books apart -- no capture, delivery or carry (no sump cells); per chunk its storage change against the junction's
+    transfer less its wall exchange, exact (<= tol) on every chunk that ends below V_max, the excess routed back to the channel by difference
+    (>= -tol) on a chunk that ends full; the junction, wall and far-face totals."""
+    import numpy as np
+    why = []
+    for k_ in ("seg_capture", "seg_delivered", "seg_carry"):
+        if not np.all(np.asarray(Z[k_], float)[:, dw] == 0.0):
+            why.append(f"the drywell's {k_} is not zero")
+    V = np.asarray(Z["V_seg"], float)[:, dw]
+    J = np.asarray(Z["link_vol"], float)[1:, link]
+    Q = np.asarray(Z["part_Q"], float)[1:, part_slice].sum(axis=1)
+    F = np.asarray(Z["part_F"], float)[1:, part_slice].sum(axis=1)
+    res = (J - Q) - np.diff(V)
+    full = V[1:] >= float(V_max) * (1 - 1e-12)
+    if not (np.all(np.isfinite(res)) and np.all(np.isfinite(V))):
+        why.append("a nonfinite drywell book")
+    else:
+        if np.any(np.abs(res[~full]) > tol):
+            why.append(f"the drywell's books off by {float(np.abs(res[~full]).max()):.3g} m3 below V_max")
+        if np.any(res[full] < -tol):
+            why.append("a negative routed excess on a full chunk")
+    return dict(pass_=not why, why=why, junction_m3=float(J.sum()), wall_m3=float(Q.sum()), far_m3=float(F.sum()),
+                routed_m3=float(res[full].sum()), n_full=int(full.sum()), resid_max_m3=(float(np.abs(res[~full]).max()) if (~full).any() else 0.0),
+                V_end_m3=float(V[-1]), V_peak_m3=float(V.max()))
