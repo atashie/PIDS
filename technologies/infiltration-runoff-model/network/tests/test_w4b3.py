@@ -272,11 +272,11 @@ def test_T2c_the_adaptive_rule_on_a_pieced_mock_snaps_to_every_switch_never_halv
     steps) on a two-piece ponding host, with a short storm and a reading time: every switch and t_end is a chunk boundary, no chunk is halved,
     each chunk is within its nominal length, and the sub-model fraction and network steps hold at every chunk (no M44)."""
     from dataclasses import replace
-    from test_w4b2g_coupler import PiecedHost, Q_ON
+    from test_w4b2g_coupler import PolicyPieced, Q_ON
     b = _b3()
     w = b.w
     cfg = replace(w.box("pad", "loam", 0.25, sumps=True), sx=0.0, sy=0.0, pad=None)
-    host = PiecedHost(cfg, 0.25, r_c=r_c, kernel_cols=(5, 6, 7), ring_cols=(4, 8), q_on=Q_ON, m=2)
+    host = PolicyPieced(cfg, 0.25, r_c=r_c, kernel_cols=(5, 6, 7), ring_cols=(4, 8), q_on=Q_ON, m=2, p_end=-1.0)   # the ladder's policy: no trip
     kw = b.coupler_kw(b.g2r_kw("v8_open", "L1"))
     kw.update(rain_schedule=((0.0, 0.0125, 0.5),), extra_switches=(0.02,), elevation=False)
     c, net, info, rain, dd = w.coupler_for(cfg, "pad", 0.21, host, **kw)
