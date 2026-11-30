@@ -995,3 +995,205 @@ def ar_chain(out, key, arch_root, tag, phases, runner=ar_runner, deadline_s=AR_D
             break
     complete = bool(not why and len(recs) == len(phases) and all((x.get("run") or {}).get("complete") for x in recs))
     return dict(ref=key, tag=tag, dir=cd, complete=complete, why=why, phases=recs, wall_s=time.perf_counter() - t0, deadline_s=float(deadline_s))
+
+
+# ---- §3.5, §4.2, §7, §11-3, §11-8, §11-10, §12-4, §12-6 (T10a): the driver's decisions ---------------------------------------------------------
+ALLOW_S = dict(A=30 * 3600.0, B=50 * 3600.0)                       # §11-10: the native allowances (the meters are outside them)
+CAP_S = dict(A0a=75 * 60.0, A0b=75 * 60.0, A4=3 * 3600.0, A2=6 * 3600.0, A3=6 * 3600.0, A1=2 * 3600.0)   # §11-10: run + its control
+_L1_CAP = dict(rc_fo=3 * 3600.0, rc=6 * 3600.0, v8=2 * 3600.0)     # §7: an L1 run's deadline by family
+_L1_PRED = dict(rc_fo=3600.0, rc=2 * 3600.0, v8=40 * 60.0)         # §7: an L1 run's predicted wall
+M_DEADLINE_S = dict(L1=30 * 60.0, L2=60 * 60.0)                    # §12-7: an M2 meter's deadline
+T_FILL = dict(A1=0.075, A3=0.27)                                   # §11-8: P4's first wetting (V8; RC clay dry)
+OUTCOME_ORDER = ("not readable", "chunk-sensitive", "numerically unresolved", "fail", "pass")
+
+
+def _family(case):
+    return "v8" if case.startswith("v8") else ("rc_fo" if case.startswith("rc_fo") or case == "FOw" else "rc")
+
+
+def cap_of(run):
+    """§7: a stage B run's hard deadline -- an L1 run its family's (FO 3 h, RC 6 h, V8 2 h); an L2 run 3 x its prediction, 2 x L1's."""
+    case, lv = run
+    fam = _family(case)
+    return _L1_CAP[fam] if lv == "L1" else 3.0 * 2.0 * _L1_PRED[fam]
+
+
+def deadline_for(cap_s, stage, used_s):
+    """§11-10: min(the launch's cap, the stage's allowance left), never negative."""
+    return max(0.0, min(float(cap_s), ALLOW_S[stage] - float(used_s)))
+
+
+def _screen_ok(s_):
+    return bool(isinstance(s_, dict) and s_.get("pass_") is True and all((s_.get(k_) or {}).get("pass_") is True for k_ in ("S1", "S2", "S3", "S4", "S5")))
+
+
+def sa_table(A0, screens, refs):
+    """§3.5 with §11-7 and §12-6: per rung, 'proceeds' when A0 passes, its screen arms pass S1-S5 and its references stand; otherwise
+    'not run (screen)' (A0 or an arm read and failing), 'not run (allowance)' (a member not attempted), 'not run (reference)' (a reference that
+    does not stand or whose chain is incomplete), in that precedence. Whole-rung: one failure blocks the rung."""
+    out = {}
+    for rung, arms, rr in (("V8", ("A1",), ("v8_open", "v8_amp")), ("V4", ("A2", "A3", "A4"), tuple(r_["ref"] for r_ in AR_REFS if not r_["ref"].startswith("v8")))):
+        failing, missing, badref = [], [], []
+        if A0 is None:
+            missing.append("A0")
+        elif not A0.get("pass_"):
+            failing.append("A0")
+        for a_ in arms:
+            s_ = (screens or {}).get(a_)
+            if s_ is None:
+                missing.append(a_)
+            elif not _screen_ok(s_):
+                failing.append(a_)
+        for r_ in rr:
+            x = (refs or {}).get(r_) or {}
+            if not (x.get("complete") and x.get("stands") is True):
+                badref.append(r_)
+        oc = ("not run (screen)" if failing else "not run (allowance)" if missing else "not run (reference)" if badref else "proceeds")
+        out[rung] = dict(proceeds=oc == "proceeds", outcome=oc, failing=failing, not_attempted=missing, references_not_standing=badref)
+    return out
+
+
+CRITERIA = dict(
+    v8_ratio=dict(passes=lambda q: w2.V8_CRIT["ratio"][0] <= q <= w2.V8_CRIT["ratio"][1],
+                  d=lambda q: min(abs(q - w2.V8_CRIT["ratio"][0]), abs(q - w2.V8_CRIT["ratio"][1]))),
+    v8_s_eq=dict(passes=lambda q: q >= w2.V8_CRIT["s_eq_min"], d=lambda q: abs(q - w2.V8_CRIT["s_eq_min"])),
+    v8_gain=dict(passes=lambda q: q <= w2.V8_CRIT["gain_max"], d=lambda q: abs(q - w2.V8_CRIT["gain_max"])),
+    v4_rc_gt_fo=dict(passes=lambda q: q > 0.0, d=lambda q: abs(q)),
+    v4_clay=dict(passes=lambda q: q > 0.0, d=lambda q: abs(q)),
+    v4_loam=dict(passes=lambda q: q < w2.V4_LOAM_TOL, d=lambda q: abs(q - w2.V4_LOAM_TOL)))
+
+
+def criterion_outcome(name, q1, q2, readable):
+    """§12-4: 1 not readable (a contributing run or its books fail, or a q is missing); 2 chunk-sensitive (the predicate differs between L1 and
+    L2); 3 numerically unresolved (|q1 - q2| > min(d(q1), d(q2)) / 3, any nonzero change when that minimum is 0); 4 pass or fail."""
+    C = CRITERIA[name.split(":")[0]]
+    base = dict(q1=q1, q2=q2)
+    if not readable or not (_finite_num(q1) and _finite_num(q2)):
+        return dict(base, outcome="not readable")
+    p1, p2 = bool(C["passes"](q1)), bool(C["passes"](q2))
+    if p1 != p2:
+        return dict(base, outcome="chunk-sensitive", passes=[p1, p2])
+    m_ = min(C["d"](q1), C["d"](q2))
+    diff = abs(float(q1) - float(q2))
+    if (m_ == 0.0 and diff > 0.0) or diff > m_ / 3.0:
+        return dict(base, outcome="numerically unresolved", change=diff, d_min=m_)
+    return dict(base, outcome=("pass" if p1 else "fail"), change=diff, d_min=m_)
+
+
+def _combine(outcomes):
+    """A conjunction's outcome (V4's R_RC > R_FO in all four cases): the first of OUTCOME_ORDER among its components'."""
+    for o_ in OUTCOME_ORDER:
+        if o_ in outcomes:
+            return o_
+    return "not readable"
+
+
+def v4_q(R):
+    """§12-4's q per V4 criterion from the eight runs' R at one level (None where a run is missing or a denominator is not positive)."""
+    out = {}
+    g_ = lambda c_: (R or {}).get(c_)                                # noqa: E731
+    for s_ in ("clay", "loam"):
+        for i2 in ("dry", "wet"):
+            a_, b_ = g_(f"rc_{s_}_{i2}"), g_(f"rc_fo_{s_}_{i2}")
+            out[f"v4_rc_gt_fo:{s_}_{i2}"] = (float(a_) - float(b_)) if (_finite_num(a_) and _finite_num(b_)) else None
+    a_, b_ = g_("rc_clay_dry"), g_("rc_clay_wet")
+    out["v4_clay"] = (float(a_) - float(b_)) if (_finite_num(a_) and _finite_num(b_)) else None
+    a_, b_ = g_("rc_loam_dry"), g_("rc_loam_wet")
+    out["v4_loam"] = (abs(float(a_) - float(b_)) / float(b_)) if (_finite_num(a_) and _finite_num(b_) and float(b_) > 0.0) else None
+    return out
+
+
+def _run_readable(x, keys, tol):
+    """A contributing run: present, S1-S5 passed, each of its decision windows' books within tol."""
+    if not x or not _screen_ok(x.get("screen")):
+        return False
+    bk = x.get("books") or {}
+    return all(_finite_num(bk.get(k_)) and abs(float(bk[k_])) <= tol for k_ in keys)
+
+
+def v4_criteria(runs):
+    """§4.2, §11-3, §12-4 for V4: each criterion's runs at L1 and L2 (S1-S5, the window (0, 0.9) d within 1.33505e-2 m^3 each and jointly);
+    q from v4_q; the outcome in §12-4's order; R_RC > R_FO combined over its four cases."""
+    tol, wk = TOL_BOOKS["V4"], _wkey(0.0, w.T_END)
+    comps = {f"v4_rc_gt_fo:{s_}_{i2}": (f"rc_{s_}_{i2}", f"rc_fo_{s_}_{i2}") for s_ in ("clay", "loam") for i2 in ("dry", "wet")}
+    comps.update(v4_clay=("rc_clay_dry", "rc_clay_wet"), v4_loam=("rc_loam_dry", "rc_loam_wet"))
+    q = {lv: v4_q({c_: ((runs or {}).get((c_, lv)) or {}).get("R") for c_ in V4_CASES}) for lv in ("L1", "L2")}
+    res = {}
+    for nm, members in comps.items():
+        ok = True
+        for lv in ("L1", "L2"):
+            xs = [(runs or {}).get((c_, lv)) for c_ in members]
+            if not all(_run_readable(x, (wk,), tol) for x in xs):
+                ok = False
+            elif sum(abs(float(x["books"][wk])) for x in xs) > tol:
+                ok = False
+        res[nm] = dict(criterion_outcome(nm, q["L1"][nm], q["L2"][nm], ok), runs=list(members))
+    four = {k_: x for k_, x in res.items() if k_.startswith("v4_rc_gt_fo:")}
+    out = {k_: x for k_, x in res.items() if not k_.startswith("v4_rc_gt_fo:")}
+    out["v4_rc_gt_fo"] = dict(outcome=_combine([x["outcome"] for x in four.values()]), components=four)
+    return out
+
+
+def v8_criteria(runs):
+    """§4.2, §11-3, §12-4 for V8: the open run's ratio (CQ_1 finite and positive) and S_eq(0.50), the blocked run's gain; each run's decision
+    windows (0, 0.5), (0.5, 1.0), (0, 1.1) d within 3.4615e-4 m^3, the blocked run's (0, t_max) too; §12-4's order on L1 and L2."""
+    tol = TOL_BOOKS["V8"]
+    wins = tuple(_wkey(a_, b_) for a_, b_ in WINDOWS["V8"])
+    out = {}
+    for nm, case, key, extra in (("v8_ratio", "v8_open", "ratio", ()), ("v8_s_eq", "v8_open", "s_eq_0p5", ()), ("v8_gain", "v8_amp", "gain_formula", ("0-t_max",))):
+        xs = {lv: (runs or {}).get((case, lv)) for lv in ("L1", "L2")}
+        ok = all(_run_readable(xs[lv], wins + extra, tol) for lv in ("L1", "L2"))
+        if nm == "v8_ratio":
+            ok = ok and all(_finite_num(((xs[lv] or {}).get("read") or {}).get("cq_1")) and float(xs[lv]["read"]["cq_1"]) > 0.0 for lv in ("L1", "L2"))
+        qq = [((xs[lv] or {}).get("read") or {}).get(key) for lv in ("L1", "L2")]
+        out[nm] = dict(criterion_outcome(nm, qq[0], qq[1], ok), run=case)
+    return out
+
+
+_UNSCORED = ("not readable", "numerically unresolved")
+
+
+def _unscored_outcome(o_):
+    return o_ is None or o_ in _UNSCORED or str(o_).startswith("not run") or str(o_).startswith("not attempted")
+
+
+def score(name, inp):
+    """§12-6's table: 'hit', 'miss' or 'unscored' for P1-P8 from the readings `inp`."""
+    if name == "P1":
+        r_ = [inp.get("A0a"), inp.get("A0b")]
+        return "miss" if "fail" in r_ else ("unscored" if None in r_ else "hit")
+    if name in ("P2", "P3"):
+        x = inp.get("A4" if name == "P2" else "A2")
+        if not x or not x.get("read"):
+            return "unscored"
+        ok = bool(x.get("screen")) and (name == "P2" or (_finite_num(x.get("wall_per_chunk")) and float(x["wall_per_chunk"]) <= 40.0))
+        return "hit" if ok else "miss"
+    if name == "P4":
+        a_, c_ = inp.get("A1"), inp.get("A3")
+        if not (a_ and a_.get("read") and c_ and c_.get("read")):
+            return "unscored"
+        return "hit" if (a_.get("early_flag") and c_.get("early_flag")) else "miss"
+    if name in ("P5", "P6"):
+        rs = list(inp.get("refs") or [])
+        if any(x.get("complete") and x.get("stands") is False for x in rs):
+            return "miss"
+        if not rs or any(not x.get("complete") for x in rs):
+            return "unscored"
+        return "hit" if all(x.get("stands") is True for x in rs) else "miss"
+    if name == "P7":
+        r_, s_ = inp.get("v8_ratio"), inp.get("v8_s_eq")
+        if _unscored_outcome(r_) or _unscored_outcome(s_):
+            return "unscored"
+        return "hit" if (r_ == "pass" and s_ == "fail") else "miss"
+    if name == "P8":
+        os_ = [inp.get(k_) for k_ in ("v4_rc_gt_fo", "v4_clay", "v4_loam")]
+        if any(_unscored_outcome(o_) for o_ in os_):
+            return "unscored"
+        return "hit" if all(o_ == "pass" for o_ in os_) else "miss"
+    raise ValueError(f"not a prediction: {name!r}")
+
+
+def early_flag(times, fb_flag, t_fill):
+    """§11-8, §12-6: a flagged chunk that starts before t_fill (a chunk straddling t_fill counts); fb_flag row k + 1 is chunk k's."""
+    t, f_ = np.asarray(times, float), np.asarray(fb_flag, bool)
+    return bool(any(f_[k_ + 1] and t[k_] < float(t_fill) - 1e-12 for k_ in range(min(t.size - 1, f_.size - 1))))
