@@ -796,3 +796,86 @@ def test_T7h_the_exported_cap_equals_the_coarse_cap_recomputed_from_the_chunks_s
     bad = copy.deepcopy(recs)
     bad[1]["cap_m_d"][2] *= 1 + 1e-9
     assert not b.cap_check(bad, acc, np.asarray(res.V_seg), np.asarray(res.times), net, c.seg_sump, host.area)["pass_"]
+
+
+# ==== the M2 meters on the FO runs (§11-5, §12-3) =============================================================================================
+def test_TM1_the_meter_geometry_follows_the_FO_soil():
+    """W4b-2q's rep_geom is FO loam; the clay FO runs need their own porosity, the region and faces unchanged."""
+    b = _b3()
+    q = b.u.q
+    _cfg, g0, reg0 = q.rep_geom()
+    gL, regL = b.meter_geom("rc_fo_loam_dry")
+    assert b.v.s._deep_eq(gL, g0) and b.v.s._deep_eq(regL, reg0)
+    gF, _r = b.meter_geom("FOw")
+    assert b.v.s._deep_eq(gF, g0)
+    gC, regC = b.meter_geom("rc_fo_clay_wet")
+    assert b.v.s._deep_eq(regC, reg0) and not b.v.s._deep_eq(gC, g0)
+    with pytest.raises(ValueError):
+        b.meter_geom("rc_loam_dry")                                         # the meter reader is FO-fixed (§12-3)
+
+
+def test_TM2_the_source_to_sump_mapping_on_G2s_archive():
+    """§12-3: the native source field is never nonzero in R's sealed cells, and in the top layer only on the sump top cells."""
+    b = _b3()
+    _need_archive(os.path.join(b.G2_DIR, "coupled.npz"))
+    r_ = b.source_mapping(b.G2_DIR, b.case_spec("FOw")["cfg"])
+    assert r_["pass_"] and r_["files"] == 545 and r_["sealed_nonzero"] == 0 and r_["top_outside"] == []
+
+
+def _meter_npz(path, srcR, infil):
+    keep = {}
+    for q_, (s_, i_) in enumerate(zip(srcR, infil)):
+        keep[f"c{q_:04d}_cls_src_R"] = np.asarray(s_, float)
+        keep[f"c{q_:04d}_cls_infil"] = np.asarray(i_, float)
+        keep[f"c{q_:04d}_dt"] = np.full(np.asarray(s_).shape[0], 1e-4)
+    np.savez(path, **keep)
+
+
+def _link_case(tmp_path, n_chunks=3, m=2, nrow=3):
+    rng = np.random.default_rng(11)
+    cells = [[j_, 6] for j_ in range(nrow)]
+    recs, srcR, infil, rows = [], [], [], []
+    R = np.zeros((n_chunks + 1, nrow))
+    for c_ in range(n_chunks):
+        pcs = []
+        for p_ in range(m):
+            cap = np.abs(rng.normal(size=nrow)) * 1e-4
+            steps = rng.dirichlet(np.ones(4), size=nrow).T                  # (4 steps, nrow), each column sums to 1
+            srcR.append(-steps * cap[None, :])
+            infil.append(steps * cap[None, :] * 1.01)
+            pcs.append(dict(d=0.5, capture_m3=[float(x) for x in cap]))
+            rows.append(dict(chunk=c_, piece=p_, name=f"c{c_:04d}p{p_}a0"))
+            R[c_ + 1] += cap
+        recs.append(dict(cells=cells, pieces=pcs))
+    p = str(tmp_path / "pieces_meter.npz")
+    _meter_npz(p, srcR, infil)
+    return recs, rows, R, p
+
+
+def test_TM3_the_per_piece_per_row_link_and_its_defects(tmp_path):
+    """§12-3: every piece and row, |booked capture + metered source| <= 1e-12 m^3; complete coverage; the chunk-level identity beside it."""
+    b = _b3()
+    recs, rows, R, p = _link_case(tmp_path)
+    r_ = b.piece_meter_link(recs, rows, p, R)
+    assert r_["pass_"] and r_["pieces"] == 6 and r_["rows"] == 3 and r_["max_abs_m3"] <= 1e-12 and r_["chunk_level_max_m3"] <= 1e-12
+    bad = copy.deepcopy(recs)
+    bad[1]["pieces"][0]["capture_m3"][2] += 2e-12
+    assert not b.piece_meter_link(bad, rows, p, R)["pass_"]
+    z_ = dict(np.load(p))
+    z_.pop("c0003_cls_src_R")
+    p2 = str(tmp_path / "missing.npz")
+    np.savez(p2, **z_)
+    assert not b.piece_meter_link(recs, rows, p2, R)["pass_"]               # a missing piece meter
+    nocap = copy.deepcopy(recs)
+    del nocap[2]["pieces"][1]["capture_m3"]
+    assert not b.piece_meter_link(nocap, rows, p, R)["pass_"]
+
+
+def test_TM4_the_sink_against_infiltration_report(tmp_path):
+    """§12-3: per region-row and step, the sump sink (-src_R) against the infiltration out of the pond (cls_infil); labelled, not a cell balance."""
+    b = _b3()
+    recs, rows, R, p = _link_case(tmp_path)
+    r_ = b.sink_report(p, len(rows))
+    assert r_["label"] == "sink against infiltration (not a cell balance)"
+    assert r_["n_steps_rows"] == 6 * 4 * 3 and r_["n_sink_above_infil"] == 0 and abs(r_["ratio_total"] - 1 / 1.01) < 1e-12
+    assert len(r_["sink_by_row_m3"]) == 3 and r_["max_sink_minus_infil_m3"] < 0.0
