@@ -385,3 +385,301 @@ def screen(ev, rc=None):
     out["S5"] = dict(pass_=_p(ev.get("gap")), gap=ev.get("gap"))
     out["pass_"] = all(out[k_]["pass_"] for k_ in ("S1", "S2", "S3", "S4", "S5"))
     return out
+
+
+# ---- §3.2, §11-2, §12-1 (T7): A0's readings -------------------------------------------------------------------------------------------
+import contextlib                                                  # noqa: E402
+import hashlib                                                     # noqa: E402
+import json                                                        # noqa: E402
+import math                                                        # noqa: E402
+
+import numpy as np                                                 # noqa: E402
+
+import pf_logs                                                     # noqa: E402
+
+u, h, v, i_, fl = g.u, g.h, g.v, g.i, g.fl
+A0B_MAX = 2.606604330443991                                        # §11-2: G2 - D160's OBS maximum [b] (W4b-2g E2, exact)
+A0B_COUNT = 109                                                    # §11-2: its items above b
+A0B_N = 1640                                                       # §11-2: the frozen comparable OBS keys
+A0A_EXEMPT = dict(arrays_ref_only="m44_*", m49=("cap_m_d", "removed_m3", "capture_m3"), timing={kk: list(x) for kk, x in v._TIMING.items()},
+                  stream_caller=list(u._STREAM_FREE), stream_header=list(u._STREAM_HDR_FREE), stream_stop=["wall_cap_s"])
+
+
+def obs_key(x):
+    return (x["id"], x["level"], x["row"], str(x["e"]))
+
+
+def _finite_num(x):
+    return x is not None and not isinstance(x, bool) and isinstance(x, (int, float, np.floating, np.integer)) and math.isfinite(float(x))
+
+
+def obs_population(items_x, x, items_y, y_):
+    """§11-2: the comparable OBS keys both arms read, each with its budget b (W4b-2q's tau / 9) -- frozen from G2 - D160."""
+    iy = {obs_key(o_): o_ for o_ in items_y}
+    pop = {}
+    for o_ in items_x:
+        k_ = obs_key(o_)
+        p_ = iy.get(k_)
+        if p_ is None or not (o_.get("comparable") and p_.get("comparable")):
+            continue
+        if _finite_num((o_.get("values") or {}).get(x)) and _finite_num((p_.get("values") or {}).get(y_)) and _finite_num(o_.get("b")) and o_["b"] > 0:
+            pop[k_] = float(o_["b"])
+    return pop
+
+
+def pop_sha(pop):
+    return hashlib.sha256(json.dumps(sorted([list(k_), b_] for k_, b_ in pop.items()), sort_keys=True).encode()).hexdigest()
+
+
+def obs_distance(items_a, a_, items_r, r_, pop):
+    """max |a - r| / b over the frozen population, the item where it is, the count above b; a key either side does not read is missing
+    (complete only with none missing)."""
+    ia, ir = {obs_key(o_): o_ for o_ in items_a}, {obs_key(o_): o_ for o_ in items_r}
+    best, at, n_exc, missing = -1.0, None, 0, []
+    for k_, b_ in pop.items():
+        va = ((ia.get(k_) or {}).get("values") or {}).get(a_)
+        vr = ((ir.get(k_) or {}).get("values") or {}).get(r_)
+        if not (_finite_num(va) and _finite_num(vr)):
+            missing.append(list(k_))
+            continue
+        ov = abs(float(va) - float(vr)) / b_
+        n_exc += int(ov > 1.0)
+        if ov > best:
+            best, at = ov, list(k_)
+    return dict(n=len(pop), n_read=len(pop) - len(missing), n_missing=len(missing), missing=missing[:20], complete=not missing and bool(pop),
+                max_over_b=(best if at is not None else None), at=at, n_exceed=n_exc)
+
+
+def a0b_reading(dG, dD):
+    """§11-2: (i) the departure from G2 and (ii) no deterioration against D160, each max <= 2.606604330443991 b with <= 109 items above b,
+    complete. The dense kinds are not read on A0b."""
+    def clause(x):
+        return bool(x.get("complete") and x["max_over_b"] is not None and x["max_over_b"] <= A0B_MAX and x["n_exceed"] <= A0B_COUNT)
+    i_ok, ii_ok = clause(dG), clause(dD)
+    return dict(pass_=bool(i_ok and ii_ok), departure=dict(dG, pass_=i_ok), no_deterioration=dict(dD, pass_=ii_ok),
+                thresholds=dict(max_over_b=A0B_MAX, n_exceed=A0B_COUNT), dense="not read (schedule-bound reader)")
+
+
+def schedule_diff(times, sched_ref):
+    """§3.2: A0b's schedule against C_id's -- the chunk counts, the first chunk whose length differs, every position-wise difference, the
+    boundaries only one side has (to 1e-9 d)."""
+    t = np.asarray(times, float)
+    d_, ref = np.diff(t), np.asarray(sched_ref, float)
+    tr = np.concatenate([[t[0]], t[0] + np.cumsum(ref)])
+    diff = [[k_, round(float(a_), 9), round(float(b_), 9)] for k_, (a_, b_) in enumerate(zip(d_, ref)) if abs(a_ - b_) > 1e-9]
+    first = diff[0][0] if diff else (None if d_.size == ref.size else int(min(d_.size, ref.size)))
+    bn, br = {round(float(x), 9) for x in t}, {round(float(x), 9) for x in tr}
+    return dict(chunks=int(d_.size), chunks_ref=int(ref.size), first_diff=first, differing=diff, n_differing=len(diff),
+                only_new=sorted(bn - br), only_ref=sorted(br - bn))
+
+
+@contextlib.contextmanager
+def reader_as(arm, rec_key, meter_key, meter_npz):
+    """§11-2: W4b-2h's acceptance (W4b-2v's own-schedule readers) under this package's names -- `arm`'s record `rec_key`, its meter record
+    `meter_key` and npz (W4b-2u's _as_h with the names given). Restored on exit."""
+    saved_json, saved_m, saved_as_v = dict(h.STAGE_JSON), h._m_key, h._as_v
+    h.STAGE_JSON[arm] = rec_key
+    h._m_key = lambda a_: meter_key
+
+    @contextlib.contextmanager
+    def as_v(a_):
+        had, prev, mo = a_ in v.STAGE_JSON, v.STAGE_JSON.get(a_), v._meter_of
+        v.STAGE_JSON[a_] = rec_key
+        v._meter_of = lambda o_, b_: (fl._load_json(o_, meter_key), meter_npz)
+        try:
+            yield
+        finally:
+            v._meter_of = mo
+            if had:
+                v.STAGE_JSON[a_] = prev
+            else:
+                v.STAGE_JSON.pop(a_, None)
+    h._as_v = as_v
+    try:
+        yield
+    finally:
+        h.STAGE_JSON.clear()
+        h.STAGE_JSON.update(saved_json)
+        h._m_key = saved_m
+        h._as_v = saved_as_v
+
+
+def obs_items(out, arm, rec_key, meter_key, meter_npz):
+    """§11-2: one FO-window run's acceptance and OBS items on its own schedule -- W4b-2h's arm_acceptance with A5' (carry-aware), then W4b-2i's
+    arm_items against W4b-2u's archived twin side (the base, the taus, the closure terms), as W4b-2u's _part_u reads them."""
+    R = u._twin_side()["R"]
+    with reader_as(arm, rec_key, meter_key, meter_npz), g.carry_aware():
+        Xa = h.arm_acceptance(out, arm, R["taus"], R["Cn"], R["t62"])
+    items = i_.arm_items(R["base"]["obs"], Xa["obs"], arm, R["taus"], Xa["reads"], R["clo"])
+    return Xa, items
+
+
+def _strip_m49(m):
+    if not isinstance(m, dict):
+        return m
+    out = {k_: x for k_, x in m.items() if k_ != "cap_m_d"}
+    if isinstance(out.get("pieces"), list):
+        out["pieces"] = [({k_: x for k_, x in pc.items() if k_ not in ("removed_m3", "capture_m3")} if isinstance(pc, dict) else pc)
+                         for pc in out["pieces"]]
+    return out
+
+
+def _strip(x):
+    """§12-1: the M49 exports dropped wherever an M49 record sits (the key 'm49'); M47's own capture_m3 is kept."""
+    if isinstance(x, dict):
+        return {k_: (_strip_m49(_strip(y_)) if k_ == "m49" else _strip(y_)) for k_, y_ in x.items()}
+    if isinstance(x, list):
+        return [_strip(y_) for y_ in x]
+    return x
+
+
+def _cj(x):
+    return json.dumps(x, sort_keys=True)
+
+
+def a0a_series(dn, dr):
+    """§12-1: coupled.npz key for key -- the reference's m44_* arrays excluded (the new run must have none), m49_pieces compared without the M49
+    exports, the ledger's wall time exempt (W4b-2v), every other array equal in dtype, shape and bytes."""
+    zn = np.load(os.path.join(dn, "coupled.npz"), allow_pickle=True)
+    zr = np.load(os.path.join(dr, "coupled.npz"), allow_pickle=True)
+    fn, fr = set(zn.files), {f_ for f_ in zr.files if not f_.startswith("m44_")}
+    bad = [f"{f_} (an m44 array in the new run)" for f_ in sorted(zn.files) if f_.startswith("m44_")]
+    bad += sorted(fn ^ fr)
+    for kk in sorted(fn & fr):
+        if kk == "m49_pieces":
+            ok = _cj([_strip_m49(x) for x in json.loads(str(zn[kk]))]) == _cj([_strip_m49(x) for x in json.loads(str(zr[kk]))])
+        elif kk in v._TIMING:
+            jn, jr = json.loads(str(zn[kk])), json.loads(str(zr[kk]))
+            for f_ in v._TIMING[kk]:
+                jn.pop(f_, None)
+                jr.pop(f_, None)
+            ok = _cj(jn) == _cj(jr)
+        else:
+            ok = v._arr_eq(zn[kk], zr[kk])
+        if not ok:
+            bad.append(kk)
+    return dict(pass_=not bad, compared=len(fr), unequal=bad[:20], excluded=sorted(f_ for f_ in zr.files if f_.startswith("m44_")))
+
+
+def a0a_records(dn, dr):
+    """§12-1: iterates.json -- the header equal; every record equal without the M49 exports; the same count, at least one."""
+    Jn, Jr = json.load(open(os.path.join(dn, "iterates.json"))), json.load(open(os.path.join(dr, "iterates.json")))
+    hdr = [k_ for k_ in sorted(set(Jn) | set(Jr)) if k_ != "records" and _cj(Jn.get(k_, "<missing>")) != _cj(Jr.get(k_, "<missing>"))]
+    rn, rr = Jn.get("records") or [], Jr.get("records") or []
+    bad = [n_ for n_, (x, y_) in enumerate(zip(rn, rr)) if _cj(_strip(x)) != _cj(_strip(y_))]
+    return dict(pass_=bool(rr and len(rn) == len(rr) and not hdr and not bad), compared=len(rr), n_new=len(rn), header_unequal=hdr, bad=bad[:20],
+                n_bad=len(bad))
+
+
+def a0a_stream(dn, dr):
+    """§12-1: iterates.jsonl line by line -- the header without the caller's prereg, arm and change, its creation time and the soft wall cap
+    (G2 ran with one; A0a's deadline is the process group's); every event without the M49 exports."""
+    pn, pr_ = os.path.join(dn, "iterates.jsonl"), os.path.join(dr, "iterates.jsonl")
+    if not (os.path.exists(pn) and os.path.exists(pr_)):
+        return dict(pass_=False, why="iterates.jsonl missing", compared=0)
+    ln, lr = open(pn).read().splitlines(), open(pr_).read().splitlines()
+    if len(ln) != len(lr) or not lr:
+        return dict(pass_=False, why=f"{len(ln)} lines against {len(lr)}", compared=len(lr))
+    hs_ = []
+    for line in (ln[0], lr[0]):
+        hh = json.loads(line)
+        for f_ in u._STREAM_FREE:
+            (hh.get("caller") or {}).pop(f_, None)
+        for f_ in u._STREAM_HDR_FREE:
+            hh.pop(f_, None)
+        ((hh.get("settings") or {}).get("stop") or {}).pop("wall_cap_s", None)
+        hs_.append(hh)
+    bad = [0] if _cj(hs_[0]) != _cj(hs_[1]) else []
+    bad += [n_ for n_ in range(1, len(lr)) if _cj(_strip(json.loads(ln[n_]))) != _cj(_strip(json.loads(lr[n_])))]
+    return dict(pass_=not bad, compared=len(lr), unequal=bad[:20], n_unequal=len(bad))
+
+
+def a0a_identity(dn, dr, Mn, Mr, npz_n, npz_r):
+    """§11-2, §12-1: A0a against G2 on the frozen schema -- the iterates, coupled.npz, the checkpoints, every native deck and press output, every
+    step table, the stream, and the M2 meter (W4b-2g §11-3's normalization). A part that raises is unread (the identity fails)."""
+    parts = {}
+    for nm, fn in (("records", lambda: a0a_records(dn, dr)), ("series", lambda: a0a_series(dn, dr)),
+                   ("checkpoints", lambda: i_._id_checkpoints_same(dn, dr)), ("natives", lambda: v._id_natives(dn, dr)),
+                   ("logs", lambda: u._id_logs(dn, dr)), ("stream", lambda: a0a_stream(dn, dr)),
+                   ("meter", lambda: g.meter_identity_g(Mn, Mr, npz_n, npz_r))):
+        try:
+            parts[nm] = fn()
+        except Exception as err:                                   # noqa: BLE001 -- recorded: the part is unread
+            parts[nm] = dict(pass_=False, error=repr(err))
+    read = all("error" not in x for x in parts.values())
+    why = [k_ for k_, x in parts.items() if not x.get("pass_")]
+    return dict(state=("pass" if not why else ("fail" if read else "unread")), pass_=not why, parts=parts, failing=why, exempt=A0A_EXEMPT)
+
+
+def controls_audit(wd, f_host=G2R["host_max_step_frac"], f_sub=G2R["submodel_dt_frac"], nsub=G2R["network_substeps"]):
+    """§12-1: the realized controls from the run's own evidence -- every booked native deck (each piece) MaxStep = rnd(chunk x 1/32) of its
+    whole chunk; every booked sub-model march (M40) capped at chunk x 1/128 with its steps within the cap; M43's samples at 40 substeps a chunk."""
+    zz = np.load(os.path.join(wd, "coupled.npz"), allow_pickle=True)
+    t = np.asarray(zz["times"], float)
+    n = int(t.size - 1)
+    dts = [ph.rnd(float(x)) for x in np.diff(t)]
+    rows = json.loads(str(zz["piece_rows"] if "piece_rows" in zz.files else zz["rows"]))
+    why = []
+    for x in rows:
+        c_ = int(x["chunk"])
+        p_ = os.path.join(wd, f"{x['name']}.pfidb")
+        if not (0 <= c_ < n and os.path.exists(p_)):
+            why.append(f"{x['name']}: no deck or a chunk off the run")
+            continue
+        ms = float(pf_logs.read_pfidb(p_)["TimeStep.MaxStep"])
+        want = ph.rnd(dts[c_] * float(f_host))
+        if abs(ms - want) > 1e-12:
+            why.append(f"{x['name']}: MaxStep {ms!r} against rnd(chunk / 32) {want!r}")
+    if not set(i_.M40_KEYS) <= set(zz.files):
+        why.append("no M40 record")
+        m40 = None
+    else:
+        names = list(zz["m40_names"])
+        F_ = {nm.split(":")[1]: q_ for q_, nm in enumerate(names) if nm.startswith("march:")}
+        B = np.asarray(zz["m40_booked"], float)
+        cap, hmax = B[..., F_["cap"]], B[..., F_["h_max"]]
+        want = np.asarray(np.diff(t), float)[:, None, None] * float(f_sub)
+        fin = np.isfinite(cap)
+        off = float(np.max(np.abs(cap[fin] - np.broadcast_to(want, cap.shape)[fin]) / np.broadcast_to(want, cap.shape)[fin])) if fin.any() else None
+        over = bool(np.any(hmax[fin] > cap[fin] * (1 + 1e-12)))
+        if B.shape[0] != n or not fin.any() or off is None or off > 1e-12 or over:
+            why.append(f"the sub-model caps: chunks {B.shape[0]} / {n}, max relative offset {off!r}, a step above its cap {over}")
+        m40 = dict(marches=int(fin.sum()), max_rel_offset=off, step_above_cap=over)
+    m43 = u.m43_check_u(zz, [int(nsub)] * n)
+    if not m43.get("pass_"):
+        why.append("M43 at 40 substeps a chunk")
+    return dict(pass_=not why, why=why[:20], n_why=len(why), decks=len(rows), chunks=n, m40=m40, m43=dict(pass_=m43.get("pass_"), chunks=m43.get("chunks")))
+
+
+def cap_check(recs, accepted, V_seg, times, net, seg_sump, area):
+    """§12-1: each chunk's exported cap against the coarse cap recomputed from the chunk's state (the axial law, M24): ((V_max - V) / dt + the
+    segment's outlet flow + max(links' net outflow, 0) + max(E_accepted, 0)) / (its sump cells x area), floored at 0; V the booked end volumes,
+    E the retained iterate's accepted exchange (relative 1e-12)."""
+    V_seg, t = np.asarray(V_seg, float), np.asarray(times, float)
+    why = []
+    if len(recs) != t.size - 1 or len(accepted) != len(recs):
+        why.append(f"{len(recs)} records and {len(accepted)} exchanges for {t.size - 1} chunks")
+    for k_, (rec, ex) in enumerate(zip(recs, accepted)):
+        if not rec or rec.get("cap_m_d") is None:
+            why.append(f"chunk {k_}: no exported cap")
+            continue
+        dt = float(t[k_ + 1] - t[k_])
+        V = V_seg[k_ + 1]
+        h_now = net.h_of_V(V)
+        q_out, _ = net.outlet_flows(h_now)
+        q_link = net.net_link_inflow(h_now)
+        want = {}
+        for kk, s_ in enumerate(net.segments):
+            cs = seg_sump.get(s_.sid, [])
+            if not cs:
+                continue
+            q_seg = float(sum(q_out[m_] for m_, (idx, _o) in enumerate(net.outlets) if idx == kk))
+            q_extra = max(-float(q_link[kk]), 0.0) + max(float(ex[kk]), 0.0)
+            cap = ((s_.V_max - V[kk]) / dt + q_seg + q_extra) / (len(cs) * area)
+            for c_ in cs:
+                want[tuple(c_)] = max(cap, 0.0)
+        for c_, got in zip(rec["cells"], rec["cap_m_d"]):
+            w_ = want.get(tuple(c_))
+            if w_ is None or not _close(got, w_, rel=1e-12, abs_=1e-18):
+                why.append(f"chunk {k_} cell {tuple(c_)}: exported {got!r} against recomputed {w_!r}")
+    return dict(pass_=not why, why=why[:20], n_why=len(why), chunks=len(recs))
