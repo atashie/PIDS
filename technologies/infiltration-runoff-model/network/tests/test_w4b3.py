@@ -472,3 +472,160 @@ def test_T5d_the_drywell_report_fails_when_its_books_do_not_close_on_a_chunk_bel
     Z["seg_capture"] = Z["seg_capture"].copy()
     Z["seg_capture"][1, dw] = 1e-12
     assert not b.drywell_report(Z, dw, len(net.links) - 1, c.part_slices[dw], V_max=float(net.V_max()[dw]))["pass_"]
+
+
+# ==== T6: the screen gates (§3.3, §11-3, §11-4, §11-5, §12-2) ================================================================================
+def test_T6a_the_book_tolerances_are_the_registered_values():
+    b = _b3()
+    assert abs(b.TOL_BOOKS["V8"] - 3.4615e-4) < 1e-15 and abs(b.TOL_BOOKS["V4"] - 1.33505e-2) < 1e-15
+    assert b.WINDOWS["V8"] == ((0.0, 0.5), (0.5, 1.0), (0.0, 1.1)) and b.WINDOWS["V4"] == ((0.0, b.w.T_END),)
+    assert b.TOL_NET == 1e-8 and b.GAP_MAX == 0.01
+
+
+def _rows(dts, resid):
+    t, out = 0.0, []
+    for dt_, r_ in zip(dts, resid):
+        out.append(dict(t0=t, dt=dt_, resid_ss=r_))
+        t = round(t + dt_, 9)
+    return out
+
+
+def test_T6b_the_books_per_decision_window():
+    b = _b3()
+    rows = _rows([0.25, 0.25, 0.25, 0.25, 0.1], [1e-4, 2e-4, -1e-4, 1e-4, 3e-5])
+    got = b.books_windows(rows, ((0.0, 0.5), (0.5, 1.0), (0.0, 1.1)), 3.4615e-4)
+    assert got["pass_"] and abs(got["windows"]["0-0.5"]["value"] - 3e-4) < 1e-18 and abs(got["windows"]["0-1.1"]["value"] - 3.3e-4) < 1e-18
+    at = _rows([0.25, 0.25], [3.4615e-4 - 1e-4, 1e-4])                        # at the tolerance: passes
+    assert b.books_windows(at, ((0.0, 0.5),), 3.4615e-4)["pass_"]
+    over = _rows([0.25, 0.25], [3.4615e-4, 1e-9])
+    assert not b.books_windows(over, ((0.0, 0.5),), 3.4615e-4)["pass_"]
+    off = _rows([0.3, 0.3], [0.0, 0.0])                                        # 0.5 is not a chunk boundary
+    r_ = b.books_windows(off, ((0.0, 0.5),), 1.0)
+    assert not r_["pass_"] and r_["windows"]["0-0.5"]["value"] is None
+    nan = _rows([0.25, 0.25], [float("nan"), 0.0])
+    assert not b.books_windows(nan, ((0.0, 0.5),), 1.0)["pass_"]
+    assert not b.books_windows([], ((0.0, 0.5),), 1.0)["pass_"]
+
+
+def test_T6c_the_exchange_gap():
+    b = _b3()
+    assert b.gap_gate(0.0, 0.0)["pass_"] and b.gap_gate(0.01, 1.0)["pass_"] and b.gap_gate(-0.01, -1.0)["pass_"]
+    assert not b.gap_gate(0.0100001, 1.0)["pass_"] and not b.gap_gate(1e-12, 0.0)["pass_"]
+    assert not b.gap_gate(float("nan"), 1.0)["pass_"] and not b.gap_gate(0.0, float("inf"))["pass_"] and not b.gap_gate(None, 1.0)["pass_"]
+
+
+@pytest.mark.parametrize("case,n_parts,n_dw", [("rc_loam_dry", 83, 43), ("rc_fo_loam_dry", 38, 0), ("v8_open", 42, 0), ("v8_amp", 38, 0)])
+def test_T6d_the_part_inventory_from_the_construction(case, n_parts, n_dw):
+    b = _b3()
+    names = b.expected_parts(case)
+    assert len(names) == n_parts and sum(x.startswith("dw:") for x in names) == n_dw and len(set(names)) == len(names)
+
+
+def test_T6e_C_sub_over_the_complete_inventory():
+    b = _b3()
+    names = ["wet:0", "dry:0", "dw:1:0", "dw:1:1"]
+    rng = np.random.default_rng(3)
+    Q, F, S = (rng.normal(size=(5, 4)) * 1e-3 for _ in range(3))
+    dS = Q - F + S
+    Z = dict(part_names=np.array(names, dtype=object), part_dS=np.vstack([np.zeros(4), dS]), part_Q=np.vstack([np.zeros(4), Q]),
+             part_F=np.vstack([np.zeros(4), F]), part_src=np.vstack([np.zeros(4), S]))
+    assert b.c_sub(Z, names)["pass_"]
+    assert not b.c_sub(Z, names + ["dw:1:2"])["pass_"]                     # a missing part fails
+    assert not b.c_sub(Z, names[::-1])["pass_"]                            # the inventory in the constructed order
+    Z2 = dict(Z, part_dS=Z["part_dS"].copy())
+    Z2["part_dS"][3, 2] += 2e-6                                            # E above 1 mL + 1e-8 G
+    assert not b.c_sub(Z2, names)["pass_"]
+    Z3 = dict(Z, part_Q=Z["part_Q"].copy())
+    Z3["part_Q"][2, 1] = float("nan")
+    assert not b.c_sub(Z3, names)["pass_"]
+
+
+@pytest.mark.parametrize("case", ["v8_open", "v8_amp", "rc_loam_dry", "rc_clay_wet", "rc_fo_loam_dry", "rc_fo_clay_wet", "FOw"])
+def test_T6f_G_M26_as_built(case):
+    """§11-4, §12-2: C_top as built = W4b-2 §2.2 / §2.4's values to 1e-6 m^3; on RC the channel's V_max = S_eff, the drywell's = S_dw and
+    the total their sum (1e-9 m^3); elsewhere sum V_max = S_eff."""
+    b = _b3()
+    r_ = b.gm26(case)
+    assert r_["pass_"], r_["why"]
+    assert set(r_["checks"]) == ({"C_top", "channel", "drywell", "total"} if case.startswith("rc_") and not case.startswith("rc_fo") else {"C_top", "total"})
+
+
+def test_T6g_G_M26_fails_on_a_wrong_registered_value(monkeypatch):
+    b = _b3()
+    monkeypatch.setitem(b.C_TOP_REG, "rc_loam_dry", b.C_TOP_REG["rc_loam_dry"] + 2e-6)
+    assert not b.gm26("rc_loam_dry")["pass_"]
+
+
+def _ev_ok(rung="V4", rc=True):
+    b = _b3()
+    t_end = b.w.T_END if rung == "V4" else 1.1
+    win = b.WINDOWS[rung]
+    rows = _rows([t_end / 2, t_end - t_end / 2], [1e-5, -1e-5]) if rung == "V4" else _rows([0.25, 0.25, 0.25, 0.25, 0.1], [1e-5] * 5)
+    bw = b.books_windows(rows, win, b.TOL_BOOKS[rung])
+    return dict(rung=rung, t_end=t_end, reached=t_end, stopped=None, terminated=False, error=None, n_flagged=0, flagged=[],
+                iters_mean=3.2, iters_max=6, host_restores=4, books=bw, network_closure_m3=1e-12,
+                c_sub=dict(pass_=True, E=1e-9, bound=1e-6), m26=dict(pass_=True),
+                control=dict(books=b.books_windows(rows, ((0.0, t_end),), b.TOL_BOOKS[rung]), schedule_identity=True, complete=True),
+                m47=dict(pass_=True, why=[]), m49=dict(pass_=True, why=[]), drywell=(dict(pass_=True, why=[]) if rc else None),
+                gap=b.gap_gate(1e-4, 1.0))
+
+
+MUT = [("reached", "S1", lambda e: e.update(reached=e["t_end"] - 1e-3)), ("stopped", "S1", lambda e: e.update(stopped=dict(reason="flagged"))),
+       ("terminated", "S1", lambda e: e.update(terminated=True)), ("error", "S1", lambda e: e.update(error="RuntimeError()")),
+       ("reached_none", "S1", lambda e: e.update(reached=None)),
+       ("flag", "S2", lambda e: e.update(n_flagged=1, flagged=[7])), ("flag_none", "S2", lambda e: e.update(n_flagged=None)),
+       ("books", "S3", lambda e: e.update(books=dict(e["books"], pass_=False))), ("net", "S3", lambda e: e.update(network_closure_m3=1.1e-8)),
+       ("net_nan", "S3", lambda e: e.update(network_closure_m3=float("nan"))), ("csub", "S3", lambda e: e.update(c_sub=dict(pass_=False))),
+       ("m26", "S3", lambda e: e.update(m26=dict(pass_=False))), ("ctl_none", "S3", lambda e: e.update(control=None)),
+       ("ctl_books", "S3", lambda e: e["control"].update(books=dict(e["control"]["books"], pass_=False))),
+       ("ctl_ident", "S3", lambda e: e["control"].update(schedule_identity=False)), ("ctl_complete", "S3", lambda e: e["control"].update(complete=False)),
+       ("m47", "S4", lambda e: e.update(m47=dict(pass_=False, why=["x"]))), ("m49", "S4", lambda e: e.update(m49=dict(pass_=False, why=["x"]))),
+       ("m49_none", "S4", lambda e: e.update(m49=None)), ("drywell", "S4", lambda e: e.update(drywell=dict(pass_=False, why=["x"]))),
+       ("gap", "S5", lambda e: e.update(gap=dict(pass_=False))), ("gap_none", "S5", lambda e: e.update(gap=None))]
+
+
+def test_T6h_the_screen_passes_on_a_complete_run():
+    b = _b3()
+    for rung, rc in (("V4", True), ("V4", False), ("V8", False)):
+        s_ = b.screen(_ev_ok(rung, rc))
+        assert s_["pass_"] and all(s_[k_]["pass_"] for k_ in ("S1", "S2", "S3", "S4", "S5")), s_
+
+
+@pytest.mark.parametrize("name,gate,mut", MUT, ids=[m_[0] for m_ in MUT])
+def test_T6i_each_clause_fails_alone(name, gate, mut):
+    b = _b3()
+    ev = _ev_ok("V4", True)
+    mut(ev)
+    s_ = b.screen(ev)
+    assert not s_["pass_"] and not s_[gate]["pass_"]
+    assert all(s_[k_]["pass_"] for k_ in ("S1", "S2", "S3", "S4", "S5") if k_ != gate), (name, s_)
+
+
+def test_T6j_an_RC_run_without_its_drywell_report_fails_S4():
+    b = _b3()
+    ev = _ev_ok("V4", True)
+    ev["drywell"] = None
+    assert not b.screen(ev, rc=True)["S4"]["pass_"]
+    assert b.screen(_ev_ok("V4", False), rc=False)["S4"]["pass_"]
+
+
+def _m47_Z(n_seg=21, n=6, seed=5):
+    rng = np.random.default_rng(seed)
+    R = np.vstack([np.zeros(n_seg), np.abs(rng.normal(size=(n, n_seg))) * 1e-3])
+    R[:, -1] = 0.0                                                           # the drywell captures nothing
+    C = np.zeros((n + 1, n_seg))
+    A = np.zeros_like(R)
+    for k_ in range(1, n + 1):
+        A[k_] = np.maximum(R[k_] + C[k_ - 1], 0.0)
+        C[k_] = C[k_ - 1] + R[k_] - A[k_]
+    return dict(seg_capture=R, seg_delivered=A, seg_carry=C, network_inflow=np.concatenate([[0.0], A[1:].sum(axis=1)]),
+                fb_flag=np.zeros(n + 1, bool)), dict(pending=float(C[-1].sum()), pending0=float(C[0].sum()))
+
+
+def test_T6k_M47s_books_on_a_21_segment_network():
+    b = _b3()
+    Z, led = _m47_Z()
+    assert b.d.m47_books(Z, led)["pass_"]
+    Z2 = copy.deepcopy(Z)
+    Z2["seg_carry"][3, 20] += 1e-12
+    assert not b.d.m47_books(Z2, led)["pass_"]
