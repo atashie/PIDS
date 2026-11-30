@@ -1026,3 +1026,138 @@ def test_T9_the_one_piece_M47_checkpoints_equal_the_pre_M49_fixture(r_c):
         for key in cks[k_]:
             assert b.v.s._deep_eq(cks[k_][key], F["cks"][k_][key]), (k_, key)
     assert "drain_pieces" not in cks[0] and "drain_mode" not in cks[0]
+
+
+# ==== T10a: the driver's decisions -- deadlines, the proceed table, the criteria's outcomes, the predictions (§3.5, §4.2, §11-8, §11-10, §12-4, §12-6)
+def test_T10a_the_deadlines_are_the_cap_or_the_allowance_left():
+    """§11-10: a launch's deadline = min(its cap, the allowance left); stage A 30 h, stage B 50 h of native runs; the caps registered."""
+    b = _b3()
+    assert b.ALLOW_S == dict(A=30 * 3600.0, B=50 * 3600.0)
+    assert b.CAP_S["A0a"] == b.CAP_S["A0b"] == 75 * 60.0 and b.CAP_S["A4"] == 3 * 3600.0 and b.CAP_S["A2"] == b.CAP_S["A3"] == 6 * 3600.0
+    assert b.CAP_S["A1"] == 2 * 3600.0 and b.AR_DEADLINE_S == 3 * 3600.0
+    assert b.cap_of(("rc_fo_clay_wet", "L1")) == 3 * 3600.0 and b.cap_of(("rc_clay_wet", "L1")) == 6 * 3600.0 and b.cap_of(("v8_amp", "L1")) == 2 * 3600.0
+    assert b.cap_of(("rc_fo_clay_wet", "L2")) == 6 * 3600.0 and b.cap_of(("rc_loam_dry", "L2")) == 12 * 3600.0 and b.cap_of(("v8_open", "L2")) == 4 * 3600.0
+    assert b.deadline_for(3 * 3600.0, "A", 0.0) == 3 * 3600.0
+    assert b.deadline_for(3 * 3600.0, "A", 29 * 3600.0) == 3600.0
+    assert b.deadline_for(3 * 3600.0, "A", 30 * 3600.0) == 0.0
+    assert b.M_DEADLINE_S == dict(L1=30 * 60.0, L2=60 * 60.0)
+
+
+def _scr(ok=True, flags=()):
+    return dict(pass_=ok, S1=dict(pass_=ok), S2=dict(pass_=not flags, flagged=list(flags)), S3=dict(pass_=ok), S4=dict(pass_=ok), S5=dict(pass_=ok))
+
+
+def test_T10b_stage_As_proceed_table_is_whole_rung():
+    """§3.5 with §11-7: V8 proceeds when A0 passes, A1 passes S1-S5 and both V8 references stand; V4 when A0 passes, A2-A4 pass and the eight
+    V4 references stand; one failed arm or one reference that does not stand blocks the whole rung."""
+    b = _b3()
+    v4refs = [r_["ref"] for r_ in b.AR_REFS if not r_["ref"].startswith("v8")]
+    ok = dict(A0=dict(pass_=True), screens={a_: _scr() for a_ in ("A1", "A2", "A3", "A4")},
+              refs={r_["ref"]: dict(stands=True, complete=True) for r_ in b.AR_REFS})
+    t = b.sa_table(**ok)
+    assert t["V8"]["proceeds"] and t["V4"]["proceeds"]
+    x = copy.deepcopy(ok)
+    x["A0"] = dict(pass_=False)
+    t = b.sa_table(**x)
+    assert t["V8"]["outcome"] == t["V4"]["outcome"] == "not run (screen)"
+    x = copy.deepcopy(ok)
+    x["screens"]["A3"] = _scr(flags=(4,))
+    t = b.sa_table(**x)
+    assert t["V8"]["proceeds"] and t["V4"]["outcome"] == "not run (screen)" and "A3" in t["V4"]["failing"]
+    x = copy.deepcopy(ok)
+    x["refs"][v4refs[5]] = dict(stands=False, complete=True)
+    t = b.sa_table(**x)
+    assert t["V4"]["outcome"] == "not run (reference)" and t["V8"]["proceeds"]
+    x = copy.deepcopy(ok)
+    x["refs"]["v8_amp"] = dict(stands=None, complete=False)
+    assert b.sa_table(**x)["V8"]["outcome"] == "not run (reference)"
+    x = copy.deepcopy(ok)
+    x["screens"]["A1"] = None                                               # not attempted: the allowance ran out
+    assert b.sa_table(**x)["V8"]["outcome"] == "not run (allowance)"
+
+
+@pytest.mark.parametrize("q1,q2,readable,want", [
+    ((1.2, 1.21), None, True, "pass"),
+    ((1.2, 1.4), None, True, "chunk-sensitive"),
+    ((1.08, 1.12), None, True, "numerically unresolved"),                 # d = 0.01 at L1: |q1 - q2| 0.04 > 0.01 / 3
+    ((1.4, 1.405), None, True, "fail"),                                    # both fail; |q1 - q2| 0.005 <= 0.03 / 3
+    ((1.2, 1.21), None, False, "not readable"),
+    ((1.07, 1.07), None, True, "pass"),                                    # d = 0 and no change: resolved
+    ((1.07, 1.0700001), None, True, "numerically unresolved")])
+def test_T10c_a_criterions_outcome_follows_section_12_4s_order(q1, q2, readable, want):
+    b = _b3()
+    assert b.criterion_outcome("v8_ratio", q1[0], q1[1], readable)["outcome"] == want
+
+
+def test_T10d_the_criteria_definitions():
+    """§12-4's q, pass predicate and distance per criterion; a nonpositive or nonfinite denominator is not readable."""
+    b = _b3()
+    C = b.CRITERIA
+    assert C["v8_ratio"]["passes"](1.07) and C["v8_ratio"]["passes"](1.37) and not C["v8_ratio"]["passes"](1.0699)
+    assert abs(C["v8_ratio"]["d"](1.1) - 0.03) < 1e-12 and abs(C["v8_ratio"]["d"](1.3) - 0.07) < 1e-12
+    assert C["v8_s_eq"]["passes"](0.98) and abs(C["v8_s_eq"]["d"](0.97) - 0.01) < 1e-12
+    assert C["v8_gain"]["passes"](0.05) and not C["v8_gain"]["passes"](0.0501)
+    assert C["v4_rc_gt_fo"]["passes"](1e-9) and not C["v4_rc_gt_fo"]["passes"](0.0)
+    assert C["v4_clay"]["passes"](0.1) and C["v4_loam"]["passes"](0.0499) and not C["v4_loam"]["passes"](0.05)
+    q = b.v4_q(dict(rc_clay_dry=2.0, rc_clay_wet=1.5, rc_loam_dry=3.4, rc_loam_wet=3.3, rc_fo_clay_dry=1.0, rc_fo_clay_wet=1.2,
+                    rc_fo_loam_dry=2.6, rc_fo_loam_wet=2.5))
+    assert abs(q["v4_clay"] - 0.5) < 1e-12 and abs(q["v4_loam"] - 0.1 / 3.3) < 1e-12 and abs(q["v4_rc_gt_fo:clay_wet"] - 0.3) < 1e-12
+    assert b.v4_q(dict(rc_loam_dry=3.4, rc_loam_wet=0.0))["v4_loam"] is None
+
+
+def test_T10e_the_criteria_of_a_rung_with_their_books():
+    """§11-3, §12-4: a criterion is not readable when a contributing run fails S1-S5 or its decision-window books, or (V4) the runs' joint books
+    exceed the tolerance; V8 blocked also needs its books over (0, t_max); otherwise §12-4's order on L1 and L2."""
+    b = _b3()
+    runs = {}
+    for c_ in b.V4_CASES:
+        for lv in ("L1", "L2"):
+            runs[(c_, lv)] = dict(screen=_scr(), books={"0-0.9": 1e-3}, R=dict(rc_clay_dry=2.0, rc_clay_wet=1.5, rc_loam_dry=3.4, rc_loam_wet=3.3,
+                                                                               rc_fo_clay_dry=1.0, rc_fo_clay_wet=1.2, rc_fo_loam_dry=2.6,
+                                                                               rc_fo_loam_wet=2.5)[c_])
+    r_ = b.v4_criteria(runs)
+    assert r_["v4_clay"]["outcome"] == "pass" and r_["v4_loam"]["outcome"] == "pass" and r_["v4_rc_gt_fo"]["outcome"] == "pass"
+    runs2 = copy.deepcopy(runs)
+    for c_ in ("rc_loam_dry", "rc_loam_wet"):
+        runs2[(c_, "L1")]["books"] = {"0-0.9": 0.007}                       # each within 1.33505e-2, jointly above it
+    assert b.v4_criteria(runs2)["v4_loam"]["outcome"] == "not readable"
+    runs3 = copy.deepcopy(runs)
+    runs3[("rc_fo_clay_wet", "L2")]["screen"] = _scr(ok=False)
+    r3 = b.v4_criteria(runs3)
+    assert r3["v4_rc_gt_fo"]["outcome"] == "not readable" and r3["v4_clay"]["outcome"] == "pass"
+    v8 = {(c_, lv): dict(screen=_scr(), books={"0-0.5": 1e-5, "0.5-1": 1e-5, "0-1.1": 1e-5, "0-t_max": 1e-5},
+                         read=dict(ratio=1.25, s_eq_0p5=0.95, cq_1=1.0, gain_formula=0.02)) for c_ in ("v8_open", "v8_amp") for lv in ("L1", "L2")}
+    r8 = b.v8_criteria(v8)
+    assert r8["v8_ratio"]["outcome"] == "pass" and r8["v8_s_eq"]["outcome"] == "fail" and r8["v8_gain"]["outcome"] == "pass"
+    v8b = copy.deepcopy(v8)
+    v8b[("v8_amp", "L2")]["books"]["0-t_max"] = 4e-4
+    assert b.v8_criteria(v8b)["v8_gain"]["outcome"] == "not readable" and b.v8_criteria(v8b)["v8_ratio"]["outcome"] == "pass"
+    v8c = copy.deepcopy(v8)
+    v8c[("v8_open", "L1")]["read"]["cq_1"] = 0.0
+    assert b.v8_criteria(v8c)["v8_ratio"]["outcome"] == "not readable"
+
+
+@pytest.mark.parametrize("name,inp,want", [
+    ("P1", dict(A0a="pass", A0b="pass"), "hit"), ("P1", dict(A0a="pass", A0b="fail"), "miss"), ("P1", dict(A0a="pass", A0b=None), "unscored"),
+    ("P2", dict(A4=dict(read=True, screen=True)), "hit"), ("P2", dict(A4=dict(read=True, screen=False)), "miss"), ("P2", dict(A4=None), "unscored"),
+    ("P3", dict(A2=dict(read=True, screen=True, wall_per_chunk=39.9)), "hit"), ("P3", dict(A2=dict(read=True, screen=True, wall_per_chunk=40.1)), "miss"),
+    ("P4", dict(A1=dict(read=True, early_flag=True), A3=dict(read=True, early_flag=True)), "hit"),
+    ("P4", dict(A1=dict(read=True, early_flag=True), A3=dict(read=True, early_flag=False)), "miss"),
+    ("P4", dict(A1=dict(read=True, early_flag=True), A3=None), "unscored"),
+    ("P5", dict(refs=[dict(stands=True, complete=True)] * 8), "hit"), ("P5", dict(refs=[dict(stands=True, complete=True)] * 7 + [dict(stands=False, complete=True)]), "miss"),
+    ("P5", dict(refs=[dict(stands=True, complete=True)] * 7 + [dict(stands=None, complete=False)]), "unscored"),
+    ("P7", dict(v8_ratio="pass", v8_s_eq="fail"), "hit"), ("P7", dict(v8_ratio="pass", v8_s_eq="chunk-sensitive"), "miss"),
+    ("P7", dict(v8_ratio="pass", v8_s_eq="numerically unresolved"), "unscored"), ("P7", dict(v8_ratio="not run (screen)", v8_s_eq="not run (screen)"), "unscored"),
+    ("P8", dict(v4_rc_gt_fo="pass", v4_clay="pass", v4_loam="pass"), "hit"), ("P8", dict(v4_rc_gt_fo="pass", v4_clay="fail", v4_loam="pass"), "miss"),
+    ("P8", dict(v4_rc_gt_fo="not readable", v4_clay="pass", v4_loam="pass"), "unscored")])
+def test_T10f_the_predictions_are_scored_by_section_12_6s_table(name, inp, want):
+    b = _b3()
+    assert b.score(name, inp) == want
+
+
+def test_T10g_P4_counts_a_chunk_that_starts_before_t_fill():
+    b = _b3()
+    t = [0.0, 0.05, 0.08, 0.1]
+    assert b.early_flag(t, [False, False, True, False], 0.075)               # the chunk [0.05, 0.08) straddles t_fill
+    assert not b.early_flag(t, [False, False, False, True], 0.075)
+    assert b.T_FILL == dict(A1=0.075, A3=0.27)
