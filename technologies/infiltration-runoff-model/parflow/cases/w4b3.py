@@ -683,3 +683,90 @@ def cap_check(recs, accepted, V_seg, times, net, seg_sump, area):
             if w_ is None or not _close(got, w_, rel=1e-12, abs_=1e-18):
                 why.append(f"chunk {k_} cell {tuple(c_)}: exported {got!r} against recomputed {w_!r}")
     return dict(pass_=not why, why=why[:20], n_why=len(why), chunks=len(recs))
+
+
+# ---- §11-5, §12-3: the M2 meters on the FO runs ---------------------------------------------------------------------------------------
+def meter_geom(case):
+    """W4b-2q's meter geometry and region R (rep_geom) for an FO case's own host (its soil's porosity); FO only -- the reader is FO-fixed."""
+    q = u.q
+    sp = case_spec(case)
+    if sp["kind"] != "rc_fo":
+        raise ValueError(f"{case}: the M2 meter reader is fixed to the FO network (§12-3)")
+    cfg = sp["cfg"]
+    if getattr(cfg, "frac_soil", None) is not None:
+        raise ValueError("a porosity field: the meter's storage assumes a uniform phi")
+    shape = (cfg.nz, cfg.ny, cfg.nx)
+    g_ = q.host_geom(cfg.dx, cfg.dy, cfg.thick_k(), ph.vg_of(cfg).theta_s, ph.SS, cfg.H / cfg.nz, shape)
+    rm = q.rowmap_of(cfg.sealed_mask(), top=cfg.nz - 1, col=q.r.REP_COL, nrow=q.NROW, shape=shape)
+    return g_, q.region_of(rm, top=cfg.nz - 1)
+
+
+def source_mapping(wd, cfg):
+    """§12-3: every native source field (src*.pfb) of the run -- nothing in the sealed trench cells (R's lower cells), and in the top layer
+    only the sump top cells (the M49 sink), so that the meter's src_R is the sump sink."""
+    from parflow.tools.io import read_pfb
+    sealed = cfg.sealed_mask()
+    sump = {tuple(c_) for c_ in cfg.sump_cells}
+    files = sorted(f_ for f_ in os.listdir(wd) if f_.startswith("src") and f_.endswith(".pfb"))
+    n_sealed, outside = 0, set()
+    for f_ in files:
+        fld = np.asarray(read_pfb(os.path.join(wd, f_)))
+        for k_, j_, i2 in np.argwhere(fld != 0.0):
+            n_sealed += int(sealed[k_, j_, i2])
+            if k_ == cfg.nz - 1 and (int(j_), int(i2)) not in sump:
+                outside.add((int(j_), int(i2)))
+    return dict(pass_=bool(files and n_sealed == 0 and not outside), files=len(files), sealed_nonzero=n_sealed, top_outside=sorted(outside))
+
+
+def piece_meter_link(recs, piece_rows, pieces_npz, R, tol=1e-12):
+    """§12-3: per piece and per region row (one sump cell per row on FO), the piece's booked capture (the M49 read-back) plus its metered source
+    (the piece meter's src_R summed over its steps) within 1e-12 m^3; every piece row metered, every row present. The chunk-level identity
+    (the booked capture R plus the pieces' sources, per row) is reported beside it."""
+    z_ = np.load(pieces_npz) if os.path.exists(pieces_npz) else None
+    R = np.asarray(R, float)
+    why, worst, by_chunk, nrow = [], 0.0, {}, None
+    if z_ is None:
+        return dict(pass_=False, why=["no piece meter"])
+    for q_, x in enumerate(piece_rows):
+        c_, p_ = int(x["chunk"]), int(x["piece"])
+        key = f"c{q_:04d}_cls_src_R"
+        if key not in z_.files:
+            why.append(f"piece {q_} (chunk {c_}, piece {p_}): not metered")
+            continue
+        src = np.asarray(z_[key], float).sum(axis=0)
+        nrow = src.size if nrow is None else nrow
+        rec = recs[c_] if 0 <= c_ < len(recs) else None
+        pc = ((rec or {}).get("pieces") or [None] * (p_ + 1))[p_] if rec else None
+        cap = (pc or {}).get("capture_m3")
+        cells = (rec or {}).get("cells") or []
+        if cap is None or len(cap) != len(cells) or sorted(int(cc[0]) for cc in cells) != list(range(src.size)):
+            why.append(f"piece {q_}: no read-back for every row")
+            continue
+        for cc, cv in zip(cells, cap):
+            d_ = abs(float(cv) + float(src[int(cc[0])]))
+            worst = max(worst, d_)
+            if not d_ <= tol:
+                why.append(f"piece {q_} row {int(cc[0])}: capture {cv!r} + src_R {float(src[int(cc[0])])!r} = {d_:.3g} m3")
+        by_chunk[c_] = by_chunk.get(c_, 0.0) + src
+    ch = [float(np.abs(R[c_ + 1, :s_.size] + s_).max()) for c_, s_ in by_chunk.items() if c_ + 1 < R.shape[0]]
+    return dict(pass_=not why, why=why[:20], n_why=len(why), pieces=len(piece_rows), rows=(nrow or 0), max_abs_m3=worst,
+                chunk_level_max_m3=(max(ch) if ch else None), tol_m3=tol)
+
+
+def sink_report(pieces_npz, n):
+    """§12-3: 'sink against infiltration' -- per region row and native step, the sump sink (-cls_src_R) against the infiltration out of the pond
+    (cls_infil); totals per row, the steps where the sink exceeds the infiltration, the largest excess, the total ratio. Not a cell balance."""
+    z_ = np.load(pieces_npz)
+    S_, I_ = [], []
+    for q_ in range(int(n)):
+        if f"c{q_:04d}_cls_src_R" in z_.files:
+            S_.append(-np.asarray(z_[f"c{q_:04d}_cls_src_R"], float))
+            I_.append(np.asarray(z_[f"c{q_:04d}_cls_infil"], float))
+    if not S_:
+        return dict(label="sink against infiltration (not a cell balance)", n_pieces=0)
+    S, I = np.vstack(S_), np.vstack(I_)
+    ex = S - I
+    return dict(label="sink against infiltration (not a cell balance)", n_pieces=len(S_), n_steps_rows=int(S.size),
+                sink_by_row_m3=[float(x) for x in S.sum(axis=0)], infil_by_row_m3=[float(x) for x in I.sum(axis=0)],
+                n_sink_above_infil=int(np.sum(ex > 1e-15)), max_sink_minus_infil_m3=float(ex.max()),
+                ratio_total=(float(S.sum() / I.sum()) if I.sum() != 0 else None))
