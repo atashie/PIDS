@@ -1004,3 +1004,25 @@ def test_T8g_an_incomplete_phase_ends_the_chain_incomplete(tmp_path):
         return dict(rc=(0 if ok else 1), capped=False, complete=ok, wall_s=1.0, limit_s=limit_s)
     rec = b.ar_chain(str(tmp_path / "out"), "y", str(tmp_path / "arch"), tag, phases, runner, deadline_s=100.0)
     assert not rec["complete"] and seen == [f"{tag}_s1", f"{tag}_gap"] and rec["why"]
+
+
+# ==== T9: the checkpoint regression against the pre-M49 coupler (§12-5) =======================================================================
+def test_T9_the_one_piece_M47_checkpoints_equal_the_pre_M49_fixture(r_c):
+    """§12-5: W4b-2d's one-piece M47 mock run (test_w4b2d_coupler._run, handoff 'same') on the current coupler -- every chunk-start checkpoint
+    equal, key for key and array for array (types included), to the fixture the coupler at 47be373^ wrote (its sha256 checked first)."""
+    import hashlib
+    import pickle
+    from test_w4b2d_coupler import _run
+    b = _b3()
+    here = os.path.dirname(os.path.abspath(__file__))
+    meta = json.load(open(os.path.join(here, "fixtures", "w4b3_T9_ck_pre_m49.json")))
+    raw = open(os.path.join(here, "fixtures", meta["fixture"]), "rb").read()
+    assert hashlib.sha256(raw).hexdigest() == meta["sha256"]
+    F = pickle.loads(raw)
+    c, net, host, res, cks = _run(r_c, handoff="same")
+    assert sorted(cks) == sorted(F["cks"]) == list(range(8))
+    for k_ in sorted(cks):
+        assert sorted(cks[k_]) == sorted(F["cks"][k_]), k_
+        for key in cks[k_]:
+            assert b.v.s._deep_eq(cks[k_][key], F["cks"][k_][key]), (k_, key)
+    assert "drain_pieces" not in cks[0] and "drain_mode" not in cks[0]
