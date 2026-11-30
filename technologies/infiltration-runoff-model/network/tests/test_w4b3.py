@@ -71,3 +71,239 @@ def test_T3c_run_control_passes_the_settings_to_its_host(monkeypatch, tmp_path):
     with pytest.raises(RuntimeError, match="stop here"):
         w.run_control(cfg, "rc_fo", str(tmp_path), [0.0, 0.1], host_tol_factor=0.001, host_max_step_frac=1 / 32, host_restart_split=2)
     assert seen == dict(host_tol_factor=0.001, max_step_frac=1 / 32, restart_split=2)
+
+
+# ==== the driver's core: G2r (§2.1, §11-1) ===================================================================================================
+def _b3():
+    _ladder()                                                            # the cases directory on the path
+    import w4b3
+    return w4b3
+
+
+@pytest.fixture(scope="module")
+def g2_call():
+    """G2's run_coupled call as W4b-2g launched it (nothing runs)."""
+    return _b3().g.capture_call("G2")
+
+
+def test_T1a_G2rs_controls_on_C_ids_schedule_equal_G2s_M44_controls_chunk_by_chunk(g2_call):
+    """T1: the M41' form (host cap rnd(dt x 1/32) as the host computes it, radial 1/128, 40 network steps) equals G2's archived chunk_controls
+    at every one of C_id's 80 chunks, exactly."""
+    b = _b3()
+    sched, ctl = g2_call["kw"]["schedule"], g2_call["kw"]["chunk_controls"]
+    assert len(sched) == len(ctl) == 80
+    got = b.m41_controls(sched)
+    assert got == [dict(radial_frac=float(x["radial_frac"]), host_cap=float(x["host_cap"]), substeps=int(x["substeps"])) for x in ctl]
+    assert all(x == dict(radial_frac=1 / 128, host_cap=b.ph.rnd(dt * 0.03125), substeps=40) for x, dt in zip(got, sched))
+    assert b.G2R["host_max_step_frac"] == 0.03125 and b.G2R["submodel_dt_frac"] == 1 / 128 and b.G2R["network_substeps"] == 40
+
+
+def test_T1b_the_controls_equal_G2s_realized_ones_in_its_archive():
+    """T1 on the archive (skipped where it is absent): G2's coupled.npz m44_* arrays equal the M41' form on its own times."""
+    b = _b3()
+    p = os.path.join(b.G2_DIR, "coupled.npz")
+    if not os.path.exists(p):
+        pytest.skip("G2's archive is absent")
+    z_ = np.load(p, allow_pickle=True)
+    dts = [b.ph.rnd(float(x)) for x in np.diff(np.asarray(z_["times"], float))]
+    got = b.m41_controls(dts)
+    assert [x["host_cap"] for x in got] == [float(x) for x in z_["m44_host_cap"]]
+    assert [x["radial_frac"] for x in got] == [float(x) for x in z_["m44_radial_frac"]]
+    assert [x["substeps"] for x in got] == [int(x) for x in z_["m44_substeps"]]
+
+
+def test_T1c_G2r_is_G2s_call_less_the_archived_schedule_its_controls_the_header_and_the_soft_cap(g2_call):
+    """§2.1, §11-1: every inherited setting is G2's; the FO window's construction keys are G2's; the four excluded keys are the only others."""
+    b = _b3()
+    kw = copy.deepcopy(g2_call["kw"])
+    for k_ in b.G2_EXCLUDED:
+        assert k_ in kw
+        kw.pop(k_)
+    case = {k_: kw.pop(k_) for k_ in b.CASE_KEYS if k_ in kw}
+    assert json.dumps(b.z.canon(kw), sort_keys=True) == json.dumps(b.z.canon(b.G2R), sort_keys=True)
+    sp = b.case_spec("FOw")
+    mine = b.g2r_kw("FOw", "L1")
+    assert json.dumps(b.z.canon({k_: mine[k_] for k_ in case if k_ != "ic"}), sort_keys=True) == \
+        json.dumps(b.z.canon({k_: v_ for k_, v_ in case.items() if k_ != "ic"}), sort_keys=True)
+    assert tuple(case["ic"]) == tuple(sp["ic"]) and "ic" not in mine
+    args = g2_call["args"]
+    assert json.dumps(b.z.canon(args[0]), sort_keys=True) == json.dumps(b.z.canon(sp["cfg"]), sort_keys=True)
+    assert args[1] == sp["kind"] == "rc_fo" and args[2] == sp["S_eff"]
+
+
+@pytest.mark.parametrize("case", ["FOw", "v8_open", "v8_amp", "rc_loam_dry", "rc_clay_wet", "rc_fo_loam_dry", "rc_fo_clay_wet"])
+@pytest.mark.parametrize("lv", ["L1", "L2"])
+def test_T1d_each_case_is_its_W4b2_construction_under_G2r(case, lv):
+    """§2.3, §2.4, §11-1: the construction is W4b-2's (cfg, S_eff, IC, rain, reading times, the drywell's n_f); `elevation` True on the pad
+    and FO, False on RC; refine per level; no schedule, chunk_controls, wall cap or top_cells; every G2r setting otherwise."""
+    b = _b3()
+    w2 = b.w2
+    sp, kw = b.case_spec(case), b.g2r_kw(case, lv)
+    for k_ in ("schedule", "chunk_controls", "wall_cap_s", "top_cells", "ic", "log_header"):
+        assert k_ not in kw
+    assert kw["refine"] == w2.LEVELS[lv]
+    for k_, v_ in b.G2R.items():
+        assert kw[k_] == v_, k_
+    if case.startswith("v8_"):
+        which = case[3:]
+        S_eff, C = w2.v8_drain(which)
+        assert sp["S_eff"] == S_eff and sp["C_top"] == C and sp["kind"] == ("pad_open" if which == "open" else "pad") and sp["ic"] is None
+        assert json.dumps(b.z.canon(sp["cfg"]), sort_keys=True) == json.dumps(b.z.canon(w2.v8_cfg(which)), sort_keys=True)
+        assert tuple(map(tuple, kw["rain_schedule"])) == w2.V8_SCHEDULE and tuple(kw["extra_switches"]) == w2.V8_EXTRA
+        assert kw["t_end"] == w2.V8_T_END and kw["elevation"] is True and "chain_kw" not in kw
+        assert sp["readings"] == (0.3, 0.5, 0.8, 1.0)
+    elif case == "FOw":
+        assert kw["elevation"] is True and kw["t_end"] == b.k.T_B and sp["readings"] == tuple(b.k.ENDPOINTS)
+    else:
+        kind, soil, ic = b.parse_v4(case)
+        psi, cfg, S_eff, kw2 = w2.v4_kw(soil, ic, kind, lv)
+        assert sp["S_eff"] == S_eff and tuple(sp["ic"]) == ("const", psi) and sp["kind"] == kind
+        assert json.dumps(b.z.canon(sp["cfg"]), sort_keys=True) == json.dumps(b.z.canon(cfg), sort_keys=True)
+        assert kw["elevation"] is (kind == "rc_fo") and kw["rain_schedule"] is None and tuple(kw["extra_switches"]) == ()
+        assert kw["t_end"] == w2.w.T_END and sp["readings"] == (w2.w.T_END,)
+        assert kw.get("chain_kw") == kw2.get("chain_kw")
+        if kind == "rc":
+            assert kw["chain_kw"] == dict(dw_nf=w2.v4_capacities(psi)["n_f"])
+
+
+def test_T1e_A0a_is_G2s_call_without_its_chunk_controls_on_C_ids_schedule(g2_call):
+    """§11-2, §12-1: A0a = G2r's M41' controls run with schedule= C_id's 80 chunks; its call differs from G2's only in chunk_controls, the
+    soft wall cap (removed: the deadline is the process group's) and the stream header."""
+    b = _b3()
+    kw = b.a0a_kw()
+    assert kw["schedule"] == g2_call["kw"]["schedule"] and "chunk_controls" not in kw and "wall_cap_s" not in kw
+    ref = {k_: v_ for k_, v_ in g2_call["kw"].items() if k_ not in ("chunk_controls", "wall_cap_s", "log_header", "ic")}
+    assert json.dumps(b.z.canon(kw), sort_keys=True) == json.dumps(b.z.canon(ref), sort_keys=True)
+
+
+def test_T1f_the_arms_and_runs_are_the_registered_ones():
+    """§3.1, §4.1, §11-2: stage A's arms (A0a, A0b, A4, A2, A3, A1) and stage B's new runs, each a case and a level."""
+    b = _b3()
+    assert b.ARM_RUN == dict(A0a=("FOw", "L1"), A0b=("FOw", "L1"), A4=("rc_fo_loam_dry", "L1"), A2=("rc_loam_dry", "L1"),
+                             A3=("rc_clay_dry", "L1"), A1=("v8_open", "L1"))
+    assert b.ORDER_A == ("A0a", "A0b", "A4", "A2", "A3", "A1")
+    v4 = [f"{kd}_{s}_{i}" for kd in ("rc", "rc_fo") for s in ("clay", "loam") for i in ("dry", "wet")]
+    assert set(b.B_RUNS["V4"]) == {(c_, "L1") for c_ in v4 if c_ not in ("rc_fo_loam_dry", "rc_loam_dry", "rc_clay_dry")} | {(c_, "L2") for c_ in v4}
+    assert len(b.B_RUNS["V4"]) == 13
+    assert set(b.B_RUNS["V8"]) == {("v8_amp", "L1"), ("v8_open", "L2"), ("v8_amp", "L2")}
+    assert b.CONTROLLED == {"A4", "A2", "A3", "A1"}
+
+
+# ==== T2: G2r runs (§6 T2) ===================================================================================================================
+class _Stop(Exception):
+    pass
+
+
+@pytest.mark.parametrize("case", ["FOw", "v8_open", "rc_loam_dry", "rc_fo_clay_dry"])
+@pytest.mark.parametrize("lv", ["L1", "L2"])
+def test_T2a_run_coupled_under_G2r_builds_the_host_and_the_coupler_with_the_M41_controls_and_the_adaptive_rule(monkeypatch, tmp_path, case, lv):
+    """T2: the host gets the tolerance factor 0.001, the step cap 1/32 and two pieces; the Coupler gets 1/128, 40 network steps, M47, M49 refresh
+    at two pieces, on_limit 'flag', the ladder's nominal chunks and adaptive ratio x refine, every rain switch and reading time as a switch."""
+    b = _b3()
+    w = b.w
+    seen = {}
+
+    class Host:
+        band = []
+
+        def __init__(self, *a, **kw):
+            seen["host"] = kw
+
+    class Cpl:
+        def __init__(self, *a, **kw):
+            seen["cpl"] = kw
+            raise _Stop
+    monkeypatch.setattr(w.ph, "ParFlowHost", Host)
+    monkeypatch.setattr(w, "Coupler", Cpl)
+    sp = b.case_spec(case)
+    with pytest.raises(_Stop):
+        w.run_coupled(sp["cfg"], sp["kind"], sp["S_eff"], str(tmp_path), ic=sp["ic"], **b.g2r_kw(case, lv))
+    h_, c_ = seen["host"], seen["cpl"]
+    assert h_["tol_factor"] == 0.001 and h_["max_step_frac"] == 0.03125 and h_["restart_split"] == 2
+    assert h_["ic"] == (("hydrostatic", w.Z_WT) if sp["ic"] is None else sp["ic"])
+    rf = b.w2.LEVELS[lv]
+    assert c_["submodel_dt_frac"] == 1 / 128 and c_["substeps"] == 40 and c_["native_handoff"] == "same"
+    assert c_["drain_pieces"] == 2 and c_["drain_mode"] == "refresh" and c_["feedback"]["on_limit"] == "flag"
+    assert c_["adaptive_ratio"] == 0.3 * rf and c_["min_chunk_frac"] == 0.5 and "dt_h_min" not in c_      # the Coupler's 1e-4 d floor
+    assert c_["chunk_rule_extrapolate"] is True and c_["chunk_rule_margin"] == 0.05
+    assert c_["dt_h_fn"](0.0) == w.ph.rnd(w.DT_STORM * rf) and c_["dt_h_fn"](sp["t_end"] - 1e-6) == w.ph.rnd(w.DT_REC * rf)
+    assert c_["elevation"] is (sp["kind"] != "rc") and c_["mapping"] == "layers" and c_["capacity_law"] == "axial"
+    assert c_["water_limited"] is True and c_["correction_wall"] == "capped" and c_["contact_override"] == "area"
+    sw = set(round(x, 9) for x in c_["switch_times"])
+    assert {round(x, 9) for x in sp["readings"] if x < sp["t_end"] - 1e-9} <= sw
+    assert (c_["drywells"] is not None) is (sp["kind"] == "rc")
+
+
+def test_T2b_run_coupled_hands_no_schedule_no_controls_and_the_three_in_a_row_stop(monkeypatch, tmp_path):
+    """T2: under G2r the run is on the adaptive rule (schedule None, no chunk_controls) with stop_when = three flagged chunks in a row."""
+    b = _b3()
+    w = b.w
+    seen = {}
+
+    class Net:
+        segments = []
+
+        def V_max(self):
+            return np.zeros(0)
+
+    class Host:
+        band = []
+
+        def __init__(self, *a, **kw):
+            pass
+    monkeypatch.setattr(w.ph, "ParFlowHost", Host)
+    monkeypatch.setattr(w, "coupler_for", lambda *a, **kw: (object(), Net(), {}, (lambda t: 0.0), False))
+
+    def fake_logged(c, ilog, **kw):
+        seen.update(kw)
+        raise _Stop
+    monkeypatch.setattr(w, "run_logged", fake_logged)
+    sp = b.case_spec("rc_loam_dry")
+    with pytest.raises(_Stop):
+        w.run_coupled(sp["cfg"], sp["kind"], sp["S_eff"], str(tmp_path), ic=sp["ic"], log_header=dict(arm="x"), **b.g2r_kw("rc_loam_dry", "L1"))
+    assert seen["schedule"] is None and "chunk_controls" not in seen and seen["final_checkpoint"] is True
+    rule = seen["stop_when"]
+    assert [rule(k_, dict(flagged=f_, t=0.1, wall_s=1.0)) for k_, f_ in enumerate([True, True, False, True, True, True])] == \
+        [None, None, None, None, None, "flagged"]
+
+
+def test_T2c_the_adaptive_rule_on_a_pieced_mock_snaps_to_every_switch_never_halves_and_keeps_the_M41_controls(r_c):
+    """T2 on a mock (no ParFlow): the ladder's Coupler under G2r's coupler settings (M47, M49 refresh at two pieces, on_limit 'flag', 1/128, 40
+    steps) on a two-piece ponding host, with a short storm and a reading time: every switch and t_end is a chunk boundary, no chunk is halved,
+    each chunk is within its nominal length, and the sub-model fraction and network steps hold at every chunk (no M44)."""
+    from dataclasses import replace
+    from test_w4b2g_coupler import PiecedHost, Q_ON
+    b = _b3()
+    w = b.w
+    cfg = replace(w.box("pad", "loam", 0.25, sumps=True), sx=0.0, sy=0.0, pad=None)
+    host = PiecedHost(cfg, 0.25, r_c=r_c, kernel_cols=(5, 6, 7), ring_cols=(4, 8), q_on=Q_ON, m=2)
+    kw = b.coupler_kw(b.g2r_kw("v8_open", "L1"))
+    kw.update(rain_schedule=((0.0, 0.0125, 0.5),), extra_switches=(0.02,), elevation=False)
+    c, net, info, rain, dd = w.coupler_for(cfg, "pad", 0.21, host, **kw)
+    t_end = 0.03
+    res = c.run(t_end=t_end, rain=rain)
+    t = np.asarray(res.times, float)
+    for s_ in (0.0125, 0.02, t_end):
+        assert np.min(np.abs(t - s_)) < 1e-12, s_
+    assert int(np.asarray(res.fb_halvings)[1:].sum()) == 0
+    nominal = [w.ph.rnd(w.DT_STORM) if rain(x) > 0 else w.ph.rnd(w.DT_REC) for x in t[:-1]]
+    assert all(dt_ <= n_ + 1e-12 for dt_, n_ in zip(np.diff(t), nominal))
+    assert c.submodel_dt_frac == 1 / 128 and c.substeps == 40 and c._m44 is None
+    assert c.native_handoff == "same" and c.drain_pieces == 2 and c.drain_mode == "refresh"
+    assert host.piece_log and {p_[1] for p_ in host.piece_log} == {0, 1}
+
+
+@pytest.fixture(scope="module")
+def r_c():
+    return _r_c()
+
+
+def _r_c():
+    from test_w4b1d_stability import _calibrate_g
+    from test_w4b2d_coupler import ROWS_SEG
+    g_, net0, cfg0 = _calibrate_g()
+    r = np.zeros(cfg0.ny)
+    for k_, rows in enumerate(ROWS_SEG["pad"]):
+        for j_ in rows:
+            r[j_] = 2.0 / max(float(g_[k_]), 1e-9)
+    return r
