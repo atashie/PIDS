@@ -160,7 +160,7 @@ def top_end_check(cfg, wd, cells):
     import numpy as np
     last = _ck_load(_ck_files(wd)[-1])
     zz = np.load(os.path.join(wd, "coupled.npz"), allow_pickle=True)
-    sat = zz["satur"] if "satur" in zz.files and zz["satur"].dtype != object else None
+    sat = zz["satur"] if ("satur" in zz.files and zz["satur"].dtype != object and zz["satur"].size) else None   # host.save: zeros(0) for None
     a_ = w.top_storage(cfg, last["host"]["press"], last["host"].get("satur"), cells)
     b_ = w.top_storage(cfg, np.asarray(zz["press"], float), sat, cells)
     t_end = float(np.asarray(zz["times"], float)[-1])
@@ -221,7 +221,9 @@ def drywell_report(Z, dw, link, part_slice, V_max, tol=1e-12):
     import numpy as np
     why = []
     for k_ in ("seg_capture", "seg_delivered", "seg_carry"):
-        if not np.all(np.asarray(Z[k_], float)[:, dw] == 0.0):
+        if k_ not in Z:
+            why.append(f"the drywell's {k_} is missing (no M47 record)")
+        elif not np.all(np.asarray(Z[k_], float)[:, dw] == 0.0):
             why.append(f"the drywell's {k_} is not zero")
     V = np.asarray(Z["V_seg"], float)[:, dw]
     J = np.asarray(Z["link_vol"], float)[1:, link]
@@ -1197,3 +1199,131 @@ def early_flag(times, fb_flag, t_fill):
     """§11-8, §12-6: a flagged chunk that starts before t_fill (a chunk straddling t_fill counts); fb_flag row k + 1 is chunk k's."""
     t, f_ = np.asarray(times, float), np.asarray(fb_flag, bool)
     return bool(any(f_[k_ + 1] and t[k_] < float(t_fill) - 1e-12 for k_ in range(min(t.size - 1, f_.size - 1))))
+
+
+# ---- §3.3, §11-3, §11-4, §11-5 (T10b): the evidence from a run's archive -----------------------------------------------------------------
+EVENTS = dict(V8=(("storm 1", 0.0, 0.3), ("gap", 0.3, 0.5), ("storm 2", 0.5, 0.8), ("recession", 0.8, 1.1)),
+              V4=(("storm", 0.0, w.STORM), ("recession", w.STORM, w.T_END)), A0=(("storm", 0.0, c2.T_A), ("recession", c2.T_A, k.T_B)))
+
+
+def _constructed(case):
+    """The case's constructed network: (spec, net, seg_sump, info)."""
+    sp = case_spec(case)
+    net, ss, _sk, _zr, _sp, _ff, info, _rt = w.chain(sp["cfg"], sp["kind"], sp["S_eff"], profile=G2R["profile"], **(sp["chain_kw"] or {}))
+    return sp, net, ss, info
+
+
+def _rows_of(z_, key="rows"):
+    return json.loads(str(z_[key])) if key in z_.files else []
+
+
+def _books_map(rows, windows, tol, rename=None):
+    bw = books_windows(rows, windows, tol)
+    out = {(rename or {}).get(k_, k_): x["value"] for k_, x in bw["windows"].items()}
+    return out, bw
+
+
+def run_evidence(wd, case, rec, ctl_dir=None):
+    """§3.3's evidence for screen() from one run's archive: the run's end and stops (S1), its flags (S2), the books per decision window, the
+    network closure, C_sub over the constructed parts, G-M26 as built and as run, the matched control's books, schedule identity and completeness
+    (S3), M47's books, the M49 audit bound to the constructed sump cells, on RC the drywell's books (S4), the exchange gap (S5); reported
+    beside them: the iterates and restores, the pond peak against 0.065 m, the rejections and trips, the far share, the event budgets."""
+    import w4b1e_timing as tm
+    sp = case_spec(case)
+    rung = sp["rung"]
+    cpl = (rec or {}).get("coupled") or {}
+    base = dict(case=case, rung=rung, t_end=float(sp["t_end"]), stopped=(rec or {}).get("stopped"), terminated=bool((rec or {}).get("terminated", False)),
+                error=(rec or {}).get("error"))
+    zp = os.path.join(wd, "coupled.npz")
+    if not os.path.exists(zp):
+        return dict(base, reached=None, why="no coupled.npz")
+    z_ = np.load(zp, allow_pickle=True)
+    t = np.asarray(z_["times"], float)
+    L = json.loads(str(z_["coupler_ledger"]))
+    rows = _rows_of(z_)
+    fb = np.asarray(z_["fb_flag"], bool)
+    wins = WINDOWS.get(rung, ((0.0, float(sp["t_end"])),))
+    tol = TOL_BOOKS.get(rung, TOL_BOOKS["V4"])
+    _sp, net, seg_sump, info = _constructed(case)
+    sids = [s_.sid for s_ in net.segments]
+    area = float(sp["cfg"].dx * sp["cfg"].dy)
+    m49recs = json.loads(str(z_["m49_pieces"])) if "m49_pieces" in z_.files else []
+    pc = g.piece_checks(rows, _rows_of(z_, "piece_rows"), G2R["drain_pieces"], G2R["drain_mode"], m49recs or None)
+    lk = (m49_link(m49recs, np.asarray(z_["seg_capture"], float), seg_sump, sids, area) if "seg_capture" in z_.files
+          else dict(pass_=False, why=["no M47 capture record"]))
+    gm = gm26(case)
+    want_V = float(sp["S_eff"]) + (float(sp["capacities"]["S_dw"]) if sp["kind"] == "rc" else 0.0)
+    m26_run = _finite_num(cpl.get("V_max_total_m3")) and abs(float(cpl["V_max_total_m3"]) - want_V) <= 1e-9
+    dry = None
+    if sp["kind"] == "rc":
+        dw = [k_ for k_, s_ in enumerate(net.segments) if s_.kind == "drywell"][0]
+        lnk = [k_ for k_, ln in enumerate(net.links) if dw in (ln.i, ln.j)][0]
+        names = [str(x) for x in z_["part_names"]]
+        sl = [q_ for q_, nm in enumerate(names) if nm.startswith(f"dw:{sids[dw]}:")]
+        dry = drywell_report(z_, dw, lnk, slice(sl[0], sl[-1] + 1), V_max=float(net.V_max()[dw]))
+    control = None
+    if ctl_dir is not None:
+        cz = os.path.join(ctl_dir, "control.npz")
+        crow = _rows_of(np.load(cz, allow_pickle=True)) if os.path.exists(cz) else []
+        crec = (rec or {}).get("control") or {}
+        control = dict(books=books_windows(crow, ((0.0, float(t[-1])),), tol), schedule_identity=crec.get("schedule_identity"),
+                       complete=bool(crow and len(crow) == t.size - 1 and abs(float(crow[-1]["t0"]) + float(crow[-1]["dt"]) - float(t[-1])) <= 1e-9))
+    ex_rate = np.asarray(z_["exchange_rate"], float)
+    args = (t, z_["V_seg"], z_["network_inflow"], (ex_rate.sum(axis=1) if ex_rate.ndim == 2 else ex_rate), z_["outlet_vol"], z_["return_seg"])
+    budgets = {}
+    for nm, a_, b_ in EVENTS.get(rung, ()):
+        try:
+            budgets[nm] = w2.gap_budget(*args, a_, b_)
+        except (ValueError, IndexError) as err:
+            budgets[nm] = dict(error=repr(err))
+    Vs = np.asarray(z_["V_seg"], float)
+    return dict(base, reached=float(t[-1]), chunks=int(t.size - 1), n_flagged=int(fb[1:].sum()), flagged=[int(k_) for k_ in np.flatnonzero(fb[1:])],
+                iters_mean=cpl.get("feedback_iters_mean"), iters_max=cpl.get("feedback_iters_max"), host_restores=cpl.get("feedback_host_restores"),
+                books=books_windows(rows, wins, tol), network_closure_m3=float(tm.network_closure(z_, L)), c_sub=c_sub(z_, expected_parts(case)),
+                m26=dict(pass_=bool(gm["pass_"] and m26_run), as_built=gm, as_run=dict(V_max_total_m3=cpl.get("V_max_total_m3"), want=want_V, ok=bool(m26_run))),
+                control=control, m47=d.m47_books(z_, L), m49=dict(pass_=bool(pc["pass_"] and lk["pass_"]), piece_checks=pc, link=lk), drywell=dry,
+                gap=gap_gate(L.get("exchange_gap_after"), L.get("exchange")),
+                reported=dict(pond_peak_m=cpl.get("pond_peak_m"), pond_peak_over_0p065=(float(cpl["pond_peak_m"]) / 0.065 if _finite_num(cpl.get("pond_peak_m")) else None),
+                              rejected=L.get("rejected"), trips_accepted=L.get("trips_accepted"), far_over_wall=cpl.get("far_over_wall"),
+                              exchange_wet_m3=L.get("exchange_wet"), exchange_dry_m3=L.get("exchange_dry"), event_budgets=budgets,
+                              V_drywell_peak_m3=(float(Vs[:, -1].max()) if sp["kind"] == "rc" else None),
+                              V_drywell_end_m3=(float(Vs[-1, -1]) if sp["kind"] == "rc" else None), wall_s=(rec or {}).get("wall_s")))
+
+
+def v8_run_read(wd, case):
+    """§2.3: one V8 run's readings -- W4b-2's v8_readings with V_tot = V_net + dS_top, the top storage from the checkpoints (T4); CQ_1 (storm 1's
+    plane volume); the books per decision window and, for the blocked run, over (0, t_max) with t_max the sampled time of max V_tot on [0, 0.50];
+    the end self-check (§11-9)."""
+    sp = case_spec(case)
+    z_ = np.load(os.path.join(wd, "coupled.npz"), allow_pickle=True)
+    t = np.asarray(z_["times"], float)
+    V_net = np.asarray(z_["V_seg"], float).sum(axis=1)
+    top = top_series(sp["cfg"], wd, sp["top_cells"], t)
+    rd = w2.v8_readings(sp["which"], t, V_net, top, np.asarray(z_["link_vol"], float), sp["S_drain"])
+    rd = dict(rd, cq_1=(rd.get("storm1") if sp["which"] == "open" else None))
+    rows = _rows_of(z_)
+    books, _bw = _books_map(rows, WINDOWS["V8"], TOL_BOOKS["V8"])
+    t_max = None
+    if sp["which"] == "amp":
+        Vt = V_net + (top[:, 1] - top[0, 1])
+        i5 = w2._exact_index(t, 0.5)
+        t_max = float(t[int(np.argmax(Vt[:i5 + 1]))])
+        bm, _bw2 = _books_map(rows, ((0.0, t_max),), TOL_BOOKS["V8"], rename={_wkey(0.0, t_max): "0-t_max"})
+        books.update(bm)
+    try:
+        endc = top_end_check(sp["cfg"], wd, sp["top_cells"])
+    except Exception as err:                                       # noqa: BLE001 -- reported
+        endc = dict(pass_=False, error=repr(err))
+    return dict(read=rd, books=books, t_max=t_max, top_end_check=endc)
+
+
+def v4_run_read(wd, case):
+    """§2.4: one V4 run's R (W4b-2's recharge: ParFlow's storage terms over the soil cells, the end fields against the IC) and its books."""
+    sp = case_spec(case)
+    cfg = sp["cfg"]
+    z_ = np.load(os.path.join(wd, "coupled.npz"), allow_pickle=True)
+    p0 = ph.initial_pressure_field(cfg, sp["ic"])
+    s0 = ph.saturation_of_pressure(cfg, p0)
+    R = w2.recharge(cfg, p0, s0, np.asarray(z_["press"], float), np.asarray(z_["satur"], float), w2.v4_soil_mask(cfg, sp["kind"]))
+    books, _bw = _books_map(_rows_of(z_), WINDOWS["V4"], TOL_BOOKS["V4"])
+    return dict(R=float(R), books=books)
