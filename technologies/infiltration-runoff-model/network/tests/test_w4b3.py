@@ -1420,3 +1420,17 @@ def test_T10v_B2_needs_SA_and_a_proceeding_rung(drv):
 def test_T10w_the_command_line_names_every_stage():
     b = _b3()
     assert set(b.STAGES) == {"B", "run", "child", "M", "AR", "SA", "B2", "E", "S"}
+
+
+def test_T10x_the_reported_gap_per_window_and_the_FO_fixed_meter_label():
+    """§11-4: the exchange gap per decision window beside the cumulative ratio; §11-5 / §12-3: V8 and RC runs report the sink-against-infiltration
+    as 'not available (FO-fixed meter)', FO runs from their M2 meter."""
+    b = _b3()
+    _need_archive(os.path.join(b.G2_DIR, "coupled.npz"), os.path.expanduser("~/parflow-runs/w4b2c/K_rc/coupled.npz"))
+    ev = b.run_evidence(b.G2_DIR, "FOw", json.load(open(os.path.join(b.g.OUT, "W4b2g_G2.json"))))
+    z_ = np.load(os.path.join(b.G2_DIR, "coupled.npz"), allow_pickle=True)
+    gw = ev["reported"]["gap_by_window_m3"]
+    assert set(gw) == {b._wkey(0.0, b.k.T_B)} and abs(gw[b._wkey(0.0, b.k.T_B)] - float(np.asarray(z_["exchange_gap"], float)[1:].sum())) < 1e-15
+    assert ev["reported"]["sink_against_infiltration"] == "the M2 meter's record (§12-3)"
+    ev2 = b.run_evidence(os.path.expanduser("~/parflow-runs/w4b2c/K_rc"), "rc_loam_dry", None)
+    assert ev2["reported"]["sink_against_infiltration"] == "not available (FO-fixed meter)"
