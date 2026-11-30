@@ -1248,3 +1248,122 @@ def test_T10k_the_V4_reading_from_its_archive(tmp_path):
     r_ = b.v4_run_read(str(d_), "rc_clay_wet")
     assert r_["R"] == b.w2.recharge(cfg, p0, s0, p1, s1, b.w2.v4_soil_mask(cfg, "rc")) and r_["R"] > 0.0
     assert r_["books"] == {"0-0.9": 0.0}
+
+
+# ==== T10c: the stages -- order, write-once, the launch gates, the deadlines, the parent's records (§7, §11-8, §11-10, §12-6) ==================
+@pytest.fixture
+def drv(tmp_path, monkeypatch):
+    """The driver with its gates injectable: AC power, 100 GB free, B passed and its manifest verifying, a launch that records its call."""
+    b = _b3()
+    out = str(tmp_path / "w4b3")
+    os.makedirs(out)
+    monkeypatch.setattr(b.d, "POWER_FN", lambda: dict(source="AC", text="AC Power"))
+    monkeypatch.setattr(b.d, "FREE_GB_FN", lambda p_: 100.0)
+    monkeypatch.setattr(b, "require_manifest", lambda out_, stage: dict(pass_=True, n=1))
+    monkeypatch.setattr(b, "provenance", lambda: dict(git_head="x"))
+    json.dump(dict(all_pass=True, manifest=dict(pass_=True)), open(os.path.join(out, "W4b3_B.json"), "w"))
+    calls = []
+
+    def launch(cmd, deadline_s, **kw):
+        calls.append(dict(cmd=cmd, deadline_s=deadline_s))
+        return dict(rc=0, killed=False, wall_s=10.0, deadline_s=deadline_s, pid=1)
+    monkeypatch.setattr(b, "_launch", launch)
+    return b, out, calls
+
+
+def _put(out, key, rec):
+    json.dump(rec, open(os.path.join(out, key + ".json"), "w"))
+
+
+def test_T10l_the_launch_order_and_the_crash_rule(drv):
+    b, out, calls = drv
+    with pytest.raises(SystemExit, match="A0a"):
+        b.stage_run(out, "A0b")                                              # A0a has not run
+    _put(out, "W4b3_A0a", dict(outcome="error: KeyError('x')"))
+    with pytest.raises(SystemExit, match="crash"):
+        b.stage_run(out, "A0b")                                              # a stage crash stops the sequence (§11-8)
+    os.remove(os.path.join(out, "W4b3_A0a.json"))
+    _put(out, "W4b3_A0a", dict(outcome="ran"))
+    b.stage_run(out, "A0b")
+    assert len(calls) == 1 and calls[0]["deadline_s"] == b.CAP_S["A0b"]
+    cmd = calls[0]["cmd"]
+    assert cmd[:3] == ["caffeinate", "-s", "-i"] and cmd[cmd.index("--stage") + 1] == "child" and cmd[cmd.index("--run") + 1] == "A0b"
+    with pytest.raises(SystemExit, match="immutable|exists"):
+        b.stage_run(out, "A0a")                                              # A0a's record exists
+
+
+def test_T10m_the_parent_records_a_termination_and_counts_the_allowance(drv, monkeypatch):
+    b, out, calls = drv
+    monkeypatch.setattr(b, "_launch", lambda cmd, deadline_s, **kw: dict(rc=-15, killed=True, wall_s=deadline_s, deadline_s=deadline_s, pid=1))
+    b.stage_run(out, "A0a")
+    X = json.load(open(os.path.join(out, "W4b3_A0a.json")))
+    assert X["terminated"] is True and X["outcome"].startswith("terminated") and X["error"] is None
+    assert b.used_s(out, "A") == b.CAP_S["A0a"]
+    for a_ in ("A0b", "A4", "A2", "A3"):
+        _put(out, f"W4b3_{a_}", dict(outcome="ran"))
+        _put(out, f"W4b3_launch_{a_}", dict(child=dict(wall_s=6 * 3600.0)))
+    assert b.used_s(out, "A") == b.CAP_S["A0a"] + 24 * 3600.0
+    b.stage_run(out, "A1")                                                   # 30 h - 25.25 h left: the deadline is the allowance's
+    X1 = json.load(open(os.path.join(out, "W4b3_launch_A1.json")))
+    assert X1["deadline_s"] == min(b.CAP_S["A1"], 30 * 3600.0 - b.used_s(out, "A") + X1["child"]["wall_s"])
+
+
+def test_T10n_allowance_exhaustion_is_not_attempted(drv):
+    b, out, calls = drv
+    _put(out, "W4b3_A0a", dict(outcome="ran"))
+    _put(out, "W4b3_launch_A0a", dict(child=dict(wall_s=30 * 3600.0)))
+    b.stage_run(out, "A0b")
+    X = json.load(open(os.path.join(out, "W4b3_A0b.json")))
+    assert X["outcome"] == "not attempted (allowance)" and calls == []
+
+
+def test_T10o_the_gates_before_a_launch(drv, monkeypatch):
+    b, out, calls = drv
+    monkeypatch.setattr(b.d, "POWER_FN", lambda: dict(source="Battery", text="Battery Power"))
+    with pytest.raises(SystemExit, match="AC"):
+        b.stage_run(out, "A0a")
+    monkeypatch.setattr(b.d, "POWER_FN", lambda: dict(source="AC", text="AC Power"))
+    monkeypatch.setattr(b.d, "FREE_GB_FN", lambda p_: 40.0)
+    with pytest.raises(SystemExit, match="GB"):
+        b.stage_run(out, "A0a")
+    monkeypatch.setattr(b.d, "FREE_GB_FN", lambda p_: 100.0)
+    open(os.path.join(out, b.LOCK), "w").write("x")
+    with pytest.raises(SystemExit, match="running"):
+        b.stage_run(out, "A0a")
+    os.remove(os.path.join(out, b.LOCK))
+    os.makedirs(os.path.join(out, "A0a"))
+    with pytest.raises(SystemExit, match="fresh"):
+        b.stage_run(out, "A0a")
+    assert calls == []
+
+
+def test_T10p_stage_B_runs_need_B2_and_a_proceeding_rung(drv):
+    b, out, calls = drv
+    first_v4, first_v8 = "_".join(b.B_RUNS["V4"][0]), "_".join(b.B_RUNS["V8"][0])
+    _put(out, "W4b3_SA", dict(table=dict(V4=dict(proceeds=False, outcome="not run (screen)"), V8=dict(proceeds=True, outcome="proceeds"))))
+    with pytest.raises(SystemExit, match="B2"):
+        b.stage_run(out, first_v8)
+    _put(out, "W4b3_B2", dict(pass_=True))
+    with pytest.raises(SystemExit, match="not run"):
+        b.stage_run(out, first_v4)
+    b.stage_run(out, first_v8)
+    assert len(calls) == 1 and calls[0]["deadline_s"] == b.cap_of(b.B_RUNS["V8"][0])
+    with pytest.raises(SystemExit):
+        b.stage_run(out, "_".join(b.B_RUNS["V8"][2]))                         # its predecessor in stage B's order has not run
+
+
+def test_T10q_records_are_written_once(tmp_path):
+    b = _b3()
+    b._save(str(tmp_path), "W4b3_X", dict(a=1))
+    with pytest.raises(SystemExit, match="immutable"):
+        b._save(str(tmp_path), "W4b3_X", dict(a=2))
+
+
+def test_T10r_the_run_names_and_their_specs():
+    b = _b3()
+    assert b.run_spec("A2") == dict(name="A2", case="rc_loam_dry", lv="L1", stage="A", controlled=True, cap_s=6 * 3600.0, fo=False)
+    assert b.run_spec("A0a")["controlled"] is False and b.run_spec("A0b")["fo"] is True
+    assert b.run_spec("rc_fo_clay_wet_L2") == dict(name="rc_fo_clay_wet_L2", case="rc_fo_clay_wet", lv="L2", stage="B", controlled=True,
+                                                   cap_s=6 * 3600.0, fo=True)
+    with pytest.raises(SystemExit):
+        b.run_spec("rc_loam_dry_L1")                                         # A2's run: not a stage B run
