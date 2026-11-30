@@ -1284,6 +1284,11 @@ def run_evidence(wd, case, rec, ctl_dir=None):
         except (ValueError, IndexError) as err:
             budgets[nm] = dict(error=repr(err))
     Vs = np.asarray(z_["V_seg"], float)
+    gp = np.asarray(z_["exchange_gap"], float)
+    gap_w = {}
+    for a_, b_ in wins:                                            # §11-4: the gap per decision window [m^3] (row k + 1 = chunk k)
+        sel = [k_ for k_ in range(t.size - 1) if t[k_] >= a_ - 1e-9 and t[k_ + 1] <= b_ + 1e-9]
+        gap_w[_wkey(a_, b_)] = float(gp[[k_ + 1 for k_ in sel]].sum()) if sel else None
     return dict(base, reached=float(t[-1]), chunks=int(t.size - 1), n_flagged=int(fb[1:].sum()), flagged=[int(k_) for k_ in np.flatnonzero(fb[1:])],
                 iters_mean=cpl.get("feedback_iters_mean"), iters_max=cpl.get("feedback_iters_max"), host_restores=cpl.get("feedback_host_restores"),
                 books=books_windows(rows, wins, tol), network_closure_m3=float(tm.network_closure(z_, L)), c_sub=c_sub(z_, expected_parts(case)),
@@ -1293,6 +1298,8 @@ def run_evidence(wd, case, rec, ctl_dir=None):
                 reported=dict(pond_peak_m=cpl.get("pond_peak_m"), pond_peak_over_0p065=(float(cpl["pond_peak_m"]) / 0.065 if _finite_num(cpl.get("pond_peak_m")) else None),
                               rejected=L.get("rejected"), trips_accepted=L.get("trips_accepted"), far_over_wall=cpl.get("far_over_wall"),
                               exchange_wet_m3=L.get("exchange_wet"), exchange_dry_m3=L.get("exchange_dry"), event_budgets=budgets,
+                              gap_by_window_m3=gap_w, gap_after_over_exchange=cpl.get("exchange_gap_after_over_exchange"),
+                              sink_against_infiltration=("the M2 meter's record (§12-3)" if sp["kind"] == "rc_fo" else "not available (FO-fixed meter)"),
                               V_drywell_peak_m3=(float(Vs[:, -1].max()) if sp["kind"] == "rc" else None),
                               V_drywell_end_m3=(float(Vs[-1, -1]) if sp["kind"] == "rc" else None), wall_s=(rec or {}).get("wall_s")))
 
