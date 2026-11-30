@@ -239,3 +239,149 @@ def drywell_report(Z, dw, link, part_slice, V_max, tol=1e-12):
     return dict(pass_=not why, why=why, junction_m3=float(J.sum()), wall_m3=float(Q.sum()), far_m3=float(F.sum()),
                 routed_m3=float(res[full].sum()), n_full=int(full.sum()), resid_max_m3=(float(np.abs(res[~full]).max()) if (~full).any() else 0.0),
                 V_end_m3=float(V[-1]), V_peak_m3=float(V.max()))
+
+
+# ---- §3.3, §11-3, §11-4, §12-2 (T6): the screen gates ----------------------------------------------------------------------------------
+TOL_BOOKS = dict(V8=0.0070 * 0.49450 / 10, V4=(0.05 * 3.3921 - 0.0361) / 10)   # §11-3: 3.4615e-4 and 1.33505e-2 m^3
+WINDOWS = dict(V8=((0.0, 0.5), (0.5, 1.0), (0.0, 1.1)), V4=((0.0, w.T_END),))   # §11-3: the decision windows (V8 blocked adds (0, t_max))
+TOL_NET = 1e-8                                                     # the network closure [m^3] (W4b-2's G-run)
+GAP_MAX = 0.01                                                     # S5: the exchange gap after the correction / the exchange
+C_TOP_REG = {"v8_open": 3.1522e-3, "v8_amp": 2.8781e-3,            # W4b-2 prereg §2.2 (clay, 23 / 21 top cells) and §2.4 [m^3]
+             "rc_clay_dry": 16.742e-3, "rc_loam_dry": 21.353e-3, "rc_clay_wet": 7.816e-3, "rc_loam_wet": 16.539e-3,
+             "rc_fo_clay_dry": 15.905e-3, "rc_fo_clay_wet": 7.425e-3, "rc_fo_loam_dry": 20.285e-3, "rc_fo_loam_wet": 15.712e-3}
+
+
+def _fin(x):
+    import math
+    return x is not None and not isinstance(x, bool) and isinstance(x, (int, float)) and math.isfinite(float(x))
+
+
+def _wkey(a_, b_):
+    return f"{a_:g}-{b_:g}"
+
+
+def books_windows(rows, windows, tol):
+    """§11-3: |sum resid_ss| over each decision window's chunks (ParFlow's specific-storage-consistent residual, the host rows) <= tol. A window
+    must start and end on chunk boundaries and its chunks tile it; a missing, off-boundary or nonfinite window fails."""
+    out, ok = {}, bool(rows)
+    for a_, b_ in windows:
+        inside = [r_ for r_ in rows if float(r_["t0"]) >= a_ - 1e-9 and float(r_["t0"]) + float(r_["dt"]) <= b_ + 1e-9]
+        tiles = bool(inside) and abs(float(inside[0]["t0"]) - a_) <= 1e-9 and \
+            abs(float(inside[-1]["t0"]) + float(inside[-1]["dt"]) - b_) <= 1e-9 and \
+            all(abs(float(x["t0"]) + float(x["dt"]) - float(y_["t0"])) <= 1e-9 for x, y_ in zip(inside, inside[1:]))
+        vals = [r_.get("resid_ss") for r_ in inside]
+        v_ = float(sum(vals)) if tiles and all(_fin(x) for x in vals) else None
+        p_ = v_ is not None and abs(v_) <= tol
+        out[_wkey(a_, b_)] = dict(value=v_, abs=(None if v_ is None else abs(v_)), chunks=len(inside), pass_=bool(p_))
+        ok = ok and p_
+    return dict(pass_=bool(ok), tol=float(tol), windows=out)
+
+
+def gap_gate(gap_after, exchange, gap_max=GAP_MAX):
+    """S5: the cumulative exchange gap after the correction <= 1 % of the cumulative exchange; zero over zero passes; nonfinite fails."""
+    if not (_fin(gap_after) and _fin(exchange)):
+        return dict(pass_=False, ratio=None, why="a missing or nonfinite gap or exchange")
+    if exchange == 0.0:
+        return dict(pass_=bool(gap_after == 0.0), ratio=(0.0 if gap_after == 0.0 else None), gap_m3=float(gap_after), exchange_m3=0.0)
+    r_ = abs(float(gap_after)) / abs(float(exchange))
+    return dict(pass_=bool(r_ <= gap_max), ratio=r_, gap_m3=float(gap_after), exchange_m3=float(exchange))
+
+
+def _chain_of(case):
+    sp = case_spec(case)
+    net, _ss, _sk, _zr, _sp, _ff, info, _rt = w.chain(sp["cfg"], sp["kind"], sp["S_eff"], profile=G2R["profile"], **(sp["chain_kw"] or {}))
+    return sp, net, info
+
+
+def expected_parts(case):
+    """§11-4: the sub-model parts in the coupler's order from the constructed network -- a drywell's slices (dw:<sid>:<j>), every other
+    segment's wet and dry models (the lumped contact with the entry gate)."""
+    _sp, net, info = _chain_of(case)
+    dws = info.get("drywells") or {}
+    names = []
+    for s_ in net.segments:
+        if s_.sid in dws:
+            names += [f"dw:{s_.sid}:{j_}" for j_ in range(len(dws[s_.sid]["layers"]))]
+        else:
+            names += [f"wet:{s_.sid}", f"dry:{s_.sid}"]
+    return names
+
+
+def c_sub(Z, expected):
+    """§11-4: C_sub (closure.py) once per run over the complete part inventory -- the archived part names equal the constructed ones, in order;
+    E = sum |e| <= 1e-6 m^3 + 1e-8 G; a missing or nonfinite term fails."""
+    import numpy as np
+    from pids_network.exchange.closure import closure_meter
+    names = [str(x) for x in np.asarray(Z.get("part_names", []), dtype=object)]
+    if names != list(expected):
+        return dict(pass_=False, why=f"{len(names)} archived parts against {len(expected)} constructed (or not in order)")
+    try:
+        m_ = closure_meter(*(np.asarray(Z[k_], float)[1:] for k_ in ("part_dS", "part_Q", "part_F")), src=np.asarray(Z["part_src"], float)[1:])
+    except (KeyError, ValueError) as err:
+        return dict(pass_=False, why=repr(err))
+    return dict(pass_=bool(m_["passes"]), E=m_["E"], G=m_["G"], bound=m_["bound"], max_abs=m_["max_abs"], parts=len(names),
+                parts_active=int(np.sum(m_["per_part_G"] > 0)))
+
+
+def gm26(case):
+    """§11-4, §12-2: C_top as built against W4b-2's registered value (1e-6 m^3); the network's capacities (1e-9 m^3): on RC the channel's sum
+    = S_eff, the drywell's = S_dw and the total their sum; elsewhere the total = S_eff."""
+    import numpy as np
+    sp, net, info = _chain_of(case)
+    key = "rc_fo_loam_dry" if case == "FOw" else case
+    C = float(sp["C_top"]) if "C_top" in sp else float(w2.v4_c_top("loam", -150.0, "rc_fo"))
+    Vm = np.asarray(net.V_max(), float)
+    chk = dict(C_top=dict(built=C, registered=C_TOP_REG[key], ok=bool(abs(C - C_TOP_REG[key]) <= 1e-6)))
+    if sp["kind"] == "rc":
+        dw = [k_ for k_, s_ in enumerate(net.segments) if s_.kind == "drywell"]
+        S_dw = float(sp["capacities"]["S_dw"])
+        ch = float(Vm[[k_ for k_ in range(len(Vm)) if k_ not in dw]].sum())
+        chk.update(channel=dict(value=ch, want=float(sp["S_eff"]), ok=bool(abs(ch - sp["S_eff"]) <= 1e-9)),
+                   drywell=dict(value=float(Vm[dw].sum()), want=S_dw, ok=bool(len(dw) == 1 and abs(float(Vm[dw].sum()) - S_dw) <= 1e-9)),
+                   total=dict(value=float(Vm.sum()), want=float(sp["S_eff"]) + S_dw, ok=bool(abs(float(Vm.sum()) - (sp["S_eff"] + S_dw)) <= 1e-9)))
+    else:
+        chk["total"] = dict(value=float(Vm.sum()), want=float(sp["S_eff"]), ok=bool(abs(float(Vm.sum()) - sp["S_eff"]) <= 1e-9))
+    why = [k_ for k_, v_ in chk.items() if not v_["ok"]]
+    return dict(pass_=not why, why=why, checks=chk)
+
+
+def _p(x):
+    return bool(isinstance(x, dict) and x.get("pass_") is True)
+
+
+def screen(ev, rc=None):
+    """§3.3 with §11-4 and §11-5: S1 (the run reached t_end; no stop, termination or error), S2 (no flagged chunk), S3 (the books per decision
+    window, the network closure, C_sub, G-M26, the matched control's books, schedule identity and completeness), S4 (M47's books, the M49 audit,
+    on RC the drywell's books), S5 (the exchange gap). A missing or nonfinite value fails its gate."""
+    rc = (ev.get("drywell") is not None) if rc is None else bool(rc)
+    out = {}
+    s1 = []
+    if not (_fin(ev.get("reached")) and _fin(ev.get("t_end")) and abs(float(ev["reached"]) - float(ev["t_end"])) <= 1e-9):
+        s1.append("t_end not reached")
+    for k_, bad in (("stopped", lambda v: v is not None), ("terminated", lambda v: v is not False), ("error", lambda v: v is not None)):
+        if bad(ev.get(k_, "missing")):
+            s1.append(f"{k_}: {ev.get(k_, 'missing')!r}")
+    out["S1"] = dict(pass_=not s1, why=s1)
+    nf = ev.get("n_flagged")
+    out["S2"] = dict(pass_=bool(isinstance(nf, int) and not isinstance(nf, bool) and nf == 0), n_flagged=nf, flagged=ev.get("flagged"),
+                     iters_mean=ev.get("iters_mean"), iters_max=ev.get("iters_max"), host_restores=ev.get("host_restores"))
+    s3 = []
+    if not _p(ev.get("books")):
+        s3.append("the books per decision window")
+    if not (_fin(ev.get("network_closure_m3")) and abs(float(ev["network_closure_m3"])) <= TOL_NET):
+        s3.append("the network closure")
+    if not _p(ev.get("c_sub")):
+        s3.append("C_sub")
+    if not _p(ev.get("m26")):
+        s3.append("G-M26")
+    ctl = ev.get("control")
+    if not (isinstance(ctl, dict) and _p(ctl.get("books")) and ctl.get("schedule_identity") is True and ctl.get("complete") is True):
+        s3.append("the matched control (books, schedule identity, completeness)")
+    out["S3"] = dict(pass_=not s3, why=s3)
+    s4 = [nm for nm in ("m47", "m49") if not _p(ev.get(nm))]
+    if rc and not _p(ev.get("drywell")):
+        s4.append("the drywell's books")
+    out["S4"] = dict(pass_=not s4, why=s4)
+    out["S5"] = dict(pass_=_p(ev.get("gap")), gap=ev.get("gap"))
+    out["pass_"] = all(out[k_]["pass_"] for k_ in ("S1", "S2", "S3", "S4", "S5"))
+    return out
