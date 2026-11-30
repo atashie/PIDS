@@ -6,7 +6,14 @@ the same controls (host step cap 1/32 of each chunk, sub-model step 1/128, 40 ne
 the pad and FO, False on RC). Every other setting is G2's (G2R below, checked against G2's captured call by T1c).
 
 Stage A (§3, §11-2, §11-7): A0a (the controls' identity on C_id's schedule), A0b (the adaptive rule on the FO window), A4 (FO loam dry), A2
-(RC loam dry), A3 (RC clay dry), A1 (V8 open), the reference chains A-R, then SA. Stage B (§4) where SA allows it.
+(RC loam dry), A3 (RC clay dry), A1 (V8 open), the reference chains A-R, then SA. Stage B (§4) where SA allows it. Every stage writes its JSON
+once; every launch is gated on AC in its command:
+
+    cd parflow/cases; pmset -g batt | head -1 | grep -q "AC Power" || exit 1
+    PARFLOW_DIR=~/parflow/install caffeinate -s -i ../../.venv/bin/python w4b3.py --stage B
+    ... --stage run --run A0a ; --stage M --run A0a ; --stage run --run A0b ; --stage M --run A0b ; --stage run --run A4 ; --stage M --run A4
+    ... --stage run --run A2 ; --stage run --run A3 ; --stage run --run A1 ; --stage AR --ref <each of AR_REFS, in order> ; --stage SA
+    ... --stage B2 ; --stage run --run <each of B_ORDER that SA lets proceed> (--stage M for each FO run) ; --stage E ; --stage S
 """
 import copy
 import inspect
@@ -1684,3 +1691,470 @@ def stage_M(out, name, deviation=None, log=print):
     _save(out, lkey, dict(prereg=PREREG, run=name, link=piece_meter_link(m49recs, rows, pnpz, np.asarray(zz["seg_capture"], float)),
                           sink=sink_report(pnpz, n_)))
     log(f"  M2 {name}: {rec['metered']} / {n_}; {rec['wall_s']:.0f} s; I1 {rec['I1']['pass_']}; I2 {rec['I2']['pass_']}")
+
+
+def stage_AR(out, ref, deviation=None, log=print):
+    """§3.4, §11-6, §12-7: one reference chain after A1, in the registered order, under stage A's allowance (its deadline min(3 h, the
+    allowance left)); the tightened summary rebuilt and metered, the archived baseline reproduced, the one-third-margin reading; written once."""
+    r_ = next((x for x in AR_REFS if x["ref"] == ref), None)
+    if r_ is None:
+        raise SystemExit(f"not a reference: {ref!r}")
+    _refuse(out, _key(f"AR_{ref}"))
+    b_passed(out)
+    X1 = _load(out, _key("A1"))
+    if X1 is None:
+        raise SystemExit(f"AR {ref} refuses: A1 has not run (§7: A-R after A1)")
+    if _crashed(X1):
+        raise SystemExit(f"AR {ref} refuses: A1 ended in a stage crash -- Arik's call (§11-8)")
+    i2 = [x["ref"] for x in AR_REFS].index(ref)
+    if i2 and _load(out, _key(f"AR_{AR_REFS[i2 - 1]['ref']}")) is None:
+        raise SystemExit(f"AR {ref} refuses: the {AR_REFS[i2 - 1]['ref']} chain has not run (§12-7's order)")
+    mv, pw, _gb = _gates(out, f"AR {ref}", deviation, log, fresh_dirs=(os.path.join(out, f"AR_{ref}"),))
+    used = used_s(out, "A")
+    dl = deadline_for(AR_DEADLINE_S, "A", used)
+    if dl <= 0.0:
+        _save(out, _key(f"AR_{ref}"), dict(prereg=PREREG, ref=ref, outcome="not attempted (allowance)", stands=None, complete=False, wall_s=0.0,
+                                           used_s=used, power=pw))
+        log(f"  AR {ref}: not attempted (stage A's allowance is used)")
+        return
+    with _locked(out, f"AR_{ref}"):
+        chain = ar_chain(out, ref, AR_RUNS, r_["tag"], r_["phases"], runner=ar_runner, deadline_s=dl)
+    q_t, why = None, list(chain.get("why") or [])
+    if chain["complete"]:
+        try:
+            S_ = rebuild_summary(chain["dir"], r_["tag"], r_["phases"], ar_archived_summary(r_["tag"]))
+            q_t = ar_quantities(er.extract(S_, r_["family"]), ref)
+        except Exception as err:                                   # noqa: BLE001 -- recorded: the chain is not read
+            why.append(f"the tightened summary is not read: {err!r}")
+    base = ar_baseline(ref)
+    complete = bool(chain["complete"] and q_t is not None and base["pass_"])
+    reading = ar_reading(ref, base["q"], q_t) if complete else None
+    _save(out, _key(f"AR_{ref}"), dict(prereg=PREREG, ref=ref, tag=r_["tag"], outcome="ran", chain=chain, baseline=base, q_tightened=q_t, reading=reading,
+                                       stands=(reading["stands"] if reading else None), complete=complete, why=why + list(base.get("why") or []),
+                                       wall_s=float(chain["wall_s"]), deadline_s=dl, used_before_s=used, power=pw, power_end=d.power(), manifest_check=mv,
+                                       exe=z.exe_now(), manifest_end=_end_check(out)))
+    log(f"  AR {ref}: complete {complete}; stands {reading['stands'] if reading else None}; {chain['wall_s']:.0f} s")
+
+
+L1_ARM = {ARM_RUN[a_]: a_ for a_ in ("A4", "A2", "A3", "A1")}       # §3.1: A1-A4 are stage B's L1 runs of their cases
+
+
+def _name_of(case, lv):
+    return L1_ARM.get((case, lv), f"{case}_{lv}")
+
+
+def _attempted(X):
+    return X is not None and X.get("outcome") != "not attempted (allowance)"
+
+
+def _screen_of(out, name):
+    """A run's screen (S1-S5) and evidence; an FO run's S4 also needs its meter's per-piece link (§12-3). (None, None) when not attempted."""
+    X = _load(out, _key(name))
+    if not _attempted(X):
+        return None, None
+    sp = run_spec(name)
+    cs = case_spec(sp["case"])
+    ev = run_evidence(os.path.join(out, name), sp["case"], X, ctl_dir=(os.path.join(out, name + "_ctl") if sp["controlled"] else None))
+    if sp["fo"] and "m49" in ev:
+        lk = (_load(out, _key(f"link_{name}")) or {}).get("link")
+        ev["m49"] = dict(ev["m49"], meter_link=lk, pass_=bool(ev["m49"].get("pass_") and (lk or {}).get("pass_")))
+    return screen(ev, rc=(cs["kind"] == "rc")), ev
+
+
+def a0a_reading(out):
+    """§11-2, §12-1: A0a -- the identity with G2 on the frozen schema (with its meter), the new exports checked independently (the per-piece link
+    to the booked capture, the exported cap against the recomputed coarse cap, the meter's per-piece link), the realized controls."""
+    X = _load(out, _key("A0a"))
+    if not _attempted(X):
+        return None
+    wd = os.path.join(out, "A0a")
+    if not os.path.exists(os.path.join(wd, "coupled.npz")):
+        return dict(pass_=False, state="not read", outcome=X.get("outcome"))
+    ident = a0a_identity(wd, G2_DIR, _load(out, _key("M2_A0a")), json.load(open(os.path.join(g.OUT, "W4b2g_M2_G2.json"))),
+                         os.path.join(out, "M2_A0a_meter.npz"), os.path.join(g.OUT, "M2_G2_meter.npz"))
+    zz = np.load(os.path.join(wd, "coupled.npz"), allow_pickle=True)
+    sp, net, ss, _info = _constructed("FOw")
+    area = float(sp["cfg"].dx * sp["cfg"].dy)
+    recs = json.loads(str(zz["m49_pieces"]))
+    ret = sorted((r_ for r_ in json.load(open(os.path.join(wd, "iterates.json")))["records"] if r_.get("retained")), key=lambda r_: int(r_["k"]))
+    link = m49_link(recs, np.asarray(zz["seg_capture"], float), ss, [s_.sid for s_ in net.segments], area)
+    cap = cap_check(recs, [r_["accepted"] for r_ in ret], np.asarray(zz["V_seg"], float), np.asarray(zz["times"], float), net, ss, area)
+    ctrl = controls_audit(wd)
+    mlink = (_load(out, _key("link_A0a")) or {}).get("link") or dict(pass_=False, why=["no meter link record"])
+    ok = bool(ident["pass_"] and link["pass_"] and cap["pass_"] and ctrl["pass_"] and mlink.get("pass_"))
+    return dict(pass_=ok, state=("pass" if ok else "fail"), identity=ident, link=link, cap=cap, controls=ctrl, meter_link=mlink)
+
+
+def a0b_full(out, B):
+    """§11-2: A0b -- its acceptance on its own schedule (W4b-2v's readers, A5' carry-aware, the M2 meter), the M49 piece checks, link and meter
+    link, then the departure from G2 and the no-deterioration against D160 on the frozen 1,640 keys (their sha256 as frozen at B); the schedule
+    difference from C_id's reported; the dense kinds not read."""
+    X = _load(out, _key("A0b"))
+    if not _attempted(X):
+        return None
+    wd = os.path.join(out, "A0b")
+    if not os.path.exists(os.path.join(wd, "coupled.npz")):
+        return dict(pass_=False, state="not read", outcome=X.get("outcome"))
+    Xa, items = obs_items(out, "A0b", _key("A0b"), _key("M2_A0b"), os.path.join(out, "M2_A0b_meter.npz"))
+    PG, PD = g.part_g2(g.OUT, "G2")["P"]["items"], d.part_d(g.SRC_D, "D160")["P"]["items"]
+    pop = obs_population(PG, "G2", PD, "D160")
+    frozen = ((B.get("readings") or {}).get("a0b_reader") or {}).get("pop_sha")
+    pop_ok = bool(len(pop) == A0B_N and pop_sha(pop) == frozen)
+    rd = a0b_reading(obs_distance(items, "A0b", PG, "G2", pop), obs_distance(items, "A0b", PD, "D160", pop))
+    zz = np.load(os.path.join(wd, "coupled.npz"), allow_pickle=True)
+    sp, net, ss, _info = _constructed("FOw")
+    recs = json.loads(str(zz["m49_pieces"]))
+    pc = g.piece_checks(json.loads(str(zz["rows"])), json.loads(str(zz["piece_rows"])), G2R["drain_pieces"], G2R["drain_mode"], recs)
+    link = m49_link(recs, np.asarray(zz["seg_capture"], float), ss, [s_.sid for s_ in net.segments], float(sp["cfg"].dx * sp["cfg"].dy))
+    mlink = (_load(out, _key("link_A0b")) or {}).get("link") or dict(pass_=False, why=["no meter link record"])
+    gates = dict(accepted=bool(Xa.get("accepted")), A5=bool(((Xa.get("A") or {}).get("A5") or {}).get("pass_")), piece_checks=pc["pass_"],
+                 link=link["pass_"], meter_link=bool(mlink.get("pass_")), population=pop_ok)
+    ok = bool(rd["pass_"] and all(gates.values()))
+    return dict(pass_=ok, state=("pass" if ok else "fail"), reading=rd, gates=gates, acceptance=Xa.get("acceptance"), reads=Xa.get("reads"),
+                piece_checks=pc, link=link, meter_link=mlink, schedule=schedule_diff(np.asarray(zz["times"], float), cid_schedule()))
+
+
+def tightened_tuples(out):
+    """§11-6: the complete tightened tuples evaluated against the criteria (reported)."""
+    q_ = {r_["ref"]: (_load(out, _key(f"AR_{r_['ref']}")) or {}).get("q_tightened") for r_ in AR_REFS}
+    v8 = dict(ratio=(q_.get("v8_open") or {}).get("ratio"), s_eq=(q_.get("v8_open") or {}).get("s_eq"), gain=(q_.get("v8_amp") or {}).get("gain"))
+    v8p = {k_: (None if not _finite_num(x) else bool(CRITERIA[{"ratio": "v8_ratio", "s_eq": "v8_s_eq", "gain": "v8_gain"}[k_]]["passes"](x)))
+           for k_, x in v8.items()}
+    v4 = v4_q({c_: (q_.get(c_) or {}).get("R") for c_ in V4_CASES})
+    v4p = {k_: (None if x is None else bool(CRITERIA[k_.split(":")[0]]["passes"](x))) for k_, x in v4.items()}
+    return dict(V8=dict(q=v8, passes=v8p), V4=dict(q=v4, passes=v4p))
+
+
+def stage_SA(out, log=print):
+    """§3.5, §11-7, §12-6: stage A's reading, written once -- A0 (A0a and A0b), the screens of A1-A4, the references, the whole-rung proceed
+    table, the tightened tuples, P1-P6. Every stage A record (and every FO meter of a run that ran) must exist; a stage crash stops here."""
+    _refuse(out, _key("SA"))
+    B = b_passed(out)
+    missing = [a_ for a_ in ORDER_A if _load(out, _key(a_)) is None]
+    crashed = [a_ for a_ in ORDER_A if _crashed(_load(out, _key(a_)))]
+    if crashed:
+        raise SystemExit(f"SA refuses: a stage crash in {crashed} -- Arik's call (§11-8)")
+    for a_ in ("A0a", "A0b", "A4"):
+        if os.path.exists(os.path.join(out, a_, "coupled.npz")):
+            missing += [x for x in (f"M2_{a_}", f"link_{a_}") if _load(out, _key(x)) is None]
+    missing += [f"AR_{r_['ref']}" for r_ in AR_REFS if _load(out, _key(f"AR_{r_['ref']}")) is None]
+    if missing:
+        raise SystemExit(f"SA refuses: missing {missing}")
+    mv = require_manifest(out, "SA")
+    t0 = time.perf_counter()
+    A0a, A0b = a0a_reading(out), a0b_full(out, B)
+    screens, evs = {}, {}
+    for a_ in ("A4", "A2", "A3", "A1"):
+        screens[a_], evs[a_] = _screen_of(out, a_)
+    refs = {r_["ref"]: dict(stands=(_load(out, _key(f"AR_{r_['ref']}")) or {}).get("stands"),
+                            complete=bool((_load(out, _key(f"AR_{r_['ref']}")) or {}).get("complete")),
+                            outcome=(_load(out, _key(f"AR_{r_['ref']}")) or {}).get("outcome")) for r_ in AR_REFS}
+    A0 = None if (A0a is None or A0b is None) else dict(pass_=bool(A0a["pass_"] and A0b["pass_"]))
+    table = sa_table(A0, screens, refs)
+    early = {}
+    for a_ in ("A1", "A3"):
+        p_ = os.path.join(out, a_, "coupled.npz")
+        if os.path.exists(p_):
+            zz = np.load(p_, allow_pickle=True)
+            early[a_] = early_flag(zz["times"], zz["fb_flag"], T_FILL[a_])
+    X2 = _load(out, _key("A2")) or {}
+    c2_ = X2.get("coupled") or {}
+    P = dict(P1=score("P1", dict(A0a=(None if A0a is None else ("pass" if A0a["pass_"] else "fail")),
+                                 A0b=(None if A0b is None else ("pass" if A0b["pass_"] else "fail")))),
+             P2=score("P2", dict(A4=(None if screens["A4"] is None else dict(read=True, screen=_screen_ok(screens["A4"]))))),
+             P3=score("P3", dict(A2=(None if screens["A2"] is None else dict(read=True, screen=_screen_ok(screens["A2"]),
+                                                                            wall_per_chunk=(float(c2_["wall_s"]) / float(c2_["chunks"]) if c2_.get("chunks") else None))))),
+             P4=score("P4", {a_: (None if screens[a_] is None else dict(read=True, early_flag=bool(early.get(a_)))) for a_ in ("A1", "A3")}),
+             P5=score("P5", dict(refs=[refs[r_["ref"]] for r_ in AR_REFS if not r_["ref"].startswith("v8")])),
+             P6=score("P6", dict(refs=[refs[r_] for r_ in ("v8_open", "v8_amp")])))
+    slim = {a_: (None if e_ is None else {k_: x for k_, x in e_.items() if k_ not in ("c_sub",)}) for a_, e_ in evs.items()}
+    rec = dict(prereg=PREREG, table=table, A0a=A0a, A0b=A0b, screens=screens, evidence=slim, references=refs, tightened_tuples=tightened_tuples(out),
+               early_flags=early, predictions=P, manifest_check=mv, manifest_end=_end_check(out), wall_s=time.perf_counter() - t0,
+               units={"*_m3": "m^3", "*_s": "s", "max_over_b": "multiples of each item's budget b"})
+    _save(out, _key("SA"), rec)
+    log(f"  SA: A0 {A0}; V8 {table['V8']['outcome']}; V4 {table['V4']['outcome']}; " + "; ".join(f"{k_} {x}" for k_, x in P.items()))
+
+
+def stage_B2(out, deviation=None, log=print):
+    """§11-9: after SA, before any stage B run -- the closure re-hashed against B's manifest, the package's tests, the admitted stage A runs bound
+    by their digests (A1-A4 reused as stage B's L1 runs; no amendment after SA, so they remain admissible, §11-7)."""
+    import subprocess
+    _refuse(out, _key("B2"))
+    SA = _load(out, _key("SA"))
+    if SA is None:
+        raise SystemExit("B2 refuses: SA has not run")
+    if not any(((SA.get("table") or {}).get(r_) or {}).get("proceeds") for r_ in ("V4", "V8")):
+        raise SystemExit("B2 refuses: no rung proceeds at SA -- no stage B run (§3.5)")
+    b_passed(out)
+    mv = require_manifest(out, "B2")
+    pw = d.power_gate(deviation, log)
+    xml = os.path.join(out, "B2_tests_junit.xml")
+    p_ = subprocess.run([sys.executable, "-m", "pytest", "-p", "no:cacheprovider", f"--junitxml={xml}"] + list(TESTS), cwd=os.path.join(REPO, "network"),
+                        capture_output=True, text=True)
+    dig = {}
+    for a_ in ORDER_A:
+        fs = [os.path.join(out, _key(a_) + ".json")] + [p2 for p2 in (os.path.join(out, a_, "coupled.npz"), os.path.join(out, a_ + "_ctl", "control.npz"))
+                                                          if os.path.exists(p2)]
+        dig[a_] = z.hash_files(fs)
+    ok = bool(p_.returncode == 0 and mv.get("pass_"))
+    _save(out, _key("B2"), dict(prereg=PREREG, pass_=ok, tests=dict(returncode=p_.returncode, tail=p_.stdout.splitlines()[-3:]), digests=dig,
+                                admissible={a_: "no amendment after SA: construction, controls, meters and gates unchanged (§11-7)" for a_ in ("A1", "A2", "A3", "A4")},
+                                manifest_check=mv, power=pw, provenance=provenance()))
+    log(f"  B2: tests rc {p_.returncode}; manifest {mv.get('pass_')}")
+    if not ok:
+        raise SystemExit("B2 failed: no stage B run")
+
+
+def stage_E(out, log=print):
+    """§4.2, §11-3, §12-4: stage B's readings, written once -- per proceeding rung every run's screen and books (the L1 runs of A1-A4 reused),
+    the criteria at L1 and L2 in §12-4's order; a rung blocked at SA reads its SA outcome; W4b-3 PASS = every criterion passes."""
+    _refuse(out, _key("E"))
+    SA = _load(out, _key("SA"))
+    if SA is None:
+        raise SystemExit("E refuses: SA has not run")
+    tab = SA.get("table") or {}
+    prog = [r_ for r_ in ("V4", "V8") if (tab.get(r_) or {}).get("proceeds")]
+    if prog and _load(out, _key("B2")) is None:
+        raise SystemExit("E refuses: B2 has not run")
+    need = [n_ for n_ in B_ORDER if _rung(run_spec(n_)["case"]) in prog]
+    missing = [n_ for n_ in need if _load(out, _key(n_)) is None]
+    for n_ in need:
+        if run_spec(n_)["fo"] and os.path.exists(os.path.join(out, n_, "coupled.npz")):
+            missing += [x for x in (f"M2_{n_}", f"link_{n_}") if _load(out, _key(x)) is None]
+    if missing:
+        raise SystemExit(f"E refuses: missing {missing}")
+    if any(_crashed(_load(out, _key(n_))) for n_ in need):
+        raise SystemExit("E refuses: a stage crash in stage B -- Arik's call (§11-8)")
+    b_passed(out)
+    mv = require_manifest(out, "E")
+    t0 = time.perf_counter()
+    runs4, runs8, reads = {}, {}, {}
+    for rg in prog:
+        for c_ in (V4_CASES if rg == "V4" else V8_CASES):
+            for lv in ("L1", "L2"):
+                nm = _name_of(c_, lv)
+                scr, _ev = _screen_of(out, nm)
+                wd = os.path.join(out, nm)
+                rd = {}
+                if os.path.exists(os.path.join(wd, "coupled.npz")):
+                    try:
+                        rd = v4_run_read(wd, c_) if rg == "V4" else v8_run_read(wd, c_)
+                    except Exception as err:                       # noqa: BLE001 -- recorded: the run is not read
+                        rd = dict(error=repr(err))
+                reads[nm] = rd
+                if rg == "V4":
+                    runs4[(c_, lv)] = dict(screen=scr, books=rd.get("books"), R=rd.get("R"))
+                else:
+                    runs8[(c_, lv)] = dict(screen=scr, books=rd.get("books"), read=rd.get("read"))
+    crit = {}
+    crit.update(v4_criteria(runs4) if "V4" in prog else {k_: dict(outcome=(tab.get("V4") or {}).get("outcome")) for k_ in ("v4_rc_gt_fo", "v4_clay", "v4_loam")})
+    crit.update(v8_criteria(runs8) if "V8" in prog else {k_: dict(outcome=(tab.get("V8") or {}).get("outcome")) for k_ in ("v8_ratio", "v8_s_eq", "v8_gain")})
+    package = "PASS" if all(x.get("outcome") == "pass" for x in crit.values()) else "not PASS"
+    _save(out, _key("E"), dict(prereg=PREREG, criteria=crit, package=package, rungs_run=prog, reads=reads,
+                               references=dict(V4_RC=w2.V4_REF_R, V4_FO=w2.V4_REF_R_CTL, V8=dict(ratio=1.2225, s_eq=0.9870, gain=0.0166)),
+                               manifest_check=mv, manifest_end=_end_check(out), wall_s=time.perf_counter() - t0))
+    log(f"  E: {package}; " + "; ".join(f"{k_} {x.get('outcome')}" for k_, x in crit.items()))
+
+
+def stage_S(out, log=print):
+    """§5, §12-6: the predictions P1-P8 scored and the package's reading, written once after E."""
+    _refuse(out, _key("S"))
+    E_ = _load(out, _key("E"))
+    if E_ is None:
+        raise SystemExit("S refuses: E has not run")
+    SA = _load(out, _key("SA")) or {}
+    P = dict(SA.get("predictions") or {})
+    oc = {k_: (x or {}).get("outcome") for k_, x in (E_.get("criteria") or {}).items()}
+    P["P7"] = score("P7", dict(v8_ratio=oc.get("v8_ratio"), v8_s_eq=oc.get("v8_s_eq")))
+    P["P8"] = score("P8", dict(v4_rc_gt_fo=oc.get("v4_rc_gt_fo"), v4_clay=oc.get("v4_clay"), v4_loam=oc.get("v4_loam")))
+    _save(out, _key("S"), dict(prereg=PREREG, predictions=P, package=E_.get("package"), criteria=oc, table=SA.get("table")))
+    log(f"  S: {E_.get('package')}; " + "; ".join(f"{k_} {x}" for k_, x in P.items()))
+
+
+def _test_helpers():
+    """The network/tests modules the package's test files import, transitively (W4b-2g's binding)."""
+    import ast
+    tdir = os.path.join(REPO, "network", "tests")
+    out, todo = set(), [os.path.join(REPO, "network", t_) for t_ in TESTS]
+    while todo:
+        tree = ast.parse(open(todo.pop()).read())
+        for node in ast.walk(tree):
+            names = ([a_.name for a_ in node.names] if isinstance(node, ast.Import)
+                     else ([node.module] if isinstance(node, ast.ImportFrom) and node.module else []))
+            for nm in names:
+                f_ = os.path.realpath(os.path.join(tdir, nm.split(".")[0] + ".py"))
+                if os.path.isfile(f_) and f_ not in out:
+                    out.add(f_)
+                    todo.append(f_)
+    return sorted(out)
+
+
+def source_files():
+    """§11-9: every repository module loaded (the readers traced, not assumed), the package's test files and their helpers, the fixture, the prereg."""
+    root = os.path.realpath(REPO) + os.sep
+    venv = os.path.join(os.path.realpath(REPO), ".venv") + os.sep
+    fs = set()
+    for mod in list(sys.modules.values()):
+        f_ = getattr(mod, "__file__", None)
+        if f_:
+            f_ = os.path.realpath(f_)
+            if f_.startswith(root) and not f_.startswith(venv) and f_.endswith(".py"):
+                fs.add(f_)
+    fs |= {os.path.realpath(os.path.join(REPO, "network", t_)) for t_ in TESTS}
+    fs |= set(_test_helpers())
+    fs |= {os.path.realpath(p_) for p_ in glob.glob(os.path.join(REPO, "network", "tests", "fixtures", "w4b3_T9_*"))}
+    fs.add(os.path.realpath(os.path.join(REPO, "network", "tests", "gen_w4b3_t9_fixture.py")))
+    fs.add(os.path.realpath(os.path.join(REPO, PREREG)))
+    return sorted(fs)
+
+
+def _files_under(p_):
+    fs = set()
+    for dp, _dn, fn in os.walk(p_):
+        fs |= {os.path.join(dp, f_) for f_ in fn if os.path.isfile(os.path.join(dp, f_)) and not os.path.islink(os.path.join(dp, f_))}
+    return fs
+
+
+def comparator_files():
+    """§11-9: the archives the readers open -- W4b-2g's comparators (W4b-2d's D80 / D160 / D320, W4b-2u's), G2's run, meter and records, the ten
+    reference runs and summaries and their banked series, W4b-2v's 160-chunk S1 and its meter."""
+    fs = set(g.comparator_files())
+    for p_ in (G2_DIR, os.path.join(g.OUT, "M2_G2"), os.path.join(v.OUT, "S1"), os.path.join(v.OUT, "M_S1")):
+        fs |= _files_under(p_)
+    for pat in ("W4b2g_*.json", "M2_G2_meter.npz", "M2_G2_pieces_meter.npz"):
+        fs |= set(glob.glob(os.path.join(g.OUT, pat)))
+    fs |= set(glob.glob(os.path.join(v.OUT, "W4b2v_*.json"))) | {os.path.join(v.OUT, "M_S1_meter.npz")}
+    for r_ in AR_REFS:
+        fs |= _files_under(os.path.join(AR_RUNS, r_["tag"]))
+        fs |= {os.path.join(AR_SUMS, f"trench_{r_['tag']}.npz"), os.path.join(w2.SERIES, r_["series"] + ".npz")}
+    return sorted(os.path.realpath(p_) for p_ in fs if os.path.isfile(p_))
+
+
+def build_manifest(source_hashes):
+    cmp_ = comparator_files()
+    en = z.exe_now()
+    libs = d.exe_libs()
+    why = []
+    if libs.get("error") or any(x is None for x in (libs.get("libs") or {}).values()):
+        why.append(f"the executable's libraries are not all hashed: {libs.get('error')}")
+    return dict(pass_=not why, why=why, source=dict(source_hashes), comparators=z.hash_files(cmp_), exe=dict(ref=en, now=en), exe_libs=libs,
+                config=dict(sha256=_config_sha()), n_source=len(source_hashes), n_comparators=len(cmp_))
+
+
+def build_readings(log=print):
+    """The build's archive readings (§11-6, §11-9, §12-1, §12-3), recorded at B: A-R's registry and the ten local-series baselines; the
+    source-to-sump mapping and the controls audit on G2; G-M26 for every construction; A0b's reader reproducing W4b-2g's G2 items and the frozen
+    G2 - D160 population (its sha256 frozen here); the M2 meter read on another chunk count (W4b-2v's 160-chunk S1); the part inventories."""
+    R = {}
+    R["ar_registry"] = ar_registry()
+    R["ar_baselines"] = {r_["ref"]: ar_baseline(r_["ref"]) for r_ in AR_REFS}
+    R["source_mapping_G2"] = source_mapping(G2_DIR, case_spec("FOw")["cfg"])
+    R["controls_G2"] = controls_audit(G2_DIR)
+    R["gm26"] = {c_: gm26(c_) for c_ in ("FOw",) + V4_CASES + V8_CASES}
+    PG, PD = g.part_g2(g.OUT, "G2")["P"]["items"], d.part_d(g.SRC_D, "D160")["P"]["items"]
+    _Xa, items = obs_items(g.OUT, "G2", g.STAGE_JSON["G2"], "W4b2g_M2_G2", os.path.join(g.OUT, "M2_G2_meter.npz"))
+    want = {obs_key(x): (x["b"], x["comparable"], x["values"]) for x in PG}
+    same = {obs_key(x): (x["b"], x["comparable"], x["values"]) for x in items} == want
+    pop = obs_population(PG, "G2", PD, "D160")
+    dist = obs_distance(PG, "G2", PD, "D160", pop)
+    R["a0b_reader"] = dict(pass_=bool(same and len(pop) == A0B_N and dist["max_over_b"] == A0B_MAX and dist["n_exceed"] == A0B_COUNT),
+                           reproduces_G2_items=same, n=len(pop), pop_sha=pop_sha(pop), max_over_b=dist["max_over_b"], at=dist["at"], n_exceed=dist["n_exceed"])
+    Rt = u._twin_side()["R"]
+    x1 = v.arm_acceptance(v.OUT, "S1", Rt["taus"], Rt["Cn"], Rt["t62"])
+    X1 = json.load(open(os.path.join(v.OUT, v.STAGE_JSON["S1"] + ".json")))
+    R["meter_160"] = dict(pass_=bool(((x1.get("A") or {}).get("A5") or {}).get("pass_") and len(x1.get("reached") or []) == 8 and X1.get("chunks") == 160),
+                          chunks=X1.get("chunks"), A5=((x1.get("A") or {}).get("A5") or {}).get("pass_"), reached=len(x1.get("reached") or []))
+    R["parts"] = {c_: len(expected_parts(c_)) for c_ in ("FOw", "rc_loam_dry", "v8_open", "v8_amp")}
+    keys = ("ar_registry", "source_mapping_G2", "controls_G2", "a0b_reader", "meter_160")
+    R["pass_"] = bool(all(R[k_]["pass_"] for k_ in keys) and all(x["pass_"] for x in R["ar_baselines"].values()) and all(x["pass_"] for x in R["gm26"].values()))
+    log(f"  build readings: {R['pass_']} (" + "; ".join(f"{k_} {R[k_]['pass_']}" for k_ in keys) + ")")
+    return R
+
+
+def stage_B(out, deviation=None, log=print):
+    """§7, §11-9: the build readings, the package's test file (none skipped), the network and cases suites in parallel; the source closure hashed
+    before the suites and verified after; the manifest (the closure clean in git, the comparators, the executable and its libraries)."""
+    import concurrent.futures as cf
+    import subprocess
+    import xml.etree.ElementTree as ET
+    _refuse(out, _key("B"))
+    pw = d.power_gate(deviation, log)
+    os.makedirs(out, exist_ok=True)
+    t0 = time.perf_counter()
+    readings = build_readings(log)
+    for c_ in ("FOw",) + V4_CASES + V8_CASES:                      # every lazily imported module of the launch path is loaded
+        g2r_kw(c_, "L1")
+    a0a_kw()
+    src0 = z.hash_files(source_files())
+    prov = provenance()
+    net_dir = os.path.join(REPO, "network")
+
+    def suite(key_, cwd, args):
+        xml = os.path.join(out, f"B_{key_}_junit.xml")
+        if os.path.exists(xml):
+            raise SystemExit(f"{xml} exists (immutable)")
+        p_ = subprocess.run([sys.executable, "-m", "pytest", "-p", "no:cacheprovider", f"--junitxml={xml}"] + args, cwd=cwd, capture_output=True, text=True)
+        cases = {}
+        for tc in ET.parse(xml).getroot().iter("testcase"):
+            st = ("failed" if tc.find("failure") is not None or tc.find("error") is not None else ("skipped" if tc.find("skipped") is not None else "passed"))
+            cases[f"{tc.get('classname')}::{tc.get('name')}"] = st
+        counts = {x: sum(1 for w_ in cases.values() if w_ == x) for x in ("passed", "failed", "skipped")}
+        return key_, dict(returncode=p_.returncode, counts=counts, failed=[x for x, w_ in cases.items() if w_ == "failed"], tail=p_.stdout.splitlines()[-3:],
+                          cases=(cases if key_ == "P" else None), wall_s=time.perf_counter() - t0)
+    jobs = [("P", net_dir, list(TESTS)), ("network", net_dir, ["tests"] + [f"--ignore={t_}" for t_ in TESTS]), ("cases", HERE, ["."])]
+    with cf.ThreadPoolExecutor(max_workers=len(jobs)) as ex:
+        res = dict(f_.result() for f_ in [ex.submit(suite, *jb) for jb in jobs])
+    for x, w_ in res.items():
+        log(f"  B {x}: {w_['counts']}; rc {w_['returncode']}; {w_['wall_s']:.0f} s")
+    tests_pass = bool(all(w_["returncode"] == 0 and w_["counts"]["failed"] == 0 for w_ in res.values()) and res["P"]["counts"]["skipped"] == 0
+                      and res["P"]["cases"])
+    src1 = z.hash_files(list(src0))
+    frozen = dict(pass_=src0 == src1, changed=sorted(p_ for p_ in src0 if src0[p_] != src1.get(p_))[:20], n=len(src0))
+    mf, err = None, None
+    try:
+        mf = build_manifest(src0)
+        rel = [os.path.relpath(p_, REPO) for p_ in mf["source"]]
+        dirty = [x for x in h._git("status", "--porcelain", "--", *rel).splitlines() if x.strip()]
+        mf["dirty"] = dirty
+        if dirty:
+            mf["pass_"] = False
+            mf["why"].append(f"the source closure is not clean in git: {dirty[:5]}")
+    except Exception as e_:                                        # noqa: BLE001 -- recorded: B fails
+        err = repr(e_)
+    rec = dict(prereg=PREREG, power=pw, power_end=d.power(), provenance=prov, wall_s=time.perf_counter() - t0, results=res, tests_pass=tests_pass,
+               source_frozen=frozen, manifest=mf, manifest_error=err, readings=readings,
+               all_pass=bool(tests_pass and frozen["pass_"] and mf and mf.get("pass_") and readings["pass_"]))
+    _save(out, _key("B"), rec)
+    log(f"  B: tests {tests_pass}; source frozen {frozen['pass_']}; manifest {(mf or {}).get('pass_')} ({(mf or {}).get('n_source')} source, "
+        f"{(mf or {}).get('n_comparators')} comparators; {(mf or {}).get('why')}; {err}); readings {readings['pass_']}; all pass {rec['all_pass']}")
+    if not rec["all_pass"]:
+        raise SystemExit("B failed: nothing runs (§7)")
+
+
+STAGES = dict(B=stage_B, run=stage_run, child=stage_child, M=stage_M, AR=stage_AR, SA=stage_SA, B2=stage_B2, E=stage_E, S=stage_S)
+
+
+def main():
+    ap = argparse.ArgumentParser(description="W4b-3: the transfer rungs V8 and V4 on G2r (prereg " + PREREG + ")")
+    ap.add_argument("--stage", required=True, choices=sorted(STAGES))
+    ap.add_argument("--run", default=None, help="a run: A0a, A0b, A4, A2, A3, A1 or a stage B run <case>_<level>")
+    ap.add_argument("--ref", default=None, help="a reference chain (AR)")
+    ap.add_argument("--out", default=OUT)
+    ap.add_argument("--battery-deviation", default=None)
+    a_ = ap.parse_args()
+    log = lambda m_: print(m_, flush=True)                          # noqa: E731
+    if a_.stage in ("run", "child", "M"):
+        if not a_.run:
+            raise SystemExit(f"--stage {a_.stage} needs --run")
+        return STAGES[a_.stage](a_.out, a_.run, deviation=a_.battery_deviation, log=log)
+    if a_.stage == "AR":
+        if not a_.ref:
+            raise SystemExit("--stage AR needs --ref")
+        return stage_AR(a_.out, a_.ref, deviation=a_.battery_deviation, log=log)
+    if a_.stage in ("B", "B2"):
+        return STAGES[a_.stage](a_.out, deviation=a_.battery_deviation, log=log)
+    return STAGES[a_.stage](a_.out, log=log)
+
+
+if __name__ == "__main__":
+    main()
