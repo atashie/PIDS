@@ -1327,3 +1327,360 @@ def v4_run_read(wd, case):
     R = w2.recharge(cfg, p0, s0, np.asarray(z_["press"], float), np.asarray(z_["satur"], float), w2.v4_soil_mask(cfg, sp["kind"]))
     books, _bw = _books_map(_rows_of(z_), WINDOWS["V4"], TOL_BOOKS["V4"])
     return dict(R=float(R), books=books)
+
+
+# ---- §6 T10, §7, §11-8, §11-9, §11-10, §12-6, §12-7: the stages ----------------------------------------------------------------------------
+import argparse                                                    # noqa: E402
+import glob                                                        # noqa: E402
+
+LOCK = "W4b3_running.lock"
+TESTS = ("tests/test_w4b3.py",)
+RUN_PATH = g.RUN_PATH + ("parflow/cases/w4b3.py",)
+B_ORDER = tuple("_".join(x) for x in B_RUNS["V4"] + B_RUNS["V8"])   # §7: V4 L1 (5), V4 L2 (8), V8 L1 blocked, V8 L2 (2)
+A0_CHANGE = dict(A0a="G2r's M41' controls on C_id's 80 chunks (W4b-3 §11-2, §12-1: the controls' identity)",
+                 A0b="G2r on the ladder's adaptive rule, the FO window to t_b (W4b-3 §11-2)")
+_j, n2 = g.j, v.n2
+
+
+def _key(x):
+    return f"W4b3_{x}"
+
+
+def _load(out, key):
+    p_ = os.path.join(out, key + ".json")
+    return json.load(open(p_)) if os.path.exists(p_) else None
+
+
+def _refuse(out, key):
+    if os.path.exists(os.path.join(out, key + ".json")):
+        raise SystemExit(f"{key}.json exists (immutable): the stage is not re-run")
+
+
+def _save(out, key, rec):
+    _refuse(out, key)
+    os.makedirs(out, exist_ok=True)
+    _j._save(out, key, rec)
+
+
+def _launch(cmd, deadline_s, env=None, cwd=None, log=print):
+    """§11-10: the child under its hard deadline (W4b-2d's launch: the process group terminated at the deadline, recorded)."""
+    return d.launch(cmd, deadline_s, env=env, cwd=cwd, log=log)
+
+
+def provenance():
+    p_ = d.provenance()
+    p_["driver_sha256"] = z._sha_file(os.path.abspath(__file__))
+    p_["run_path_status"] = [x for x in h._git("status", "--porcelain", "--", *RUN_PATH).splitlines() if x.strip()]
+    return p_
+
+
+def run_spec(name):
+    """A run's name -> its case, level, stage, matched control, cap and FO flag: the A arms by name, stage B's runs as <case>_<level>."""
+    if name in ARM_RUN:
+        case, lv = ARM_RUN[name]
+        return dict(name=name, case=case, lv=lv, stage="A", controlled=name in CONTROLLED, cap_s=CAP_S[name], fo=_family(case) == "rc_fo")
+    for c_, lv in B_RUNS["V4"] + B_RUNS["V8"]:
+        if name == f"{c_}_{lv}":
+            return dict(name=name, case=c_, lv=lv, stage="B", controlled=True, cap_s=cap_of((c_, lv)), fo=_family(c_) == "rc_fo")
+    raise SystemExit(f"not a W4b-3 run: {name!r}")
+
+
+def _rung(case):
+    return "V8" if case.startswith("v8") else "V4"
+
+
+def _crashed(X):
+    return str((X or {}).get("outcome", "")).startswith("error")
+
+
+def b_passed(out):
+    B = _load(out, _key("B"))
+    if B is None or not B.get("all_pass"):
+        raise SystemExit("B has not passed: nothing runs (§7)")
+    return B
+
+
+def manifest_verify(Mf):
+    allp = dict(Mf.get("source") or {})
+    allp.update(Mf.get("comparators") or {})
+    missing = sorted(p_ for p_ in allp if not os.path.isfile(p_))
+    now = z.hash_files([p_ for p_ in allp if p_ not in missing])
+    changed = sorted(p_ for p_, s_ in now.items() if s_ != allp[p_])
+    en = z.exe_now()
+    ew = [kk for kk in z.EXE_KEYS if en.get(kk) != ((Mf.get("exe") or {}).get("ref") or {}).get(kk)]
+    lw = [] if d.exe_libs() == Mf.get("exe_libs") else ["the executable's libraries differ"]
+    cw = [] if _config_sha() == (Mf.get("config") or {}).get("sha256") else ["the configuration differs"]
+    why = (["the manifest is empty"] if not allp else []) + ([f"{len(changed)} files changed (first {changed[0]})"] if changed else []) + \
+        ([f"{len(missing)} files missing (first {missing[0]})"] if missing else []) + ([f"the executable differs: {ew}"] if ew else []) + lw + cw
+    return dict(pass_=not why, why=why, changed=changed[:20], missing=missing[:20], n=len(allp), at=time.strftime("%Y-%m-%dT%H:%M:%S"))
+
+
+def require_manifest(out, stage):
+    """§11-9: the manifest frozen at B verified at every stage's entry; the driver, the run path and the git head as at B."""
+    B = b_passed(out)
+    Mf = B.get("manifest")
+    if not Mf:
+        raise SystemExit(f"{stage} refuses: B recorded no manifest")
+    v_ = manifest_verify(Mf)
+    if not v_["pass_"]:
+        raise SystemExit(f"{stage} refuses: the manifest frozen at B does not verify: {v_['why'][:3]}")
+    b_, p_ = B.get("provenance") or {}, provenance()
+    for kk in ("git_head", "run_path_status", "driver_sha256"):
+        if b_.get(kk) != p_.get(kk):
+            raise SystemExit(f"{stage} refuses: {kk} differs from B's record: B {b_.get(kk)}, now {p_.get(kk)}")
+    return dict(pass_=True, n=v_["n"], at=v_["at"])
+
+
+def _end_check(out):
+    try:
+        return manifest_verify(b_passed(out)["manifest"])
+    except SystemExit as err:
+        return dict(pass_=False, why=[str(err)])
+
+
+def _config_sha():
+    cfg = dict(G2R=G2R, cases={c_: g2r_kw(c_, "L1") for c_ in ("FOw",) + V4_CASES + V8_CASES}, ARM_RUN=ARM_RUN, B_RUNS=B_RUNS, CAP_S=CAP_S,
+               ALLOW_S=ALLOW_S, TOL_BOOKS=TOL_BOOKS, AR_TOL={f"{a_}:{b_}": x for (a_, b_), x in AR_TOL.items()}, A0B=[A0B_MAX, A0B_COUNT, A0B_N])
+    return hashlib.sha256(json.dumps(z.canon(cfg), sort_keys=True).encode()).hexdigest()
+
+
+def order_check(out, name):
+    """§7, §11-8: stage A's arms in order (A0a, A0b, A4, A2, A3, A1), each after its predecessor's record (a stage crash stops the sequence);
+    stage B's runs after B2, only in a rung SA lets proceed, each after its predecessor among those runs."""
+    sp = run_spec(name)
+    b_passed(out)
+    if sp["stage"] == "A":
+        seq = list(ORDER_A)
+    else:
+        if _load(out, _key("B2")) is None:
+            raise SystemExit(f"{name} refuses: B2 has not run (§11-9)")
+        SA = _load(out, _key("SA")) or {}
+        tab = SA.get("table") or {}
+        rg = tab.get(_rung(sp["case"])) or {}
+        if not rg.get("proceeds"):
+            raise SystemExit(f"{name} refuses: the {_rung(sp['case'])} rung is '{rg.get('outcome', 'not read')}' at SA -- not run (§3.5)")
+        seq = [n_ for n_ in B_ORDER if (tab.get(_rung(run_spec(n_)["case"])) or {}).get("proceeds")]
+    i2 = seq.index(name)
+    prev = seq[i2 - 1] if i2 else None
+    if prev is not None:
+        X = _load(out, _key(prev))
+        if X is None:
+            raise SystemExit(f"{name} refuses: {prev} has not run (§7's order)")
+        if _crashed(X):
+            raise SystemExit(f"{name} refuses: {prev} ended in a stage crash ({X.get('outcome')}) -- the sequence stops, Arik's call (§11-8)")
+    return dict(prev=prev, stage=sp["stage"])
+
+
+def used_s(out, stage):
+    """§11-10: the stage's native time used -- the launched runs' child walls (run and control together) and, in stage A, the reference chains."""
+    names = ORDER_A if stage == "A" else B_ORDER
+    tot = 0.0
+    for n_ in names:
+        L_ = _load(out, _key(f"launch_{n_}"))
+        if L_ is not None:
+            tot += float((L_.get("child") or {}).get("wall_s") or 0.0)
+    if stage == "A":
+        for r_ in AR_REFS:
+            X = _load(out, _key(f"AR_{r_['ref']}"))
+            if X is not None:
+                tot += float(X.get("wall_s") or 0.0)
+    return tot
+
+
+def _gates(out, name, deviation, log, fresh_dirs=()):
+    for p_ in fresh_dirs:
+        if os.path.exists(p_):
+            raise SystemExit(f"{p_} exists: a run directory is fresh")
+    mv = require_manifest(out, name)
+    pw = d.power_gate(deviation, log)
+    gb = d.free_gb(out)
+    if gb < d.DISK_MIN_GB:
+        raise SystemExit(f"{name} refuses: {gb:.0f} GB free, fewer than {d.DISK_MIN_GB:.0f} GB (§11-10)")
+    if os.path.exists(os.path.join(out, LOCK)):
+        raise SystemExit(f"{os.path.join(out, LOCK)} exists: another native run is running (one at a time, §11-10)")
+    return mv, pw, gb
+
+
+@contextlib.contextmanager
+def _locked(out, name):
+    lk = os.path.join(out, LOCK)
+    fd = os.open(lk, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    os.write(fd, f"{name} {os.getpid()}\n".encode())
+    os.close(fd)
+    try:
+        yield
+    finally:
+        os.remove(lk)
+
+
+def stage_run(out, name, deviation=None, log=print, child_cmd=None):
+    """§7, §11-10: one run (with its matched control) in a child under caffeinate, its hard deadline min(cap, the stage's allowance left), the
+    process group terminated at the deadline; AC, 50 GB, the lock and fresh directories first; the parent writes the run's record only when the
+    child wrote none (a termination is a negative screen reading, S1); a run past the allowance is 'not attempted (allowance)'."""
+    sp = run_spec(name)
+    _refuse(out, _key(name))
+    _refuse(out, _key(f"launch_{name}"))
+    wd = os.path.join(out, name)
+    fresh = (wd, wd + "_ctl") if sp["controlled"] else (wd,)
+    for p_ in fresh:
+        if os.path.exists(p_):
+            raise SystemExit(f"{p_} exists: a run directory is fresh")
+    oc = order_check(out, name)
+    mv, pw, gb = _gates(out, f"run {name}", deviation, log)
+    used = used_s(out, sp["stage"])
+    dl = deadline_for(sp["cap_s"], sp["stage"], used)
+    if dl <= 0.0:
+        _save(out, _key(name), dict(prereg=PREREG, run=name, outcome="not attempted (allowance)", used_s=used, allowance_s=ALLOW_S[sp["stage"]],
+                                    power=pw, terminated=False, error=None, stopped=None))
+        log(f"  {name}: not attempted (the stage {sp['stage']} allowance is used: {used:.0f} s)")
+        return
+    cmd = child_cmd or (["caffeinate", "-s", "-i", sys.executable, os.path.abspath(__file__), "--stage", "child", "--run", name, "--out", out]
+                        + (["--battery-deviation", deviation] if deviation else []))
+    with _locked(out, name):
+        res = _launch(cmd, dl, env=os.environ.copy(), cwd=HERE, log=log)
+    if _load(out, _key(name)) is None:
+        killed = bool(res.get("killed"))
+        _save(out, _key(name), dict(prereg=PREREG, run=name, launch=res, terminated=killed, stopped=None,
+                                    error=(None if killed else f"the child exited {res.get('rc')} without a record"),
+                                    outcome=("terminated at the deadline (§11-10, §12-6): S1 fails" if killed
+                                             else f"error: the child exited {res.get('rc')} without a record")))
+    _save(out, _key(f"launch_{name}"), dict(prereg=PREREG, run=name, child=res, deadline_s=dl, used_before_s=used, order=oc, power=pw, power_end=d.power(),
+                                             disk_before_gb=gb, disk_after_gb=d.free_gb(out), manifest_check=mv, deviation=deviation, cmd=cmd))
+    log(f"  {name}: child rc {res.get('rc')}; killed {res.get('killed')}; {float(res.get('wall_s') or 0):.0f} s of a {dl:.0f} s deadline")
+
+
+def _scalars(x):
+    return {k_: y_ for k_, y_ in (x or {}).items() if not isinstance(y_, (list, dict))}
+
+
+def stage_child(out, name, deviation=None, log=print):
+    """Inside the child: the run under G2r (A0a: on C_id's schedule) with its matched control where registered, the chunk-end disk stop; a
+    RuntimeError or a ParFlow abort inside the run is a negative screen reading (S1, 'infeasible', as W4b-2j), any other exception a stage crash
+    (recorded, raised); then the run's finish (FO window: W4b-2v's readings for A0's readers; every run: M40, M43, rungs, steps, failures)."""
+    sp = run_spec(name)
+    _refuse(out, _key(name))
+    order_check(out, name)
+    mv = require_manifest(out, name)
+    pw = d.power_gate(deviation, log)
+    gb = d.free_gb(out)
+    if gb < d.DISK_MIN_GB:
+        raise SystemExit(f"{name} refuses: {gb:.0f} GB free")
+    case, lv = sp["case"], sp["lv"]
+    cs = case_spec(case)
+    kw = a0a_kw() if name == "A0a" else g2r_kw(case, lv)
+    kw["log_header"] = (dict(prereg=PREREG, arm=name, window="fo", contact_override=G2R["contact_override"], change=A0_CHANGE[name])
+                        if name in A0_CHANGE else dict(prereg=PREREG, run=name, case=case, level=lv))
+    wd = os.path.join(out, name)
+    rec = dict(prereg=PREREG, run=name, arm=name, case=case, level=lv, stage=sp["stage"], call=z.call_record((cs["cfg"], cs["kind"], cs["S_eff"], name), kw),
+               ic=cs["ic"], power=pw, provenance=provenance(), manifest_check=mv, disk=dict(free_gb=gb, min_gb=d.DISK_MIN_GB, stop_gb=d.DISK_STOP_GB),
+               terminated=False, error=None)
+    saved_rule = w.Coupler_stop_rule
+    w.Coupler_stop_rule = d.disk_rule(saved_rule, out)
+    t0 = time.perf_counter()
+    cpl = ctl = None
+    try:
+        if sp["controlled"]:
+            dd_ = w.pair(out, name, cs["cfg"], cs["kind"], cs["S_eff"], log, ic_of=((lambda _c: cs["ic"]) if cs["ic"] is not None else None), **kw)
+            cpl, ctl = dd_["coupled"], dd_["control"]
+        else:
+            cpl, _res, _host = w.run_coupled(cs["cfg"], cs["kind"], cs["S_eff"], w.fresh(wd), log=log, ic=cs["ic"], **kw)
+        rec["infeasible"] = None
+    except (RuntimeError, SystemExit) as err:                      # the model's own failures (W4b-2j): S1 fails, recorded
+        rec["infeasible"] = f"{type(err).__name__}: {err}"
+    except BaseException as err:                                   # noqa: BLE001 -- a stage crash: recorded, then raised
+        rec.update(outcome=f"error: {err!r}", error=repr(err), wall_s=time.perf_counter() - t0, power_end=d.power())
+        _save(out, _key(name), rec)
+        raise
+    finally:
+        w.Coupler_stop_rule = saved_rule
+    rec["wall_s"] = time.perf_counter() - t0
+    rec["native"] = n2.native_totals(wd)
+    rec["stopped"] = (cpl or {}).get("stopped")
+    if cpl is not None:
+        rec.update(t_end_coupler=cpl["t_end_coupler"], t_end_host=cpl["t_end_host"], coupled=_scalars(cpl))
+    if ctl is not None:
+        rec["control"] = _scalars(ctl)
+    zp = os.path.join(wd, "coupled.npz")
+    if os.path.exists(zp):
+        zz = np.load(zp, allow_pickle=True)
+        tt = np.asarray(zz["times"], float)
+        n_ = int(tt.size - 1)
+        rows = json.loads(str(zz["rows"]))
+        if case == "FOw":                                          # §11-2: the record W4b-2v's own-schedule readers read
+            rec.update(schedule=[ph.rnd(float(x)) for x in np.diff(tt)], host_tol_factor=G2R["host_tol_factor"])
+            i_._finish(rec, wd, log)
+        else:
+            rec.update(rungs=v.rungs(wd, G2R["host_tol_factor"]), native_failures=v._native_failures(wd), M40=i_.m40_of(wd),
+                       accepted_steps=v.accepted_steps(rows))
+        rec["M43"] = u.m43_check_u(zz, [int(G2R["network_substeps"])] * n_)
+        rec["chunks"] = n_
+    rec["outcome"] = "ran" if cpl is not None else "ran (infeasible)"
+    rec["power_end"] = d.power()
+    rec["manifest_end"] = _end_check(out)
+    _save(out, _key(name), rec)
+    log(f"  {name}: {rec['wall_s']:.0f} s; stopped {rec['stopped']}; infeasible {rec['infeasible']}; chunks {rec.get('chunks')}")
+
+
+def stage_M(out, name, deviation=None, log=print):
+    """§11-5, §12-3, §12-7: the M2 meter of an FO run (W4b-2u §8-7's no-solve rule on every booked piece, W4b-2q's geometry for the run's soil),
+    its record in W4b-2g's format; then the per-piece, per-row link and the sink-against-infiltration report in a record of their own. The
+    meter's deadline (30 / 60 min) is outside the native allowance; the lock holds it to one native run at a time."""
+    sp = run_spec(name)
+    if not sp["fo"]:
+        raise SystemExit(f"{name}: the M2 meter reads the FO network only (§12-3)")
+    jkey, lkey = _key(f"M2_{name}"), _key(f"link_{name}")
+    _refuse(out, jkey)
+    _refuse(out, lkey)
+    md = os.path.join(out, f"M2_{name}")
+    X = _load(out, _key(name))
+    wd = os.path.join(out, name)
+    if X is None or not os.path.exists(os.path.join(wd, "coupled.npz")):
+        raise SystemExit(f"{name} has no archive to meter")
+    mv, pw, _gb = _gates(out, f"M2 {name}", deviation, log, fresh_dirs=(md,))
+    ds = float(M_DEADLINE_S[sp["lv"]])
+    rec = dict(prereg=PREREG, arm=name, kind="M2", power=pw, provenance=provenance(), deadline_s=ds, manifest_check=mv,
+               rule="W4b-2u §8-7's no-solve terminal-step rule on every booked piece; the pieces aggregated per coupled chunk (W4b-2g §10-5)")
+    zz = np.load(os.path.join(wd, "coupled.npz"), allow_pickle=True)
+    t = np.asarray(zz["times"], float)
+    rows = json.loads(str(zz["piece_rows"]))
+    n_ = len(rows)
+    t0 = time.perf_counter()
+    with _locked(out, f"M2_{name}"):
+        try:
+            g_, reg = meter_geom(sp["case"])
+            with u._no_solve_patch():
+                recs, meters, info = k.replay_set(out, f"M2_{name}", wd, rows, n_, 1.0, g_, reg, True, deadline=u._clock() + ds, clock=u._clock, log=log,
+                                                  booked=True)
+        except Exception as err:                                   # noqa: BLE001 -- recorded; the record is written
+            recs, meters, info = [], [], dict(deadline_hit=False, error=repr(err), n=n_, n_done=0)
+    rec["no_solve"] = u._no_solve_check(wd, md, recs)
+    pad = [None] * max(0, n_ - len(recs))
+    per = [None if x.get("stalled") else x.get("resid_ss_meter") for x in recs] + pad
+    cR = [None if x.get("stalled") else x.get("c_R") for x in recs] + pad
+    allm = list(meters) + [None] * max(0, n_ - len(meters))
+    pnpz = os.path.join(out, f"M2_{name}_pieces_meter.npz")
+    u.q._save_meters(pnpz, allm)
+    u.q._save_meters(os.path.join(out, f"M2_{name}_meter.npz"), g.aggregate_meters_g(rows, allm, G2R["drain_pieces"]))
+    by, byc = {}, {}
+    for r_, a_, c_ in zip(rows, per, cR):
+        by.setdefault(int(r_["chunk"]), []).append(a_)
+        byc.setdefault(int(r_["chunk"]), []).append(c_)
+    rec.update(n_coupled=len(by), resid_ss_coupled=[None if any(x is None for x in by[c_]) else float(sum(by[c_])) for c_ in sorted(by)],
+               c_R_coupled=[None if any(x is None for x in byc[c_]) else float(sum(byc[c_])) for c_ in sorted(byc)])
+    try:
+        rec.update(resid_ss_to=u.q._to_endpoints(t, rec["resid_ss_coupled"]), c_R_to=u.q._to_endpoints(t, rec["c_R_coupled"]))
+    except Exception as err:                                       # noqa: BLE001 -- the FO window's endpoints only (reported)
+        rec.update(resid_ss_to=None, c_R_to=None, endpoints_error=repr(err))
+    eq = [bool((x.get("logs") or {}).get("equal")) for x in recs if not x.get("stalled")]
+    rec.update(chunks=recs, info=info, n=n_, metered=sum(1 for x in recs if not x.get("stalled")),
+               stalled=[x["k"] for x in recs if x.get("stalled")] + list(range(len(recs), n_)), I1=u.q._gate_summary(recs, "I1"),
+               I2=u.q._gate_summary(recs, "I2"), steps=int(sum(int(x.get("steps") or 0) for x in recs)), norms=k.norm_gate([x.get("norms") for x in recs] + pad),
+               logs=dict(all_equal=bool(recs and len(eq) == n_ and all(eq)), not_equal=[x["k"] for x in recs if not x.get("stalled") and not (x.get("logs") or {}).get("equal")]),
+               replay_wall_s=info.get("wall_s"), wall_s=time.perf_counter() - t0, cost_limited=bool(info.get("deadline_hit")))
+    rec["power_end"] = d.power()
+    rec["manifest_end"] = _end_check(out)
+    _save(out, jkey, rec)
+    m49recs = json.loads(str(zz["m49_pieces"])) if "m49_pieces" in zz.files else []
+    _save(out, lkey, dict(prereg=PREREG, run=name, link=piece_meter_link(m49recs, rows, pnpz, np.asarray(zz["seg_capture"], float)),
+                          sink=sink_report(pnpz, n_)))
+    log(f"  M2 {name}: {rec['metered']} / {n_}; {rec['wall_s']:.0f} s; I1 {rec['I1']['pass_']}; I2 {rec['I2']['pass_']}")
