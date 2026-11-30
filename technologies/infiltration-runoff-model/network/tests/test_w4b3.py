@@ -1161,3 +1161,90 @@ def test_T10g_P4_counts_a_chunk_that_starts_before_t_fill():
     assert b.early_flag(t, [False, False, True, False], 0.075)               # the chunk [0.05, 0.08) straddles t_fill
     assert not b.early_flag(t, [False, False, False, True], 0.075)
     assert b.T_FILL == dict(A1=0.075, A3=0.27)
+
+
+# ==== T10b: the evidence from a run's archive (§3.3, §11-3, §11-4, §11-5) =====================================================================
+def test_T10h_the_evidence_on_G2s_M47_M49_archive():
+    """On G2 (the FO window, M47 + M49 refresh, no control): M47's books, C_sub over the 38 constructed parts and the network closure pass;
+    the M49 audit fails on the legacy archive (no exported cap, §11-5); no control, no drywell; the exchange gap read."""
+    b = _b3()
+    _need_archive(os.path.join(b.G2_DIR, "coupled.npz"))
+    rec = json.load(open(os.path.join(b.g.OUT, "W4b2g_G2.json")))
+    ev = b.run_evidence(b.G2_DIR, "FOw", rec, ctl_dir=None)
+    assert ev["m47"]["pass_"] and ev["c_sub"]["pass_"] and ev["c_sub"]["parts"] == 38
+    assert abs(ev["network_closure_m3"]) <= 1e-8 and ev["control"] is None and ev["drywell"] is None
+    assert not ev["m49"]["pass_"] and any("cap" in x for x in ev["m49"]["link"]["why"])
+    assert ev["m49"]["piece_checks"]["pass_"] and ev["n_flagged"] == 0 and abs(ev["reached"] - b.k.T_B) <= 1e-9
+    assert _p(ev["gap"]) or ev["gap"]["ratio"] is not None
+    s_ = b.screen(ev, rc=False)
+    assert not s_["S3"]["pass_"] and not s_["S4"]["pass_"] and s_["S1"]["pass_"] and s_["S2"]["pass_"]
+
+
+def _p(x):
+    return bool(isinstance(x, dict) and x.get("pass_") is True)
+
+
+def test_T10i_the_RC_parts_and_the_drywells_books_on_K_rc():
+    """W4b-2c's K_rc (RC, the lag handoff): the archived parts are the constructed 83 (43 slices) in order; the drywell's books close below
+    V_max; its report fails only for the missing M47 arrays of a lag run."""
+    b = _b3()
+    p_ = os.path.expanduser("~/parflow-runs/w4b2c/K_rc/coupled.npz")
+    _need_archive(p_)
+    z_ = np.load(p_, allow_pickle=True)
+    names = [str(x) for x in z_["part_names"]]
+    assert names == b.expected_parts("rc_loam_dry")
+    rep = b.drywell_report(z_, 20, 19, slice(names.index("dw:20:0"), names.index("dw:20:42") + 1), V_max=b._chain_of("rc_loam_dry")[1].V_max()[20])
+    assert rep["resid_max_m3"] <= 1e-12 and not rep["pass_"] and any("missing" in x for x in rep["why"])
+
+
+def _v8_arch(tmp_path, which="open"):
+    """A V8-shaped archive: times on the V8 boundaries, V_seg, link_vol, constant host fields in every checkpoint (dS_top = 0), host rows."""
+    b = _b3()
+    sp = b.case_spec(f"v8_{which}")
+    cfg = sp["cfg"]
+    t = np.round(np.arange(0.0, 1.1 + 1e-9, 0.05), 9)
+    n = t.size - 1
+    V = np.zeros((t.size, 21 if which == "open" else 19))
+    V[:, 0] = np.concatenate([np.linspace(0, 0.1, 7), np.linspace(0.1, 0.05, 4), np.linspace(0.05, 0.12, 7), np.linspace(0.12, 0.02, 5)])[:t.size]
+    lv = np.zeros((t.size, 20))
+    lv[1:, 18] = 0.01
+    d_ = tmp_path / f"v8_{which}"
+    (d_ / "checkpoints").mkdir(parents=True)
+    P = np.full((cfg.nz, cfg.ny, cfg.nx), -1.0)
+    for k_ in range(t.size):
+        np.savez(str(d_ / "checkpoints" / f"c{k_ + 1:04d}.npz"), ck=np.array(dict(t=float(t[k_]), host=dict(press=P, satur=None)), dtype=object))
+    rows = [dict(t0=float(t[k_]), dt=float(t[k_ + 1] - t[k_]), resid_ss=1e-6) for k_ in range(n)]
+    np.savez(str(d_ / "coupled.npz"), times=t, V_seg=V, link_vol=lv, rows=json.dumps(rows), press=P, satur=np.zeros(0))
+    return b, sp, str(d_), t, V, lv
+
+
+def test_T10j_the_V8_reading_from_its_archive(tmp_path):
+    """§2.3: V8's readings (W4b-2's v8_readings with the top storage from the checkpoints), CQ_1, and the books over (0, t_max), t_max the
+    sampled time of max V_tot on [0, 0.50]."""
+    b, sp, d_, t, V, lv = _v8_arch(tmp_path, "amp")
+    r_ = b.v8_run_read(d_, "v8_amp")
+    top = b.top_series(sp["cfg"], d_, sp["top_cells"], t)
+    want = b.w2.v8_readings("amp", t, V.sum(axis=1), top, lv, sp["S_drain"])
+    assert r_["read"]["gain_formula"] == want["gain_formula"] and r_["t_max"] == 0.3
+    assert abs(r_["books"]["0-t_max"] - 6e-6) < 1e-18 and abs(r_["books"]["0-0.5"] - 1e-5) < 1e-18
+    b2, sp2, d2, t2, V2, lv2 = _v8_arch(tmp_path, "open")
+    r2 = b2.v8_run_read(d2, "v8_open")
+    assert r2["read"]["ratio"] == b2.w2.v8_readings("open", t2, V2.sum(axis=1), b2.top_series(sp2["cfg"], d2, sp2["top_cells"], t2), lv2, sp2["S_drain"])["ratio"]
+    assert r2["read"]["cq_1"] == r2["read"]["storm1"] and "0-t_max" not in r2["books"]
+
+
+def test_T10k_the_V4_reading_from_its_archive(tmp_path):
+    """§2.4: R = the host's storage change over the soil cells (W4b-2's recharge with its IC and soil mask) from coupled.npz's end fields."""
+    b = _b3()
+    sp = b.case_spec("rc_clay_wet")
+    cfg = sp["cfg"]
+    p0 = b.ph.initial_pressure_field(cfg, sp["ic"])
+    s0 = b.ph.saturation_of_pressure(cfg, p0)
+    p1 = p0 + 0.1
+    s1 = b.ph.saturation_of_pressure(cfg, p1)
+    d_ = tmp_path / "rc"
+    d_.mkdir()
+    np.savez(str(d_ / "coupled.npz"), times=np.array([0.0, b.w.T_END]), press=p1, satur=s1, rows=json.dumps([dict(t0=0.0, dt=b.w.T_END, resid_ss=0.0)]))
+    r_ = b.v4_run_read(str(d_), "rc_clay_wet")
+    assert r_["R"] == b.w2.recharge(cfg, p0, s0, p1, s1, b.w2.v4_soil_mask(cfg, "rc")) and r_["R"] > 0.0
+    assert r_["books"] == {"0-0.9": 0.0}
