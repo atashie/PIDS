@@ -606,3 +606,87 @@ inherited `_coupler_fp` goldens (results and iterates) and W4b-2g's historical I
   which can leave later chains unattempted.
 - **The package total:** B with its suites (about 2.5 h, as W4b-2g's B), stage A within 30 h of native runs plus its meters, B2 (about
   20 min), stage B within 50 h of native runs plus its meters.
+
+## 13. Build readings (2026-11-30, before B)
+
+The build ran on Arik's "Build now" (2026-11-23). Tests came before code (commits `87edbdb` to the last build commit). This section records
+what the build read from the code and the archives, and the decisions the text above does not settle. §11-1's references to "§8-1" are to
+this section. Nothing here changes a criterion, a tolerance or a prediction. Where a decision below interprets the text, it is marked
+**(interpretation)** for the landed review.
+
+### 13-1 G2r, read from the code (§2.1, §11-1)
+
+- **G2r equals G2's call** less the four excluded keys (`schedule`, `chunk_controls`, `log_header`, `wall_cap_s`) and the construction keys
+  (T1c, on W4b-2g's captured call). `elevation` follows the construction (T1d).
+- **The chunk rule** (`w4b_ladder.coupler_for`, `w4b_ladder.py:1110-1117`; `coupler.chunk_length`, `coupler.py:953-979`):
+  - the nominal chunk `ph.rnd(DT_STORM or DT_REC × refine)`, 5 min raining and 30 min dry (`w4b_ladder.py:35`);
+  - the adaptive cap `adaptive_ratio × d_s / (1.05 q_max)` with `adaptive_ratio` 0.3 × refine and `d_s` 0.05 m (`w4b_ladder.py:37`);
+  - q_max extrapolated, `q_hat + max(q_hat − q_prev, 0)` (`coupler.py:958`);
+  - the floor `dt_h_min` 1e-4 d (`coupler.py:213`, `:962`);
+  - the `min_chunk_frac` 0.5 remainder split to the next switch or t_end (`coupler.py:969`);
+  - rounding to the host's base unit 1e-6 d (`coupler.py:976-978`);
+  - the switches: every rain edge and every registered extra time (`w4b_ladder.schedule_switches`, `:83`); V4 runs the ladder's default
+    storm with the switch at 0.6 d (`w4b_ladder.py:1110`).
+- **The pieces:** recursive halving on the base unit (`ParFlowHost.piece_lengths`, `parflow_host.py:1098`).
+- **The carried step** (`ParFlowHost._run_native`, `parflow_host.py:963-974`, `:1062`): the first native step is the previous run's last
+  printed step (or dt / 5 on the first chunk), clamped once to the cap; the cap is `rnd(dt × 1/32)` under M41′ and `max_step_abs` under M44.
+  On C_id's schedule the two caps are equal at every chunk (T1a), and every piece runs at its whole chunk's cap (`parflow_host.py:1126`).
+- **T2** runs G2r's Coupler on a two-piece mock: every switch and t_end is a chunk boundary, no chunk is halved, no chunk exceeds its
+  nominal length, and the controls hold at every chunk.
+
+### 13-2 The archives read at B (§11-6, §11-9, §12-1, §12-3)
+
+A read-only trial of B's readings on 2026-11-30 passed every item:
+
+- **A-R's registry:** 10 references, 24 phase decks, 14 restart-dependent, all at ResidualTol 1e-6. A later phase reads one file only:
+  its predecessor's final press.
+- **The local baselines:** the summary rebuilt from each reference's archived outputs equals its archived summary bit for bit (times,
+  press, θ, overland sums, the meter plane). The series extracted from it equals the banked local series. The local values:
+  V8 open ratio 1.2225187467959249 and S_eq 0.9870204397625003; V8 blocked gain 0.016594231982486156; R (m³) RC loam dry
+  3.4291108977751596, RC loam wet 3.3922205381093207, RC clay dry 2.7705720292315776, RC clay wet 2.2538785744172083, FO loam dry
+  2.6409739430528503, FO loam wet 2.4739800878828455, FO clay dry 1.873329885042922, FO clay wet 1.4763358931628006.
+- **The source-to-sump mapping on G2** (545 source fields): nothing in the sealed trench cells; in the top layer, only the sump top cells.
+- **The controls audit on G2:** 160 booked piece decks at MaxStep `rnd(chunk / 32)`; every booked sub-model march capped at chunk / 128,
+  with its steps within the cap; M43 at 40 substeps a chunk.
+- **G-M26** passes for all 11 constructions (§12-2's three equations on RC).
+- **A0b's reader:** on G2's archive it reproduces W4b-2g's 1,800 G2 items (value, budget, read status). The comparison reproduces G2 − D160
+  on the frozen population: 1,640 keys, 2.606604330443991 b at depth row 8 (t = 0.29165 d), 109 items above b. The population's sha256
+  is `8d634d80...` (recorded in B).
+- **The M2 meter on another chunk count** (§12-3): W4b-2v's 160-chunk S1, read with its registered (lag) identity: A5 passes at all eight
+  endpoints.
+
+### 13-3 Construction decisions
+
+1. **The meter geometry follows the FO soil.** W4b-2q's `rep_geom` uses FO loam's porosity. §12-3 meters every FO run, and stage B has
+   FO clay runs. `meter_geom` builds the same geometry and region for the run's own soil (TM1: loam equals `rep_geom`).
+2. **A-R runs the archived phase decks directly** (`$PARFLOW_DIR/bin/run <name> 1`, W4b-2k's bounded runner), not the deck script. The
+   archived script differs from the repository's copy, and each reference's environment would need to be rebuilt. Each tightened deck
+   differs from its archived deck in ResidualTol only (T8b). Each chain runs in a fresh directory, so each later phase reads its tightened
+   predecessor's press (T8f). The summary is rebuilt with the script's own series logic (bit-equal on the archive, 13-2). **Limit:** the
+   archived decks ran on the executable of their time; the chains run on the current one (bound in the manifest).
+3. **A0a's frozen schema** (§12-1): G2's `m44_*` arrays are excluded; the M49 exports are dropped only inside M49 records (M47's own
+   `capture_m3` stays; T7f); the ledger's wall time is exempt (W4b-2v). In the stream header, the caller's prereg, arm and change, the
+   creation time and `settings.stop.wall_cap_s` are exempt. G2 ran with a soft wall cap; W4b-3's deadline is the process group's
+   **(interpretation)**. A0a's header carries G2's `window` and `contact_override` keys so that the rest of the header can match.
+4. **The meter record keeps W4b-2g's format**, so that A0a's meter identity applies W4b-2g §11-3 unchanged. The per-piece link and the
+   sink report are in a separate record (`W4b3_link_<run>`).
+5. **A0b's gates** are W4b-2v's acceptance on its own schedule (A1–A10 with A5′ carry-aware), the M49 piece checks and link, the meter's
+   per-piece link and the frozen population. W4b-2g's I1 (W4b-2d's D4 manifest with Z4′) reads through W4b-2u's `_part_u`, which builds
+   the 80-chunk dense evidence; the second review advised against that wrapper. So I1 is not applied to A0b **(interpretation)**.
+6. **The drywell's books:** the coupler does not archive a full drywell's routed excess. The identity (storage change = junction transfer −
+   wall exchange) is exact (≤ 1e-12 m³) on every chunk that ends below V_max. On a chunk that ends full, the routed excess is reported by
+   difference and must be ≥ 0.
+7. **A failure inside a run:** a `RuntimeError` or a ParFlow abort (`SystemExit` from pftools) inside `run_coupled` or `pair` is the
+   model's own failure. It is recorded as "infeasible" and S1 fails; the sequence continues (W4b-2j's convention). Any other exception is a
+   stage crash: recorded, raised, and the sequence stops for Arik's call **(interpretation of §3.3 S1 and §12-6)**.
+8. **R_RC > R_FO** is one criterion over four cases. Its outcome is the first of (not readable, chunk-sensitive, numerically unresolved,
+   fail, pass) among the four cases' outcomes; the four are reported **(interpretation)**.
+9. **V8's books per criterion:** each V8 criterion needs every decision window of its run ((0, 0.5), (0.5, 1.0), (0, 1.1) d) within
+   3.4615e-4 m³, and the blocked gain also (0, t_max) **(interpretation of §11-3's window list)**.
+10. **The matched control:** its books over (0, t_end) use the rung's tolerance; it is complete when it has one row per coupled chunk and
+    ends at the coupled run's end.
+11. **P3's wall per chunk** is the coupled run's own `wall_s` over its chunks (without the control, §11-8).
+12. **Reported, not gated:** the event budgets per storm, gap and recession window (W4b-2's `gap_budget`); the exchange gap per decision
+    window; A4's meter values at the FO window's endpoints only where they exist.
+13. **T9's fixture** was generated once at `02a0fdb` (47be373^) from a temporary worktree (removed). Its command and sha256 (`e9c797dc...`)
+    are in `network/tests/fixtures/w4b3_T9_ck_pre_m49.json`. The current coupler reproduces every checkpoint key for key (T9).
