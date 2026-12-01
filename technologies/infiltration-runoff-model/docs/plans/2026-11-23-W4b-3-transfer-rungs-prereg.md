@@ -16,7 +16,11 @@ is V4 / V8 and, in parallel, the sparse-mode closure and W5's quarter-acre dense
 
 **Status:** DRAFT FOR REVIEW when committed (`1d84cb1`). **Amended 2026-11-23** on Codex's prereg review (§11; "Amend before building"); where §11 and the text above differ, §11 governs. **Amended again 2026-11-23** on Codex's second prereg review (§12; "Amend again before building"); where §12 and §11 differ, §12 governs. The order: this registration, a Codex prereg review, the amendments, Arik's call, the
 build (tests first), stage A, stage A's reading, stage B (only where §4 allows it), the readings, the record, Codex's landed review,
-Arik's call.
+Arik's call. **Built** 2026-11-30 (§13). **Deviation §14-1** 2026-12-01 (Arik's "Repair, fresh attempt": attempt 1 stopped at A2 on my M40
+reader defect; attempt 2 in `~/parflow-runs/w4b3_a2/`). **Deviation §14-2** 2026-12-01 (Arik's "Post hoc repair": three reader defects of
+mine in SA and E). **LANDED** 2026-12-01: record `validation/sanity/W4b-3_transfer_rungs__2026-12-01.md` -- V8 and V4 "not run
+(screen)" (A1 host abort before t_fill; A2 and A3 stopped on flags; A4 passes); registered A0 "fail" (my readers), post hoc A0 "pass"
+(A0a = G2 bit for bit); 8 of 10 references stand at 1e-7, the two wet-clay chains incomplete; no stage B run.
 
 ## 0. Facts at registration (each read from its source on 2026-11-23)
 
