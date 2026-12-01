@@ -603,14 +603,69 @@ def a0a_stream(dn, dr):
     return dict(pass_=not bad, compared=len(lr), unequal=bad[:20], n_unequal=len(bad))
 
 
-def a0a_identity(dn, dr, Mn, Mr, npz_n, npz_r):
+import re                                                          # noqa: E402
+
+_DECK_P = re.compile(r"^c(\d{4})(?:r(\d+))?(?:p(\d+))?a(\d+)(?:d(\d+))?\.out\.pftcl$")   # §14-2 (1): the deck names with M49's piece label
+
+
+def _deck_names_p(d_):
+    return sorted(f[:-len(".out.pftcl")] for f in os.listdir(d_) if _DECK_P.match(f))
+
+
+def a0a_natives(dn, dr):
+    """§14-2 (1): W4b-2v's `_id_natives` on the deck names with M49's piece label -- the same set of decks, each deck and press.00001 byte-equal
+    (a missing press on one side only fails); an empty set does not pass."""
+    nr, nn = _deck_names_p(dr), _deck_names_p(dn)
+    bad = []
+    for nm in sorted(set(nr) & set(nn)):
+        for suf in (".out.pftcl", ".out.press.00001.pfb"):
+            pa, pb = os.path.join(dn, nm + suf), os.path.join(dr, nm + suf)
+            ea, eb = os.path.exists(pa), os.path.exists(pb)
+            if ea != eb or (ea and open(pa, "rb").read() != open(pb, "rb").read()):
+                bad.append(nm + suf)
+    return dict(pass_=bool(nr and nr == nn and not bad), compared=len(nr), only_ref=sorted(set(nr) - set(nn))[:20], only_new=sorted(set(nn) - set(nr))[:20],
+                unequal=bad[:20], n_unequal=len(bad))
+
+
+def a0a_logs(dn, dr):
+    """§14-2 (1): W4b-2u's `_id_logs` on the deck names with M49's piece label -- every native run's printed step table equal."""
+    names = _deck_names_p(dr)
+    bad = [nm for nm in names if pf_logs.step_table(os.path.join(dn, f"{nm}.out.log")) != pf_logs.step_table(os.path.join(dr, f"{nm}.out.log"))
+           or not pf_logs.step_table(os.path.join(dr, f"{nm}.out.log"))[0]]
+    return dict(pass_=bool(names and names == _deck_names_p(dn) and not bad), compared=len(names), unequal=bad[:20], n_unequal=len(bad))
+
+
+def _zero_use(ns):
+    return isinstance(ns, dict) and ns.get("n") == 0 and ns.get("all_ok") is True
+
+
+def a0a_meter(Mn, Mr, npz_n, npz_r):
+    """§14-2 (2): W4b-2g §11-3 on both sides -- the new record's no-solve check zero-use, the reference's too when it has the field; then
+    no_solve exempt on both and every other record field and meter array equal (W4b-2d's id_meter, its exemptions)."""
+    why = []
+    if not _zero_use((Mn or {}).get("no_solve")):
+        why.append(f"the new no-solve record is not zero-use: {(Mn or {}).get('no_solve')!r}"[:200])
+    if "no_solve" in (Mr or {}) and not _zero_use(Mr.get("no_solve")):
+        why.append(f"the reference's no-solve record is not zero-use: {Mr.get('no_solve')!r}"[:200])
+    if why:
+        return dict(pass_=False, why=why)
+    r_ = d.id_meter({k_: x for k_, x in (Mn or {}).items() if k_ != "no_solve"}, {k_: x for k_, x in (Mr or {}).items() if k_ != "no_solve"},
+                    npz_n, npz_r)
+    return dict(r_, no_solve=dict(new=(Mn or {}).get("no_solve"), ref=(Mr or {}).get("no_solve")))
+
+
+def a0a_identity(dn, dr, Mn, Mr, npz_n, npz_r, repaired=False):
     """§11-2, §12-1: A0a against G2 on the frozen schema -- the iterates, coupled.npz, the checkpoints, every native deck and press output, every
-    step table, the stream, and the M2 meter (W4b-2g §11-3's normalization). A part that raises is unread (the identity fails)."""
+    step table, the stream, and the M2 meter (W4b-2g §11-3's normalization). A part that raises is unread (the identity fails). `repaired`
+    (§14-2, the post hoc reading only): the natives, the logs and the meter by the repaired readers."""
+    nat = (lambda: a0a_natives(dn, dr)) if repaired else (lambda: v._id_natives(dn, dr))
+    lgs = (lambda: a0a_logs(dn, dr)) if repaired else (lambda: u._id_logs(dn, dr))
+    mtr = (lambda: a0a_meter(Mn, Mr, npz_n, npz_r)) if repaired else (lambda: g.meter_identity_g(Mn, Mr, npz_n, npz_r))
     parts = {}
     for nm, fn in (("records", lambda: a0a_records(dn, dr)), ("series", lambda: a0a_series(dn, dr)),
-                   ("checkpoints", lambda: i_._id_checkpoints_same(dn, dr)), ("natives", lambda: v._id_natives(dn, dr)),
-                   ("logs", lambda: u._id_logs(dn, dr)), ("stream", lambda: a0a_stream(dn, dr)),
-                   ("meter", lambda: g.meter_identity_g(Mn, Mr, npz_n, npz_r))):
+                   ("checkpoints", lambda: i_._id_checkpoints_same(dn, dr)), ("natives", nat),
+                   ("logs", lgs), ("stream", lambda: a0a_stream(dn, dr)),
+                   ("meter", mtr)):
         try:
             parts[nm] = fn()
         except Exception as err:                                   # noqa: BLE001 -- recorded: the part is unread
@@ -1795,7 +1850,7 @@ def _screen_of(out, name):
     return screen(ev, rc=(cs["kind"] == "rc")), ev
 
 
-def a0a_reading(out):
+def a0a_reading(out, repaired=False):
     """§11-2, §12-1: A0a -- the identity with G2 on the frozen schema (with its meter), the new exports checked independently (the per-piece link
     to the booked capture, the exported cap against the recomputed coarse cap, the meter's per-piece link), the realized controls."""
     X = _load(out, _key("A0a"))
@@ -1805,7 +1860,7 @@ def a0a_reading(out):
     if not os.path.exists(os.path.join(wd, "coupled.npz")):
         return dict(pass_=False, state="not read", outcome=X.get("outcome"))
     ident = a0a_identity(wd, G2_DIR, _load(out, _key("M2_A0a")), json.load(open(os.path.join(g.OUT, "W4b2g_M2_G2.json"))),
-                         os.path.join(out, "M2_A0a_meter.npz"), os.path.join(g.OUT, "M2_G2_meter.npz"))
+                         os.path.join(out, "M2_A0a_meter.npz"), os.path.join(g.OUT, "M2_G2_meter.npz"), repaired=repaired)
     zz = np.load(os.path.join(wd, "coupled.npz"), allow_pickle=True)
     sp, net, ss, _info = _constructed("FOw")
     area = float(sp["cfg"].dx * sp["cfg"].dy)
@@ -1859,10 +1914,12 @@ def tightened_tuples(out):
     return dict(V8=dict(q=v8, passes=v8p), V4=dict(q=v4, passes=v4p))
 
 
-def stage_SA(out, log=print):
+def stage_SA(out, log=print, post_hoc=False):
     """§3.5, §11-7, §12-6: stage A's reading, written once -- A0 (A0a and A0b), the screens of A1-A4, the references, the whole-rung proceed
-    table, the tightened tuples, P1-P6. Every stage A record (and every FO meter of a run that ran) must exist; a stage crash stops here."""
-    _refuse(out, _key("SA"))
+    table, the tightened tuples, P1-P6. Every stage A record (and every FO meter of a run that ran) must exist; a stage crash stops here.
+    `post_hoc` (§14-2): SA2 -- the same records, A0a's identity by the repaired readers, bound to PH; written once beside SA."""
+    ksa = "SA2" if post_hoc else "SA"
+    _refuse(out, _key(ksa))
     B = b_passed(out)
     missing = [a_ for a_ in ORDER_A if _load(out, _key(a_)) is None]
     crashed = [a_ for a_ in ORDER_A if _crashed(_load(out, _key(a_)))]
@@ -1874,9 +1931,9 @@ def stage_SA(out, log=print):
     missing += [f"AR_{r_['ref']}" for r_ in AR_REFS if _load(out, _key(f"AR_{r_['ref']}")) is None]
     if missing:
         raise SystemExit(f"SA refuses: missing {missing}")
-    mv = require_manifest(out, "SA")
+    mv = require_ph(out, "SA2") if post_hoc else require_manifest(out, "SA")
     t0 = time.perf_counter()
-    A0a, A0b = a0a_reading(out), a0b_full(out, B)
+    A0a, A0b = (a0a_reading(out, repaired=True) if post_hoc else a0a_reading(out)), a0b_full(out, B)
     screens, evs = {}, {}
     for a_ in ("A4", "A2", "A3", "A1"):
         screens[a_], evs[a_] = _screen_of(out, a_)
@@ -1903,10 +1960,13 @@ def stage_SA(out, log=print):
              P6=score("P6", dict(refs=[refs[r_] for r_ in ("v8_open", "v8_amp")])))
     slim = {a_: (None if e_ is None else {k_: x for k_, x in e_.items() if k_ not in ("c_sub",)}) for a_, e_ in evs.items()}
     rec = dict(prereg=PREREG, table=table, A0a=A0a, A0b=A0b, screens=screens, evidence=slim, references=refs, tightened_tuples=tightened_tuples(out),
-               early_flags=early, predictions=P, manifest_check=mv, manifest_end=_end_check(out), wall_s=time.perf_counter() - t0,
-               units={"*_m3": "m^3", "*_s": "s", "max_over_b": "multiples of each item's budget b"})
-    _save(out, _key("SA"), rec)
-    log(f"  SA: A0 {A0}; V8 {table['V8']['outcome']}; V4 {table['V4']['outcome']}; " + "; ".join(f"{k_} {x}" for k_, x in P.items()))
+               early_flags=early, predictions=P, manifest_check=mv, manifest_end=(_end_check_ph(out) if post_hoc else _end_check(out)),
+               wall_s=time.perf_counter() - t0, units={"*_m3": "m^3", "*_s": "s", "max_over_b": "multiples of each item's budget b"})
+    if post_hoc:
+        rec["post_hoc"] = dict(deviation="§14-2", registered="W4b3_SA", repairs=["A0a natives and logs: piece-named decks", "A0a meter: no_solve on both sides"])
+        rec = _skeys(rec)
+    _save(out, _key(ksa), rec)
+    log(f"  {ksa}: A0 {A0}; V8 {table['V8']['outcome']}; V4 {table['V4']['outcome']}; " + "; ".join(f"{k_} {x}" for k_, x in P.items()))
 
 
 def stage_B2(out, deviation=None, log=print):
@@ -1939,13 +1999,15 @@ def stage_B2(out, deviation=None, log=print):
         raise SystemExit("B2 failed: no stage B run")
 
 
-def stage_E(out, log=print):
+def stage_E(out, log=print, post_hoc=False):
     """§4.2, §11-3, §12-4: stage B's readings, written once -- per proceeding rung every run's screen and books (the L1 runs of A1-A4 reused),
-    the criteria at L1 and L2 in §12-4's order; a rung blocked at SA reads its SA outcome; W4b-3 PASS = every criterion passes."""
-    _refuse(out, _key("E"))
-    SA = _load(out, _key("SA"))
+    the criteria at L1 and L2 in §12-4's order; a rung blocked at SA reads its SA outcome; W4b-3 PASS = every criterion passes.
+    `post_hoc` (§14-2): E2 from SA2, bound to PH, its keys written as strings; written once (the registered E crashed, not written)."""
+    ke, ksa = ("E2", "SA2") if post_hoc else ("E", "SA")
+    _refuse(out, _key(ke))
+    SA = _load(out, _key(ksa))
     if SA is None:
-        raise SystemExit("E refuses: SA has not run")
+        raise SystemExit(f"{ke} refuses: {ksa} has not run")
     tab = SA.get("table") or {}
     prog = [r_ for r_ in ("V4", "V8") if (tab.get(r_) or {}).get("proceeds")]
     if prog and _load(out, _key("B2")) is None:
@@ -1960,7 +2022,7 @@ def stage_E(out, log=print):
     if any(_crashed(_load(out, _key(n_))) for n_ in need):
         raise SystemExit("E refuses: a stage crash in stage B -- Arik's call (§11-8)")
     b_passed(out)
-    mv = require_manifest(out, "E")
+    mv = require_ph(out, "E2") if post_hoc else require_manifest(out, "E")
     t0 = time.perf_counter()
     runs4, runs8, reads = {}, {}, {}
     for rg in prog:
@@ -1984,25 +2046,35 @@ def stage_E(out, log=print):
     crit.update(v4_criteria(runs4) if "V4" in prog else {k_: dict(outcome=(tab.get("V4") or {}).get("outcome")) for k_ in ("v4_rc_gt_fo", "v4_clay", "v4_loam")})
     crit.update(v8_criteria(runs8) if "V8" in prog else {k_: dict(outcome=(tab.get("V8") or {}).get("outcome")) for k_ in ("v8_ratio", "v8_s_eq", "v8_gain")})
     package = "PASS" if all(x.get("outcome") == "pass" for x in crit.values()) else "not PASS"
-    _save(out, _key("E"), dict(prereg=PREREG, criteria=crit, package=package, rungs_run=prog, reads=reads,
-                               references=dict(V4_RC=w2.V4_REF_R, V4_FO=w2.V4_REF_R_CTL, V8=dict(ratio=1.2225, s_eq=0.9870, gain=0.0166)),
-                               manifest_check=mv, manifest_end=_end_check(out), wall_s=time.perf_counter() - t0))
-    log(f"  E: {package}; " + "; ".join(f"{k_} {x.get('outcome')}" for k_, x in crit.items()))
+    if post_hoc:
+        _save(out, _key(ke), _skeys(dict(prereg=PREREG, criteria=crit, package=package, rungs_run=prog, reads=reads,
+                                         references=dict(V4_RC=w2.V4_REF_R, V4_FO=w2.V4_REF_R_CTL, V8=dict(ratio=1.2225, s_eq=0.9870, gain=0.0166)),
+                                         manifest_check=mv, manifest_end=_end_check_ph(out), wall_s=time.perf_counter() - t0,
+                                         post_hoc=dict(deviation="§14-2", registered="W4b3_E (crashed, not written)", read_from="W4b3_SA2"))))
+    else:
+        _save(out, _key("E"), dict(prereg=PREREG, criteria=crit, package=package, rungs_run=prog, reads=reads,
+                                   references=dict(V4_RC=w2.V4_REF_R, V4_FO=w2.V4_REF_R_CTL, V8=dict(ratio=1.2225, s_eq=0.9870, gain=0.0166)),
+                                   manifest_check=mv, manifest_end=_end_check(out), wall_s=time.perf_counter() - t0))
+    log(f"  {ke}: {package}; " + "; ".join(f"{k_} {x.get('outcome')}" for k_, x in crit.items()))
 
 
-def stage_S(out, log=print):
-    """§5, §12-6: the predictions P1-P8 scored and the package's reading, written once after E."""
-    _refuse(out, _key("S"))
-    E_ = _load(out, _key("E"))
+def stage_S(out, log=print, post_hoc=False):
+    """§5, §12-6: the predictions P1-P8 scored and the package's reading, written once after E. `post_hoc` (§14-2): S2 from E2 and SA2."""
+    ks, ke, ksa = ("S2", "E2", "SA2") if post_hoc else ("S", "E", "SA")
+    _refuse(out, _key(ks))
+    E_ = _load(out, _key(ke))
     if E_ is None:
-        raise SystemExit("S refuses: E has not run")
-    SA = _load(out, _key("SA")) or {}
+        raise SystemExit(f"{ks} refuses: {ke} has not run")
+    SA = _load(out, _key(ksa)) or {}
     P = dict(SA.get("predictions") or {})
     oc = {k_: (x or {}).get("outcome") for k_, x in (E_.get("criteria") or {}).items()}
     P["P7"] = score("P7", dict(v8_ratio=oc.get("v8_ratio"), v8_s_eq=oc.get("v8_s_eq")))
     P["P8"] = score("P8", dict(v4_rc_gt_fo=oc.get("v4_rc_gt_fo"), v4_clay=oc.get("v4_clay"), v4_loam=oc.get("v4_loam")))
-    _save(out, _key("S"), dict(prereg=PREREG, predictions=P, package=E_.get("package"), criteria=oc, table=SA.get("table")))
-    log(f"  S: {E_.get('package')}; " + "; ".join(f"{k_} {x}" for k_, x in P.items()))
+    rec = dict(prereg=PREREG, predictions=P, package=E_.get("package"), criteria=oc, table=SA.get("table"))
+    if post_hoc:
+        rec["post_hoc"] = dict(deviation="§14-2", registered="W4b3_S (not written: E crashed)", read_from=["W4b3_E2", "W4b3_SA2"])
+    _save(out, _key(ks), rec)
+    log(f"  {ks}: {E_.get('package')}; " + "; ".join(f"{k_} {x}" for k_, x in P.items()))
 
 
 def _test_helpers():
@@ -2168,9 +2240,116 @@ def stage_B(out, deviation=None, log=print):
 STAGES = dict(B=stage_B, run=stage_run, child=stage_child, M=stage_M, AR=stage_AR, SA=stage_SA, B2=stage_B2, E=stage_E, S=stage_S)
 
 
+# ---- §14-2: the post hoc reading (PH, SA2, E2, S2) -------------------------------------------------------------------------------------------
+PH_ALLOWED = frozenset(os.path.realpath(p_) for p_ in (os.path.abspath(__file__), os.path.join(REPO, "network", TESTS[0]), os.path.join(REPO, PREREG)))
+
+
+def _skeys(x):
+    """§14-2 (3): a record's tuple keys written as strings ('clay_dry'), at every depth."""
+    if isinstance(x, dict):
+        return {("_".join(str(q_) for q_ in k_) if isinstance(k_, tuple) else k_): _skeys(y_) for k_, y_ in x.items()}
+    if isinstance(x, (list, tuple)):
+        return [_skeys(y_) for y_ in x]
+    return x
+
+
+def ph_changes(src_B, src_now):
+    """§14-2: the source closure against B's manifest -- a file changed, removed or added outside the driver, its tests and the prereg fails."""
+    changed = sorted(p_ for p_ in src_B if p_ in src_now and src_now[p_] != src_B[p_])
+    removed = sorted(p_ for p_ in src_B if p_ not in src_now)
+    added = sorted(p_ for p_ in src_now if p_ not in src_B)
+    outside = [p_ for p_ in changed + removed + added if p_ not in PH_ALLOWED]
+    return dict(pass_=not outside, changed=changed, removed=removed, added=added, outside=outside[:20])
+
+
+def require_ph(out, stage):
+    """§14-2: PH's manifest verified at a post hoc stage's entry; the driver, the run path and the git head as at PH."""
+    PH = _load(out, _key("PH"))
+    if PH is None or not PH.get("all_pass"):
+        raise SystemExit(f"{stage} refuses: PH has not passed (§14-2)")
+    v_ = manifest_verify(PH["manifest"])
+    if not v_["pass_"]:
+        raise SystemExit(f"{stage} refuses: the manifest frozen at PH does not verify: {v_['why'][:3]}")
+    a_, p_ = PH.get("provenance") or {}, provenance()
+    for kk in ("git_head", "run_path_status", "driver_sha256"):
+        if a_.get(kk) != p_.get(kk):
+            raise SystemExit(f"{stage} refuses: {kk} differs from PH's record: PH {a_.get(kk)}, now {p_.get(kk)}")
+    return dict(pass_=True, n=v_["n"], at=v_["at"])
+
+
+def _end_check_ph(out):
+    try:
+        return manifest_verify((_load(out, _key("PH")) or {})["manifest"])
+    except (SystemExit, KeyError, TypeError) as err:
+        return dict(pass_=False, why=[str(err)])
+
+
+def stage_PH(out, deviation=None, log=print):
+    """§14-2: the post hoc binding, no model run -- after SA; the package tests and the cases suite; the source closure (B's listed files and the
+    closure loaded now) hashed before and after them; against B's manifest only the driver, its tests and the prereg may differ; a new
+    manifest, clean in git. The network suite is not re-run: its sources are B's (their hashes), so B's suite result applies."""
+    import subprocess
+    import xml.etree.ElementTree as ET
+    _refuse(out, _key("PH"))
+    if _load(out, _key("SA")) is None:
+        raise SystemExit("PH refuses: SA has not run (§14-2)")
+    B = b_passed(out)
+    pw = d.power_gate(deviation, log)
+    t0 = time.perf_counter()
+    for c_ in ("FOw",) + V4_CASES + V8_CASES:                      # the launch path's modules loaded, as at B
+        g2r_kw(c_, "L1")
+    a0a_kw()
+    srcB = dict((B.get("manifest") or {}).get("source") or {})
+    paths = sorted(p_ for p_ in set(srcB) | set(source_files()) if os.path.isfile(p_))
+    src0 = z.hash_files(paths)
+    prov = provenance()
+    res = {}
+    for key_, cwd, args in (("P", os.path.join(REPO, "network"), list(TESTS)), ("cases", HERE, ["."])):
+        xml = os.path.join(out, f"PH_{key_}_junit.xml")
+        if os.path.exists(xml):
+            raise SystemExit(f"{xml} exists (immutable)")
+        p_ = subprocess.run([sys.executable, "-m", "pytest", "-p", "no:cacheprovider", f"--junitxml={xml}"] + args, cwd=cwd, capture_output=True, text=True)
+        cases = {}
+        for tc in ET.parse(xml).getroot().iter("testcase"):
+            st = ("failed" if tc.find("failure") is not None or tc.find("error") is not None else ("skipped" if tc.find("skipped") is not None else "passed"))
+            cases[f"{tc.get('classname')}::{tc.get('name')}"] = st
+        counts = {x: sum(1 for w_ in cases.values() if w_ == x) for x in ("passed", "failed", "skipped")}
+        res[key_] = dict(returncode=p_.returncode, counts=counts, failed=[x for x, w_ in cases.items() if w_ == "failed"], tail=p_.stdout.splitlines()[-3:],
+                         wall_s=time.perf_counter() - t0)
+        log(f"  PH {key_}: {counts}; rc {p_.returncode}")
+    tests_pass = bool(all(w_["returncode"] == 0 and w_["counts"]["failed"] == 0 for w_ in res.values()) and res["P"]["counts"]["skipped"] == 0
+                      and res["P"]["counts"]["passed"])
+    src1 = z.hash_files(list(src0))
+    frozen = dict(pass_=src0 == src1, changed=sorted(p_ for p_ in src0 if src0[p_] != src1.get(p_))[:20], n=len(src0))
+    ch = ph_changes(srcB, src0)
+    mf, err = None, None
+    try:
+        mf = build_manifest(src0)
+        rel = [os.path.relpath(p_, REPO) for p_ in mf["source"]]
+        dirty = [x for x in h._git("status", "--porcelain", "--", *rel).splitlines() if x.strip()]
+        mf["dirty"] = dirty
+        if dirty:
+            mf["pass_"] = False
+            mf["why"].append(f"the source closure is not clean in git: {dirty[:5]}")
+    except Exception as e_:                                        # noqa: BLE001 -- recorded: PH fails
+        err = repr(e_)
+    rec = dict(prereg=PREREG, deviation="§14-2", power=pw, power_end=d.power(), provenance=prov, provenance_B=B.get("provenance"),
+               wall_s=time.perf_counter() - t0, results=res, tests_pass=tests_pass, source_frozen=frozen, changes_since_B=ch, manifest=mf,
+               manifest_error=err, all_pass=bool(tests_pass and frozen["pass_"] and ch["pass_"] and mf and mf.get("pass_")))
+    _save(out, _key("PH"), rec)
+    log(f"  PH: tests {tests_pass}; source frozen {frozen['pass_']}; since B: changed {[os.path.basename(x) for x in ch['changed']]}, "
+        f"outside {ch['outside']}; manifest {(mf or {}).get('pass_')} ({(mf or {}).get('n_source')} source); all pass {rec['all_pass']}")
+    if not rec["all_pass"]:
+        raise SystemExit("PH failed: no post hoc reading (§14-2)")
+
+
+POST_HOC_STAGES = dict(PH=stage_PH, SA2=lambda out, log=print: stage_SA(out, log=log, post_hoc=True),
+                       E2=lambda out, log=print: stage_E(out, log=log, post_hoc=True), S2=lambda out, log=print: stage_S(out, log=log, post_hoc=True))
+
+
 def main():
     ap = argparse.ArgumentParser(description="W4b-3: the transfer rungs V8 and V4 on G2r (prereg " + PREREG + ")")
-    ap.add_argument("--stage", required=True, choices=sorted(STAGES))
+    ap.add_argument("--stage", required=True, choices=sorted(set(STAGES) | set(POST_HOC_STAGES)))
     ap.add_argument("--run", default=None, help="a run: A0a, A0b, A4, A2, A3, A1 or a stage B run <case>_<level>")
     ap.add_argument("--ref", default=None, help="a reference chain (AR)")
     ap.add_argument("--out", default=OUT)
@@ -2187,6 +2366,10 @@ def main():
         return stage_AR(a_.out, a_.ref, deviation=a_.battery_deviation, log=log)
     if a_.stage in ("B", "B2"):
         return STAGES[a_.stage](a_.out, deviation=a_.battery_deviation, log=log)
+    if a_.stage == "PH":
+        return stage_PH(a_.out, deviation=a_.battery_deviation, log=log)
+    if a_.stage in POST_HOC_STAGES:
+        return POST_HOC_STAGES[a_.stage](a_.out, log=log)
     return STAGES[a_.stage](a_.out, log=log)
 
 
