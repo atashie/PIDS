@@ -1523,3 +1523,154 @@ def test_T11c_the_childs_record_on_an_RC_arm_with_a_drywell(drv, monkeypatch):
     X = json.load(open(os.path.join(out, "W4b3_A2.json")))
     assert X["outcome"] == "ran" and X["chunks"] == 2 and X["error"] is None
     assert X["M40"]["present"] is True and X["M40"]["reconcile"]["pass_"] is True and X["M40"]["reconcile"]["checked"] == 4
+
+
+# ==== T12 (§14-2): the post hoc reading -- three reader repairs, the PH binding, SA2 / E2 / S2 beside the registered records ===================
+def _decks(d_, names, press=b"P"):
+    d_.mkdir(parents=True, exist_ok=True)
+    for nm in names:
+        (d_ / f"{nm}.out.pftcl").write_bytes(b"deck " + nm.encode())
+        (d_ / f"{nm}.out.press.00001.pfb").write_bytes(press)
+    return str(d_)
+
+
+def test_T12a_A0as_natives_read_the_piece_named_decks(tmp_path):
+    """§14-2 (1): M49's decks carry a piece label; the inherited reader finds none of them, the repaired one compares every deck and press."""
+    b = _b3()
+    names = ["c0000p0a0", "c0000r1p1a0", "c0076r3p1a0d2"]
+    dn, dr = _decks(tmp_path / "n", names), _decks(tmp_path / "r", names)
+    assert b.v._id_natives(dn, dr)["compared"] == 0 and b.v._id_natives(dn, dr)["pass_"] is False      # the registered defect
+    got = b.a0a_natives(dn, dr)
+    assert got["pass_"] is True and got["compared"] == 3 and got["unequal"] == []
+    (tmp_path / "n" / "c0000r1p1a0.out.press.00001.pfb").write_bytes(b"Q")
+    got = b.a0a_natives(dn, dr)
+    assert got["pass_"] is False and got["unequal"] == ["c0000r1p1a0.out.press.00001.pfb"]
+    dx = _decks(tmp_path / "x", names[:2])
+    got = b.a0a_natives(dx, dr)
+    assert got["pass_"] is False and got["only_ref"] == ["c0076r3p1a0d2"]
+    assert b.a0a_natives(_decks(tmp_path / "e1", []), _decks(tmp_path / "e2", []))["pass_"] is False   # an empty set does not pass
+
+
+def test_T12b_A0as_natives_and_logs_on_G2s_archive():
+    """§14-2 (1): on G2's archive (against itself) the repaired readers compare its 639 decks and step tables; the inherited ones compare 0."""
+    b = _b3()
+    _need_archive(os.path.join(b.G2_DIR, "coupled.npz"))
+    assert b.u._id_logs(b.G2_DIR, b.G2_DIR)["compared"] == 0
+    nat, lg = b.a0a_natives(b.G2_DIR, b.G2_DIR), b.a0a_logs(b.G2_DIR, b.G2_DIR)
+    assert nat["pass_"] is True and nat["compared"] == 639 and lg["pass_"] is True and lg["compared"] == 639
+
+
+def test_T12c_A0as_meter_exempts_no_solve_on_both_sides():
+    """§14-2 (2): G2's meter record against itself fails W4b-2g's one-sided exemption on no_solve alone; the repaired rule checks zero use on
+    both records (the reference's only when it has the field), then exempts it on both."""
+    b = _b3()
+    p_ = os.path.join(b.g.OUT, "W4b2g_M2_G2.json")
+    npz = os.path.join(b.g.OUT, "M2_G2_meter.npz")
+    _need_archive(p_, npz)
+    M = json.load(open(p_))
+    assert b.g.meter_identity_g(M, M, npz, npz)["record_unequal"] == ["no_solve"]                    # the registered defect
+    assert b.a0a_meter(M, M, npz, npz)["pass_"] is True
+    used = dict(M, no_solve=dict(n=1, all_ok=True, uses=[3]))
+    assert b.a0a_meter(used, M, npz, npz)["pass_"] is False and b.a0a_meter(M, used, npz, npz)["pass_"] is False
+    old = {k_: x for k_, x in M.items() if k_ != "no_solve"}                                          # D80's format: no field
+    assert b.a0a_meter(M, old, npz, npz)["pass_"] is True
+
+
+def test_T12d_A0as_identity_uses_the_repaired_parts_only_post_hoc(monkeypatch):
+    """§14-2: the registered identity keeps the inherited parts; the post hoc one uses the three repaired ones."""
+    b = _b3()
+    tag = lambda nm: (lambda *a, **k: dict(pass_=True, who=nm))                                       # noqa: E731
+    for mod, nm in ((b, "a0a_records"), (b, "a0a_series"), (b.i_, "_id_checkpoints_same"), (b, "a0a_stream")):
+        monkeypatch.setattr(mod, nm, tag(nm))
+    for mod, nm in ((b.v, "_id_natives"), (b.u, "_id_logs"), (b.g, "meter_identity_g"), (b, "a0a_natives"), (b, "a0a_logs"), (b, "a0a_meter")):
+        monkeypatch.setattr(mod, nm, tag(nm))
+    reg = b.a0a_identity("n", "r", {}, {}, "a", "b")["parts"]
+    ph = b.a0a_identity("n", "r", {}, {}, "a", "b", repaired=True)["parts"]
+    assert (reg["natives"]["who"], reg["logs"]["who"], reg["meter"]["who"]) == ("_id_natives", "_id_logs", "meter_identity_g")
+    assert (ph["natives"]["who"], ph["logs"]["who"], ph["meter"]["who"]) == ("a0a_natives", "a0a_logs", "a0a_meter")
+
+
+def test_T12e_record_keys_are_written_as_strings():
+    """§14-2 (3): tuple keys (V4's reference R by (soil, state)) become 'soil_state', at every depth; other keys are unchanged."""
+    b = _b3()
+    x = {("clay", "dry"): 1.0, "a": {("loam", "wet"): [{("c",): 2}]}, 3: "k"}
+    assert b._skeys(x) == {"clay_dry": 1.0, "a": {"loam_wet": [{"c": 2}]}, 3: "k"}
+    json.dumps(b._skeys(dict(V4_RC=b.w2.V4_REF_R, V4_FO=b.w2.V4_REF_R_CTL)))
+
+
+def _ph_ready(b, monkeypatch):
+    monkeypatch.setattr(b, "require_ph", lambda out_, stage: dict(pass_=True, n=1))
+    monkeypatch.setattr(b, "_end_check_ph", lambda out_: dict(pass_=True))
+
+
+def test_T12f_E2_with_no_proceeding_rung(drv, monkeypatch):
+    """§14-2: E2 reads SA2; with no rung proceeding every criterion takes its rung's SA2 outcome and the record is written (string keys)."""
+    b, out, calls = drv
+    _ph_ready(b, monkeypatch)
+    with pytest.raises(SystemExit, match="SA2"):
+        b.stage_E(out, log=quiet, post_hoc=True)
+    _put(out, "W4b3_SA2", dict(table=dict(V4=dict(proceeds=False, outcome="not run (screen)"), V8=dict(proceeds=False, outcome="not run (screen)")),
+                               predictions=dict(P1="hit")))
+    b.stage_E(out, log=quiet, post_hoc=True)
+    E2 = json.load(open(os.path.join(out, "W4b3_E2.json")))
+    assert set(E2["criteria"]) == {"v4_rc_gt_fo", "v4_clay", "v4_loam", "v8_ratio", "v8_s_eq", "v8_gain"}
+    assert all(x["outcome"] == "not run (screen)" for x in E2["criteria"].values()) and E2["package"] == "not PASS"
+    assert "clay_dry" in E2["references"]["V4_RC"] and E2["post_hoc"]["deviation"] == "§14-2"
+    assert not os.path.exists(os.path.join(out, "W4b3_E.json"))                                    # the registered E is not written
+
+
+def test_T12g_S2_reads_E2_and_SA2(drv, monkeypatch):
+    b, out, calls = drv
+    _ph_ready(b, monkeypatch)
+    with pytest.raises(SystemExit, match="E2"):
+        b.stage_S(out, log=quiet, post_hoc=True)
+    _put(out, "W4b3_SA2", dict(table=dict(V4=dict(proceeds=False, outcome="not run (screen)"), V8=dict(proceeds=False, outcome="not run (screen)")),
+                               predictions=dict(P1="hit", P2="hit")))
+    b.stage_E(out, log=quiet, post_hoc=True)
+    b.stage_S(out, log=quiet, post_hoc=True)
+    S2 = json.load(open(os.path.join(out, "W4b3_S2.json")))
+    assert S2["predictions"] == dict(P1="hit", P2="hit", P7="unscored", P8="unscored") and S2["package"] == "not PASS"
+
+
+def test_T12h_SA2_uses_the_repaired_A0a_and_leaves_SA_as_written(drv, monkeypatch):
+    """§14-2: SA2 needs PH (its own binding); it reads the same stage A records with A0a's repaired identity; SA keeps its registered path."""
+    b, out, calls = drv
+    for a_ in b.ORDER_A:
+        _put(out, f"W4b3_{a_}", dict(outcome="ran"))
+    for r_ in b.AR_REFS:
+        _put(out, f"W4b3_AR_{r_['ref']}", dict(outcome="ran", complete=True, stands=True))
+    monkeypatch.setattr(b, "a0a_reading", lambda out_, repaired=False: dict(pass_=bool(repaired), repaired=bool(repaired)))
+    monkeypatch.setattr(b, "a0b_full", lambda out_, B: dict(pass_=True))
+    monkeypatch.setattr(b, "_screen_of", lambda out_, a_: (dict(pass_=False), {}))
+    monkeypatch.setattr(b, "tightened_tuples", lambda out_: {})
+    monkeypatch.setattr(b, "_end_check", lambda out_: dict(pass_=True))
+    with pytest.raises(SystemExit, match="PH"):
+        b.stage_SA(out, log=quiet, post_hoc=True)
+    b.stage_SA(out, log=quiet)
+    _ph_ready(b, monkeypatch)
+    b.stage_SA(out, log=quiet, post_hoc=True)
+    SA, SA2 = (json.load(open(os.path.join(out, f"W4b3_{k_}.json"))) for k_ in ("SA", "SA2"))
+    assert SA["A0a"]["repaired"] is False and SA["predictions"]["P1"] == "miss"
+    assert SA2["A0a"]["repaired"] is True and SA2["predictions"]["P1"] == "hit" and SA2["post_hoc"]["registered"] == "W4b3_SA"
+    with pytest.raises(SystemExit, match="immutable"):
+        b.stage_SA(out, log=quiet, post_hoc=True)
+
+
+def test_T12i_PH_allows_only_the_driver_its_tests_and_the_prereg_to_differ_from_B():
+    b = _b3()
+    al = sorted(b.PH_ALLOWED)
+    assert len(al) == 3 and all(os.path.isfile(p_) for p_ in al)
+    base = {"/x/a.py": "1", "/x/b.py": "2", al[0]: "3"}
+    assert b.ph_changes(base, dict(base))["pass_"] is True
+    assert b.ph_changes(base, dict(base, **{al[0]: "9"}))["pass_"] is True
+    bad = b.ph_changes(base, dict(base, **{"/x/a.py": "9"}))
+    assert bad["pass_"] is False and bad["changed"] == ["/x/a.py"]
+    assert b.ph_changes(base, {k_: x for k_, x in base.items() if k_ != "/x/b.py"})["pass_"] is False      # a file removed
+    assert b.ph_changes(base, dict(base, **{"/x/c.py": "5"}))["pass_"] is False                          # a file added
+
+
+def test_T12j_PH_needs_SA_and_the_post_hoc_stages_are_on_the_command_line(drv):
+    b, out, calls = drv
+    with pytest.raises(SystemExit, match="SA"):
+        b.stage_PH(out, log=quiet)
+    assert set(b.POST_HOC_STAGES) == {"PH", "SA2", "E2", "S2"} and not set(b.POST_HOC_STAGES) & set(b.STAGES)
