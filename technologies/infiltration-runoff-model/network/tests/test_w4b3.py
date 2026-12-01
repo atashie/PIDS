@@ -1442,7 +1442,7 @@ _M40_NAMES = (["march:" + f for f in ("role", "n_acc", "n_fail", "n_trunc", "n_c
               + ["other:" + f"{r_}_{q_}" for r_ in ("contact", "flux", "replay", "prepass", "diagnostic") for q_ in ("n_acc", "n_fail")])
 
 
-def _rc_m40_arch(d_, book_drywell=False, drywell_counters=False):
+def _rc_m40_arch(d_, book_drywell=False, drywell_counters=False, drywell=True):
     """An RC-shaped M40 archive: segment 0 a RadialRichards (its counters in every checkpoint, both models), segment 1 the drywell's PlanarStack
     (wet only, no counters unless `drywell_counters`); two chunks, three checkpoints; M40 books segment 0 consistently and segment 1 not at all
     (unless `book_drywell`: a row for it in chunk 0's wet model)."""
@@ -1472,7 +1472,8 @@ def _rc_m40_arch(d_, book_drywell=False, drywell_counters=False):
     P = np.full_like(B, np.nan)
     O = np.zeros((2, len(_M40_NAMES) - len(F)))
     np.savez(str(d_ / "coupled.npz"), times=t, m40_booked=B, m40_proposal=P, m40_other=O, m40_names=np.array(_M40_NAMES),
-             rows=json.dumps([dict(t0=float(t[k_]), dt=float(t[k_ + 1] - t[k_])) for k_ in range(2)]))
+             rows=json.dumps([dict(t0=float(t[k_]), dt=float(t[k_ + 1] - t[k_])) for k_ in range(2)]),
+             part_names=np.array(["wet:0", "dry:0"] + ([] if not drywell else ["dw:1:0", "dw:1:1"]), dtype=object))   # landed review 4
     json.dump(dict(sids=[0, 1], records=[]), open(str(d_ / "iterates.json"), "w"))
     return str(d_)
 
@@ -1674,3 +1675,173 @@ def test_T12j_PH_needs_SA_and_the_post_hoc_stages_are_on_the_command_line(drv):
     with pytest.raises(SystemExit, match="SA"):
         b.stage_PH(out, log=quiet)
     assert set(b.POST_HOC_STAGES) == {"PH", "SA2", "E2", "S2"} and not set(b.POST_HOC_STAGES) & set(b.STAGES)
+
+
+# ==== T13 (Codex's landed review, 2026-12-01): the reader and gate corrections, for reuse =====================================================
+def _stream(d_, commits):
+    d_.mkdir(parents=True, exist_ok=True)
+    with open(d_ / "iterates.jsonl", "w") as f:
+        f.write(json.dumps(dict(event="header")) + "\n")
+        for k_, t_, fl in commits:
+            f.write(json.dumps(dict(event="iterate", k=k_, flagged=not fl)) + "\n")           # an iterate's field is not a commit
+            f.write(json.dumps(dict(event="chunk_commit", k=k_, t=t_, dt=0.003, t_end=t_ + 0.003, flagged=fl)) + "\n")
+        f.write(json.dumps(dict(event="end", status="exception")) + "\n")
+    return str(d_)
+
+
+def test_T13a_flags_from_the_committed_stream_when_the_archive_has_no_coupled_npz(tmp_path):
+    """Finding 1: a run that ends without coupled.npz is read from its committed stream (chunk_commit's top-level `flagged`); no stream is
+    unknown (None), never 'no flag'; P4 is unscored for an unknown arm. On A1's archive: chunks 15, 16 and 19, an early flag."""
+    b = _b3()
+    wd = _stream(tmp_path / "r", [(0, 0.0, False), (1, 0.003, True), (2, 0.08, True)])
+    sf = b.stream_flags(wd)
+    assert sf["read"] is True and sf["flagged"] == [1, 2] and sf["chunks"] == 3
+    assert b.early_flag_of(wd, 0.075) is True and b.early_flag_of(_stream(tmp_path / "late", [(0, 0.08, True)]), 0.075) is False
+    assert b.early_flag_of(str(tmp_path / "none"), 0.075) is None
+    assert b.score("P4", dict(A1=dict(read=False, early_flag=None), A3=dict(read=True, early_flag=True))) == "unscored"
+    a1 = os.path.expanduser("~/parflow-runs/w4b3_a2/A1")
+    _need_archive(os.path.join(a1, "iterates.jsonl"))
+    assert b.stream_flags(a1)["flagged"] == [15, 16, 19] and b.early_flag_of(a1, b.T_FILL["A1"]) is True
+    ev = b.run_evidence(a1, "v8_open", dict(stopped=None, error=None))
+    sc = b.screen(ev, rc=False)
+    assert ev["flagged"] == [15, 16, 19] and ev["flags_from"] == "stream" and sc["S2"]["pass_"] is False and sc["S2"]["n_flagged"] == 3
+
+
+def test_T13b_a_readings_inputs_are_traced_and_digested(tmp_path):
+    """Finding 2: every file a reading opens for reading (open, np.load) is recorded with its sha256; files it writes are not."""
+    b = _b3()
+    (tmp_path / "a.json").write_text("{}")
+    np.save(str(tmp_path / "x.npy"), np.arange(3))
+    with b.traced_inputs() as seen:
+        json.load(open(tmp_path / "a.json"))
+        np.load(str(tmp_path / "x.npy"))
+        open(tmp_path / "w.txt", "w").write("x")
+    dg = b.digests(seen)
+    assert set(dg) == {os.path.realpath(tmp_path / "a.json"), os.path.realpath(tmp_path / "x.npy")}
+    assert all(len(x) == 64 for x in dg.values())
+
+
+def test_T13c_E_and_S_bind_their_inputs_and_fail_closed(drv, monkeypatch):
+    """Finding 2: E records SA's digest and its traced inputs; S verifies E's recorded SA digest and records both; S2 needs PH; a failing exit
+    check saves nothing."""
+    b, out, calls = drv
+    monkeypatch.setattr(b, "_end_check", lambda out_: dict(pass_=True))
+    tab = dict(V4=dict(proceeds=False, outcome="not run (screen)"), V8=dict(proceeds=False, outcome="not run (screen)"))
+    _put(out, "W4b3_SA", dict(table=tab, predictions=dict(P1="hit")))
+    b.stage_E(out, log=quiet)                                                              # the registered E now saves (string keys)
+    E_ = json.load(open(os.path.join(out, "W4b3_E.json")))
+    assert E_["bound"]["SA"] == b._sha_record(out, "W4b3_SA") and "clay_dry" in E_["references"]["V4_RC"]
+    os.remove(os.path.join(out, "W4b3_SA.json"))
+    _put(out, "W4b3_SA", dict(table=tab, predictions=dict(P1="miss")))                     # SA changed after E
+    with pytest.raises(SystemExit, match="SA"):
+        b.stage_S(out, log=quiet)
+    assert not os.path.exists(os.path.join(out, "W4b3_S.json"))
+    _put(out, "W4b3_SA2", dict(table=tab, predictions=dict(P1="hit")))
+    with pytest.raises(SystemExit, match="PH"):
+        b.stage_E(out, log=quiet, post_hoc=True)
+    monkeypatch.setattr(b, "require_ph", lambda out_, st: dict(pass_=True))
+    monkeypatch.setattr(b, "_end_check_ph", lambda out_: dict(pass_=False, why=["changed"]))
+    with pytest.raises(SystemExit, match="exit"):
+        b.stage_E(out, log=quiet, post_hoc=True)
+    assert not os.path.exists(os.path.join(out, "W4b3_E2.json"))
+    monkeypatch.setattr(b, "_end_check_ph", lambda out_: dict(pass_=True))
+    b.stage_E(out, log=quiet, post_hoc=True)
+    called = []
+    monkeypatch.setattr(b, "require_ph", lambda out_, st: called.append(st) or dict(pass_=True))
+    b.stage_S(out, log=quiet, post_hoc=True)
+    S2 = json.load(open(os.path.join(out, "W4b3_S2.json")))
+    assert called == ["S2"] and S2["bound"] == dict(SA2=b._sha_record(out, "W4b3_SA2"), E2=b._sha_record(out, "W4b3_E2"))
+
+
+def test_T13d_the_native_identity_needs_the_recorded_inventory(tmp_path):
+    """Finding 3: with the recorded native run count, a deck hidden on both sides, or every press hidden on both sides, fails."""
+    b = _b3()
+    names = ["c0000p0a0", "c0000p1a0", "c0001p0a0"]
+    dn, dr = _decks(tmp_path / "n", names), _decks(tmp_path / "r", names)
+    assert b.a0a_natives(dn, dr, n_expected=3)["pass_"] is True
+    for d_ in ("n", "r"):
+        os.remove(tmp_path / d_ / "c0001p0a0.out.pftcl")
+    assert b.a0a_natives(dn, dr)["pass_"] is True                                          # the inventory from the listing alone
+    assert b.a0a_natives(dn, dr, n_expected=3)["pass_"] is False
+    dn2, dr2 = _decks(tmp_path / "n2", names), _decks(tmp_path / "r2", names)
+    for d_ in ("n2", "r2"):
+        for nm in names:
+            os.remove(tmp_path / d_ / f"{nm}.out.press.00001.pfb")
+    assert b.a0a_natives(dn2, dr2, n_expected=3)["pass_"] is False                         # a press on neither side fails
+    assert b.a0a_logs(dn, dr, n_expected=3)["pass_"] is False
+
+
+def test_T13e_M40_admits_an_uninstrumented_state_only_for_a_drywell_with_an_empty_row(tmp_path):
+    """Finding 4: a counter-less state is absent only for a drywell segment (the archive's `dw:` parts) and only with its whole M40 row NaN; a
+    partial counter set or a counter-less ordinary segment fails."""
+    b = _b3()
+    assert b.m40_of(_rc_m40_arch(tmp_path / "ok"))["pass_"] is True
+    assert b.m40_of(_rc_m40_arch(tmp_path / "nodw", drywell=False))["pass_"] is False
+    wd = _rc_m40_arch(tmp_path / "part")
+    for f in sorted(os.listdir(os.path.join(wd, "checkpoints"))):
+        p_ = os.path.join(wd, "checkpoints", f)
+        ck = np.load(p_, allow_pickle=True)["ck"].item()
+        ck["subs"][1]["n_steps"] = 0                                                       # a partial counter set
+        np.savez(p_, ck=np.array(ck, dtype=object))
+    assert b.m40_of(wd)["pass_"] is False
+    wd2 = _rc_m40_arch(tmp_path / "row")
+    z_ = dict(np.load(os.path.join(wd2, "coupled.npz"), allow_pickle=True))
+    F = {nm.split(":", 1)[1]: i for i, nm in enumerate(_M40_NAMES) if nm.startswith("march:")}
+    z_["m40_booked"] = z_["m40_booked"].copy()
+    z_["m40_booked"][0, 1, 0, F["h_sum"]] = 0.1                                            # a finite field in the drywell's row
+    np.savez(os.path.join(wd2, "coupled.npz"), **z_)
+    assert b.m40_of(wd2)["pass_"] is False
+    a2 = os.path.expanduser("~/parflow-runs/w4b3_a2/A2")
+    _need_archive(os.path.join(a2, "coupled.npz"))
+    got = b.m40_of(a2)
+    assert got["pass_"] is True and got["uninstrumented"] == [20] and got["reconcile"]["checked"] == 2120
+
+
+def test_T13f_completeness_gates_need_the_whole_population(tmp_path):
+    """Finding 5: C_sub needs every chunk's row (the run's times); the meter link needs exactly the M49 records' (chunk, piece) population."""
+    b = _b3()
+    names = ["wet:0", "dry:0"]
+    Q = np.full((5, 2), 1e-3)
+    Z = dict(part_names=np.array(names, dtype=object), part_dS=np.vstack([np.zeros(2), Q * 0]), part_Q=np.vstack([np.zeros(2), Q * 0]),
+             part_F=np.vstack([np.zeros(2), Q * 0]), part_src=np.vstack([np.zeros(2), Q * 0]))
+    assert b.c_sub(Z, names, n_chunks=5)["pass_"] is True
+    assert b.c_sub(Z, names, n_chunks=9)["pass_"] is False
+    recs, rows, R, p = _link_case(tmp_path)
+    assert b.piece_meter_link(recs, rows, p, R)["pass_"] is True
+    assert b.piece_meter_link(recs, [], p, R)["pass_"] is False
+    assert b.piece_meter_link(recs, rows[:1], p, R)["pass_"] is False
+    assert b.piece_meter_link(recs, rows + rows[:1], p, R)["pass_"] is False                # a duplicate piece
+
+
+def test_T13g_only_an_evidenced_model_failure_is_infeasible(tmp_path):
+    """Finding 6: a SystemExit is 'infeasible' only with a ParFlow solver failure in the last chunk's native output; a RuntimeError only with
+    a sub-model or host failure message; anything else is a crash."""
+    b = _b3()
+    wd = tmp_path / "r"
+    wd.mkdir()
+    (wd / "c0003r1p0a0.out.txt").write_text("Node 0: Error: Time step failed for time   6.7e-04.\n")
+    (wd / "c0002p0a0.out.txt").write_text("ok\n")
+    assert b.classify_failure(SystemExit(1), str(wd))["kind"] == "infeasible"
+    (wd / "c0004p0a0.out.txt").write_text("ok\n")                                          # the last chunk has no failure line
+    assert b.classify_failure(SystemExit(1), str(wd))["kind"] == "crash"
+    assert b.classify_failure(RuntimeError("dt collapse at t=1e-3 (wall x)"), str(wd))["kind"] == "infeasible"
+    assert b.classify_failure(RuntimeError("chunk 4 at t = 0.1 d stalled on every ladder rung"), str(wd))["kind"] == "infeasible"
+    assert b.classify_failure(RuntimeError("interface: host clock 1 != coupler clock 2"), str(wd))["kind"] == "crash"
+    assert b.classify_failure(SystemExit("A3 refuses: x"), str(wd))["kind"] == "crash"
+    a1 = os.path.expanduser("~/parflow-runs/w4b3_a2/A1")
+    _need_archive(os.path.join(a1, "iterates.jsonl"))
+    got = b.classify_failure(SystemExit(1), a1)
+    assert got["kind"] == "infeasible" and got["chunk"] == 20
+
+
+def test_T13h_unreached_windows_are_unread():
+    """Finding 7: a window the run does not cover reports no value (its covered interval beside it); the event budgets are labelled as the
+    network terms only."""
+    b = _b3()
+    a2 = os.path.expanduser("~/parflow-runs/w4b3_a2/A2")
+    _need_archive(os.path.join(a2, "coupled.npz"))
+    ev = b.run_evidence(a2, "rc_loam_dry", dict(stopped=None, error=None))
+    r_ = ev["reported"]
+    k_ = b._wkey(0.0, b.case_spec("rc_loam_dry")["t_end"])
+    assert r_["gap_by_window_m3"][k_] is None and abs(r_["gap_by_window_covered"][k_][1] - 0.184016) < 1e-9
+    assert all(x.get("read") is False for x in r_["event_budgets"].values()) and r_["event_budget_terms"].startswith("network")
