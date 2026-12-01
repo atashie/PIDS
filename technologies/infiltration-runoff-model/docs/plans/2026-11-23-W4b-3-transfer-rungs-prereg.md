@@ -709,7 +709,7 @@ an RC checkpoint. W4b-2c's RC archive (`K_rc`, used by T10i) has no M40 arrays, 
 **The repair (tests first).** W4b-3 gets its own M40 reader, `w4b3.m40_of`. It equals W4b-2i's `m40_of` (without a reference archive),
 except one rule: a sub-model state without the three counters is absent. The reconciliation is unchanged, so a booked M40 row for an
 absent state is still a failure ("present"). `w4b2i.py` is not changed. The child's record uses the new reader for every run outside the
-FO window (the FO window keeps W4b-2i's `_finish`, unchanged). The new tests are T11a–c (§6).
+FO window (the FO window keeps W4b-2i's `_finish`, unchanged). The new tests are T11a–c in `network/tests/test_w4b3.py`.
 
 **Attempt 2.** A new B at the repair commit, then the whole of stage A from A0a, in a fresh archive `~/parflow-runs/w4b3_a2/` (`--out`).
 Every registered reading (SA, the allowance, the proceed table, the predictions) uses attempt 2's records only. Attempt 1's records stay
@@ -722,3 +722,7 @@ registered reading): the coupled run ended at t = 0.184016 d, short of the V4 wi
 the stop rule of §11-8; chunk 44 is also flagged). On this archive S1 and S2 fail. The network closure (8.3e-17 m³), C_sub, M47's books,
 M49's audit, the drywell's books (largest residual 8.7e-17 m³) and the exchange gap (3.1e-14) pass. The coupled wall is 25.6 s per chunk.
 Attempt 2 reruns A2 from the same inputs. Its reading is the registered one; this reading is reported beside it.
+
+**The repair's build readings** (2026-12-01, before attempt 2's B): T11a–c failed before the code (T11c with attempt 1's `KeyError`) and
+pass after it. The whole of `test_w4b3.py` passes (164 tests). On attempt 1's archives, the new reader reconciles A2 (2,120 checks, none
+bad) and A4 (7,182 checks, none bad), and on A4 it equals the M40 that attempt 1's record holds from W4b-2i's reader.

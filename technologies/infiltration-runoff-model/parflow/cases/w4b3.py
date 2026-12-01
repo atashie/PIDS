@@ -1567,6 +1567,33 @@ def _scalars(x):
     return {k_: y_ for k_, y_ in (x or {}).items() if not isinstance(y_, (list, dict))}
 
 
+M40_COUNTERS = ("n_steps", "n_fail", "dt")                          # §14-1: the step counters a RadialRichards state carries
+
+
+def _ck_counters(wd):
+    """§14-1: W4b-2i's `_ck_states`, except that a sub-model state without the step counters is absent -- the RC drywell's cylindrical
+    PlanarStack (`coupler.py:560-581`) saves none (`planar_stack.py:70-73`). `m40_reconcile` then requires that M40 books no row for it."""
+    import w4b1dd_diag as dd
+    got = []
+    for f in v._ck_names(wd):
+        ck = dd.load_ck(os.path.join(wd, "checkpoints", f))
+        got.append({part: {sid: dict(n_steps=x["n_steps"], n_fail=x["n_fail"], dt=x["dt"]) for sid, x in (ck.get(part) or {}).items()
+                           if isinstance(x, dict) and set(M40_COUNTERS) <= set(x)} for part in ("subs", "dry")})
+    return got
+
+
+def m40_of(wd):
+    """§14-1: W4b-2i's `m40_of` without a reference archive, with `_ck_counters` as its checkpoint reader; the summary and the reconciliation
+    are W4b-2i's (T11a-c)."""
+    zz = np.load(os.path.join(wd, "coupled.npz"), allow_pickle=True)
+    if not set(i_.M40_KEYS) <= set(zz.files):
+        return dict(present=False)
+    names = list(zz["m40_names"])
+    return dict(present=True, summary=i_.m40_summary(zz["m40_booked"], zz["m40_proposal"], zz["m40_other"], names),
+                reconcile=i_.m40_reconcile(zz["m40_booked"], names, n2._records(wd)["sids"], _ck_counters(wd),
+                                           list(np.diff(np.asarray(zz["times"], float)))))
+
+
 def stage_child(out, name, deviation=None, log=print):
     """Inside the child: the run under G2r (A0a: on C_id's schedule) with its matched control where registered, the chunk-end disk stop; a
     RuntimeError or a ParFlow abort inside the run is a negative screen reading (S1, 'infeasible', as W4b-2j), any other exception a stage crash
@@ -1624,7 +1651,7 @@ def stage_child(out, name, deviation=None, log=print):
             rec.update(schedule=[ph.rnd(float(x)) for x in np.diff(tt)], host_tol_factor=G2R["host_tol_factor"])
             i_._finish(rec, wd, log)
         else:
-            rec.update(rungs=v.rungs(wd, G2R["host_tol_factor"]), native_failures=v._native_failures(wd), M40=i_.m40_of(wd),
+            rec.update(rungs=v.rungs(wd, G2R["host_tol_factor"]), native_failures=v._native_failures(wd), M40=m40_of(wd),
                        accepted_steps=v.accepted_steps(rows))
         rec["M43"] = u.m43_check_u(zz, [int(G2R["network_substeps"])] * n_)
         rec["chunks"] = n_
