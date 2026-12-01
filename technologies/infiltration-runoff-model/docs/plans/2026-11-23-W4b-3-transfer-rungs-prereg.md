@@ -690,3 +690,35 @@ A read-only trial of B's readings on 2026-11-30 passed every item:
     window; A4's meter values at the FO window's endpoints only where they exist.
 13. **T9's fixture** was generated once at `02a0fdb` (47be373^) from a temporary worktree (removed). Its command and sha256 (`e9c797dc...`)
     are in `network/tests/fixtures/w4b3_T9_ck_pre_m49.json`. The current coupler reproduces every checkpoint key for key (T9).
+
+## 14. Deviations after B
+
+### 14-1 Attempt 1 stopped at A2: the M40 checkpoint reader on RC (2026-12-01; Arik's call "Repair, fresh attempt")
+
+**What happened.** Attempt 1 (the archive `~/parflow-runs/w4b3/`; B passed on 2026-11-30 at `440a410`) ran on AC, in order: A0a, its meter,
+A0b, its meter, A4, its meter, then A2. A2's coupled run and its matched control ended. Then the child crashed while it built A2's record:
+`w4b2i._ck_states` raised `KeyError: 'n_steps'`. `W4b3_A2.json` is the crash record ("error: the child exited 1 without a record"). A3
+refused (§11-8), and the sequence stopped.
+
+**The cause.** On RC, the drywell segment (sid 20) has a cylindrical `PlanarStack` sub-model (`coupler.py:560-581`). Its checkpoint state
+(`planar_stack.py:70-73`) has no step counters (`n_steps`, `n_fail`, `dt`). W4b-2i's `_ck_states` reads the three counters of every
+sub-model in every checkpoint. M40 books no row for the drywell segment: on A2's archive, all 53 chunks of segment 20 are NaN in both
+models. `m40_reconcile` already treats an absent state as "no row expected". The defect is mine: no test ran the child's record readers on
+an RC checkpoint. W4b-2c's RC archive (`K_rc`, used by T10i) has no M40 arrays, so its reader never reaches the checkpoints.
+
+**The repair (tests first).** W4b-3 gets its own M40 reader, `w4b3.m40_of`. It equals W4b-2i's `m40_of` (without a reference archive),
+except one rule: a sub-model state without the three counters is absent. The reconciliation is unchanged, so a booked M40 row for an
+absent state is still a failure ("present"). `w4b2i.py` is not changed. The child's record uses the new reader for every run outside the
+FO window (the FO window keeps W4b-2i's `_finish`, unchanged). The new tests are T11a–c (§6).
+
+**Attempt 2.** A new B at the repair commit, then the whole of stage A from A0a, in a fresh archive `~/parflow-runs/w4b3_a2/` (`--out`).
+Every registered reading (SA, the allowance, the proceed table, the predictions) uses attempt 2's records only. Attempt 1's records stay
+as written, and the record reports them. Attempt 1's native time (A0a 1,410 s, A0b 1,386 s, A4 2,605 s, A2 1,448 s with its control; about
+1.9 h) is reported and is not counted in attempt 2's allowance. The commits between attempt 1's B and SA (this section, the tests and the
+repair) follow from this deviation. Attempt 2's B binds them.
+
+**Attempt 1's A2 archive, read after the crash** (read only, before attempt 2, with the repaired reader in a scratch process; not a
+registered reading): the coupled run ended at t = 0.184016 d, short of the V4 window's 0.9 d, after three flagged chunks in a row (50–52,
+the stop rule of §11-8; chunk 44 is also flagged). On this archive S1 and S2 fail. The network closure (8.3e-17 m³), C_sub, M47's books,
+M49's audit, the drywell's books (largest residual 8.7e-17 m³) and the exchange gap (3.1e-14) pass. The coupled wall is 25.6 s per chunk.
+Attempt 2 reruns A2 from the same inputs. Its reading is the registered one; this reading is reported beside it.
