@@ -1434,3 +1434,92 @@ def test_T10x_the_reported_gap_per_window_and_the_FO_fixed_meter_label():
     assert ev["reported"]["sink_against_infiltration"] == "the M2 meter's record (§12-3)"
     ev2 = b.run_evidence(os.path.expanduser("~/parflow-runs/w4b2c/K_rc"), "rc_loam_dry", None)
     assert ev2["reported"]["sink_against_infiltration"] == "not available (FO-fixed meter)"
+
+
+# ==== T11 (§14-1): the M40 checkpoint reader on an RC archive -- the drywell's PlanarStack saves no step counters ===========================
+_M40_NAMES = (["march:" + f for f in ("role", "n_acc", "n_fail", "n_trunc", "n_cap", "n_cap_att", "h_min", "h_max", "h_sum", "dt_in", "dt_out",
+                                      "cap", "n_sub")]
+              + ["other:" + f"{r_}_{q_}" for r_ in ("contact", "flux", "replay", "prepass", "diagnostic") for q_ in ("n_acc", "n_fail")])
+
+
+def _rc_m40_arch(d_, book_drywell=False, drywell_counters=False):
+    """An RC-shaped M40 archive: segment 0 a RadialRichards (its counters in every checkpoint, both models), segment 1 the drywell's PlanarStack
+    (wet only, no counters unless `drywell_counters`); two chunks, three checkpoints; M40 books segment 0 consistently and segment 1 not at all
+    (unless `book_drywell`: a row for it in chunk 0's wet model)."""
+    t = np.array([0.0, 0.1, 0.2])
+    steps, fails, dts = [0, 5, 9], [0, 1, 1], [0.01, 0.02, 0.03]
+    (d_ / "checkpoints").mkdir(parents=True)
+    for c_ in range(3):
+        rr = dict(psi=np.zeros(3), I_wall=0.0, I_far=0.0, t=float(t[c_]), max_ledger_error=0.0, n_steps=steps[c_], n_fail=fails[c_], dt=dts[c_])
+        ps = dict(idx=np.arange(2), psi=np.zeros((2, 3)), I_wall=np.zeros(2), I_far=np.zeros(2), I_src=np.zeros(2), carry=np.full(2, 1e-4),
+                  max_ledger_error=np.zeros(2))
+        if drywell_counters:
+            ps.update(n_steps=0, n_fail=0, dt=1e-4)
+        ck = dict(t=float(t[c_]), subs={0: dict(rr), 1: ps}, dry={0: dict(rr)})
+        np.savez(str(d_ / "checkpoints" / f"c{c_ + 1:04d}.npz"), ck=np.array(ck, dtype=object))
+    F = {nm.split(":", 1)[1]: i for i, nm in enumerate(_M40_NAMES) if nm.startswith("march:")}
+    B = np.full((2, 2, 2, len(F)), np.nan)
+    for k_ in range(2):
+        for mi in range(2):
+            row = B[k_, 0, mi]
+            row[:] = 0.0
+            row[F["role"]] = 0.0
+            row[F["n_acc"]], row[F["n_fail"]] = steps[k_ + 1] - steps[k_], fails[k_ + 1] - fails[k_]
+            row[F["dt_out"]], row[F["h_sum"]] = dts[k_ + 1], t[k_ + 1] - t[k_]
+            row[F["h_min"]], row[F["h_max"]] = 1e-5, 1e-3
+    if book_drywell:
+        B[0, 1, 0] = B[0, 0, 0]
+    P = np.full_like(B, np.nan)
+    O = np.zeros((2, len(_M40_NAMES) - len(F)))
+    np.savez(str(d_ / "coupled.npz"), times=t, m40_booked=B, m40_proposal=P, m40_other=O, m40_names=np.array(_M40_NAMES),
+             rows=json.dumps([dict(t0=float(t[k_]), dt=float(t[k_ + 1] - t[k_])) for k_ in range(2)]))
+    json.dump(dict(sids=[0, 1], records=[]), open(str(d_ / "iterates.json"), "w"))
+    return str(d_)
+
+
+def test_T11a_the_M40_reader_treats_a_counterless_state_as_absent(tmp_path):
+    """§14-1: W4b-2i's reader raises on the drywell's counter-less PlanarStack state (attempt 1's crash); W4b-3's reader treats it as absent and
+    reconciles the rest; its summary is W4b-2i's."""
+    b = _b3()
+    wd = _rc_m40_arch(tmp_path / "rc")
+    with pytest.raises(KeyError, match="n_steps"):
+        b.i_.m40_of(wd)
+    got = b.m40_of(wd)
+    assert got["present"] is True and got["reconcile"]["pass_"] is True and got["reconcile"]["checked"] == 4 and got["reconcile"]["bad"] == []
+    z_ = np.load(os.path.join(wd, "coupled.npz"), allow_pickle=True)
+    assert got["summary"] == b.i_.m40_summary(z_["m40_booked"], z_["m40_proposal"], z_["m40_other"], list(z_["m40_names"]))
+
+
+def test_T11b_a_booked_row_for_an_absent_state_still_fails_and_full_counters_equal_W4b_2i(tmp_path):
+    """§14-1: the reconciliation is unchanged -- a booked M40 row for the counter-less state is 'present' (a failure); where every state has its
+    counters, W4b-3's reader equals W4b-2i's exactly."""
+    b = _b3()
+    got = b.m40_of(_rc_m40_arch(tmp_path / "booked", book_drywell=True))
+    assert got["reconcile"]["pass_"] is False and [0, 1, "wet", "present"] in [x[:4] for x in got["reconcile"]["bad"]]
+    wd = _rc_m40_arch(tmp_path / "full", drywell_counters=True)
+    assert b.m40_of(wd) == b.i_.m40_of(wd)
+    _need_archive(os.path.join(b.G2_DIR, "coupled.npz"))
+    assert b.m40_of(b.G2_DIR) == b.i_.m40_of(b.G2_DIR)                  # G2 (FO): every state has its counters
+
+
+def test_T11c_the_childs_record_on_an_RC_arm_with_a_drywell(drv, monkeypatch):
+    """§14-1: stage_child's finish on an RC arm (A2) whose archive holds the drywell's counter-less state: the record is written, with M40
+    present and reconciled (attempt 1 crashed here)."""
+    b, out, calls = drv
+    for a_ in ("A0a", "A0b", "A4"):
+        _put(out, f"W4b3_{a_}", dict(outcome="ran"))
+
+    def fake_pair(out_, name_, *a, **kw):
+        import pathlib
+        _rc_m40_arch(pathlib.Path(out_) / name_)
+        return dict(coupled=dict(t_end_coupler=0.2, t_end_host=0.2, stopped=None), control=dict(schedule_identity=True))
+    monkeypatch.setattr(b.w, "pair", fake_pair)
+    monkeypatch.setattr(b.n2, "native_totals", lambda wd: dict(runs=0))
+    monkeypatch.setattr(b.v, "rungs", lambda wd, f: dict(pass_=True))
+    monkeypatch.setattr(b.v, "_native_failures", lambda wd: [])
+    monkeypatch.setattr(b.v, "accepted_steps", lambda rows: dict(chunks=len(rows)))
+    monkeypatch.setattr(b.u, "m43_check_u", lambda zz, subs: dict(pass_=True))
+    b.stage_child(out, "A2", log=quiet)
+    X = json.load(open(os.path.join(out, "W4b3_A2.json")))
+    assert X["outcome"] == "ran" and X["chunks"] == 2 and X["error"] is None
+    assert X["M40"]["present"] is True and X["M40"]["reconcile"]["pass_"] is True and X["M40"]["reconcile"]["checked"] == 4
