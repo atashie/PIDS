@@ -726,3 +726,34 @@ Attempt 2 reruns A2 from the same inputs. Its reading is the registered one; thi
 **The repair's build readings** (2026-12-01, before attempt 2's B): T11a–c failed before the code (T11c with attempt 1's `KeyError`) and
 pass after it. The whole of `test_w4b3.py` passes (164 tests). On attempt 1's archives, the new reader reconciles A2 (2,120 checks, none
 bad) and A4 (7,182 checks, none bad), and on A4 it equals the M40 that attempt 1's record holds from W4b-2i's reader.
+
+### 14-2 Attempt 2's SA, E and S: three reader defects, a post hoc reading (2026-12-01; Arik's call "Post hoc repair")
+
+**What happened.** Attempt 2 (`~/parflow-runs/w4b3_a2/`, B passed at `3714ae6`) ran every stage A record on AC, and SA wrote its reading:
+A0 fails, V8 and V4 are "not run (screen)", P1 miss, P2 hit, P3 miss, P4 miss, P5 unscored, P6 hit. Then E crashed while it saved its
+record, and S refused because E had not run. B2 refused as designed, because no rung proceeds.
+
+**The three defects (mine).**
+1. **A0a's natives and logs.** `v._id_natives` and `u._id_logs` take the deck names from `w4b2n._DECK`, which has no piece label. M49's decks
+   are named with one (`c0000p0a0`, `c0000r1p0a0`, `c0076r3p1a0d2`). So both parts found 0 decks on both sides and failed on the empty set.
+2. **A0a's meter.** W4b-2g's `meter_identity_g` removes `no_solve` from the new record only. Its reference then was D80's record, which has no
+   such field. G2's record has the field, so the comparison reported `no_solve` unequal. The two values are equal: `{n: 0, all_ok: true, uses: []}`.
+3. **E's record.** It stores `w2.V4_REF_R` and `w2.V4_REF_R_CTL`, whose keys are tuples (`('clay', 'dry')`). JSON cannot write them, so E
+   fails on every path. No file was written.
+
+A read-only check before this deviation (corrected readers in a scratch process; not a registered reading): A0a equals G2 on all seven parts,
+with 639 decks and 639 step tables compared and the meter equal.
+
+**The registered readings stand.** SA stays as written: A0 "fail" and P1 "miss". The registered E and S are recorded as "crashed, not
+written". Neither is re-run.
+
+**The post hoc reading (tests first, T12).**
+- **The repairs, in `w4b3.py` only:** deck names with the piece label (`a0a_natives`, `a0a_logs`); `no_solve` checked as zero-use on the new
+  record (W4b-2g §11-3) and on the reference when it has the field, then exempt on both sides (`a0a_meter`); every record key written as
+  a string (`_skeys`). The registered code paths do not change.
+- **PH, the post hoc binding (no model run):** the package tests and the cases suite; the source closure hashed before and after them; a new
+  manifest, clean in git; and the source compared with B's manifest. Only three files can differ from B: the driver, `test_w4b3.py` and
+  this prereg. The network suite is not run again, because its sources must be unchanged from B (their hashes), and B's suite result
+  applies to them.
+- **SA2, E2, S2:** SA's, E's and S's code with the repairs, bound to PH's manifest and head, and written once beside the registered records
+  (`W4b3_SA2`, `W4b3_E2`, `W4b3_S2`). SA2 reads the same stage A records as SA.
