@@ -316,14 +316,19 @@ def expected_parts(case):
     return names
 
 
-def c_sub(Z, expected):
+def c_sub(Z, expected, n_chunks=None):
     """§11-4: C_sub (closure.py) once per run over the complete part inventory -- the archived part names equal the constructed ones, in order;
-    E = sum |e| <= 1e-6 m^3 + 1e-8 G; a missing or nonfinite term fails."""
+    E = sum |e| <= 1e-6 m^3 + 1e-8 G; a missing or nonfinite term fails. `n_chunks` (landed review, finding 5): every part array holds the
+    run's n_chunks + 1 rows and one column per part."""
     import numpy as np
     from pids_network.exchange.closure import closure_meter
     names = [str(x) for x in np.asarray(Z.get("part_names", []), dtype=object)]
     if names != list(expected):
         return dict(pass_=False, why=f"{len(names)} archived parts against {len(expected)} constructed (or not in order)")
+    if n_chunks is not None:
+        shp = {k_: tuple(np.shape(Z[k_])) if k_ in Z else None for k_ in ("part_dS", "part_Q", "part_F", "part_src")}
+        if any(x != (int(n_chunks) + 1, len(names)) for x in shp.values()):
+            return dict(pass_=False, why=f"the part arrays do not cover the run's {n_chunks} chunks: {shp}")
     try:
         m_ = closure_meter(*(np.asarray(Z[k_], float)[1:] for k_ in ("part_dS", "part_Q", "part_F")), src=np.asarray(Z["part_src"], float)[1:])
     except (KeyError, ValueError) as err:
@@ -612,27 +617,35 @@ def _deck_names_p(d_):
     return sorted(f[:-len(".out.pftcl")] for f in os.listdir(d_) if _DECK_P.match(f))
 
 
-def a0a_natives(dn, dr):
+def a0a_natives(dn, dr, n_expected=None, n_failed=0):
     """§14-2 (1): W4b-2v's `_id_natives` on the deck names with M49's piece label -- the same set of decks, each deck and press.00001 byte-equal
-    (a missing press on one side only fails); an empty set does not pass."""
+    (a missing press on one side only fails); an empty set does not pass. Landed review, finding 3: with `n_expected` (the runs' recorded
+    native count) the set must hold exactly that many decks, and a press missing on both sides counts against the recorded failures."""
     nr, nn = _deck_names_p(dr), _deck_names_p(dn)
-    bad = []
+    bad, none = [], []
     for nm in sorted(set(nr) & set(nn)):
         for suf in (".out.pftcl", ".out.press.00001.pfb"):
             pa, pb = os.path.join(dn, nm + suf), os.path.join(dr, nm + suf)
             ea, eb = os.path.exists(pa), os.path.exists(pb)
             if ea != eb or (ea and open(pa, "rb").read() != open(pb, "rb").read()):
                 bad.append(nm + suf)
-    return dict(pass_=bool(nr and nr == nn and not bad), compared=len(nr), only_ref=sorted(set(nr) - set(nn))[:20], only_new=sorted(set(nn) - set(nr))[:20],
-                unequal=bad[:20], n_unequal=len(bad))
+            elif not ea:
+                none.append(nm + suf)
+    inv = n_expected is None or len(nr) == int(n_expected)
+    return dict(pass_=bool(nr and nr == nn and not bad and inv and len(none) <= int(n_failed)), compared=len(nr), n_expected=n_expected,
+                only_ref=sorted(set(nr) - set(nn))[:20], only_new=sorted(set(nn) - set(nr))[:20], unequal=bad[:20], n_unequal=len(bad),
+                absent_both=none[:20], n_absent_both=len(none), n_failed=n_failed)
 
 
-def a0a_logs(dn, dr):
-    """§14-2 (1): W4b-2u's `_id_logs` on the deck names with M49's piece label -- every native run's printed step table equal."""
+def a0a_logs(dn, dr, n_expected=None):
+    """§14-2 (1): W4b-2u's `_id_logs` on the deck names with M49's piece label -- every native run's printed step table equal. Finding 3: with
+    `n_expected`, exactly that many runs."""
     names = _deck_names_p(dr)
     bad = [nm for nm in names if pf_logs.step_table(os.path.join(dn, f"{nm}.out.log")) != pf_logs.step_table(os.path.join(dr, f"{nm}.out.log"))
            or not pf_logs.step_table(os.path.join(dr, f"{nm}.out.log"))[0]]
-    return dict(pass_=bool(names and names == _deck_names_p(dn) and not bad), compared=len(names), unequal=bad[:20], n_unequal=len(bad))
+    inv = n_expected is None or len(names) == int(n_expected)
+    return dict(pass_=bool(names and names == _deck_names_p(dn) and not bad and inv), compared=len(names), n_expected=n_expected, unequal=bad[:20],
+                n_unequal=len(bad))
 
 
 def _zero_use(ns):
@@ -654,12 +667,12 @@ def a0a_meter(Mn, Mr, npz_n, npz_r):
     return dict(r_, no_solve=dict(new=(Mn or {}).get("no_solve"), ref=(Mr or {}).get("no_solve")))
 
 
-def a0a_identity(dn, dr, Mn, Mr, npz_n, npz_r, repaired=False):
+def a0a_identity(dn, dr, Mn, Mr, npz_n, npz_r, repaired=False, n_expected=None, n_failed=0):
     """§11-2, §12-1: A0a against G2 on the frozen schema -- the iterates, coupled.npz, the checkpoints, every native deck and press output, every
     step table, the stream, and the M2 meter (W4b-2g §11-3's normalization). A part that raises is unread (the identity fails). `repaired`
     (§14-2, the post hoc reading only): the natives, the logs and the meter by the repaired readers."""
-    nat = (lambda: a0a_natives(dn, dr)) if repaired else (lambda: v._id_natives(dn, dr))
-    lgs = (lambda: a0a_logs(dn, dr)) if repaired else (lambda: u._id_logs(dn, dr))
+    nat = (lambda: a0a_natives(dn, dr, n_expected=n_expected, n_failed=n_failed)) if repaired else (lambda: v._id_natives(dn, dr))
+    lgs = (lambda: a0a_logs(dn, dr, n_expected=n_expected)) if repaired else (lambda: u._id_logs(dn, dr))
     mtr = (lambda: a0a_meter(Mn, Mr, npz_n, npz_r)) if repaired else (lambda: g.meter_identity_g(Mn, Mr, npz_n, npz_r))
     parts = {}
     for nm, fn in (("records", lambda: a0a_records(dn, dr)), ("series", lambda: a0a_series(dn, dr)),
@@ -791,6 +804,13 @@ def piece_meter_link(recs, piece_rows, pieces_npz, R, tol=1e-12):
     why, worst, by_chunk, nrow = [], 0.0, {}, None
     if z_ is None:
         return dict(pass_=False, why=["no piece meter"])
+    want = sorted((c_, p_) for c_, rec in enumerate(recs or []) for p_ in range(len((rec or {}).get("pieces") or [])))   # finding 5
+    got = [(int(x["chunk"]), int(x["piece"])) for x in piece_rows]
+    if not want or sorted(got) != want or len(set(got)) != len(got):
+        why.append(f"the piece rows ({len(got)}, {len(set(got))} unique) are not the M49 records' {len(want)} (chunk, piece) pairs")
+    nkey = sum(1 for kk in z_.files if kk.endswith("_cls_src_R"))
+    if nkey != len(want):
+        why.append(f"the piece meter holds {nkey} pieces against {len(want)}")
     for q_, x in enumerate(piece_rows):
         c_, p_ = int(x["chunk"]), int(x["piece"])
         key = f"c{q_:04d}_cls_src_R"
@@ -1263,6 +1283,37 @@ def early_flag(times, fb_flag, t_fill):
     return bool(any(f_[k_ + 1] and t[k_] < float(t_fill) - 1e-12 for k_ in range(min(t.size - 1, f_.size - 1))))
 
 
+def stream_flags(wd):
+    """Landed review, finding 1: the committed chunks of a run's stream (iterates.jsonl, `chunk_commit` events, their top-level `flagged`) --
+    the reading for a run that ended without coupled.npz; None when there is no stream (unknown, not 'no flag')."""
+    p_ = os.path.join(wd, "iterates.jsonl")
+    if not os.path.exists(p_):
+        return None
+    com = {}
+    for line in open(p_):
+        try:
+            r_ = json.loads(line)
+        except ValueError:
+            continue
+        if r_.get("event") == "chunk_commit":
+            com[int(r_["k"])] = r_
+    ks = sorted(com)
+    return dict(read=True, chunks=len(ks), flagged=[k_ for k_ in ks if com[k_].get("flagged") is True],
+                starts={k_: float(com[k_]["t"]) for k_ in ks}, t_end=(float(com[ks[-1]]["t_end"]) if ks else None))
+
+
+def early_flag_of(wd, t_fill):
+    """§12-6 with finding 1: coupled.npz's flags when the run has it, else the committed stream's; None when neither can be read."""
+    p_ = os.path.join(wd, "coupled.npz")
+    if os.path.exists(p_):
+        zz = np.load(p_, allow_pickle=True)
+        return early_flag(zz["times"], zz["fb_flag"], t_fill)
+    sf = stream_flags(wd)
+    if sf is None:
+        return None
+    return bool(any(sf["starts"][k_] < float(t_fill) - 1e-12 for k_ in sf["flagged"]))
+
+
 # ---- §3.3, §11-3, §11-4, §11-5 (T10b): the evidence from a run's archive -----------------------------------------------------------------
 EVENTS = dict(V8=(("storm 1", 0.0, 0.3), ("gap", 0.3, 0.5), ("storm 2", 0.5, 0.8), ("recession", 0.8, 1.1)),
               V4=(("storm", 0.0, w.STORM), ("recession", w.STORM, w.T_END)), A0=(("storm", 0.0, c2.T_A), ("recession", c2.T_A, k.T_B)))
@@ -1298,7 +1349,11 @@ def run_evidence(wd, case, rec, ctl_dir=None):
                 error=(rec or {}).get("error"))
     zp = os.path.join(wd, "coupled.npz")
     if not os.path.exists(zp):
-        return dict(base, reached=None, why="no coupled.npz")
+        sf = stream_flags(wd)                                      # landed review, finding 1: the committed stream's flags
+        if sf is None:
+            return dict(base, reached=None, why="no coupled.npz")
+        return dict(base, reached=None, why="no coupled.npz", chunks=sf["chunks"], n_flagged=len(sf["flagged"]), flagged=sf["flagged"],
+                    flags_from="stream")
     z_ = np.load(zp, allow_pickle=True)
     t = np.asarray(z_["times"], float)
     L = json.loads(str(z_["coupler_ledger"]))
@@ -1333,27 +1388,34 @@ def run_evidence(wd, case, rec, ctl_dir=None):
     ex_rate = np.asarray(z_["exchange_rate"], float)
     args = (t, z_["V_seg"], z_["network_inflow"], (ex_rate.sum(axis=1) if ex_rate.ndim == 2 else ex_rate), z_["outlet_vol"], z_["return_seg"])
     budgets = {}
+    cover = lambda a_, b_: bool(t[0] <= a_ + 1e-9 and t[-1] >= b_ - 1e-9)   # noqa: E731 -- finding 7: the run covers the window
     for nm, a_, b_ in EVENTS.get(rung, ()):
+        if not cover(a_, b_):
+            budgets[nm] = dict(read=False, why="the run does not cover the window", covered=[float(t[0]), float(min(t[-1], b_))])
+            continue
         try:
             budgets[nm] = w2.gap_budget(*args, a_, b_)
         except (ValueError, IndexError) as err:
             budgets[nm] = dict(error=repr(err))
     Vs = np.asarray(z_["V_seg"], float)
     gp = np.asarray(z_["exchange_gap"], float)
-    gap_w = {}
+    gap_w, gap_c = {}, {}
     for a_, b_ in wins:                                            # §11-4: the gap per decision window [m^3] (row k + 1 = chunk k)
         sel = [k_ for k_ in range(t.size - 1) if t[k_] >= a_ - 1e-9 and t[k_ + 1] <= b_ + 1e-9]
-        gap_w[_wkey(a_, b_)] = float(gp[[k_ + 1 for k_ in sel]].sum()) if sel else None
+        gap_c[_wkey(a_, b_)] = [float(max(t[0], a_)), float(min(t[-1], b_))]
+        gap_w[_wkey(a_, b_)] = float(gp[[k_ + 1 for k_ in sel]].sum()) if (sel and cover(a_, b_)) else None   # finding 7: unreached = unread
     return dict(base, reached=float(t[-1]), chunks=int(t.size - 1), n_flagged=int(fb[1:].sum()), flagged=[int(k_) for k_ in np.flatnonzero(fb[1:])],
                 iters_mean=cpl.get("feedback_iters_mean"), iters_max=cpl.get("feedback_iters_max"), host_restores=cpl.get("feedback_host_restores"),
-                books=books_windows(rows, wins, tol), network_closure_m3=float(tm.network_closure(z_, L)), c_sub=c_sub(z_, expected_parts(case)),
+                books=books_windows(rows, wins, tol), network_closure_m3=float(tm.network_closure(z_, L)), c_sub=c_sub(z_, expected_parts(case), n_chunks=int(t.size - 1)),
                 m26=dict(pass_=bool(gm["pass_"] and m26_run), as_built=gm, as_run=dict(V_max_total_m3=cpl.get("V_max_total_m3"), want=want_V, ok=bool(m26_run))),
                 control=control, m47=d.m47_books(z_, L), m49=dict(pass_=bool(pc["pass_"] and lk["pass_"]), piece_checks=pc, link=lk), drywell=dry,
                 gap=gap_gate(L.get("exchange_gap_after"), L.get("exchange")),
                 reported=dict(pond_peak_m=cpl.get("pond_peak_m"), pond_peak_over_0p065=(float(cpl["pond_peak_m"]) / 0.065 if _finite_num(cpl.get("pond_peak_m")) else None),
                               rejected=L.get("rejected"), trips_accepted=L.get("trips_accepted"), far_over_wall=cpl.get("far_over_wall"),
                               exchange_wet_m3=L.get("exchange_wet"), exchange_dry_m3=L.get("exchange_dry"), event_budgets=budgets,
-                              gap_by_window_m3=gap_w, gap_after_over_exchange=cpl.get("exchange_gap_after_over_exchange"),
+                              gap_by_window_m3=gap_w, gap_by_window_covered=gap_c,
+                              event_budget_terms="network terms only (dV, inflow, exchange, outlet, return, closure)",
+                              gap_after_over_exchange=cpl.get("exchange_gap_after_over_exchange"),
                               sink_against_infiltration=("the M2 meter's record (§12-3)" if sp["kind"] == "rc_fo" else "not available (FO-fixed meter)"),
                               V_drywell_peak_m3=(float(Vs[:, -1].max()) if sp["kind"] == "rc" else None),
                               V_drywell_end_m3=(float(Vs[-1, -1]) if sp["kind"] == "rc" else None), wall_s=(rec or {}).get("wall_s")))
@@ -1622,31 +1684,84 @@ def _scalars(x):
     return {k_: y_ for k_, y_ in (x or {}).items() if not isinstance(y_, (list, dict))}
 
 
+MODEL_FAILURES = ("dt collapse", "step collapse", "stalled on every ladder rung")   # finding 6: the sub-models' and the host's own failures
+NATIVE_FAILURES = ("Time step failed", "Time increment is too small", "solver has failed")   # ParFlow's printed solver failures
+
+
+def classify_failure(err, wd):
+    """Landed review, finding 6 (§13-3 item 7 narrowed): 'infeasible' only for an evidenced model failure -- a RuntimeError with a sub-model or
+    host failure message, or pftools' integer abort (SystemExit) with a ParFlow solver failure line in the last chunk's native output; any other
+    exception is a 'crash'."""
+    if isinstance(err, RuntimeError):
+        hit = [m_ for m_ in MODEL_FAILURES if m_ in str(err)]
+        return dict(kind=("infeasible" if hit else "crash"), evidence=hit, message=str(err)[:200])
+    if isinstance(err, SystemExit):
+        if not isinstance(err.code, int) or err.code == 0:
+            return dict(kind="crash", why="not an integer abort code", message=str(err)[:200])
+        outs = [f for f in os.listdir(wd) if re.match(r"^c\d{4}.*\.out\.txt$", f)] if os.path.isdir(wd) else []
+        if not outs:
+            return dict(kind="crash", why="no native output")
+        last = max(int(f[1:5]) for f in outs)
+        lines = []
+        for f in sorted(x for x in outs if int(x[1:5]) == last):
+            for ln in open(os.path.join(wd, f), errors="replace"):
+                if any(m_ in ln for m_ in NATIVE_FAILURES):
+                    lines.append(f"{f}: {ln.strip()}"[:200])
+        return dict(kind=("infeasible" if lines else "crash"), chunk=last, evidence=lines[:5])
+    return dict(kind="crash", message=repr(err)[:200])
+
+
 M40_COUNTERS = ("n_steps", "n_fail", "dt")                          # §14-1: the step counters a RadialRichards state carries
+
+
+PLANAR_KEYS = ("idx", "psi", "I_wall", "I_far", "I_src", "carry")   # finding 4: a PlanarStack state (`planar_stack.py:70-73`)
 
 
 def _ck_counters(wd):
     """§14-1: W4b-2i's `_ck_states`, except that a sub-model state without the step counters is absent -- the RC drywell's cylindrical
-    PlanarStack (`coupler.py:560-581`) saves none (`planar_stack.py:70-73`). `m40_reconcile` then requires that M40 books no row for it."""
+    PlanarStack (`coupler.py:560-581`) saves none (`planar_stack.py:70-73`). Landed review, finding 4: returns the states and a census --
+    `uninstrumented` (a PlanarStack state without counters) and `malformed` (a partial counter set, a non-dict, any other counter-less state)."""
     import w4b1dd_diag as dd
-    got = []
+    got, un, bad = [], set(), []
     for f in v._ck_names(wd):
         ck = dd.load_ck(os.path.join(wd, "checkpoints", f))
-        got.append({part: {sid: dict(n_steps=x["n_steps"], n_fail=x["n_fail"], dt=x["dt"]) for sid, x in (ck.get(part) or {}).items()
-                           if isinstance(x, dict) and set(M40_COUNTERS) <= set(x)} for part in ("subs", "dry")})
-    return got
+        st = {}
+        for part in ("subs", "dry"):
+            st[part] = {}
+            for sid, x in (ck.get(part) or {}).items():
+                keys = set(x) if isinstance(x, dict) else set()
+                if isinstance(x, dict) and set(M40_COUNTERS) <= keys:
+                    st[part][sid] = dict(n_steps=x["n_steps"], n_fail=x["n_fail"], dt=x["dt"])
+                elif isinstance(x, dict) and set(PLANAR_KEYS) <= keys and not keys & set(M40_COUNTERS):
+                    un.add(int(sid))
+                else:
+                    bad.append(f"{f}:{part}:{sid}")
+        got.append(st)
+    return got, dict(uninstrumented=sorted(un), malformed=bad[:20], n_malformed=len(bad))
 
 
 def m40_of(wd):
     """§14-1: W4b-2i's `m40_of` without a reference archive, with `_ck_counters` as its checkpoint reader; the summary and the reconciliation
-    are W4b-2i's (T11a-c)."""
+    are W4b-2i's (T11a-c). Finding 4: an uninstrumented state is admitted only for a drywell segment (the archive's `dw:<sid>:` parts) whose
+    whole M40 row (booked and proposal, every field, both models) is NaN; a malformed state fails. `pass_` = the reconciliation and these."""
     zz = np.load(os.path.join(wd, "coupled.npz"), allow_pickle=True)
     if not set(i_.M40_KEYS) <= set(zz.files):
         return dict(present=False)
     names = list(zz["m40_names"])
-    return dict(present=True, summary=i_.m40_summary(zz["m40_booked"], zz["m40_proposal"], zz["m40_other"], names),
-                reconcile=i_.m40_reconcile(zz["m40_booked"], names, n2._records(wd)["sids"], _ck_counters(wd),
-                                           list(np.diff(np.asarray(zz["times"], float)))))
+    sids = list(n2._records(wd)["sids"])
+    states, cen = _ck_counters(wd)
+    B, P = np.asarray(zz["m40_booked"], float), np.asarray(zz["m40_proposal"], float)
+    rec = i_.m40_reconcile(zz["m40_booked"], names, sids, states, list(np.diff(np.asarray(zz["times"], float))))
+    dws = ({int(str(x).split(":")[1]) for x in zz["part_names"] if str(x).startswith("dw:")} if "part_names" in zz.files else set())
+    why = [f"malformed sub-model states: {cen['malformed']}"] if cen["malformed"] else []
+    if set(cen["uninstrumented"]) - dws:
+        why.append(f"counter-less states outside the drywells: {sorted(set(cen['uninstrumented']) - dws)}")
+    for sid in cen["uninstrumented"]:
+        j = sids.index(sid) if sid in sids else None
+        if j is None or np.isfinite(B[:, j]).any() or np.isfinite(P[:, j]).any():
+            why.append(f"segment {sid}: an uninstrumented state with a booked or proposed M40 entry")
+    return dict(present=True, pass_=bool(rec["pass_"] and not why), summary=i_.m40_summary(zz["m40_booked"], zz["m40_proposal"], zz["m40_other"], names),
+                reconcile=rec, uninstrumented=cen["uninstrumented"], census_why=why)
 
 
 def stage_child(out, name, deviation=None, log=print):
@@ -1682,6 +1797,12 @@ def stage_child(out, name, deviation=None, log=print):
             cpl, _res, _host = w.run_coupled(cs["cfg"], cs["kind"], cs["S_eff"], w.fresh(wd), log=log, ic=cs["ic"], **kw)
         rec["infeasible"] = None
     except (RuntimeError, SystemExit) as err:                      # the model's own failures (W4b-2j): S1 fails, recorded
+        cl = classify_failure(err, wd)                             # finding 6: only an evidenced model failure is 'infeasible'
+        rec["failure_evidence"] = cl
+        if cl["kind"] != "infeasible":
+            rec.update(outcome=f"error: {err!r}", error=repr(err), wall_s=time.perf_counter() - t0, power_end=d.power())
+            _save(out, _key(name), rec)
+            raise
         rec["infeasible"] = f"{type(err).__name__}: {err}"
     except BaseException as err:                                   # noqa: BLE001 -- a stage crash: recorded, then raised
         rec.update(outcome=f"error: {err!r}", error=repr(err), wall_s=time.perf_counter() - t0, power_end=d.power())
@@ -1836,6 +1957,55 @@ def _attempted(X):
     return X is not None and X.get("outcome") != "not attempted (allowance)"
 
 
+class _InputTrace:
+    """Landed review, finding 2: the files a reading opens for reading (builtins.open and io.open, numpy's loads included), as real paths."""
+    def __init__(self):
+        self.seen = set()
+
+    def __enter__(self):
+        import builtins
+        import io
+        self._b, self._io = builtins.open, io.open
+        real, seen = self._b, self.seen
+
+        def op(file, mode="r", *a, **k):
+            if isinstance(file, (str, bytes, os.PathLike)) and not any(c_ in str(mode) for c_ in "wax+"):
+                try:
+                    seen.add(os.path.realpath(os.fsdecode(file)))
+                except (TypeError, ValueError):
+                    pass
+            return real(file, mode, *a, **k)
+        builtins.open = op
+        io.open = op
+        return self.seen
+
+    def __exit__(self, *exc):
+        import builtins
+        import io
+        builtins.open, io.open = self._b, self._io
+        return False
+
+
+def traced_inputs():
+    return _InputTrace()
+
+
+def digests(paths):
+    """Finding 2: sha256 of every traced input file (the binding of a reading to what it read)."""
+    return {p_: z._sha_file(p_) for p_ in sorted(paths) if os.path.isfile(p_)}
+
+
+def _sha_record(out, key):
+    p_ = os.path.join(out, key + ".json")
+    return z._sha_file(p_) if os.path.isfile(p_) else None
+
+
+def _exit_or_refuse(name, me):
+    """Finding 2: a reading is saved only when its exit binding check passes (fail closed)."""
+    if not (me or {}).get("pass_"):
+        raise SystemExit(f"{name}: the exit check failed, nothing saved: {(me or {}).get('why')}")
+
+
 def _screen_of(out, name):
     """A run's screen (S1-S5) and evidence; an FO run's S4 also needs its meter's per-piece link (§12-3). (None, None) when not attempted."""
     X = _load(out, _key(name))
@@ -1850,6 +2020,13 @@ def _screen_of(out, name):
     return screen(ev, rc=(cs["kind"] == "rc")), ev
 
 
+def _native_inventory(Xn, Xr):
+    """Finding 3: the native run count both records hold (n_expected; -1 when they differ, so the identity fails) and their recorded failures."""
+    a_, b_ = (Xn or {}).get("native") or {}, (Xr or {}).get("native") or {}
+    same = a_.get("runs") is not None and a_.get("runs") == b_.get("runs") and a_.get("failures") == b_.get("failures")
+    return dict(n_expected=(int(a_["runs"]) if same else -1), n_failed=(int(a_.get("failures") or 0) if same else 0))
+
+
 def a0a_reading(out, repaired=False):
     """§11-2, §12-1: A0a -- the identity with G2 on the frozen schema (with its meter), the new exports checked independently (the per-piece link
     to the booked capture, the exported cap against the recomputed coarse cap, the meter's per-piece link), the realized controls."""
@@ -1860,7 +2037,8 @@ def a0a_reading(out, repaired=False):
     if not os.path.exists(os.path.join(wd, "coupled.npz")):
         return dict(pass_=False, state="not read", outcome=X.get("outcome"))
     ident = a0a_identity(wd, G2_DIR, _load(out, _key("M2_A0a")), json.load(open(os.path.join(g.OUT, "W4b2g_M2_G2.json"))),
-                         os.path.join(out, "M2_A0a_meter.npz"), os.path.join(g.OUT, "M2_G2_meter.npz"), repaired=repaired)
+                         os.path.join(out, "M2_A0a_meter.npz"), os.path.join(g.OUT, "M2_G2_meter.npz"), repaired=repaired,
+                         **(_native_inventory(X, json.load(open(os.path.join(g.OUT, "W4b2g_G2.json")))) if repaired else {}))
     zz = np.load(os.path.join(wd, "coupled.npz"), allow_pickle=True)
     sp, net, ss, _info = _constructed("FOw")
     area = float(sp["cfg"].dx * sp["cfg"].dy)
@@ -1933,39 +2111,37 @@ def stage_SA(out, log=print, post_hoc=False):
         raise SystemExit(f"SA refuses: missing {missing}")
     mv = require_ph(out, "SA2") if post_hoc else require_manifest(out, "SA")
     t0 = time.perf_counter()
-    A0a, A0b = (a0a_reading(out, repaired=True) if post_hoc else a0a_reading(out)), a0b_full(out, B)
-    screens, evs = {}, {}
-    for a_ in ("A4", "A2", "A3", "A1"):
-        screens[a_], evs[a_] = _screen_of(out, a_)
-    refs = {r_["ref"]: dict(stands=(_load(out, _key(f"AR_{r_['ref']}")) or {}).get("stands"),
-                            complete=bool((_load(out, _key(f"AR_{r_['ref']}")) or {}).get("complete")),
-                            outcome=(_load(out, _key(f"AR_{r_['ref']}")) or {}).get("outcome")) for r_ in AR_REFS}
-    A0 = None if (A0a is None or A0b is None) else dict(pass_=bool(A0a["pass_"] and A0b["pass_"]))
-    table = sa_table(A0, screens, refs)
-    early = {}
-    for a_ in ("A1", "A3"):
-        p_ = os.path.join(out, a_, "coupled.npz")
-        if os.path.exists(p_):
-            zz = np.load(p_, allow_pickle=True)
-            early[a_] = early_flag(zz["times"], zz["fb_flag"], T_FILL[a_])
-    X2 = _load(out, _key("A2")) or {}
-    c2_ = X2.get("coupled") or {}
-    P = dict(P1=score("P1", dict(A0a=(None if A0a is None else ("pass" if A0a["pass_"] else "fail")),
-                                 A0b=(None if A0b is None else ("pass" if A0b["pass_"] else "fail")))),
-             P2=score("P2", dict(A4=(None if screens["A4"] is None else dict(read=True, screen=_screen_ok(screens["A4"]))))),
-             P3=score("P3", dict(A2=(None if screens["A2"] is None else dict(read=True, screen=_screen_ok(screens["A2"]),
-                                                                            wall_per_chunk=(float(c2_["wall_s"]) / float(c2_["chunks"]) if c2_.get("chunks") else None))))),
-             P4=score("P4", {a_: (None if screens[a_] is None else dict(read=True, early_flag=bool(early.get(a_)))) for a_ in ("A1", "A3")}),
-             P5=score("P5", dict(refs=[refs[r_["ref"]] for r_ in AR_REFS if not r_["ref"].startswith("v8")])),
-             P6=score("P6", dict(refs=[refs[r_] for r_ in ("v8_open", "v8_amp")])))
-    slim = {a_: (None if e_ is None else {k_: x for k_, x in e_.items() if k_ not in ("c_sub",)}) for a_, e_ in evs.items()}
-    rec = dict(prereg=PREREG, table=table, A0a=A0a, A0b=A0b, screens=screens, evidence=slim, references=refs, tightened_tuples=tightened_tuples(out),
-               early_flags=early, predictions=P, manifest_check=mv, manifest_end=(_end_check_ph(out) if post_hoc else _end_check(out)),
+    with traced_inputs() as seen:
+        A0a, A0b = (a0a_reading(out, repaired=True) if post_hoc else a0a_reading(out)), a0b_full(out, B)
+        screens, evs = {}, {}
+        for a_ in ("A4", "A2", "A3", "A1"):
+            screens[a_], evs[a_] = _screen_of(out, a_)
+        refs = {r_["ref"]: dict(stands=(_load(out, _key(f"AR_{r_['ref']}")) or {}).get("stands"),
+                                complete=bool((_load(out, _key(f"AR_{r_['ref']}")) or {}).get("complete")),
+                                outcome=(_load(out, _key(f"AR_{r_['ref']}")) or {}).get("outcome")) for r_ in AR_REFS}
+        A0 = None if (A0a is None or A0b is None) else dict(pass_=bool(A0a["pass_"] and A0b["pass_"]))
+        table = sa_table(A0, screens, refs)
+        early = {a_: early_flag_of(os.path.join(out, a_), T_FILL[a_]) for a_ in ("A1", "A3")}   # finding 1: None = unknown
+        X2 = _load(out, _key("A2")) or {}
+        c2_ = X2.get("coupled") or {}
+        P = dict(P1=score("P1", dict(A0a=(None if A0a is None else ("pass" if A0a["pass_"] else "fail")),
+                                     A0b=(None if A0b is None else ("pass" if A0b["pass_"] else "fail")))),
+                 P2=score("P2", dict(A4=(None if screens["A4"] is None else dict(read=True, screen=_screen_ok(screens["A4"]))))),
+                 P3=score("P3", dict(A2=(None if screens["A2"] is None else dict(read=True, screen=_screen_ok(screens["A2"]),
+                                                                                wall_per_chunk=(float(c2_["wall_s"]) / float(c2_["chunks"]) if c2_.get("chunks") else None))))),
+                 P4=score("P4", {a_: (None if screens[a_] is None else dict(read=early.get(a_) is not None, early_flag=early.get(a_))) for a_ in ("A1", "A3")}),
+                 P5=score("P5", dict(refs=[refs[r_["ref"]] for r_ in AR_REFS if not r_["ref"].startswith("v8")])),
+                 P6=score("P6", dict(refs=[refs[r_] for r_ in ("v8_open", "v8_amp")])))
+        slim = {a_: (None if e_ is None else {k_: x for k_, x in e_.items() if k_ not in ("c_sub",)}) for a_, e_ in evs.items()}
+        tt = tightened_tuples(out)
+    me = _end_check_ph(out) if post_hoc else _end_check(out)
+    _exit_or_refuse(ksa, me)
+    rec = dict(prereg=PREREG, table=table, A0a=A0a, A0b=A0b, screens=screens, evidence=slim, references=refs, tightened_tuples=tt,
+               early_flags=early, predictions=P, manifest_check=mv, manifest_end=me, inputs=digests(seen),
                wall_s=time.perf_counter() - t0, units={"*_m3": "m^3", "*_s": "s", "max_over_b": "multiples of each item's budget b"})
     if post_hoc:
         rec["post_hoc"] = dict(deviation="§14-2", registered="W4b3_SA", repairs=["A0a natives and logs: piece-named decks", "A0a meter: no_solve on both sides"])
-        rec = _skeys(rec)
-    _save(out, _key(ksa), rec)
+    _save(out, _key(ksa), _skeys(rec))
     log(f"  {ksa}: A0 {A0}; V8 {table['V8']['outcome']}; V4 {table['V4']['outcome']}; " + "; ".join(f"{k_} {x}" for k_, x in P.items()))
 
 
@@ -2024,37 +2200,37 @@ def stage_E(out, log=print, post_hoc=False):
     b_passed(out)
     mv = require_ph(out, "E2") if post_hoc else require_manifest(out, "E")
     t0 = time.perf_counter()
-    runs4, runs8, reads = {}, {}, {}
-    for rg in prog:
-        for c_ in (V4_CASES if rg == "V4" else V8_CASES):
-            for lv in ("L1", "L2"):
-                nm = _name_of(c_, lv)
-                scr, _ev = _screen_of(out, nm)
-                wd = os.path.join(out, nm)
-                rd = {}
-                if os.path.exists(os.path.join(wd, "coupled.npz")):
-                    try:
-                        rd = v4_run_read(wd, c_) if rg == "V4" else v8_run_read(wd, c_)
-                    except Exception as err:                       # noqa: BLE001 -- recorded: the run is not read
-                        rd = dict(error=repr(err))
-                reads[nm] = rd
-                if rg == "V4":
-                    runs4[(c_, lv)] = dict(screen=scr, books=rd.get("books"), R=rd.get("R"))
-                else:
-                    runs8[(c_, lv)] = dict(screen=scr, books=rd.get("books"), read=rd.get("read"))
-    crit = {}
-    crit.update(v4_criteria(runs4) if "V4" in prog else {k_: dict(outcome=(tab.get("V4") or {}).get("outcome")) for k_ in ("v4_rc_gt_fo", "v4_clay", "v4_loam")})
-    crit.update(v8_criteria(runs8) if "V8" in prog else {k_: dict(outcome=(tab.get("V8") or {}).get("outcome")) for k_ in ("v8_ratio", "v8_s_eq", "v8_gain")})
-    package = "PASS" if all(x.get("outcome") == "pass" for x in crit.values()) else "not PASS"
+    with traced_inputs() as seen:
+        runs4, runs8, reads = {}, {}, {}
+        for rg in prog:
+            for c_ in (V4_CASES if rg == "V4" else V8_CASES):
+                for lv in ("L1", "L2"):
+                    nm = _name_of(c_, lv)
+                    scr, _ev = _screen_of(out, nm)
+                    wd = os.path.join(out, nm)
+                    rd = {}
+                    if os.path.exists(os.path.join(wd, "coupled.npz")):
+                        try:
+                            rd = v4_run_read(wd, c_) if rg == "V4" else v8_run_read(wd, c_)
+                        except Exception as err:                       # noqa: BLE001 -- recorded: the run is not read
+                            rd = dict(error=repr(err))
+                    reads[nm] = rd
+                    if rg == "V4":
+                        runs4[(c_, lv)] = dict(screen=scr, books=rd.get("books"), R=rd.get("R"))
+                    else:
+                        runs8[(c_, lv)] = dict(screen=scr, books=rd.get("books"), read=rd.get("read"))
+        crit = {}
+        crit.update(v4_criteria(runs4) if "V4" in prog else {k_: dict(outcome=(tab.get("V4") or {}).get("outcome")) for k_ in ("v4_rc_gt_fo", "v4_clay", "v4_loam")})
+        crit.update(v8_criteria(runs8) if "V8" in prog else {k_: dict(outcome=(tab.get("V8") or {}).get("outcome")) for k_ in ("v8_ratio", "v8_s_eq", "v8_gain")})
+        package = "PASS" if all(x.get("outcome") == "pass" for x in crit.values()) else "not PASS"
+    me = _end_check_ph(out) if post_hoc else _end_check(out)
+    _exit_or_refuse(ke, me)
+    rec = dict(prereg=PREREG, criteria=crit, package=package, rungs_run=prog, reads=reads,
+               references=dict(V4_RC=w2.V4_REF_R, V4_FO=w2.V4_REF_R_CTL, V8=dict(ratio=1.2225, s_eq=0.9870, gain=0.0166)),
+               bound={ksa: _sha_record(out, _key(ksa))}, inputs=digests(seen), manifest_check=mv, manifest_end=me, wall_s=time.perf_counter() - t0)
     if post_hoc:
-        _save(out, _key(ke), _skeys(dict(prereg=PREREG, criteria=crit, package=package, rungs_run=prog, reads=reads,
-                                         references=dict(V4_RC=w2.V4_REF_R, V4_FO=w2.V4_REF_R_CTL, V8=dict(ratio=1.2225, s_eq=0.9870, gain=0.0166)),
-                                         manifest_check=mv, manifest_end=_end_check_ph(out), wall_s=time.perf_counter() - t0,
-                                         post_hoc=dict(deviation="§14-2", registered="W4b3_E (crashed, not written)", read_from="W4b3_SA2"))))
-    else:
-        _save(out, _key("E"), dict(prereg=PREREG, criteria=crit, package=package, rungs_run=prog, reads=reads,
-                                   references=dict(V4_RC=w2.V4_REF_R, V4_FO=w2.V4_REF_R_CTL, V8=dict(ratio=1.2225, s_eq=0.9870, gain=0.0166)),
-                                   manifest_check=mv, manifest_end=_end_check(out), wall_s=time.perf_counter() - t0))
+        rec["post_hoc"] = dict(deviation="§14-2", registered="W4b3_E (crashed, not written)", read_from="W4b3_SA2")
+    _save(out, _key(ke), _skeys(rec))                             # findings 2, 3 of §14-2: string keys on every path
     log(f"  {ke}: {package}; " + "; ".join(f"{k_} {x.get('outcome')}" for k_, x in crit.items()))
 
 
@@ -2065,12 +2241,19 @@ def stage_S(out, log=print, post_hoc=False):
     E_ = _load(out, _key(ke))
     if E_ is None:
         raise SystemExit(f"{ks} refuses: {ke} has not run")
+    mv = require_ph(out, "S2") if post_hoc else require_manifest(out, "S")      # finding 2: S binds at entry, as E does
+    sha_sa = _sha_record(out, _key(ksa))
+    if ((E_.get("bound") or {}).get(ksa)) != sha_sa:
+        raise SystemExit(f"{ks} refuses: {ksa} differs from the digest {ke} bound ({(E_.get('bound') or {}).get(ksa)} against {sha_sa})")
     SA = _load(out, _key(ksa)) or {}
     P = dict(SA.get("predictions") or {})
     oc = {k_: (x or {}).get("outcome") for k_, x in (E_.get("criteria") or {}).items()}
     P["P7"] = score("P7", dict(v8_ratio=oc.get("v8_ratio"), v8_s_eq=oc.get("v8_s_eq")))
     P["P8"] = score("P8", dict(v4_rc_gt_fo=oc.get("v4_rc_gt_fo"), v4_clay=oc.get("v4_clay"), v4_loam=oc.get("v4_loam")))
-    rec = dict(prereg=PREREG, predictions=P, package=E_.get("package"), criteria=oc, table=SA.get("table"))
+    me = _end_check_ph(out) if post_hoc else _end_check(out)
+    _exit_or_refuse(ks, me)
+    rec = dict(prereg=PREREG, predictions=P, package=E_.get("package"), criteria=oc, table=SA.get("table"),
+               bound={ksa: sha_sa, ke: _sha_record(out, _key(ke))}, manifest_check=mv, manifest_end=me)
     if post_hoc:
         rec["post_hoc"] = dict(deviation="§14-2", registered="W4b3_S (not written: E crashed)", read_from=["W4b3_E2", "W4b3_SA2"])
     _save(out, _key(ks), rec)

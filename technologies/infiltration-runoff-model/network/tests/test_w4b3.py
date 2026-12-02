@@ -1498,9 +1498,11 @@ def test_T11b_a_booked_row_for_an_absent_state_still_fails_and_full_counters_equ
     got = b.m40_of(_rc_m40_arch(tmp_path / "booked", book_drywell=True))
     assert got["reconcile"]["pass_"] is False and [0, 1, "wet", "present"] in [x[:4] for x in got["reconcile"]["bad"]]
     wd = _rc_m40_arch(tmp_path / "full", drywell_counters=True)
-    assert b.m40_of(wd) == b.i_.m40_of(wd)
+    w2i = lambda x: {k_: x[k_] for k_ in ("present", "summary", "reconcile")}         # noqa: E731 -- W4b-2i's keys (landed review 4 adds three)
+    assert w2i(b.m40_of(wd)) == b.i_.m40_of(wd)
     _need_archive(os.path.join(b.G2_DIR, "coupled.npz"))
-    assert b.m40_of(b.G2_DIR) == b.i_.m40_of(b.G2_DIR)                  # G2 (FO): every state has its counters
+    got = b.m40_of(b.G2_DIR)
+    assert w2i(got) == b.i_.m40_of(b.G2_DIR) and got["pass_"] is True and got["uninstrumented"] == []   # G2 (FO): every state has its counters
 
 
 def test_T11c_the_childs_record_on_an_RC_arm_with_a_drywell(drv, monkeypatch):
