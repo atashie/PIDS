@@ -16,7 +16,7 @@ W4b-3's stage B.
 - W4b-2d (M47: its contract refuses `on_limit` "halve", `coupler.py:466`), W4b-2g (G2, M49), W4b-1d-tol and W4b-2k / W4b-2m (the host
   tolerance behind G2r's ×0.001).
 
-**Status:** DRAFT FOR REVIEW when committed. The order: this registration, a Codex prereg review, the amendments, Arik's call, the build
+**Status:** DRAFT FOR REVIEW when committed (`af4d04a`). **Amended 2026-12-02** on Codex's prereg review (§11; "Amend before building"); where §11 and the text above differ, §11 governs. The order: this registration, a Codex prereg review, the amendments, Arik's call, the build
 (tests first), B, stage A, SA, stage B (V8 only, where SA allows), the readings, the record, Codex's landed review, Arik's call.
 
 ## 0. What is known before this registration
@@ -141,3 +141,149 @@ written once; a fresh archive `~/parflow-runs/w4b3b/`; a Codex run awaited by it
 ## 10. Deviations
 
 None.
+
+## 11. Amendments before the build (Codex's prereg review, 2026-12-02)
+
+The review: `validation/sanity/W4b-3b_prereg_critical_review__2026-12-02.md` (untracked; sha256 c88286b1...; "Amend before building").
+Where this section and the text above differ, this section governs.
+
+### 11-0 Disclosure, and a latent host defect
+
+The review rebuilt archived evidence only (G2's 639-deck census: no flag and no incomplete solve, but early dumps and dump retries;
+the eight standing A-R readings; W4b-3-diag's identity comparisons). It ran no G3 code, which does not exist yet.
+
+**The host's `restore` aliases its snapshot** (`parflow_host.py:893`): it binds `removed` and `inflow` to the snapshot's arrays, and the
+next native run overwrites them in place (`:1032-1033`, `:1156-1157`). I checked the archived runs' exposure: every read of
+`host.removed` (`coupler.py:1794-1796`, `:1927`) and of the piece meters follows a run's overwrite, so no archived value was read stale.
+It is a latent defect. The build fixes it first (copies on restore; tests first) and N0 must show the archived G2r results unchanged.
+
+### 11-1 M50's transaction (finding 1)
+
+- **Unchanged until a child commits:** the time, the network volumes, the incoming signed M47 carry and `_m47_carry`, the pending volumes,
+  the exchange and overflow rates, `q_hat` and `q_prev`, the cumulative books and every series' length. A test checks each of them.
+- **Restored at a refinement:** every wet and dry sub-model's state (with its step controller), every drywell's `E`, and the host from
+  an **immutable snapshot**: pressure, saturation, pond, `removed`, `inflow`, `vconv`, `ic`, `dt0`, the clock and the chunk index, all
+  copied on restore. The host's rows, attempts, piece rows and dump near-misses are cut back to the snapshot's lengths; the discarded rows
+  go to `rejected_rows` with the reason "refine".
+- **Set new for each child:** its M47 plan and first delivery (from its own start and length), its interface guess (V_mid and Psi from
+  its start state), its Aitken history, `_m47_iter` = None, and its M49 pieces (the host splits the child's own length).
+- **Booked only for committed children:** M43's paths, M40's marches and every series row. The discarded parent's sub-model marches go
+  to M40's other-work log with the role "refine".
+- **Why "refine" is not "halve":** M47's contract keeps a chunk's length fixed inside its loop; the old halving also skipped the
+  drywell restore and left the remainder to the adaptive rule. In M50 each child is an ordinary chunk with a fixed length, the
+  transaction restores the drywell, and the forced queue runs the remainder.
+
+### 11-2 The scheduler and restarts (finding 2)
+
+- **Indices:** the parent index (the adaptive rule's or the schedule's interval), the committed-chunk index (checkpoints, the host's chunk
+  counter), a unique attempt id, and the depth. With `schedule=`, the cursor moves once per parent, not per commit.
+- **Checkpoints** add the forced queue (each entry's length, depth and parent id), the schedule cursor and the current depth. A checkpoint
+  without them (every W4b-3 and W4b-3-diag checkpoint) restarts with an empty queue, cursor 0 and depth 0. A parent and its first child
+  start from the same state; the checkpoint for that start is written once, and a test shows the two states equal.
+- **Legal parents only:** a prescribed schedule's entries must not straddle a rain switch (checked like the adaptive rule's switches). No
+  adaptive adjustment and no `min_chunk_frac` sliver rule apply inside a forced interval. `q_hat` and `q_prev` update after each committed
+  child; the adaptive rule resumes from them.
+- **Unsplittable:** an attempt is refined only if each child is at least `max(dt_h_min, drain_pieces × the base unit)`; otherwise it is
+  booked flagged.
+- **Child lengths:** integer base units, the first child taking the extra unit, each converted as `round(units × 1e-6, 6)` (W4b-3-diag's
+  `subchunks`), so that the children equal B2's lengths bit for bit (A1: 0.001562 + 0.001561).
+
+### 11-3 N50's comparison contract (finding 3)
+
+For each of A1 15, A2 44 and A3 32, run from the W4b-3 checkpoint under G3 on the archived dt:
+- **The discarded parent:** its eight evaluations equal W4b-3's archived chunk (B0's records) on every scientific field. Then exactly two
+  children follow at depth 1, both converged and unflagged, and the forced queue is empty after the second.
+- **Each child's evaluations** (A1 and A2: 5 + 5; A3: 4 + 4) equal W4b-3-diag's B2 evaluations on every field, with these mappings only:
+  the record's chunk index and attempt id; the host's run names, mapped by (chunk, restore offset, piece, ladder attempt, dump retry); the
+  host's `rejections` counter.
+- **Natives:** each child's complete native inventory (with retries) equals B2's after the run-name map. Each deck's keys are equal after
+  mapping the deck's own name and its initial-pressure file name. The referenced inputs, the pressure outputs and the step tables are
+  equal byte for byte.
+- **States:** the state after child 1 and after child 2 equal B2's checkpoints on the scientific state: the sub-models with their step
+  controllers, the drywells, the carry, `dt0`, the exchange and overflow rates, `q_hat` and `q_prev`. Exempt as bookkeeping: the host's
+  row, attempt and restore counters, its rejected rows and reasons, and `vconv`.
+- **The next proposal:** the adaptive rule's next length from the end state equals the one from B2's end state.
+
+### 11-4 M51, narrowly (findings 4, 6)
+
+- **An explicit host option** (`abort_rung`), off by default, on in G3, and forwarded to the matched controls. With it off, the host is
+  unchanged (N0).
+- **What is caught:** only a `SystemExit` raised by `r.run` for this deck, and only when this deck's own outputs show an eligible solver
+  failure: its KINSOL log records failed solves and its `.out.txt` lacks "Problem solved". A validation exit, a missing output, or any
+  other exit is re-raised. The code and the evidence are recorded.
+- **The caught deck:** its partial outputs stay under its own name; it never becomes an initial condition; its row is not booked. An
+  abort during a dump retry ends that rung (no further retries at it).
+- **Rung 4:** ResidualTol = 100 × `cfg.tol` × the host's tolerance factor (1e-7 under G3); the initial step is the baseline's (the
+  carried step, clamped as rung 0); MaxConvergenceFailures is the baseline's (3); its own dump-retry counter (up to 3); nothing carries
+  into later phases (each phase starts at rung 0).
+- **Exhaustion:** a phase that fails rung 4 raises "stalled on every ladder rung", and the existing failure path rolls back the whole M49
+  chunk. M50 does not refine on a host stall in this package.
+- **Records:** per piece and per attempt (in the piece rows, not only in the aggregate row): the rung, every caught abort with its deck
+  and evidence, and every rung-4 run.
+- **Evidence and its limit:** C1 supports trying 1e-7 on the first failed deck; it does not test the terminal deck or a fallback used
+  only after the other rungs fail. N51 reports what the policy does on A1's chunk 20.
+
+### 11-5 A0a's comparison projection (finding 5)
+
+A0a passes in two steps:
+1. **G3's activity is zero:** the header shows G3's policy (`on_limit` "refine", `max_refine` 2, `abort_rung` on); every chunk has depth
+   0; the forced queue stays empty; there is no "refine" restore, no caught abort and no rung-4 run.
+2. **W4b-3's frozen-schema identity**, with exactly these exemptions added: the header's `feedback.on_limit` and `feedback.max_refine`, the
+   host's `abort_rung` setting, and the new lineage fields when they hold their no-trigger values (depth 0, parent none, disposition
+   "committed"). Everything else is compared exactly, including G2's early dumps and dump retries.
+
+A mock no-trigger test covers both steps.
+
+### 11-6 Lineage, the reader and the accounting (finding 7)
+
+- Each iterate record carries its parent id, depth, a unique attempt id and its disposition ("committed" or "discarded (refine)").
+- The stream reader returns committed attempts as `records` and discarded ones apart as `discarded`. S2, the M47 and M49 audits, the M40
+  reconciliation, the meters and the native counts read committed attempts only.
+- The costs (wall time, native runs, M40 work) include the discarded work and report it apart.
+- Tests: a nested refinement, a child interrupted by a failure, an incomplete stream.
+
+### 11-7 The predictions' scoring (finding 8)
+
+The outcome of a reading is one of: read and passed; read and failed (a model failure inside a run counts here); censored (a deadline or
+the allowance); a crash (infrastructure or binding: the sequence stops); not attempted.
+
+| | prediction | hit | miss | unscored |
+|---|---|---|---|---|
+| P1 | A0a and A0b pass | both read and passed | either read and failed | otherwise |
+| P2 | N50 passes for all three chunks | all three ran and passed | any ran and failed (a child flag, a mismatch or a model failure included) | a chunk could not run (infrastructure) |
+| P3 | A4 and A2 pass S1–S5 | both read and passed | either read and failed | otherwise |
+| P4 | A3 fails S1–S5 | read and failed | read and passed | otherwise |
+| P5 | A1 passes S1–S5 | read and passed | read and failed | otherwise |
+| P6a | V8 proceeds at SA | SA's V8 row "proceeds" | any other V8 row | SA not written |
+| P6b | (if V8 proceeds) at L1 and L2 the ratio passes and S_eq fails | all four outcomes as predicted | any of the four otherwise (chunk-sensitive or numerically unresolved included) | V8 did not proceed, or a criterion is "not readable" |
+| P7 | in each of A1 and A2, at most 10 % of the committed chunks have depth > 0 | both arms complete and ≤ 10 % | either arm complete and > 10 % | otherwise (an incomplete arm's prefix is reported) |
+
+P3–P5 are forecasts: the later flags and the rest of each run were not replayed.
+
+### 11-8 The binding (finding 9)
+
+- **Bound and verified on consumption and after:** the reused A-R records, their baseline series, tightened decks, restart dependencies,
+  outputs and reconstruction inputs (the W4b-3 attempt-2 A-R directories and the reference archives they read); W4b-3-diag's B0 and B2
+  directories (the N0 and N50 comparators), with their complete native inventories and the files required present or absent; the W4b-3
+  checkpoints and parent records the gates start from.
+- **Frozen before the native gates;** N0, N50 and N51's outputs are bound in B's record before B can pass. The W4b-3 and W4b-3-diag
+  binding rules apply (traced inputs with strict digests, fail-closed exits, git checks per commit, exclusive records).
+
+### 11-9 Costs, deadlines and stopping (finding 10)
+
+- **B's native gates:** N0 (three replays), N50 (three runs, each a discarded parent plus two children; up to seven attempts per parent at
+  depth 2 before host retries) and N51 (one run); a 30-minute deadline each and a 2 h allowance of their own.
+- **Stage A:** W4b-3's caps (A0a and A0b 75 min, A4 3 h, A2 and A3 6 h, A1 2 h; 19.5 h in all) within a 20 h allowance; each run's
+  deadline is the smaller of its cap and the allowance left; refinement work counts inside the run's cap. **The FO meter stages** (M2 for
+  A0a, A0b and A4) are kept, with their 30-minute deadlines, outside the allowance.
+- **Stage B:** V8 L1 blocked 2 h, L2 open and blocked 4 h each, within a 12 h allowance.
+- **Every discarded evaluation** counts in the wall, native and M40 costs.
+- **Stopping:** a negative screen reading continues the sequence; a crash or a binding refusal stops it for Arik's call; N51's numerical
+  failure is a reading; a missing or failed N0 or N50 fails B, and stage A does not run.
+
+### 11-10 V4's precedence (finding 11)
+
+V4 reads "not run (reference)" only when A0 and every V4 screen (A2, A3, A4) pass. With a failing V4 screen it reads "not run (screen)",
+and the two reference blockers are reported beside it. §8's "V4 is not run" means V4's stage B is not run; A2–A4 are V4's screen runs.
+For V8, the realized schedules, depths and rung-4 use are reported at both levels, so that L1 against L2 reads as the sensitivity of the
+whole G3 policy.
