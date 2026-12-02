@@ -16,7 +16,7 @@ W4b-3's stage B.
 - W4b-2d (M47: its contract refuses `on_limit` "halve", `coupler.py:466`), W4b-2g (G2, M49), W4b-1d-tol and W4b-2k / W4b-2m (the host
   tolerance behind G2r's ×0.001).
 
-**Status:** DRAFT FOR REVIEW when committed (`af4d04a`). **Amended 2026-12-02** on Codex's prereg review (§11; "Amend before building"); where §11 and the text above differ, §11 governs. The order: this registration, a Codex prereg review, the amendments, Arik's call, the build
+**Status:** DRAFT FOR REVIEW when committed (`af4d04a`). **Amended 2026-12-02** on Codex's prereg review (§11; "Amend before building"); where §11 and the text above differ, §11 governs. **Amended again 2026-12-02** on Codex's second prereg review (§12; "Amend again before building"); where §12 and §11 differ, §12 governs. The order: this registration, a Codex prereg review, the amendments, Arik's call, the build
 (tests first), B, stage A, SA, stage B (V8 only, where SA allows), the readings, the record, Codex's landed review, Arik's call.
 
 ## 0. What is known before this registration
@@ -287,3 +287,88 @@ V4 reads "not run (reference)" only when A0 and every V4 screen (A2, A3, A4) pas
 and the two reference blockers are reported beside it. §8's "V4 is not run" means V4's stage B is not run; A2–A4 are V4's screen runs.
 For V8, the realized schedules, depths and rung-4 use are reported at both levels, so that L1 against L2 reads as the sensitivity of the
 whole G3 policy.
+
+## 12. Amendments before the build (Codex's second prereg review, 2026-12-02)
+
+The review: `validation/sanity/W4b-3b_prereg_critical_review2__2026-12-02.md` (untracked; sha256 503e061e...; "Amend again before
+building"; findings 6, 9, 10 and 11 resolved, the other seven partly). Where this section and §11 differ, this section governs.
+
+### 12-1 Checkpoints: written for diagnosis, continuation refused (finding 1)
+
+- **The boundary:** checkpoint `c<j+1>` is written once, at the start of committed chunk j, before its interval is chosen (as today). It
+  records the forced queue **including** the interval about to run when that interval is forced, the schedule cursor (parents consumed),
+  the depth, the parent and attempt ids, the next ids and the stop rule's run of consecutive flags.
+- **A parent and its first child** share one start state. No second checkpoint is written for the child: no chunk has committed between
+  them.
+- **Continuation from a G3 checkpoint is refused** in this package: a start whose checkpoint holds refinement metadata (a metadata block or
+  a non-empty queue) raises an error. This package needs only fresh runs and fresh starts from W4b-3's checkpoints, which hold no
+  metadata. Those starts begin with an empty queue, cursor 0, depth 0, new ids and a stop-rule run of 0. With `schedule=`, the cursor counts
+  the parents of the given schedule, which covers the remaining duration (as today's validation requires).
+- **Refused:** `on_limit` "refine" with `chunk_controls=` (M44), and malformed refinement metadata.
+
+### 12-2 N50's projection (finding 3)
+
+- **Lineage:** the G3 records' lineage fields are checked first, then dropped for the comparison. The parent's evaluations have depth 0
+  and disposition "discarded (refine)"; each child's evaluations have depth 1, the parent's id, and disposition "committed".
+- **Generated names, one bijection:** the host's restore counter continues within a chunk, so the first child's names carry a restore
+  offset. It must be exactly **8** for each of the three chunks: the parent's 7 feedback restores and the refinement's 1. The map is
+  `c<k>r<n+8>p<i>a<a>[d<m>]` ↔ `c<k>[r<n>]p<i>a<a>[d<m>]` and `src<k>r<n+8>p<i>` ↔ `src<k>[r<n>]p<i>`, keeping the piece, the ladder
+  attempt and the dump retry. It applies to every reference: the record's `host.run_name`, the deck keys that name files (the deck's own
+  name, the initial pressure, `Solver.EvapTrans.FileName`), the host rows' `name` and `source_file`, the rows' `rejections` (offset 8),
+  and the checkpoint after child 1 (`ic`). The second child is a new chunk; its counter starts at 0, so its names equal B2's with no
+  mapping.
+- **Negative tests:** a changed scientific field, a restore offset other than 8, and a missing or extra native file each fail.
+- **The continuation check:** the adaptive rule's next length from each end state is computed with the original run's horizon and
+  switches (the case's t_end and rain schedule). It must equal B2's (about 0.003122, 0.003472 and 0.003472 d).
+- The parent's eight evaluations are compared with B0's on the scientific fields; its terminal disposition is checked apart.
+
+### 12-3 A0a's projection, enumerated (finding 5)
+
+After verifying zero activity (§11-5 step 1), these and only these are projected out; each is first checked to hold its no-trigger value:
+- **Header:** `feedback.on_limit`, `feedback.max_refine`, the host's `abort_rung`.
+- **Records and events:** the lineage fields (depth 0, parent none, the attempt id, disposition "committed"). No `attempt_discard` event
+  may occur.
+- **Checkpoints:** the refinement metadata block (an empty queue, the cursor equal to the chunk index on C_id's schedule, depth 0, the
+  ids, the stop-rule count).
+- **Arrays:** M40's `other:refine_*` names and columns, which must be all zero.
+
+Every other header field, record field, checkpoint key, array, native deck, pressure file, step table and dump retry is compared exactly.
+
+### 12-4 M51's classification (finding 4)
+
+With `abort_rung` on, the host runs `r.validate()` itself and records its error count, then runs `r.run(..., skip_validation=True)`. A
+`SystemExit` from that run is eligible for rung handling only when all of these hold:
+1. the validation error count is 0;
+2. the exit code is 1 (pftools' execution failure);
+3. the deck's evidence files exist: its `.out.txt` and its KINSOL log ("missing output" means a missing evidence file; the endpoint dump
+   is expected to be absent after an abort);
+4. the terminal solver failure holds: the KINSOL log's last return code is a failure code, and the `.out.txt` lacks "Problem solved".
+
+Anything else is re-raised. Tests: a validation failure together with a solver failure; missing evidence; an unrelated exit (another code,
+a message string); and a failure in piece 1 after piece 0 succeeded. The archived terminal deck `c0020r1p0a3d1` meets the predicate (17
+KINSOL failures, last return code 3, no "Problem solved").
+
+### 12-5 Provisional attempts and a persistent work log (finding 7)
+
+- **Every attempt is provisional** until an explicit terminal event: `chunk_commit` (committed) or the new `attempt_discard` with its
+  reason ("refine"). An attempt without a terminal event stays `partial`.
+- **A persistent native-work log** on the host, append-only and never cut back by a restore: each native launch (the deck name, chunk,
+  restore index, piece, ladder attempt, dump retry, the attempt id) with its outcome (completed, failed, caught abort, early dump). It is
+  written at the end of each launch, before any restore. M40's discarded marches are logged with their attempt id.
+- **Costs** come from this log. The restore counter continues across refinement restores, so no name repeats. The attempt id links each
+  rejected feedback evaluation to its parent attempt.
+
+### 12-6 Clock edges, and N50's horizon (finding 6)
+
+- **Parents:** a parent shorter than `dt_h_min` is allowed (today's rule can produce one at a switch or the end). A parent shorter than
+  `drain_pieces` base units cannot run under M49; G3 raises a clear error if one arises, without crossing a switch or the end.
+- **Children:** the refinement floor `max(dt_h_min, drain_pieces × the base unit)` applies to children only (§11-2).
+- **N50's continuation check** uses the original horizon and switches (§12-2).
+
+### 12-7 The scoring, ordered (finding 8)
+
+- **P2:** (1) any chunk that ran and failed → miss; (2) all three ran and passed → hit; (3) otherwise → unscored.
+- **P6b:** if V8 did not proceed → unscored; otherwise (1) any of the four criterion outcomes that contradicts the prediction (the ratio
+  failing, S_eq passing, or either chunk-sensitive or numerically unresolved) → miss; (2) all four as predicted → hit; (3) otherwise (a
+  criterion not readable, and no contradiction) → unscored.
+- The other rows keep §11-7's order: a demonstrated failure is a miss before any "unscored".
