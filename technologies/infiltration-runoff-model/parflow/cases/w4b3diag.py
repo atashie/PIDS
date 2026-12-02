@@ -49,6 +49,8 @@ C_TARGETS = ("c0020r1p0a0", "c0020r1p0a2", "c0020r1p0a3d1")       # §11-5
 C1_TOLS = (1e-7, 1e-6)
 REQ_FIELDS = ("resid_max", "limiting", "contact", "contact_dry", "full_seg", "wet_frac", "u_sum", "wl", "m47", "host")
 END_EXEMPT = ("n_rows", "n_piece_rows", "n_attempts", "vconv")     # §11-4: the host's row counters; vconv is not restored (K2 only)
+REQ_NESTED = (("m47", "cap_resid_m3"), ("host", "native"), ("host", "tol_used"), ("wl", "slices"), ("wl", "branch"))   # landed review 3
+REQ_STATE = ("t", "V", "host")                                     # landed review 3: an end state's scientific keys
 _DECK = re.compile(r"^c(\d{4})(?:r(\d+))?p(\d+)a(\d+)(?:d(\d+))?$")
 B_MODES = ("B0", "B1", "B2", "B2b", "B3")
 RUNS = tuple(f"{m_}_{a_}" for a_ in ("A2", "A3", "A1") for m_ in B_MODES) + ("B0p_A1", "B4_0.1_A1", "B4_1_A1")
@@ -147,6 +149,11 @@ def ga_gate(recs, n_expected, ck_exists):
     miss = sorted({f for x in recs for f in REQ_FIELDS if f not in x})
     if miss:
         why.append(f"missing fields {miss}")
+    nmiss = sorted({f"{a_}.{b_}" for x in recs for a_, b_ in REQ_NESTED if not (isinstance(x.get(a_), dict) and b_ in x[a_])})
+    if nmiss:
+        why.append(f"missing nested fields {nmiss}")                # landed review 3
+    if sorted(int(x.get("it", -1)) for x in recs) != list(range(len(recs))):
+        why.append("the iterates are not 0 .. n-1")
     if not ck_exists:
         why.append("no start checkpoint")
     return dict(pass_=not why, why=why, n=len(recs))
@@ -174,8 +181,9 @@ def populations(src=SRC):
     for x in flags:
         x["gate"] = ga_gate(x["records"], 8, os.path.exists(_ck_path(src, x["arm"], x["k"])))
     ctl = [dict(arm=a_, k=CONTROLS[a_], records=_chunk(st[a_]["records"], CONTROLS[a_])) for a_ in ARMS]
-    for x in ctl:
-        x["gate"] = ga_gate(x["records"], None, os.path.exists(_ck_path(src, x["arm"], x["k"])))
+    for x in ctl:                                                  # landed review 3: a control's count = its accepted iterate + 1
+        acc = [e_ for e_ in (st[x["arm"]]["accepts"] or []) if int(e_["k"]) == x["k"] and int(e_.get("attempt", 0)) == 0]
+        x["gate"] = ga_gate(x["records"], (int(acc[-1]["it"]) + 1 if acc else -1), os.path.exists(_ck_path(src, x["arm"], x["k"])))
     a_, k_ = CENSORED
     cr = _chunk(st[a_]["partial"], k_)
     cen = dict(arm=a_, k=k_, records=cr, gate=ga_gate(cr, 1, os.path.exists(_ck_path(src, a_, k_))), end=st[a_]["end"])
@@ -215,17 +223,17 @@ def deck_census(arm_dir, k):
         if parts is None:
             continue
         db = pf_logs.read_pfidb(f)
-        stop = float(db["TimingInfo.StopTime"])
+        stop = float(db["TimingInfo.StopTime"]) if "TimingInfo.StopTime" in db else None   # no stop time: not complete
         log_ = os.path.join(arm_dir, nm + ".out.log")
         kl = os.path.join(arm_dir, nm + ".out.kinsol.log")
         txt = _read(os.path.join(arm_dir, nm + ".out.txt"))
         tt, _dts = pf_logs.step_table(log_)
         kn = pf_logs.kinsol_native(kl) if os.path.exists(kl) else None
-        out.append(dict(name=nm, **parts, stop=stop, complete=bool(os.path.exists(log_) and pf_logs.phase_complete(log_, stop, kl)),
+        out.append(dict(name=nm, **parts, stop=stop, complete=bool(stop is not None and os.path.exists(log_) and pf_logs.phase_complete(log_, stop, kl)),
                         problem_solved=("Problem solved" in txt), failure_lines=[ln.strip()[:160] for ln in txt.splitlines()
                                                                                   if any(m_ in ln for m_ in b3.NATIVE_FAILURES)][:5],
                         has_table=bool(tt), reached=(float(tt[-1]) if tt else None), kinsol_failures=(None if kn is None else int(kn["failures"])),
-                        dump_at_end=bool(os.path.exists(log_) and pf_logs.dump_at(log_, stop))))
+                        dump_at_end=bool(stop is not None and os.path.exists(log_) and pf_logs.dump_at(log_, stop))))
     return out
 
 
@@ -269,7 +277,7 @@ def chunk_features(src, arm, k, recs):
                 limiting=dict(lim, kind=kinds[lim["sid"]] if lim["sid"] < len(kinds) else None, raw_m=last.get("limiting_raw_m")),
                 far_iterates=[int(x["it"]) for x in recs if str(x["limiting"]).startswith("far:")],
                 limiting_by_iterate=[x["limiting"] for x in recs], trajectory=trajectory([x["resid_max"] for x in recs]),
-                omega=[x.get("omega_out") for x in recs],
+                omega=[x.get("omega_out") for x in recs], evaluations=[eval_diagnostics(x, lim["sid"]) for x in recs],
                 switch=(switch_inventory(recs[-3:], lim["sid"]) if len(recs) >= 3 else None),
                 switch_counts=(switch_counts(recs[-3:]) if len(recs) >= 3 else None),
                 host=dict(rejected=[int(x["host"].get("rejected") or 0) for x in recs], record_rung=[x["host"].get("rung") for x in recs],
@@ -394,6 +402,12 @@ def records_equal(new, old, k):
     why = []
     if len(new) != len(old) or not old:
         why.append(f"{len(new)} records against {len(old)}")
+    for side, rr in (("replay", new), ("archive", old)):           # landed review 3: the registered fields and the iterates 0 .. n-1
+        miss = sorted({f for x in rr for f in REQ_FIELDS if f not in x})
+        if miss:
+            why.append(f"{side}: missing fields {miss}")
+        if sorted(int(x.get("it", -1)) for x in rr) != list(range(len(rr))):
+            why.append(f"{side}: the iterates are not 0 .. n-1")
     for a_, b_ in zip(sorted(new, key=lambda x: int(x["it"])), sorted(old, key=lambda x: int(x["it"]))):
         if int(a_["k"]) != 0 or int(b_["k"]) != int(k):
             why.append(f"index: replay {a_['k']}, archive {b_['k']} (want 0 and {k})")
@@ -446,6 +460,10 @@ def _state_diff(a_, b_, path, exempt, out):
 def state_equal(new, old, exempt=END_EXEMPT):
     """§11-4: the replay's end state equals the next archived checkpoint on the scientific state; the host's row counters and vconv exempt."""
     diff = []
+    for side, x in (("replay", new), ("archive", old)):            # landed review 3: the scientific keys must be there
+        miss = [k_ for k_ in REQ_STATE if not isinstance(x, dict) or k_ not in x]
+        if miss or not isinstance((x or {}).get("host"), dict) or "press" not in (x or {}).get("host", {}):
+            diff.append(f"{side}: missing {miss or ['host.press']}")
     _state_diff(new, old, "ck", set(exempt), diff)
     return dict(pass_=not diff, diff=diff[:20], n_diff=len(diff))
 
@@ -455,11 +473,16 @@ def _decks(d_, k):
                   if deck_name(os.path.basename(f)[:-len(".pfidb")]))
 
 
-def natives_equal(dn, do, k, step_tables=True):
+def natives_equal(dn, do, k, step_tables=True, expect_press=None):
     """§11-4: chunk k's complete native inventory equal (the same decks), each deck equal key by key, each press.00001 present on the same
-    side and byte-equal, each step table equal."""
+    side and byte-equal, each step table equal. Landed review 3: a press is required on both sides for every deck whose archived run
+    completed (`expect_press`; by default the archive's census)."""
     nn, no = _decks(dn, k), _decks(do, k)
     why = []
+    want = set(expect_press) if expect_press is not None else {x["name"] for x in deck_census(do, k) if x["complete"]}
+    for nm in sorted(want):
+        if not all(os.path.exists(os.path.join(x, nm + ".out.press.00001.pfb")) for x in (dn, do)):
+            why.append(f"{nm}: a completed run without its press.00001")
     if not no or nn != no:
         why.append(f"inventory: {len(nn)} decks against {len(no)}; only new {sorted(set(nn) - set(no))[:5]}, only archive {sorted(set(no) - set(nn))[:5]}")
     for nm in sorted(set(nn) & set(no)):
@@ -484,17 +507,15 @@ def stage_deck(src_dir, name, dst, residual_tol=None):
         raise FileExistsError(f"{dst} exists: a deck directory is fresh")
     db = pf_logs.read_pfidb(os.path.join(src_dir, f"{name}.pfidb"))
     files = q.staged_inputs(db)
-    missing = [f for f in files if not os.path.exists(os.path.join(src_dir, f))]
-    if missing:
+    missing = [f + suf for f in files for suf in ("", ".dist") if not os.path.exists(os.path.join(src_dir, f + suf))]
+    if missing:                                                    # landed review 6: every input and its .dist required
         raise FileNotFoundError(f"{name}: inputs missing in {src_dir}: {missing}")
     os.makedirs(dst)
     staged = []
     for f in files:
         for suf in ("", ".dist"):
-            s_ = os.path.join(src_dir, f + suf)
-            if os.path.exists(s_):
-                shutil.copyfile(s_, os.path.join(dst, f + suf))
-                staged.append(f + suf)
+            shutil.copyfile(os.path.join(src_dir, f + suf), os.path.join(dst, f + suf))
+            staged.append(f + suf)
     changed = {}
     if residual_tol is None:
         shutil.copyfile(os.path.join(src_dir, f"{name}.pfidb"), os.path.join(dst, f"{name}.pfidb"))
@@ -512,6 +533,99 @@ def deck_result(d_, name):
     x = [y for y in c_ if y["name"] == name][0]
     tt, dts = pf_logs.step_table(os.path.join(d_, name + ".out.log"))
     return dict(x, steps=dict(t=[float(v) for v in tt], dt=[float(v) for v in dts]))
+
+
+def gate_H(dn, do, name, launch):
+    """Landed review 3: the deck replay reproduces the failure itself -- its .out.txt and KINSOL log byte-equal to the archive's (both
+    present), its step table equal in every column, and its launch not capped."""
+    why = []
+    for suf in (".out.txt", ".out.kinsol.log"):
+        pa, pb = (os.path.join(x, name + suf) for x in (dn, do))
+        if not (os.path.exists(pa) and os.path.exists(pb)):
+            why.append(f"{suf}: absent")
+        elif open(pa, "rb").read() != open(pb, "rb").read():
+            why.append(f"{suf}: differs")
+    if pf_logs.step_table(os.path.join(dn, name + ".out.log")) != pf_logs.step_table(os.path.join(do, name + ".out.log")):
+        why.append("step table")
+    if (launch or {}).get("capped"):
+        why.append("the launch was capped")
+    return dict(pass_=not why, why=why)
+
+
+def replay_success(mode, aborted, reached, chunks, n_sched):
+    """Landed review 2: completion = no abort, the end reached, one committed chunk per scheduled one; M47 = completion and every chunk's
+    heads and capture converged. B4's success is its completion (§11-3); every other mode's is M47's."""
+    comp = bool(aborted is None and reached and len(chunks) == int(n_sched))
+    m47 = bool(comp and all(((c_ or {}).get("m47") or {}).get("success") for c_ in chunks))
+    return dict(completion=comp, m47=m47, success=(comp if str(mode).startswith("B4") else m47))
+
+
+def identity_of(X):
+    """Landed review 5: a B0 / B0' record's identity -- True / False when it ran to a reading, None when it was censored, not attempted,
+    crashed or is absent (P4 then unscored)."""
+    oc = str((X or {}).get("outcome") or "")
+    if X is None or not oc or oc.startswith(("not attempted", "censored", "error")):
+        return None
+    return bool((X.get("I") or {}).get("pass_"))
+
+
+def _git_checked(*args):
+    """Landed review 4: git with its exit status checked (fail closed)."""
+    import subprocess
+    p_ = subprocess.run(["git", *args], cwd=REPO, capture_output=True, text=True, timeout=60)
+    if p_.returncode != 0:
+        raise SystemExit(f"git failed ({' '.join(args[:2])}): rc {p_.returncode} {p_.stderr.strip()[:200]}")
+    return p_.stdout
+
+
+def commits_since(a_, b_):
+    """Landed review 4: B's head an ancestor of the current one, and the files each intervening commit changes."""
+    _git_checked("merge-base", "--is-ancestor", str(a_), str(b_))
+    revs = [x for x in _git_checked("rev-list", f"{a_}..{b_}").split() if x.strip()]
+    return [[y for y in _git_checked("diff-tree", "--no-commit-id", "--name-only", "-r", c_).splitlines() if y.strip()] for c_ in revs]
+
+
+def commits_ok(changed):
+    """Landed review 4: every commit since B changes stage A's note alone."""
+    return all(head_ok(x) for x in changed)
+
+
+def note_committed(out):
+    """Landed review 5: stage A's note is committed at HEAD and names stage A's record by its sha256."""
+    p_ = os.path.join(out, _key("A") + ".json")
+    if not os.path.exists(p_):
+        return False
+    sha = z._sha_file(p_)
+    for f in _git_checked("ls-files", "--", "validation/sanity").splitlines():
+        if _NOTE.search(f) and sha in _git_checked("show", f"HEAD:./{f}"):
+            return True
+    return False
+
+
+def digests_strict(paths):
+    """Landed review 6: sha256 of every path; a missing one refuses (no silent omission)."""
+    miss = sorted(p_ for p_ in paths if not os.path.isfile(p_))
+    if miss:
+        raise SystemExit(f"inputs missing: {miss[:5]}")
+    return {p_: z._sha_file(p_) for p_ in sorted(paths)}
+
+
+def eval_diagnostics(rec, sid):
+    """Landed review 7: one evaluation's registered diagnostics -- the relaxation weights, the limiting component and its raw residual, the
+    M47 capture and convergence, the host's tolerance and native summary, and the segment's head and seepage slice masks."""
+    s_ = _slices(rec, sid)
+    nat = (rec.get("host") or {}).get("native") or {}
+    m47 = rec.get("m47") or {}
+    return dict(it=rec.get("it"), omega_in=rec.get("omega_in"), omega_out=rec.get("omega_out"), limiting=rec.get("limiting"),
+                limiting_raw_m=rec.get("limiting_raw_m"), r=rec.get("resid_max"), cap_m3=m47.get("cap_resid_m3"), m47_converged=m47.get("converged"),
+                tol_used=(rec.get("host") or {}).get("tol_used"), native={k_: nat.get(k_) for k_ in ("steps", "nni_total", "nni_max", "failures")},
+                head_mask=s_, seepage_mask=(None if s_ is None else [not x for x in s_]))
+
+
+def carry_debt(carry):
+    """Landed review 7: an end state's M47 carry debt -- its minimum and its summed negative part [m^3], labelled apart."""
+    c_ = np.asarray(carry, float).ravel()
+    return dict(min_m3=float(c_.min()), sum_negative_m3=float(c_[c_ < 0].sum()))
 
 
 # ---- the binding (§7, §11-6) --------------------------------------------------------------------------------------------------------------
@@ -641,9 +755,11 @@ def require_B(out, stage):
         if a_.get(kk_) != p_.get(kk_):
             raise SystemExit(f"{stage} refuses: {kk_} differs from B's record: B {a_.get(kk_)}, now {p_.get(kk_)}")
     if a_.get("git_head") != p_.get("git_head"):
-        ch = [x for x in b3.h._git("diff", "--name-only", str(a_.get("git_head")), str(p_.get("git_head"))).splitlines() if x.strip()]
-        if not head_ok(ch):
-            raise SystemExit(f"{stage} refuses: the commits since B change {ch[:5]} (only stage A's note may change, §11-7)")
+        ch = commits_since(a_.get("git_head"), p_.get("git_head"))   # landed review 4: checked, per commit, ancestry
+        if not commits_ok(ch):
+            raise SystemExit(f"{stage} refuses: the commits since B change {[x for c_ in ch for x in c_][:5]} (only stage A's note may change, §11-7)")
+    if stage != "A" and _load(out, _key("A")) is not None and not note_committed(out):
+        raise SystemExit(f"{stage} refuses: stage A's note naming its record's sha256 is not committed (§11-7)")
     return dict(pass_=True, n=v_["n"], at=v_["at"], git_head=p_.get("git_head"))
 
 
@@ -735,6 +851,8 @@ def stage_A(out, log=print):
                         tolerance_evidence=dict(a0_vs_a2=deck_diff(a1, "c0020r1p0a0", "c0020r1p0a2"),
                                                 a0_vs_a3d1=deck_diff(a1, "c0020r1p0a0", "c0020r1p0a3d1")))
         js = {a_: json_matches_stream(SRC, a_) for a_ in ("A2", "A3")}
+    if any(x["pass_"] is False for x in js.values()):
+        raise SystemExit(f"A refuses: iterates.json differs from the stream: {js}")   # landed review 3
     read = [f for f in feats["flags"] if f.get("read", True) is not False]
     far = sum(1 for f in read if f["limiting"]["side"] == "far") if len(read) == 15 else None
     firsts = {a_: next((f for f in read if f["arm"] == a_ and f["k"] == FIRST[a_]), None) for a_ in ARMS}
@@ -747,7 +865,7 @@ def stage_A(out, log=print):
                                                controls=[dict(arm=x["arm"], k=x["k"], gate=x["gate"]) for x in pops["controls"]]),
                flags=feats["flags"], controls=feats["controls"], censored=censored, json_vs_stream=js,
                far_any_iterate=sum(1 for f in read if f["far_iterates"]), predictions=P, manifest_check=mv, manifest_end=me,
-               inputs=b3.digests(seen), wall_s=time.perf_counter() - t0)
+               inputs=digests_strict(seen), wall_s=time.perf_counter() - t0)
     _save(out, _key("A"), rec)
     log(f"  A: {len(read)} of 15 flags read; far (last iterate) {far}; P1 {P['P1']}, P2 {P['P2']}, P3 {P['P3']}; json = stream {js}")
 
@@ -780,6 +898,8 @@ def order_check(out, run):
         X = _load(out, _key("B0p_A1"))
         if X is None or str(X.get("outcome", "")).startswith("error"):
             raise SystemExit(f"{run} refuses: B0p_A1 has not run")
+        if identity_of(X) is not True:                             # landed review 5
+            raise SystemExit(f"{run} refuses: B0p_A1's identity gate did not pass")
         return
     X0 = _load(out, _key(f"B0_{arm}"))
     if X0 is None:
@@ -790,9 +910,10 @@ def order_check(out, run):
         raise SystemExit(f"{run} refuses: B0_{arm}'s identity gate failed -- the arm's replays are unread (§4)")
     if mode == "B2b" and _succeeded(_load(out, _key(f"B2_{arm}"))) is not False:
         raise SystemExit(f"{run} refuses: B2b runs only when B2 did not succeed")
-    if mode == "B3" and any(_succeeded(_load(out, _key(f"{m_}_{arm}"))) is not False for m_ in ("B1", "B2")) or \
-            (mode == "B3" and _succeeded(_load(out, _key(f"B2b_{arm}"))) is True):
-        raise SystemExit(f"{run} refuses: B3 runs only when B1, B2 and B2b did not succeed")
+    if mode == "B3":                                               # landed review 5: each of B1, B2 and B2b ran and did not succeed
+        s_ = {m_: _succeeded(_load(out, _key(f"{m_}_{arm}"))) for m_ in ("B1", "B2", "B2b")}
+        if any(x is not False for x in s_.values()):
+            raise SystemExit(f"{run} refuses: B3 runs only when B1, B2 and B2b did not succeed ({s_}; B2b must have run)")
 
 
 def _used_s(out):
@@ -833,11 +954,12 @@ def _stage_src(out, run, arm, k):
     ic = tuple(ck["host"]["ic"])
     staged = [os.path.basename(ckp)]
     if ic[0] == "pfb":
-        for suf in ("", ".dist"):
+        for suf in ("", ".dist"):                                  # landed review 6: both required
             s_ = os.path.join(SRC, arm, ic[1] + suf)
-            if os.path.exists(s_):
-                shutil.copyfile(s_, os.path.join(sd, ic[1] + suf))
-                staged.append(ic[1] + suf)
+            if not os.path.exists(s_):
+                raise SystemExit(f"{run}: the staged input {ic[1] + suf} is missing in the source")
+            shutil.copyfile(s_, os.path.join(sd, ic[1] + suf))
+            staged.append(ic[1] + suf)
     return sd, ck, {f: z._sha_file(os.path.join(sd, f)) for f in staged}, z._sha_file(ckp)
 
 
@@ -890,9 +1012,11 @@ def stage_child(out, run, deviation=None, log=print):
                        m47=(m47_status(booked[int(c_["k"])]) if int(c_["k"]) in booked else None),
                        iterates=len(_chunk(st["records"], c_["k"]))) for c_ in commits]
         reached = bool(commits and abs(float(commits[-1]["t_end"]) - float(kw["t_end"])) <= 1e-9)
-        rec.update(chunks=chunks, reached=reached, stopped=(cpl or {}).get("stopped"),
-                   success=bool(rec["aborted"] is None and reached and len(chunks) == len(kw["schedule"]) and all((c_["m47"] or {}).get("success") for c_ in chunks)),
-                   trajectory=[trajectory([x["resid_max"] for x in _chunk(st["records"], c_["k"])]) for c_ in commits])
+        sc = replay_success(mode, rec["aborted"], reached, chunks, len(kw["schedule"]))   # landed review 2
+        zp = os.path.join(wd, "coupled.npz")
+        rec.update(chunks=chunks, reached=reached, stopped=(cpl or {}).get("stopped"), success=sc["success"], completion_success=sc["completion"],
+                   m47_success=sc["m47"], trajectory=[trajectory([x["resid_max"] for x in _chunk(st["records"], c_["k"])]) for c_ in commits],
+                   carry_debt=(carry_debt(np.load(zp, allow_pickle=True)["seg_carry"][-1]) if os.path.exists(zp) else None))
         if mode == "B0":
             nxt = dd.load_ck(_ck_path(SRC, arm, k + 1))
             mine = sorted(glob.glob(os.path.join(wd, "checkpoints", "c*.npz")))
@@ -910,7 +1034,7 @@ def stage_child(out, run, deviation=None, log=print):
             I["pass_"] = bool(I["aborted"] and I["records"]["pass_"] and I["decks"] and I["terminal"] and I["natives"]["pass_"])
             rec["I"] = I
     me = _exit(out, run)
-    rec.update(outcome=("aborted" if rec["aborted"] else "ran"), power_end=d.power(), manifest_end=me, inputs=b3.digests(seen))
+    rec.update(outcome=("aborted" if rec["aborted"] else "ran"), power_end=d.power(), manifest_end=me, inputs=digests_strict(seen))
     _save(out, _key(run), rec)
     log(f"  {run}: {rec['outcome']}; success {rec['success']}; reached {reached}; I {(rec.get('I') or {}).get('pass_')}; {rec['wall_s']:.0f} s")
 
@@ -967,16 +1091,16 @@ def stage_C(out, deviation=None, log=print):
         dst = os.path.join(out, key_)
         stg = stage_deck(a1, nm, dst, residual_tol=tol)
         rr = kk.run_replay_bounded(dst, nm, min(LAUNCH_CAP_S, left))
-        got = deck_result(dst, nm)
-        x = dict(staged=stg, launch=rr, result=got)
-        if tag == "C0":
-            a_ = arc[nm]
-            tt_new, tt_old = pf_logs.step_table(os.path.join(dst, nm + ".out.log")), pf_logs.step_table(os.path.join(a1, nm + ".out.log"))
-            H = dict(complete=(got["complete"] == a_["complete"]), problem_solved=(got["problem_solved"] == a_["problem_solved"]),
-                     step_table=(tt_new == tt_old), failure_lines=(bool(got["failure_lines"]) == bool(a_["failure_lines"])),
-                     has_table=(got["has_table"] == a_["has_table"]))
-            H["pass_"] = bool(all(H.values()))
-            x["H"] = H
+        if rr.get("capped"):                                       # landed review 5: a deadline is a censored run, not a reading
+            res[key_] = dict(staged=stg, launch=rr, outcome="censored (deadline)")
+            continue
+        with b3.traced_inputs() as seen:
+            got = deck_result(dst, nm)
+            x = dict(staged=stg, launch=rr, result=got)
+            if tag == "C0":
+                x["H"] = gate_H(dst, a1, nm, rr)                       # landed review 3: the failure itself
+        x["outputs"] = digests_strict(seen)                            # landed review 6: the consumed outputs bound
+        _ = arc
         res[key_] = x
         log(f"  {key_}: complete {got['complete']}; reached {got['reached']}; problem solved {got['problem_solved']}; "
             f"H {(x.get('H') or {}).get('pass_')}")
@@ -1004,11 +1128,12 @@ def stage_R(out, log=print):
             for m_, x in X.items():
                 if x is not None:
                     bound[f"{m_}_{a_}"] = z._sha_file(os.path.join(out, _key(f"{m_}_{a_}") + ".json"))
-            I = None if X["B0"] is None or str(X["B0"].get("outcome", "")).startswith("error") else bool((X["B0"].get("I") or {}).get("pass_"))
+            I = identity_of(X["B0"])                                # landed review 5: censored or absent = unknown
             Is[a_] = I
             outc[a_] = arm_outcome(dict(I=I, **{m_: _succeeded(X[m_]) for m_ in B_MODES if m_ != "B0"}))
         B4 = {r_: _load(out, _key(r_)) for r_ in ("B0p_A1", "B4_0.1_A1", "B4_1_A1")}
         b4 = {r_: (None if x is None else dict(outcome=x.get("outcome"), success=x.get("success"), reached=x.get("reached"),
+                                              completion_success=x.get("completion_success"), m47_success=x.get("m47_success"),
                                               I=(x.get("I") or {}).get("pass_"))) for r_, x in B4.items()}
         c0a2 = (C.get("runs") or {}).get("C0_c0020r1p0a2") or {}
         a2c = (c0a2.get("result") or {}).get("complete") if (c0a2.get("H") or {}).get("pass_") else None
@@ -1017,6 +1142,8 @@ def stage_R(out, log=print):
                  P6=score("P6", dict(a2_complete=a2c)))
     bound.update(A=z._sha_file(os.path.join(out, _key("A") + ".json")), C=z._sha_file(os.path.join(out, _key("C") + ".json")))
     me = _exit(out, "R")
+    if A is not None and not note_committed(out):
+        raise SystemExit("R refuses: stage A's note is not committed")
     _save(out, _key("R"), dict(prereg=PREREG, outcomes=outc, identity=Is, B4=b4,
                                C={k_: dict(complete=(x.get("result") or {}).get("complete"), reached=(x.get("result") or {}).get("reached"),
                                            dump_at_end=(x.get("result") or {}).get("dump_at_end"), H=(x.get("H") or {}).get("pass_"))

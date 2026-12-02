@@ -332,7 +332,8 @@ def test_T12a_B4_success_is_completion_and_the_M47_success_is_kept_apart():
 
 def test_T12b_the_gates_refuse_missing_evidence(tmp_path):
     """Finding 3: records need the registered fields and contiguous iterates; the end state needs its scientific keys; the natives need a
-    press for every deck whose archived run printed 'Problem solved'; G-A's controls need their accepted count."""
+    press for every deck whose archived run completed (`expect_press`; by default from the archive's census); G-A's controls need their
+    accepted count."""
     b = _dg()
     bare = [dict(k=0, it=0)]
     assert b.records_equal(bare, [dict(k=44, it=0)], 44)["pass_"] is False
@@ -343,7 +344,7 @@ def test_T12b_the_gates_refuse_missing_evidence(tmp_path):
         (tmp_path / d_).mkdir()
         (tmp_path / d_ / "c0044p0a0.pfidb").write_text("1\n1\nA\n1\nx\n")
         (tmp_path / d_ / "c0044p0a0.out.txt").write_text("Problem solved\n")
-    assert b.natives_equal(str(tmp_path / "n"), str(tmp_path / "o"), 44, step_tables=False)["pass_"] is False   # no press on either side
+    assert b.natives_equal(str(tmp_path / "n"), str(tmp_path / "o"), 44, step_tables=False, expect_press=["c0044p0a0"])["pass_"] is False   # no press on either side
     recs = [_rec(43, i, 0.5) for i in range(6)]
     assert b.ga_gate(recs, 6, True)["pass_"] is True and b.ga_gate(recs, 5, True)["pass_"] is False
     nested = [dict(x) for x in recs]
