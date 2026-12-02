@@ -60,3 +60,11 @@ against 9e-6).
   A2's and A3's residuals still fall at the end (q 0.76 and 0.70); A1 15's does not (q 1.03).
 - Does A1's chunk 20 complete in the coupled run at host_tol_factor 0.1 or 1 (B4)?
 - Does a0's native solve complete at ResidualTol 1e-7 or 1e-6 (C1)? The archive already shows 1e-8 failing.
+
+## Correction (2026-12-02, after the landed review; the text above is as frozen)
+
+- **A1's chunk 20:** a3 did not fail its native solve. It completed (to 0.001446 d) but dumped early (0.001445839 d), which started the
+  dump retry a3d1, the terminal abort. The failed native runs are a0, a1 and a2. (Codex's landed review, finding 8.)
+- **A2's residual** does not "still fall at the end": its last two residuals rise from 6.05 to 21.37 (q = 0.762 is the median of the last
+  three ratios). "No lumped contact switch" holds for the registered window (the last three evaluations) only. (Finding 9.)
+
