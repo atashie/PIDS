@@ -619,8 +619,17 @@ def provenance():
     return p_
 
 
+_NOTE = re.compile(r"(^|/)validation/sanity/W4b-3-diag_stageA__\d{4}-\d{2}-\d{2}\.md$")
+
+
+def head_ok(changed):
+    """§11-7: the commits since B may change stage A's note and nothing else."""
+    return all(_NOTE.search(str(p_)) for p_ in changed)
+
+
 def require_B(out, stage):
-    """B passed; its manifest verifies; the driver, the run path and the git head as at B (fail closed)."""
+    """B passed; its manifest verifies; the driver and the run path as at B; the git head as at B, or later by stage A's note alone
+    (§11-7) (fail closed)."""
     B = _load(out, _key("B"))
     if B is None or not B.get("all_pass"):
         raise SystemExit(f"{stage} refuses: B has not passed")
@@ -628,10 +637,14 @@ def require_B(out, stage):
     if not v_["pass_"]:
         raise SystemExit(f"{stage} refuses: the manifest frozen at B does not verify: {v_['why'][:3]}")
     a_, p_ = B.get("provenance") or {}, provenance()
-    for kk_ in ("git_head", "run_path_status", "driver_sha256"):
+    for kk_ in ("run_path_status", "driver_sha256"):
         if a_.get(kk_) != p_.get(kk_):
             raise SystemExit(f"{stage} refuses: {kk_} differs from B's record: B {a_.get(kk_)}, now {p_.get(kk_)}")
-    return dict(pass_=True, n=v_["n"], at=v_["at"])
+    if a_.get("git_head") != p_.get("git_head"):
+        ch = [x for x in b3.h._git("diff", "--name-only", str(a_.get("git_head")), str(p_.get("git_head"))).splitlines() if x.strip()]
+        if not head_ok(ch):
+            raise SystemExit(f"{stage} refuses: the commits since B change {ch[:5]} (only stage A's note may change, §11-7)")
+    return dict(pass_=True, n=v_["n"], at=v_["at"], git_head=p_.get("git_head"))
 
 
 def _exit(out, name):
