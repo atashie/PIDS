@@ -32,8 +32,9 @@ my report. *[Corrected 2026-12-02 on Codex's landed review, finding 11.]*
     1e-7) it also converges in 8 iterates; at factor 1 (1e-6) it is flagged (r 7.2). R records B4_1's success as false: my code applied
     the M47 criterion to B4 (§9). *[Corrected 2026-12-02 on Codex's landed review, finding 2.]* B4 changes the host-tolerance policy; the later decks also differ (piece 1's initial step
     1.5e-5 → 8.7e-5 d, its pressure and source inputs) as responses to it. C1 is the fixed-input, one-key comparison.
-- **Every identity replay reproduced the archive exactly** (gate I): *[Corrected 2026-12-02 on Codex's landed review, finding 11]*  the iterate records, all 16 native decks and pressure files and the end state
-  of each first flag; for A1's chunk 20, the same seven decks and the same terminal abort.
+- **Every identity replay reproduced the archive exactly** (gate I): the iterate records, all 16 native decks and pressure files and the
+  end state of each first flag; for A1's chunk 20, the same seven decks and the same terminal abort. *[Corrected 2026-12-02 on Codex's
+  landed review, finding 11.]*
 - **Stage A** (frozen before the replays): no lumped contact switch occurs in the registered window (the last three evaluations) of any
   flag. Earlier in the chunks there are some: in A1 chunk 19's limiting segment 20, `contact_dry` goes from seepage to noflow and U to 0;
   A3 chunks 44 and 72 have earlier switches; fullness changes in A3 chunks 91–92. *[Corrected 2026-12-02 on Codex's landed review, finding 9.]* All four of A2's flags are limited on the
