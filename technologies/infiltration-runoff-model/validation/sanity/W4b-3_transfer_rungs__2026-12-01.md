@@ -283,3 +283,15 @@ baselines and the eight completed tightened readings, the allowance use (16,586 
 prediction scores: P1 miss as written (post hoc hit), P2 hit, P3 miss, **P4 hit**, P5 unscored, P6 hit, P7 and P8 unscored.
 
 **The integration is complete (2026-12-01).** Next: Arik's call (§10).
+
+## 12. Closed (2026-12-01)
+
+**Arik's call (2026-12-01): "Flag diagnostic".** W4b-3 closes with its decision: V8 and V4 are "not run (screen)" on G2r, and no stage B
+run was made. G2r stays the coarse-run configuration for the FO window, which A0 ties to G2. A4 screens it on FO loam dry only. The RC and
+V8 failures are open. The next package is a bounded diagnostic, archive first, of A2's first flags (chunk 44 at 0.153 d, then 50–52), of
+A3's (from chunk 32 at 0.111 d) and of A1's flags and host abort (chunks 15, 16, 19, then 20). It separates the coupling iteration's
+limit, the host solve, the drywell filling and the step controls. It replays single chunks only where the archives cannot answer.
+
+**Carried forward:** §10's list (piece-named decks, uninstrumented drywell states, a reference's `no_solve`, string keys) and §11's open
+items: the B-time manifest lists the source and the comparators only (the readings' traced digests bind the rest); the event budgets lack
+the rain, runoff and host-storage terms.

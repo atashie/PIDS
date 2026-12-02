@@ -20,7 +20,8 @@ Arik's call. **Built** 2026-11-30 (§13). **Deviation §14-1** 2026-12-01 (Arik'
 reader defect; attempt 2 in `~/parflow-runs/w4b3_a2/`). **Deviation §14-2** 2026-12-01 (Arik's "Post hoc repair": three reader defects of
 mine in SA and E). **LANDED** 2026-12-01: record `validation/sanity/W4b-3_transfer_rungs__2026-12-01.md` -- V8 and V4 "not run
 (screen)" (A1 host abort before t_fill; A2 and A3 stopped on flags; A4 passes); registered A0 "fail" (my readers), post hoc A0 "pass"
-(A0a = G2 bit for bit); 8 of 10 references stand at 1e-7, the two wet-clay chains incomplete; no stage B run.
+(A0a = G2 bit for bit); 8 of 10 references stand at 1e-7, the two wet-clay chains incomplete; no stage B run. Codex's landed review integrated 2026-12-01 (record §11: "Accept with corrections"; P4 is a hit -- A1 flagged before its host abort).
+**CLOSED** 2026-12-01 (record §12, Arik's "Flag diagnostic").
 
 ## 0. Facts at registration (each read from its source on 2026-11-23)
 
