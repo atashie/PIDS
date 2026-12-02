@@ -9,29 +9,37 @@ tests `2dd1067`, code `ea3527c`. **Archives:** attempt 2 `~/parflow-runs/w4b3_a2
 the W4b-2 reference archives that A-R reruns.
 
 **Power.** Every native run, meter, reference chain and stage of both attempts launched on AC. Each launch command held its own
-`pmset` gate. The sequence logs hold the `pmset` line of every launch. Every run and chain record holds the power at both ends: all AC.
-The E2 and S2 records hold no power field. For them, the AC evidence is the gated command and its line in `sequence.log`.
+`pmset` gate. Every run and chain record holds the power at both ends: all AC. The sequence logs hold the `pmset` line of every launch
+from B to SA and of PH, SA2, E2 and S2. The registered E and S launched from a gated command of mine that wrote no log line, so for them
+the AC launch is my report, not an archived fact. The E2 and S2 records hold no power field; their evidence is the gated command and its
+line in `sequence.log`. *[Corrected 2026-12-01 on Codex's landed review, finding 9.]*
 
 ## 0. The result
 
 - **Neither rung proceeds. W4b-3 is not PASS, and no stage B run is allowed.** V8 and V4 are both "not run (screen)", in the registered
   SA and in the post hoc SA2.
-  - **V8:** A1 (V8 open) did not reach its end. The host stopped with "Time increment is too small; solver has failed" in chunk 20,
-    which starts at 0.0649 d. That is before V8's first filling (t_fill 0.075 d). The 20 committed chunks before it have no flag.
+  - **V8:** A1 (V8 open) did not reach its end. Three of its 20 committed chunks are flagged: chunks 15, 16 and 19, which start at
+    0.0495, 0.0526 and 0.0619 d. Then the host stopped with "Time increment is too small; solver has failed" in chunk 20, which starts
+    at 0.0649 d. All of this is before V8's first filling (t_fill 0.075 d). *[Corrected 2026-12-01 on Codex's landed review, finding 1.]* My first report said "no flag": my own
+    check of the stream looked for the flag in the wrong field (§8).
   - **V4:** A2 (RC loam dry) stopped at 0.184 d after three flagged chunks in a row (stop_flagged 3). A3 (RC clay dry) stopped the same
     way at 0.310 d, after 8 flagged chunks, and it also fails M47's carry bound (S4). The V4 window is 0.9 d.
   - **A4 (FO loam dry) passes S1–S5 with no flag.** It reached 0.9 d in 189 chunks.
 - **A0, registered: "fail". Post hoc (§14-2): "pass".** The registered failure comes from two of my reader defects, not from the run.
-  With the readers repaired, A0a equals G2 on all seven parts, bit for bit (§3). A0b passes in both readings: its largest departure from
+  With the readers repaired, A0a equals G2 on all seven parts of the frozen common schema (§12-1's exemptions; §3). *[Corrected 2026-12-01 on Codex's landed review, finding 8.]* A0b passes in both readings: its largest departure from
   G2 is 0.40 b, and against D160 it reaches 2.44 b with 109 items above b. The thresholds are 2.6066 b and 109.
 - **The references:** 8 of the 10 chains complete, and each of these 8 stands at ResidualTol 1e-7. The two wet-clay chains (RC clay wet,
   FO clay wet) did not complete. Their tightened storm phase stopped with "Time step failed" at 0.287 d and 0.496 d.
 - **The predictions, registered:** P1 miss, P2 hit, P3 miss, P4 miss, P5 unscored, P6 hit. The registered E crashed and wrote no record,
   so the registered S did not run and P7 and P8 have no registered score. **Post hoc (S2):** P1 hit, P2 hit, P3 miss, P4 miss,
-  P5 unscored, P6 hit, P7 unscored, P8 unscored.
-- **What this shows (a screen, not a diagnosis):** on G2r, the coupled run does not complete these RC and V8 cases at L1. The RC failures
-  are the coupling iteration's limit (flags), from 0.11 d (A3) and 0.15 d (A2). The V8 failure is in the host's solve: its time step fell
-  below the minimum. This package does not locate their cause (§9).
+  P5 unscored, P6 hit, P7 unscored, P8 unscored. **P4 is a hit in both readings, by the archive:** A1 flags from 0.0495 d and A3 from
+  0.111 d, both before their t_fill. SA and SA2 score it "miss" because their reader reads flags only from `coupled.npz`, which A1 does
+  not have, and it turns the missing reading into "no flag" (my reader defect; §7, §11). SA, SA2 and S2 stay as written. *[Corrected 2026-12-01 on Codex's landed review, finding 1.]*
+- **What this shows (a screen, not a diagnosis):** these four registered runs, on G2r at L1, with their constructions, initial states and
+  forcing. A2 and A3 stopped under the flag rule (three flagged chunks in a row). A1 flagged three chunks and then stopped on a host
+  failure (its time step fell below the minimum). A flag is the coupling iteration reaching its 8-iteration limit; no chunk was halved
+  (`on_limit` "flag" ends the retry loop, so `max_halvings` 2 is inactive). This does not show a general infeasibility of G2r, and this
+  package does not locate the cause (§9). *[Corrected 2026-12-01 on Codex's landed review, finding 8.]*
 
 ## 1. What ran
 
@@ -39,7 +47,7 @@ The E2 and S2 records hold no power field. For them, the AC evidence is the gate
 
 | stage | started | outcome | chunks | wall (s) |
 |---|---|---|---|---|
-| B | 08:19 | all pass: package 164, network 1,458 (2 skipped), cases 207; manifest 77 source files | — | 9,224 |
+| B | 08:19 | all pass: package 164, network 1,458 (2 expected failures, `xfail`), cases 207; manifest 77 source files | — | 9,224 |
 | A0a | 10:53 | ran; reached the FO window's end; no flag; M40 reconciled (3,040) | 80 | 1,411 |
 | M2 A0a | 11:19 | 160 of 160 pieces; I1, I2 pass | — | 100 |
 | A0b | 11:22 | ran; no flag; M40 reconciled (3,002) | 79 | 1,382 |
@@ -48,7 +56,7 @@ The E2 and S2 records hold no power field. For them, the AC evidence is the gate
 | M2 A4 | 12:36 | 378 of 378; I1, I2 pass | — | 245 |
 | A2 (RC loam dry) | 12:42 | stopped "flagged" at 0.184 d (chunk 52) | 53 | 1,392 |
 | A3 (RC clay dry) | 13:07 | stopped "flagged" at 0.310 d (chunk 92) | 93 | 2,014 |
-| A1 (V8 open) | 13:43 | ran (infeasible): `SystemExit: 1`, a ParFlow abort | 20 committed | 782 |
+| A1 (V8 open) | 13:43 | ran (infeasible): `SystemExit: 1`, a ParFlow abort; chunks 15, 16, 19 flagged | 20 committed | 782 |
 | A-R, 10 chains | 13:59 | 8 complete and standing; 2 incomplete | — | 6,431 |
 | SA | 16:01 | written (§3–§6) | — | — |
 | E | 16:07 | crashed in its save (§8); no record | — | — |
@@ -87,7 +95,7 @@ natives and logs (0 compared), and the meter (`no_solve` unequal). All three fai
 **A0a, post hoc (SA2): "pass".** With the piece-aware deck names and `no_solve` checked and exempt on both sides, every part passes:
 natives 639 (each deck and press byte-equal), logs 639 (each step table equal), meter (record and arrays equal), and the four parts above
 unchanged. The link (19 cells, 80 chunks), the cap check, the controls audit (160 decks, 3,040 marches, the cap offset 0.0) and the meter
-link (largest difference 2.2e-19 m³) pass in both readings. A0a's run is G2's, bit for bit.
+link (largest difference 2.2e-19 m³) pass in both readings. A0a's run equals G2's on the frozen common schema. *[Corrected 2026-12-01 on Codex's landed review, finding 8.]*
 
 **A0b (both readings): "pass", accepted.** Its own-schedule acceptance (A5′ carry-aware), the piece checks, the link and the meter link
 pass. On the frozen 1,640 OBS keys (all read):
@@ -104,15 +112,18 @@ A0b's schedule differs from C_id's at 6 chunks from chunk 62 on (79 chunks again
 | A4 FO loam dry | pass (0.9 d) | pass (0) | pass: books −7.1e-5 m³ (tol 1.34e-2); closure −1.5e-12 m³; control books −9.0e-5 m³, identity, complete | pass | pass (6.5e-15) | **pass** |
 | A2 RC loam dry | fail (0.184 d) | fail: 44, 50, 51, 52 | fail: the 0–0.9 d window is not reached; closure 8e-17 m³; control passes | pass (drywell residual 9e-17 m³) | pass (3.1e-14) | **fail** |
 | A3 RC clay dry | fail (0.310 d) | fail: 32, 41, 44, 54, 72, 90, 91, 92 | fail: the window is not reached; closure 3e-16 m³; control passes | **fail: M47** | pass (2.3e-15) | **fail** |
-| A1 V8 open | fail (abort, 0.065 d) | not read | not read (no archive) | not read | not read | **fail** |
+| A1 V8 open | fail (abort, 0.065 d) | not read by SA; **fail by the stream: 15, 16, 19** | not read (no `coupled.npz`) | not read | not read | **fail** |
 
 **Where the flags start:**
 - A2's flagged chunks start at 0.153, 0.174, 0.177 and 0.181 d.
 - A3's start at 0.111, 0.142, 0.153, 0.187, 0.246, 0.301, 0.304 and 0.307 d.
-- So A3 flags long before its reference's t_fill (0.27 d). A flag is the coupling iteration reaching its limit (8 iterations, 2 halvings,
-  `on_limit` "flag").
+- A1's committed stream holds flagged chunks 15, 16 and 19 (start 0.0495, 0.0526, 0.0619 d). *[Corrected 2026-12-01 on Codex's landed review, finding 1.]*
+- So A3 flags long before its reference's t_fill (0.27 d), and A1 before its t_fill (0.075 d). A flag is the coupling iteration reaching
+  its limit (8 iterations, `on_limit` "flag"). No chunk of A2 or A3 was halved: `on_limit` "flag" ends the retry loop, so `max_halvings` 2
+  is inactive. *[Corrected 2026-12-01 on Codex's landed review, finding 8.]*
 
-**A3's M47 failure.** The carry reaches −3.15e-6 m³ against a bound of −1e-7 m³, on segment 1, and the final carry is 1.31e-6 m³. The
+**A3's M47 failure.** The carry reaches −3.15e-6 m³ against a bound of −1e-7 m³, on segment 1. The largest final carry in magnitude is
+1.31e-6 m³ (segment 4, negative); the final carries sum to −7.41e-7 m³. *[Corrected 2026-12-01 on Codex's landed review, finding 9.]* The
 largest carries are on segments 0–4. The recurrence and the totals close (0.0 and 1.1e-16 m³).
 
 **Reported, not gated:**
@@ -163,13 +174,13 @@ The post hoc reading changes A0 and P1 only. The decision is the same in both: n
 | P1 | A0a and A0b pass | miss | hit | the registered miss is my reader defects (§3) |
 | P2 | A4 passes S1–S5 | hit | hit | |
 | P3 | A2 passes and costs ≤ 40 s per chunk | miss | miss | 25.5 s per chunk, but the screen fails |
-| P4 | A1 and A3 each flag a chunk before t_fill | miss | miss | A3 flags at 0.111 d; A1 has no flag: its host aborted before t_fill |
+| P4 | A1 and A3 each flag a chunk before t_fill | miss (as written) | miss (as written) | **hit by the archive in both:** A1 flags at 0.0495 d, A3 at 0.111 d; the written "miss" is my reader defect *[Corrected 2026-12-01 on Codex's landed review, finding 1.]* |
 | P5 | all eight V4 references stand | unscored | unscored | two chains are incomplete |
 | P6 | both V8 references stand | hit | hit | |
 | P7 | V8: the ratio passes and S_eq fails at both levels | — | unscored | V8 not run |
 | P8 | all three V4 criteria pass at both levels | — | unscored | V4 not run |
 
-P4's prediction about A1 was wrong in kind: A1's first wetting failed in the host, not in the coupling iteration.
+~~P4's prediction about A1 was wrong in kind.~~ A1 flagged before t_fill, as P4 predicted, and then its host failed. *[Corrected 2026-12-01 on Codex's landed review, finding 1.]*
 
 ## 8. Deviations and my errors
 
@@ -187,7 +198,13 @@ P4's prediction about A1 was wrong in kind: A1's first wetting failed in the hos
    prereg differ from B. B's network result (1,458 passed) applies to them. The package tests (174) and the cases suite (207) ran again
    and passed.
 
-All four defects are in my readers and stage code. None changed a native run, a meter or a reference chain. The registered records
+6. **P4's flag reader (found by the landed review).** SA's `early_flag` reads flags only from `coupled.npz`. A1 has none, and SA turns the
+   missing reading into "no flag" with `read=True`. So SA and SA2 score P4 "miss", but the archive gives a hit (A1 flags 15, 16, 19).
+   The same gap leaves A1's S2 "not read" although the stream shows its flags. *[Added 2026-12-01 on Codex's landed review, finding 1.]*
+7. **My verification error.** Before I wrote the record, I checked A1's stream for flags in each event's `fields`. The flag is a top-level
+   key of `chunk_commit`. My check found nothing, and I reported "no flag" to Arik and in this record. *[Added 2026-12-01 on Codex's landed review, finding 1.]*
+
+All six defects are in my readers and stage code. None changed a native run, a meter or a reference chain. The registered records
 stay as written. SA2, E2 and S2 stand beside them.
 
 ## 9. What this does not establish
@@ -200,13 +217,17 @@ stay as written. SA2, E2 and S2 stand beside them.
 - **A clay transfer result.** A3 fails, and the W4b-1d clay limitations still apply (prereg §9).
 - **Anything beyond the FO window for G2r's accuracy.** A0 ties G2r to G2 on the FO window only, and A4 passes the screen on FO loam
   dry only.
+- **Accuracy at all.** A0 is identity and endpoint continuity with G2, and G2 is not converged (W4b-2g record §13). The books and the
+  closures are conservation checks, not bounds on an observable's error. A-R is one tolerance perturbation of each reference, not a
+  convergence result. *[Added 2026-12-01 on Codex's landed review, finding 8.]*
 
 ## 10. Next
 
 This is Arik's call after Codex's landed review. The record gives three directions; I do not choose between them here:
 
 - a bounded diagnostic of A2's first flag (chunk 44 at 0.153 d) and of A1's host abort (chunk 20), on the archives first;
-- the sparse-mode closure and W5 (the approved parallel track), with G2r limited to the FO family that A4 screens;
+- the sparse-mode closure and W5 (the approved parallel track). A4 screens one FO construction only (FO loam dry, L1, its forcing);
+  A0 ties G2r to G2 on the FO window only, and G2 itself is not converged. *[Corrected 2026-12-01 on Codex's landed review, finding 8.]*
 - a stage-B-only rerun is not allowed by the prereg (the whole-rung rule), so any V4 or V8 reading on G2r needs a new registration.
 
 **The carry-forward list for any later package that reads M49 archives or this driver:**
@@ -214,3 +235,51 @@ This is Arik's call after Codex's landed review. The record gives three directio
 - a sub-model state can lack the step counters (`m40_of`);
 - a reference record can hold `no_solve`;
 - every record key must be a string (`_skeys`).
+
+## 11. Codex's landed review, integrated (2026-12-01)
+
+**The review:** `validation/sanity/W4b-3_landed_critical_review__2026-12-01.md` (untracked; sha256 a4b5d744...; read again from disk at
+integration). **Verdict:** "Accept with corrections — the no-proceed decision reproduces, but A1 has three committed early flags, making P4 a
+hit, and the binding and completeness claims require correction." Codex reproduced A0 (both readings), the screens, all ten reference
+baselines and the eight completed tightened readings, the allowance use (16,586 s) and the registered/post hoc separation.
+
+**The findings and what I did** (fixes tests first: T13a–h `f7368d1`, code `46de4f8`; `test_w4b3.py` 182 pass, the cases suite 207):
+
+1. **[P1] A1 flagged before its abort; P4 is a hit.** Accepted. A1's stream holds committed flagged chunks 15, 16 and 19 (0.0495–0.0649 d).
+   The record is corrected in §0, §4, §7 and §8 (my reader defect and my own check's error). SA, SA2 and S2 stay as written. **Code:**
+   `stream_flags` and `early_flag_of` read a run without `coupled.npz` from its committed stream; an unknown reading is `None`, and P4 is
+   then unscored. `run_evidence` reports the stream's flags for such a run, so A1's S2 is a demonstrated failure.
+2. **[P2] The binding is incomplete; S2 had no binding check.** Accepted. **Code:** each reading (SA, E, and their post hoc forms) records
+   every file it opens, with its sha256 (`traced_inputs`, `digests`). E records SA's digest; S checks that digest against the SA file, and
+   records SA's and E's digests. S and S2 check the manifest (or PH) at entry. Every reading fails closed: no record is saved when its exit
+   check fails. **Not done:** B's and PH's manifests still list the source closure and the comparators only. The run archive is bound by
+   the readings' traced digests, prospectively. The 80 H32p decks that the inherited readers open stay outside the comparator manifest;
+   the tracer now records them in any new reading. **So §14-2's "bound to PH" means PH's listed files only.** SA2, E2 and S2 were written
+   before this fix and hold no input digests.
+3. **[P2] The repaired native identity accepted a matching incomplete set.** Accepted. **Code:** `a0a_natives` and `a0a_logs` require the
+   native run count that both records hold (639). A press missing on both sides counts against the recorded failures (0). **Re-check
+   (read only):** A0a against G2: 639 decks and 639 step tables equal, no press missing.
+4. **[P2] The M40 repair was too broad.** Accepted. **Code:** a counter-less state is admitted only when it has the PlanarStack signature,
+   its segment is a drywell (the archive's `dw:` parts), and its whole M40 row (booked and proposal, every field, both models) is NaN. A
+   partial counter set fails. **Re-check:** A2 and A3 pass with segment 20 uninstrumented (2,120 and 3,720 checks); A4 has none (7,182).
+5. **[P2] Two completeness gates checked only the supplied subset.** Accepted. **Code:** C_sub needs every chunk's row; the meter link
+   needs exactly the M49 records' (chunk, piece) pairs and the same number of metered pieces. **Re-check:** the populations are exact:
+   160, 158 and 378 pieces on A0a, A0b and A4.
+6. **[P2] "Infeasible" was broader than the evidence.** Accepted. **Code:** `classify_failure`: a RuntimeError is "infeasible" only
+   with a sub-model or host failure message ("dt collapse", "step collapse", "stalled on every ladder rung"); pftools' integer abort only
+   with a ParFlow solver-failure line in the last chunk's native output; anything else is a crash. **Re-check:** A1 is "infeasible",
+   chunk 20, from four failure lines ("Time step failed" three times, "Time increment is too small" once).
+7. **[P2] Window quantities without coverage.** Accepted. SA and SA2 report the gap "0–0.9 d" as 0.0504 m³ for A2 and 0.0210 m³ for A3:
+   partial-run sums under a full-window label. They are not used in any gate. **Code:** an unreached window reports no value and gives
+   its covered interval; an uncovered event budget is unread; the budgets are labelled "network terms only". The rain, runoff and host
+   storage terms of §11-3 are not added; the report is narrower than §11-3 asked, and I disclose it here.
+8. **[P2] Overstatements.** Accepted. Corrected in §0, §3, §4 and §10: zero halvings (`on_limit` "flag" ends the retry loop); the runs
+   stopped under the flag rule or a host failure, not a general infeasibility; A4 screens one FO construction; A0 is equality on the frozen
+   common schema, not accuracy; §9 adds the prereg's limits.
+9. **[P3] Precision.** Accepted. Corrected: A3's final carry statistic; the network suite's two expected failures; the power evidence of
+   the registered E and S (my report only).
+
+**The decision does not change.** With every correction, V8 and V4 are "not run (screen)" and no stage B run is allowed. The corrected
+prediction scores: P1 miss as written (post hoc hit), P2 hit, P3 miss, **P4 hit**, P5 unscored, P6 hit, P7 and P8 unscored.
+
+**The integration is complete (2026-12-01).** Next: Arik's call (§10).
