@@ -316,3 +316,98 @@ def test_T11a_a_later_head_is_admitted_only_for_the_stage_A_note():
     assert b.head_ok(["technologies/infiltration-runoff-model/validation/sanity/W4b-3-diag_stageA__2026-12-02.md"]) is True
     assert b.head_ok(["technologies/infiltration-runoff-model/parflow/cases/w4b3diag.py"]) is False
     assert b.head_ok(["technologies/infiltration-runoff-model/validation/sanity/W4b-3-diag_stageA__2026-12-02.md", "x.py"]) is False
+
+
+# ==== T12 (Codex's landed review, 2026-12-02): the corrections, for reuse ================================================================
+def test_T12a_B4_success_is_completion_and_the_M47_success_is_kept_apart():
+    """Finding 2: B4 succeeds when the chunk commits and reaches its end (§11-3); M47's convergence is reported beside it."""
+    b = _dg()
+    ch = [dict(m47=dict(success=False))]
+    got = b.replay_success("B4_1", aborted=None, reached=True, chunks=ch, n_sched=1)
+    assert got == dict(completion=True, m47=False, success=True)
+    got = b.replay_success("B1", aborted=None, reached=True, chunks=ch, n_sched=1)
+    assert got == dict(completion=True, m47=False, success=False)
+    assert b.replay_success("B4_0.1", aborted="SystemExit: 1", reached=False, chunks=[], n_sched=1)["success"] is False
+
+
+def test_T12b_the_gates_refuse_missing_evidence(tmp_path):
+    """Finding 3: records need the registered fields and contiguous iterates; the end state needs its scientific keys; the natives need a
+    press for every deck whose archived run printed 'Problem solved'; G-A's controls need their accepted count."""
+    b = _dg()
+    bare = [dict(k=0, it=0)]
+    assert b.records_equal(bare, [dict(k=44, it=0)], 44)["pass_"] is False
+    old = [_rec(44, i, 2.0) for i in (0, 2)]
+    assert b.records_equal([dict(x, k=0) for x in old], old, 44)["pass_"] is False             # iterates not contiguous
+    assert b.state_equal({}, {})["pass_"] is False
+    for d_ in ("n", "o"):
+        (tmp_path / d_).mkdir()
+        (tmp_path / d_ / "c0044p0a0.pfidb").write_text("1\n1\nA\n1\nx\n")
+        (tmp_path / d_ / "c0044p0a0.out.txt").write_text("Problem solved\n")
+    assert b.natives_equal(str(tmp_path / "n"), str(tmp_path / "o"), 44, step_tables=False)["pass_"] is False   # no press on either side
+    recs = [_rec(43, i, 0.5) for i in range(6)]
+    assert b.ga_gate(recs, 6, True)["pass_"] is True and b.ga_gate(recs, 5, True)["pass_"] is False
+    nested = [dict(x) for x in recs]
+    nested[2] = dict(nested[2], m47={})
+    assert b.ga_gate(nested, 6, True)["pass_"] is False                                       # a nested field
+
+
+def test_T12c_gate_H_compares_the_failure_itself(tmp_path):
+    """Finding 3: gate H needs the replay's .out.txt and KINSOL log byte-equal to the archive's, an uncapped launch, and a table equal in
+    every column; an absent output fails."""
+    b = _dg()
+    for d_ in ("n", "o"):
+        (tmp_path / d_).mkdir()
+        (tmp_path / d_ / "c0020r1p0a3d1.out.txt").write_text("Node 0: x\n")
+        (tmp_path / d_ / "c0020r1p0a3d1.out.kinsol.log").write_text("k\n")
+    ok = b.gate_H(str(tmp_path / "n"), str(tmp_path / "o"), "c0020r1p0a3d1", dict(rc=1, capped=False))
+    assert ok["pass_"] is True
+    assert b.gate_H(str(tmp_path / "n"), str(tmp_path / "o"), "c0020r1p0a3d1", dict(rc=1, capped=True))["pass_"] is False
+    os.remove(tmp_path / "n" / "c0020r1p0a3d1.out.kinsol.log")
+    assert b.gate_H(str(tmp_path / "n"), str(tmp_path / "o"), "c0020r1p0a3d1", dict(rc=1, capped=False))["pass_"] is False
+
+
+def test_T12d_the_git_checks_fail_closed(monkeypatch):
+    """Finding 4: a git error refuses; every commit since B must change the note alone, and B's head must be an ancestor."""
+    b = _dg()
+    assert b.commits_ok([["technologies/infiltration-runoff-model/validation/sanity/W4b-3-diag_stageA__2026-12-02.md"]]) is True
+    assert b.commits_ok([["x.py"], []]) is False
+    monkeypatch.setattr(b, "_git_checked", lambda *a: (_ for _ in ()).throw(SystemExit("git failed")))
+    with pytest.raises(SystemExit, match="git"):
+        b.commits_since("aaa", "bbb")
+
+
+def test_T12e_the_order_guards(tmp_path, monkeypatch):
+    """Finding 5: B4 needs B0''s identity; B3 needs an explicit failed B2b; a censored B0 leaves I unknown (P4 unscored)."""
+    b = _dg()
+    out = str(tmp_path)
+    monkeypatch.setattr(b, "require_B", lambda out_, st: dict(pass_=True))
+    monkeypatch.setattr(b, "note_committed", lambda out_: True)
+    b._save(out, "W4b3diag_A", dict(pass_=True))
+    b._save(out, "W4b3diag_B0p_A1", dict(outcome="aborted", I=dict(pass_=False)))
+    with pytest.raises(SystemExit, match="identity"):
+        b.order_check(out, "B4_0.1_A1")
+    b._save(out, "W4b3diag_B0_A2", dict(outcome="ran", I=dict(pass_=True)))
+    b._save(out, "W4b3diag_B1_A2", dict(outcome="ran", success=False))
+    b._save(out, "W4b3diag_B2_A2", dict(outcome="ran", success=False))
+    with pytest.raises(SystemExit, match="B2b"):
+        b.order_check(out, "B3_A2")
+    assert b.identity_of(dict(outcome="censored (deadline)")) is None and b.identity_of(dict(outcome="ran", I=dict(pass_=True))) is True
+    assert b.identity_of(dict(outcome="not attempted (allowance)")) is None and b.identity_of(None) is None
+
+
+def test_T12f_strict_digests_and_the_diagnostics(tmp_path):
+    """Findings 6, 7: a missing input refuses (no silent omission); each evaluation's diagnostics and the carry debt are read from the
+    records."""
+    b = _dg()
+    (tmp_path / "a").write_text("x")
+    assert set(b.digests_strict([str(tmp_path / "a")])) == {str(tmp_path / "a")}
+    with pytest.raises(SystemExit, match="missing"):
+        b.digests_strict([str(tmp_path / "a"), str(tmp_path / "gone")])
+    r_ = _rec(5, 3, 2.0, head=[1, 1, 0])
+    r_["omega_in"], r_["omega_out"] = 0.4, 0.5
+    r_["host"]["native"] = dict(steps=12, nni_total=30, nni_max=4, failures=1)
+    e_ = b.eval_diagnostics(r_, 1)
+    assert e_["omega_in"] == 0.4 and e_["head_mask"] == [True, True, False] and e_["seepage_mask"] == [False, False, True]
+    assert e_["native"] == dict(steps=12, nni_total=30, nni_max=4, failures=1) and e_["cap_m3"] == 0.0
+    cd = b.carry_debt(np.array([1e-9, -2e-8, -1e-8, 3e-9]))
+    assert abs(cd["min_m3"] + 2e-8) < 1e-20 and abs(cd["sum_negative_m3"] + 3e-8) < 1e-20
