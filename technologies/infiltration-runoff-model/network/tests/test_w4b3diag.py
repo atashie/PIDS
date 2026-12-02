@@ -306,3 +306,13 @@ def test_T10b_A1s_chunk_20_census():
     assert by["c0020r1p0a3d1"]["problem_solved"] is False and all(by[n]["problem_solved"] for n in by if n != "c0020r1p0a3d1")
     assert not by["c0020r1p0a0"]["complete"] and not by["c0020r1p0a2"]["complete"]
     assert b.deck_diff(os.path.join(SRC, "A1"), "c0020r1p0a0", "c0020r1p0a2") == {"Solver.Nonlinear.ResidualTol": ["1e-09", "1e-08"]}
+
+
+def test_T11a_a_later_head_is_admitted_only_for_the_stage_A_note():
+    """§11-7: stage A's record is committed before any replay; the stages after it accept a later git head only when the commits since B
+    change nothing but that note."""
+    b = _dg()
+    assert b.head_ok([]) is True
+    assert b.head_ok(["technologies/infiltration-runoff-model/validation/sanity/W4b-3-diag_stageA__2026-12-02.md"]) is True
+    assert b.head_ok(["technologies/infiltration-runoff-model/parflow/cases/w4b3diag.py"]) is False
+    assert b.head_ok(["technologies/infiltration-runoff-model/validation/sanity/W4b-3-diag_stageA__2026-12-02.md", "x.py"]) is False
