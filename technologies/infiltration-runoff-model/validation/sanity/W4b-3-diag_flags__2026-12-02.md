@@ -179,3 +179,10 @@ head and capture norms of 925 evaluations, the 285-deck census, gate I, stage C,
 **The readings and the scores do not change:** A1 "either", A2 "either", A3 "refinement only"; P1 miss, P2 miss, P3 hit, P4 hit, P5 hit,
 P6 miss. **The integration is complete (2026-12-02).** Next: Arik's call (§8).
 
+## 10. Closed (2026-12-02)
+
+**Arik's call (2026-12-02): "Refine on flag".** W4b-3-diag closes with its readings: A1 "either", A2 "either", A3 "refinement only"; A1's
+chunk 20 completes in the coupled run at host_tol_factor 0.1 (and at 1, flagged). The next package registers an algorithm change under
+M47: a flagged chunk is rerun as two (then four) prescribed sub-chunks instead of booking its last iterate, with a rule for A1's host
+abort registered with it, and then repeats W4b-3's screen and A0.
+
