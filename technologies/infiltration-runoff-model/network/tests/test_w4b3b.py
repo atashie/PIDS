@@ -54,12 +54,31 @@ def test_T3_the_mapped_record_comparison_and_its_negative_cases():
                 contact=["head"], wl=dict(slices=[None]), m47=dict(cap_resid_m3=0.0), contact_dry=["seepage"], full_seg=[False],
                 wet_frac=[0.5], u_sum=[0.1])
     g3 = dict(base, attempt=1, depth=1, parent=0, attempt_id=1, disposition="committed",
-              host=dict(run_name="c0015r8p1a0", rejected=8, rung=0))
+              host=dict(run_name="c0015r8p1a0", rejected=0, rung=0))
     assert b.child_records_equal([g3], [base], offset=8, k_map=0)["pass_"] is True
     assert b.child_records_equal([dict(g3, resid_max=1.6)], [base], offset=8, k_map=0)["pass_"] is False      # a scientific field
-    assert b.child_records_equal([dict(g3, host=dict(g3["host"], rejected=9))], [base], offset=8, k_map=0)["pass_"] is False  # the offset
+    # §14-1: the record's `rejected` is the drain policy's count, compared raw; the offset is the host rows' `rejections` only
+    assert b.child_records_equal([dict(g3, host=dict(g3["host"], rejected=8))], [base], offset=8, k_map=0)["pass_"] is False
+    assert b.child_records_equal([dict(g3, host=dict(g3["host"], rejected=1))], [base], offset=8, k_map=0)["pass_"] is False
+    assert b.child_records_equal([dict(g3, host=dict(g3["host"], run_name="c0015p1a0"))], [base], offset=8, k_map=0)["pass_"] is False
     assert b.child_records_equal([dict(g3, depth=2)], [base], offset=8, k_map=0)["pass_"] is False             # the lineage is checked
     assert b.child_records_equal([g3, g3], [base], offset=8, k_map=0)["pass_"] is False                        # an extra evaluation
+
+
+def test_T3b_the_parent_is_compared_without_retained_and_its_disposition_apart():
+    """§12-2, §14-1: the discarded parent's evaluations equal the source chunk's on every field except `retained` (the source booked its
+    last iterate, G3 discards the parent); every parent evaluation is booked discarded and not retained."""
+    b = _bb()
+    req = dict(resid_max=1.5, limiting="far:1:0", contact=["head"], contact_dry=["seepage"], full_seg=[False], wet_frac=[0.5], u_sum=[0.1],
+               wl=dict(slices=[None]), m47=dict(cap_resid_m3=0.0), host=dict(run_name="c0015p1a0", rejected=0))
+    old = [dict(req, k=15, attempt=0, it=i, retained=(i == 1)) for i in range(2)]
+    par = [dict(req, k=0, attempt=0, it=i, retained=False, depth=0, parent=None, attempt_id=0, disposition="discarded") for i in range(2)]
+    assert b.parent_records_equal(par, old, 15)["pass_"] is True
+    assert b.parent_records_equal([par[0], dict(par[1], resid_max=1.6)], old, 15)["pass_"] is False             # a scientific field
+    assert b.parent_records_equal([par[0], dict(par[1], disposition="committed")], old, 15)["pass_"] is False    # booked committed
+    assert b.parent_records_equal([par[0], dict(par[1], retained=True)], old, 15)["pass_"] is False             # retained
+    assert b.parent_records_equal(par[:1], old, 15)["pass_"] is False                                           # an evaluation missing
+    assert b.parent_records_equal([], [], 15)["pass_"] is False                                                 # nothing to compare
 
 
 def test_T4_the_mapped_natives_and_their_negative_cases(tmp_path):
@@ -88,6 +107,39 @@ def test_T4_the_mapped_natives_and_their_negative_cases(tmp_path):
     (tmp_path / "g" / "src0015r8p1.pfb").write_bytes(b"S1")
     os.remove(tmp_path / "g" / "c0015r8p1a0.pfidb")
     assert b.child_natives_equal(str(tmp_path / "g"), str(tmp_path / "o"), 15, offset=8, step_tables=False)["pass_"] is False
+
+
+def test_T4b_the_second_childs_decks_map_the_first_childs_names(tmp_path):
+    """§12-2, §14-1: the second child's decks (chunk k+1, no offset of their own) name the first child's last output as their initial
+    pressure; the map applies the first child's offset to chunk k's names. Without it (attempt 1's error) the comparison fails."""
+    b = _bb()
+
+    def deck(path, kv):
+        path.write_text(f"{len(kv)}\n" + "".join(f"{len(k_)}\n{k_}\n{len(v_)}\n{v_}\n" for k_, v_ in kv.items()))
+    for d_, ic in (("g", "c0015r12p1a0.out.press.00001.pfb"), ("o", "c0015r4p1a0.out.press.00001.pfb")):
+        dd = tmp_path / d_
+        dd.mkdir()
+        (dd / ic).write_bytes(b"I")
+        for nm, src in (("c0016p0a0", "src0016p0.pfb"), ("c0016r1p0a0", "src0016r1p0.pfb")):
+            deck(dd / f"{nm}.pfidb", {"Geom.domain.ICPressure.FileName": ic, "Solver.EvapTrans.FileName": src, "TimingInfo.StopTime": "0.001736"})
+            (dd / f"{nm}.out.press.00001.pfb").write_bytes(b"P" + nm.encode())
+            (dd / src).write_bytes(b"S" + nm.encode())
+    g, o = str(tmp_path / "g"), str(tmp_path / "o")
+    got = b.child_natives_equal(g, o, 16, offset=0, step_tables=False, ref_offsets={15: 8})
+    assert got["pass_"] is True and got["decks"] == 2
+    assert b.child_natives_equal(g, o, 16, offset=0, step_tables=False)["pass_"] is False                      # attempt 1's comparison
+    assert b.child_natives_equal(g, o, 16, offset=0, step_tables=False, ref_offsets={15: 7})["pass_"] is False  # a wrong offset
+    (tmp_path / "g" / "c0015r12p1a0.out.press.00001.pfb").write_bytes(b"X")                                      # the start differs
+    assert b.child_natives_equal(g, o, 16, offset=0, step_tables=False, ref_offsets={15: 8})["pass_"] is False
+
+
+def test_T4c_a_per_chunk_map_shifts_each_chunk_by_its_own_offset():
+    b = _bb()
+    m = b.name_map({15: 8, 16: 0})
+    assert m("c0015r12p1a0.out.press.00001.pfb") == "c0015r4p1a0.out.press.00001.pfb" and m("c0016r1p0a0") == "c0016r1p0a0"
+    assert m("c0014r7p1a0") == "c0014r7p1a0" and m("src0015r8p0.pfb") == "src0015p0.pfb"                      # other chunks unchanged
+    with pytest.raises(ValueError):
+        m("c0015r3p1a0")                                                                                         # below chunk 15's offset
 
 
 # ==== T5: A0a's projected copy (§11-5, §12-3) ===============================================================================================
