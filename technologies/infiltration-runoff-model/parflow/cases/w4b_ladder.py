@@ -1158,7 +1158,7 @@ def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, ent
                 top_cells=None, chain_kw=None, incremental=False, stop_flagged=None, wall_cap_s=None, stop_t=None, log_header=None, probe=None,
                 water_limited=False, probe_attempt=0, correction_wall="mean", wet_gain_diag=False, contact_override="registered",
                 final_checkpoint=False, substep_record=False, host_max_step_frac=None, network_substeps=None, network_record=False,
-                chunk_controls=None, host_restart_split=1, native_handoff="lag", drain_pieces=1, drain_mode="refresh"):
+                chunk_controls=None, host_restart_split=1, native_handoff="lag", drain_pieces=1, drain_mode="refresh", host_abort_rung=False):
     """One coupled run (prereg §2): the pond-only drain with the ladder, the adaptive chunk on the extrapolated
     inflow with the 5 % margin, snapped to the rain switch, one clock; the chain with the two-part wall and the
     exchange correction; the far-field option `far` (ring | kernel | ring_uniform | ring_1m). `refine` scales the
@@ -1211,7 +1211,8 @@ def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, ent
         raise ValueError("a rain schedule needs t_end")
     host = ph.ParFlowHost(cfg, wd, ic=(("hydrostatic", Z_WT) if ic is None else ic), tol_factor=host_tol_factor,   # W4b-1f: `ic` for the contour twin
                           **({} if host_max_step_frac is None else dict(max_step_frac=host_max_step_frac)),   # W4b-2i M41'
-                          **({} if host_restart_split == 1 else dict(restart_split=int(host_restart_split))))   # W4b-2u M45
+                          **({} if host_restart_split == 1 else dict(restart_split=int(host_restart_split))),   # W4b-2u M45
+                          **({} if not host_abort_rung else dict(abort_rung=True)))   # W4b-3b M51 (off: no keyword)
     c, net, info, rain, dd = coupler_for(cfg, kind, S_drain, host, far=far, r_out=r_out, refine=refine, entry_gate=entry_gate, mapping=mapping,
                                          submodel_dt_frac=submodel_dt_frac, elevation=elevation, profile=profile, picard=picard,
                                          drain_down=drain_down, feedback=feedback, archive_iterates=archive_iterates, capacity_law=capacity_law,
@@ -1362,7 +1363,8 @@ def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, ent
               **(dict(seg_capture=res.seg_capture, seg_delivered=res.seg_delivered, seg_carry=res.seg_carry)
                  if native_handoff != "lag" else {}),                          # W4b-2d M47 (off: no key)
               **(dict(m49_pieces=json.dumps([r_.get("m49") for r_ in c.fb_iterates if r_.get("retained")]))
-                 if int(drain_pieces) > 1 else {}))                            # W4b-2g M49 (off: no key)
+                 if int(drain_pieces) > 1 else {}),                            # W4b-2g M49 (off: no key)
+              **extra_archive(c, host))                                        # W4b-3b M50 / M51 (off: no key)
     out["stopped"] = c.stopped
     if top_cells is not None:
         out["top_storage"] = [[float(a), float(b)] for a, b in top_series]
@@ -1377,22 +1379,34 @@ def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, ent
     return out, res, host
 
 
-def control_host(cfg_featureless, wd, ic=None, host_tol_factor=1.0, max_step_frac=None, restart_split=1):
+def extra_archive(c, host):
+    """W4b-3b (prereg 2026-12-02 §11-4, §12-5): under on_limit 'refine' the refinements and each committed chunk's depth; under the host's
+    abort_rung its append-only work log and caught aborts. Off: no key (G2r's archives unchanged)."""
+    out = {}
+    if getattr(c, "_refine_on", False):
+        out.update(refine_log=json.dumps(list(c.refine_log)), refine_depths=np.array(c.refine_depths, int))
+    if getattr(host, "abort_rung", False):
+        out.update(host_work_log=json.dumps(list(host.work_log), default=str), host_caught_aborts=json.dumps(list(host.caught_aborts), default=str))
+    return out
+
+
+def control_host(cfg_featureless, wd, ic=None, host_tol_factor=1.0, max_step_frac=None, restart_split=1, abort_rung=False):
     """The featureless control's host (W4b-2n M29 (e): at the coupled run's host tolerance factor; 1.0 = the registered deck).
     W4b-3 §2.2: the coupled run's host step cap (M41') and restart split (M45 / M49's pieces); off, no keyword (bit-identical)."""
     if isinstance(restart_split, bool) or restart_split not in (1, 2, 4):
         raise ValueError(f"restart_split must be 1, 2 or 4, not {restart_split!r}")
     return ph.ParFlowHost(cfg_featureless, wd, ic=(("hydrostatic", Z_WT) if ic is None else ic), tol_factor=host_tol_factor,
                           **({} if max_step_frac is None else dict(max_step_frac=max_step_frac)),
-                          **({} if restart_split == 1 else dict(restart_split=int(restart_split))))
+                          **({} if restart_split == 1 else dict(restart_split=int(restart_split))),
+                          **({} if not abort_rung else dict(abort_rung=True)))   # W4b-3b M51, forwarded to the control (§11-4)
 
 
 def run_control(cfg_featureless, kind, wd, times, log=None, ic=None, rain_schedule=None, host_tol_factor=1.0, host_max_step_frac=None,
-                host_restart_split=1):
+                host_restart_split=1, host_abort_rung=False):
     """The matched featureless control: the same host without the sump line, replaying the coupled run's chunks (W4b-2 B1:
     under `rain_schedule` when given). W4b-3 §2.2: with the coupled run's host step cap and restart split."""
     host = control_host(cfg_featureless, wd, ic=ic, host_tol_factor=host_tol_factor, max_step_frac=host_max_step_frac,
-                        restart_split=host_restart_split)
+                        restart_split=host_restart_split, abort_rung=host_abort_rung)
     t0 = time.perf_counter()
     rows = ph.drive_schedule(host, times, rain_of if rain_schedule is None else rain_fn(rain_schedule))
     wall = time.perf_counter() - t0
@@ -1406,7 +1420,8 @@ def run_control(cfg_featureless, kind, wd, times, log=None, ic=None, rain_schedu
     for lane, cols in ln.items():
         out[f"{lane}_m3"] = ph.lane_sum(rows, cols)
     host.save(os.path.join(wd, "control.npz"), times=np.asarray(times),
-              lane_gap=np.array(ph.lane_series(rows, ln.get("gap", ln["all"]))), lane_all=np.array(ph.lane_series(rows, ln["all"])))
+              lane_gap=np.array(ph.lane_series(rows, ln.get("gap", ln["all"]))), lane_all=np.array(ph.lane_series(rows, ln["all"])),
+              **extra_archive(None, host))                                     # W4b-3b M51 (off: no key)
     if log is not None:
         log(f"    control {os.path.basename(wd)}: {len(rows)} chunks, {wall:.0f} s, identity {out['schedule_identity']}")
     return out
@@ -1420,7 +1435,8 @@ def pair(out, tag, cfg, kind, S_drain, log, control=True, ic_of=None, **kw):
     cfg_ctl = box(kind, cfg.soil, cfg.dx, sumps=False, liner=True, skin=(cfg.thick[0] < 0.01))
     ctl = run_control(cfg_ctl, kind, fresh(os.path.join(out, tag + "_ctl")), res.times, log=log, ic=(ic_of(cfg_ctl) if ic_of else None),
                       rain_schedule=kw.get("rain_schedule"), host_tol_factor=kw.get("host_tol_factor", 1.0),
-                      host_max_step_frac=kw.get("host_max_step_frac"), host_restart_split=kw.get("host_restart_split", 1))   # W4b-3 §2.2
+                      host_max_step_frac=kw.get("host_max_step_frac"), host_restart_split=kw.get("host_restart_split", 1),   # W4b-3 §2.2
+                      **({} if not kw.get("host_abort_rung") else dict(host_abort_rung=True)))   # W4b-3b M51
     d = dict(coupled=cpl, control=ctl)
     if kind in ("pad", "pad_open"):
         d["dQ_gap_m3"] = ctl["gap_m3"] - cpl["gap_m3"]
