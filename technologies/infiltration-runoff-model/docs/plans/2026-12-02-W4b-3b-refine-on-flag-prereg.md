@@ -386,3 +386,32 @@ The build ran on Arik's "Build now" (2026-12-03), tests first:
   `on_limit` back to G2's "flag" (W4b-3's stream identity compares it), rather than dropping it.
 - **Dry checks (read only):** the next-length check on W4b-3-diag's B2 end states gives 0.003122, 0.003472 and 0.003472 d (A1, A2, A3),
   the review's values; the comparator inventory lists 765,272 files.
+
+## 14. Deviations after B
+
+### 14-1 Attempt 1's B failed on N50: three errors in my gate code (2026-12-04; Arik's call "Repair, fresh attempt")
+
+**What happened.** Attempt 1 (`~/parflow-runs/w4b3b/`, B launched 2026-12-03 at `eface96`, on AC) passed its tests (package 59, network
+1,673 with 2 expected failures, cases 207) and its manifest. N0 passed for all three arms: under "flag" the changed code reproduces W4b-3's
+archive. N50 failed for all three arms, so B failed and stage A did not run.
+
+**The cause: three errors in my N50 comparison, none in the model.**
+1. `child_records_equal` subtracted the restore offset from the iterate record's `host.rejected`. That field is the drain policy's
+   rejection count, equal on both sides without an offset. §12-2's offset concerns the host **rows'** `rejections`, a different field.
+2. The parent's comparison did not exempt `retained`. B0 booked its last iterate (`retained` True); under G3 the parent is discarded
+   (False). §12-2 says the parent's disposition is checked apart from its scientific fields.
+3. The second child's natives were compared without the first child's map. Its piece-0 deck names the first child's last output as its
+   initial pressure (`c0044r12p1a0` against B2's `c0044r4p1a0`). §12-2's bijection applies to every reference.
+
+**Attempt 1's N50, read from its records (reported, not a gate):** in each arm the parent's eight evaluations equal B0's except
+`retained`; the structure holds (two depth-1 children, unflagged, one refinement); the first child's records equal B2's except the
+record's `host` field under error 1; the first child's natives, the second child's records, both states and the next length (0.003472,
+0.003472, 0.003122 d) equal B2's; the second child's decks differ only in the initial-pressure name of error 3. N51: A1's chunk 20 refined
+once and the host caught one eligible abort; both children converged.
+
+**The repair (tests first):** the record's `host.rejected` compared without an offset; the parent compared without `retained` (its
+disposition checked apart); one name map with an offset per chunk ({first child: 8, second child: 0}) for every reference, the second
+child's decks included.
+
+**Attempt 2:** a fresh archive `~/parflow-runs/w4b3b_a2/`, a new B (the suites, the manifest, N0, N50, N51), then stage A. Attempt 1's
+records stay as written and are reported.
