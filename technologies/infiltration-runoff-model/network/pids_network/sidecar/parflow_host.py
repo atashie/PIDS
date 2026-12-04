@@ -56,6 +56,25 @@ SOILS = {
 LADDER = (dict(), dict(dt_div=4.0), dict(tol=1e-5), dict(maxfail=9))
 DUMP_RETRIES = 3                 # W4b-1d prereg §7 deviation 8: a dump written before the last step -> the same rung again, first step x 0.8
 LADDER_NAMES = ("carried step", "step/4", "tol 1e-5", "mf9")
+ABORT_RUNG_NAME = "tol x100"     # W4b-3b M51 (prereg 2026-12-02 §1-2, §11-4): rung 4, only with abort_rung
+
+
+def rung_name(a):
+    return LADDER_NAMES[a] if a < len(LADDER_NAMES) else ABORT_RUNG_NAME
+
+
+def abort_evidence(wd, name, err, validation_errors):
+    """W4b-3b M51 (§12-4): whether a pftools exit from deck `name` is an evidenced solver abort -- no validation error, exit code 1, the
+    deck's .out.txt and KINSOL log present, the KINSOL log's last return a failure, and no 'Problem solved'."""
+    txt, kl = os.path.join(wd, f"{name}.out.txt"), os.path.join(wd, f"{name}.out.kinsol.log")
+    have = os.path.exists(txt) and os.path.exists(kl)
+    codes = pf_logs.kinsol_returns(kl) if os.path.exists(kl) else []
+    solved = bool(have and "Problem solved" in open(txt, errors="replace").read())
+    code = err.code if isinstance(err.code, int) else str(err.code)
+    eligible = bool(int(validation_errors) == 0 and code == 1 and have and codes and codes[-1] not in pf_logs.KINSOL_OK and not solved)
+    return dict(eligible=eligible, validation_errors=int(validation_errors), code=code, evidence_files=have,
+                last_kinsol=(codes[-1] if codes else None), kinsol_failures=sum(1 for c in codes if c not in pf_logs.KINSOL_OK),
+                problem_solved=solved)
 
 
 @contextlib.contextmanager
@@ -739,7 +758,8 @@ def specific_storage_change(cfg, press0, satur0, press1, satur1):
 class ParFlowHost:
     """The W3 host contract on ParFlow (see the module docstring). One chunk = one ParFlow run."""
 
-    def __init__(self, cfg, work_dir, psi_i=-150.0, dt0=None, keep=True, ic=None, tol_factor=1.0, max_step_frac=None, restart_split=1):
+    def __init__(self, cfg, work_dir, psi_i=-150.0, dt0=None, keep=True, ic=None, tol_factor=1.0, max_step_frac=None, restart_split=1,
+                 abort_rung=False):
         """ic = ('const', psi) [default: psi_i] | ('hydrostatic', z_wt) (W4b M1: the references' water table).
         tol_factor (W4b-1d-tol M19): a labelled diagnostic -- every ladder rung's Solver.Nonlinear.ResidualTol times
         this factor; the default 1.0 writes the registered values bit-identically.
@@ -795,6 +815,8 @@ class ParFlowHost:
         self.dump_near_misses = []          # (chunk, run name, dump time, chunk length): the dump came before the last step
         self.rej, self.rej_chunk, self.rejected_rows = 0, -1, []   # rejections of chunk rej_chunk (drain policy); rows kept
         self.rejected_reasons, self.restores = [], {}               # W4b-1d: why each rejected row was discarded; restores per reason
+        self.abort_rung = bool(abort_rung)                          # W4b-3b M51: off by default (bit for bit)
+        self.work_log, self.caught_aborts = [], []                  # W4b-3b §12-5: append-only, never cut back by a restore
         self.fbz = self.fbx = self.fby = None
         self.perm_pfb = self.por_pfb = None                         # W5-i B1: the fractional soil's fields
         for ax, f in (("perm_pfb", cfg.perm_field()), ("por_pfb", cfg.porosity_field())):
@@ -889,12 +911,14 @@ class ParFlowHost:
         del self.attempts[snap["n_attempts"]:]
         del self.dump_near_misses[snap.get("n_near", len(self.dump_near_misses)):]
         self.ic, self.t, self.k, self.dt0 = snap["ic"], snap["t"], snap["k"], snap["dt0"]
-        self.press, self.satur, self.pond = snap["press"], snap["satur"], snap["pond"]
-        self.removed, self.inflow = snap["removed"], snap["inflow"]
+        self.press = snap["press"].copy()                          # W4b-3b §11-0: copies, so no later in-place write reaches the snapshot
+        self.satur = None if snap["satur"] is None else snap["satur"].copy()
+        self.pond = snap["pond"].copy()
+        self.removed, self.inflow = snap["removed"].copy(), snap["inflow"].copy()
         self.runoff_out, self.subsurf_out = snap["runoff_out"], snap["subsurf_out"]
         self.source_total, self.source_booked, self.dry_out = snap["source_total"], snap["source_booked"], snap["dry_out"]
         if "vconv" in snap:
-            self.vconv = snap["vconv"]
+            self.vconv = snap["vconv"].copy()
         if self.removed_pieces is not None:                          # W4b-2g: a restored chunk has no piece fields
             self.removed_pieces = self.inflow_pieces = None
         self.rej += 1
@@ -981,8 +1005,11 @@ class ParFlowHost:
             store_col_before = {f"{j},{i}": float((por0 * s0[:-1, j, i] * cfg.thick_k()[:-1]).sum() * self.area) for (j, i) in self.sump}
         t0 = time.perf_counter()
         done = None
-        for a in range(len(LADDER)):
-            d0, tol, mf = ladder_settings(a, dt0, cfg.tol, cfg.maxfail, self.tol_factor)
+        for a in range(len(LADDER) + (1 if self.abort_rung else 0)):
+            if a < len(LADDER):
+                d0, tol, mf = ladder_settings(a, dt0, cfg.tol, cfg.maxfail, self.tol_factor)
+            else:                                         # W4b-3b M51 rung 4: ResidualTol x 100, the baseline step and maxfail
+                d0, tol, mf = rnd(dt0), 100.0 * float(cfg.tol) * float(self.tol_factor), cfg.maxfail
             for m in range(DUMP_RETRIES + 1):
                 # the same rung with the first step x 0.8 per retry when ParFlow dumped before its last step (deviation 8)
                 name = (f"c{self.k:04d}{tag}a{a}" if self.rej == 0 else f"c{self.k:04d}r{self.rej}{tag}a{a}") + (f"d{m}" if m else "")
@@ -990,14 +1017,32 @@ class ParFlowHost:
                                    top=("const", -base), evap_pfb=ev, tol=tol, maxfail=mf,
                                    slopes="pfb" if cfg.uses_pfb_fields else "const", manning="pfb" if self.sump else "const",
                                    fbz_pfb=self.fbz, fbx_pfb=self.fbx, fby_pfb=self.fby, perm_pfb=self.perm_pfb, por_pfb=self.por_pfb)
+                caught = None
                 with _clean_argv(__file__):
-                    r.run(working_directory=wd)
+                    if self.abort_rung:                   # W4b-3b M51 (§12-4): validated apart; only an evidenced solver abort is caught
+                        errs = int(r.validate(working_directory=wd, enable_print=False))
+                        try:
+                            r.run(working_directory=wd, skip_validation=True)
+                        except SystemExit as err:
+                            caught = abort_evidence(wd, name, err, errs)
+                            if not caught["eligible"]:
+                                raise
+                    else:
+                        r.run(working_directory=wd)
                 log = os.path.join(wd, f"{name}.out.log")
+                wl = dict(name=name, k=self.k, rej=self.rej, piece=piece, rung=a, retry=m, t=self.t, dt=float(dt))
+                if caught is not None:
+                    self.caught_aborts.append(dict(caught, name=name, k=self.k, rej=self.rej, piece=piece, rung=a, retry=m))
+                    self.work_log.append(dict(wl, outcome="caught_abort"))
+                    break                                                   # the rung fails; no further dump retries at it
                 if not pf_logs.phase_complete(log, dt):
+                    self.work_log.append(dict(wl, outcome="failed"))
                     break                                                   # the next rung
                 if pf_logs.dump_at(log, dt):
+                    self.work_log.append(dict(wl, outcome="completed"))
                     done = (name, a, log)
                     break
+                self.work_log.append(dict(wl, outcome="early_dump"))
                 self.dump_near_misses.append((self.k, name, pf_logs.dump_time(log), float(dt)))
             if done is not None:
                 break
@@ -1005,7 +1050,7 @@ class ParFlowHost:
         if done is None:
             raise RuntimeError(f"chunk {self.k} at t = {self.t:.5f} d stalled on every ladder rung")
         name, a, log = done
-        self.attempts.append((self.k, a, LADDER_NAMES[a]))
+        self.attempts.append((self.k, a, rung_name(a)))
         if self.satur is None:
             # the first chunk: ParFlow's own frame 0 is the initial state; the analytic one must agree (M1)
             P0f, S0f, _, _ = read_frame(wd, name, 0)
@@ -1157,7 +1202,7 @@ class ParFlowHost:
         self.inflow[:] = inflow
         self.removed_pieces, self.inflow_pieces = rp, ip
         self.dry_out = dry0 + int(prs[-1]["dry_out"])
-        self.attempts.append((att[0][0], rung, LADDER_NAMES[rung]))
+        self.attempts.append((att[0][0], rung, rung_name(rung)))
         self.rows.append(agg)
         self.piece_rows.extend(prs)
         return agg
