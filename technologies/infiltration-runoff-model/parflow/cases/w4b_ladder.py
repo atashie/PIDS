@@ -1406,7 +1406,7 @@ def run_control(cfg_featureless, kind, wd, times, log=None, ic=None, rain_schedu
     """The matched featureless control: the same host without the sump line, replaying the coupled run's chunks (W4b-2 B1:
     under `rain_schedule` when given). W4b-3 §2.2: with the coupled run's host step cap and restart split."""
     host = control_host(cfg_featureless, wd, ic=ic, host_tol_factor=host_tol_factor, max_step_frac=host_max_step_frac,
-                        restart_split=host_restart_split, abort_rung=host_abort_rung)
+                        restart_split=host_restart_split, **({} if not host_abort_rung else dict(abort_rung=True)))   # off: no keyword
     t0 = time.perf_counter()
     rows = ph.drive_schedule(host, times, rain_of if rain_schedule is None else rain_fn(rain_schedule))
     wall = time.perf_counter() - t0
