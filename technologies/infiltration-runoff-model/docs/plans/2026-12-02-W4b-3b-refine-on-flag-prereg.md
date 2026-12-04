@@ -372,3 +372,17 @@ KINSOL failures, last return code 3, no "Problem solved").
   failing, S_eq passing, or either chunk-sensitive or numerically unresolved) → miss; (2) all four as predicted → hit; (3) otherwise (a
   criterion not readable, and no contradiction) → unscored.
 - The other rows keep §11-7's order: a demonstrated failure is a miss before any "unscored".
+
+## 13. Build readings (2026-12-03, before B)
+
+The build ran on Arik's "Build now" (2026-12-03), tests first:
+- **The host** (tests `89d5e75`, code `3be3c59`): the restore copies its snapshot (§11-0); M51 behind `abort_rung` (§11-4, §12-4, §12-5).
+- **The coupler** (tests `30af7ee`, code `4e1a429`): M50, the forced queue, the lineage, the checkpoint metadata and the refusals (§11-1,
+  §11-2, §12-1, §12-6); the stream reader's committed, partial and discarded attempts (§11-6). On the mock, a refined chunk equals its
+  interval prescribed as two sub-chunks on every scientific series (M3), and refine without a flag equals flag bit for bit (M2).
+- **The ladder** (tests `2c0d211`, code `f923ac8`, fix `18caeca`): `host_abort_rung` forwarded; the G3 records archived only when on.
+  My error: `f923ac8` was committed while W4b-3's T3c failed (the control host always received `abort_rung`); `18caeca` fixed it.
+- **The driver** (tests `9ebd736`, `08b02fc`; code `07ac7bc`). The test correction `08b02fc`: the projection writes the header's
+  `on_limit` back to G2's "flag" (W4b-3's stream identity compares it), rather than dropping it.
+- **Dry checks (read only):** the next-length check on W4b-3-diag's B2 end states gives 0.003122, 0.003472 and 0.003472 d (A1, A2, A3),
+  the review's values; the comparator inventory lists 765,272 files.
