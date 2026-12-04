@@ -188,6 +188,25 @@ class CouplerResult:
 
 DEFAULT_DRAIN_POLICY = dict(p_trip=-10.0, scales=(1.0, 0.5, 0.0))
 M40_OTHER = tuple(f"{r}_{x}" for r in M40_ROLES for x in ("n_acc", "n_fail"))   # W4b-2i M40: the marches not booked, by role
+M40_REFINE = ("refine_n_acc", "refine_n_fail")                    # W4b-3b M50: a refined parent's marches (only under on_limit 'refine')
+
+
+def refine_split(L, quantized=True, drain_pieces=1, dt_h_min=0.0, base=None):
+    """W4b-3b M50 (prereg 2026-12-02 §11-2, §12-6): the two children of a refined attempt of length L -- on the host clock, integer base
+    units with the first child taking the extra unit, each converted as round(units x base, 6) (W4b-3-diag's B2 lengths); without a host
+    clock, L / 2 and L - L / 2. None when a child would be shorter than max(dt_h_min, drain_pieces base units)."""
+    base = BASE_UNIT if base is None else float(base)
+    if quantized:
+        u = int(round(float(L) / base))
+        if u < 2:
+            return None
+        L1, L2 = round((u - u // 2) * base, 6), round((u // 2) * base, 6)
+    else:
+        L1 = float(L) / 2.0
+        L2 = float(L) - L1
+    if min(L1, L2) < max(float(dt_h_min), int(drain_pieces) * base) - 1e-15:
+        return None
+    return L1, L2
 
 
 def stop_rule(consecutive=3, wall_cap_s=None, t_stop=None):
@@ -380,7 +399,16 @@ class Coupler:
                 d["clamp"] = (lo, hi)
             if d["host"] and not (hasattr(host, "snapshot") and hasattr(host, "restore")):
                 raise ValueError("feedback host=True needs host.snapshot/restore")
+            if d.get("on_limit") == "refine":                     # W4b-3b M50: refinement restores the host, so it needs the host loop
+                if not d["host"]:
+                    raise ValueError("on_limit 'refine' needs feedback host=True (W4b-3b M50)")
+                mr = d.setdefault("max_refine", 2)
+                if isinstance(mr, bool) or not isinstance(mr, (int, np.integer)) or int(mr) < 1:
+                    raise ValueError(f"max_refine {mr!r} is not an integer >= 1 (W4b-3b M50)")
         self.fb_log = []                                          # the flagged chunks' iterate sequences (archived by the driver)
+        self.refine_log, self.refine_depths = [], []              # W4b-3b M50: each refinement; each committed chunk's depth
+        self._refine_on, self._forced, self._cursor, self._next_id, self._flag_run = False, [], 0, 0, 0
+        self._lineage, self._m40_refine = None, np.zeros(2)
         # W4b-1d-diag M17 (prereg 2026-09-30 §2.1): every iterate of every attempt of every chunk, discarded attempts included
         self.archive_iterates = bool(archive_iterates)
         self.fb_iterates, self.fb_iterates_names = [], None
@@ -1847,6 +1875,9 @@ class Coupler:
             for mar in m.steplog.copies:
                 tally(mar)
             m.steplog = StepLog()                                   # the next chunk starts empty (also after a stop)
+        if self._refine_on:                                       # W4b-3b M50: the refined parents' marches, booked on the committed chunk
+            other = np.concatenate([other, self._m40_refine])
+            self._m40_refine = np.zeros(2)
         self._m40["booked"].append(booked)
         self._m40["proposal"].append(prop)
         self._m40["other"].append(other)
@@ -1877,8 +1908,9 @@ class Coupler:
         shape = (0, n, 2, nf)
         b = np.array(self._m40["booked"], float).reshape(-1, n, 2, nf) if self._m40["booked"] else np.zeros(shape)
         p = np.array(self._m40["proposal"], float).reshape(-1, n, 2, nf) if self._m40["proposal"] else np.zeros(shape)
-        o = np.array(self._m40["other"], float).reshape(-1, len(M40_OTHER)) if self._m40["other"] else np.zeros((0, len(M40_OTHER)))
-        names = [f"march:{f}" for f in M40_FIELDS] + [f"other:{f}" for f in M40_OTHER]
+        oth = M40_OTHER + (M40_REFINE if self._refine_on else ())  # W4b-3b M50: the refine columns only under on_limit 'refine'
+        o = np.array(self._m40["other"], float).reshape(-1, len(oth)) if self._m40["other"] else np.zeros((0, len(oth)))
+        names = [f"march:{f}" for f in M40_FIELDS] + [f"other:{f}" for f in oth]
         return dict(m40_booked=b, m40_proposal=p, m40_other=o, m40_names=np.array(names, dtype=object))
 
     def _restore_submodels(self, states):
@@ -1939,7 +1971,29 @@ class Coupler:
                     dw_E={sid: np.asarray(dw["E"], float).copy() for sid, dw in self.drywells.items()},   # W4b-2n M29 (c)
                     **({} if self.native_handoff != "same" else
                        dict(handoff="same", carry={sid: float(v) for sid, v in self._m47_carry.items()})),   # W4b-2d M47 (§10-2, §11-3)
-                    **({} if self.drain_pieces == 1 else dict(drain_pieces=int(self.drain_pieces), drain_mode=self.drain_mode)))   # W4b-2g §10-4
+                    **({} if self.drain_pieces == 1 else dict(drain_pieces=int(self.drain_pieces), drain_mode=self.drain_mode)),   # W4b-2g §10-4
+                    **({} if not self._refine_on else dict(refine_meta=self._refine_meta())))   # W4b-3b §12-1: for diagnosis only
+
+    def _refine_meta(self):
+        """W4b-3b §12-1: the forced queue (the interval about to run included), the schedule cursor, the next id, the run of booked flags."""
+        return dict(queue=[[float(L), int(dp), (None if pa is None else int(pa))] for L, dp, pa in self._forced], cursor=int(self._cursor),
+                    next_id=int(self._next_id), flag_run=int(self._flag_run))
+
+    def _new_id(self):
+        self._next_id += 1
+        return self._next_id - 1
+
+    def _m40_discard(self):
+        """W4b-3b M50 (§11-1): a refined parent's marches (every model's log since the chunk start, copies included) go to the refine
+        work, and the logs start afresh for its first child."""
+        for _j, _mi, m in self._m40_models():
+            if m.steplog is None:
+                continue
+            mars = [e[1] for e in m.steplog.events if e[0] == "march"] + list(m.steplog.copies)
+            for mar in mars:
+                self._m40_refine[0] += sum(1 for st in mar["steps"] if st[1])
+                self._m40_refine[1] += sum(1 for st in mar["steps"] if not st[1])
+        self._m40_attach()
 
     def _archive_iterate(self, k, attempt, it, t, dt, inflow, V_mid, Psi, V_mid_out, Psi_out, rvec, tol_p, omega_in,
                          E, Ew, Ed, F, accepted, gap_chunk, wets, cts, res, hs, cells_all, proposal=None):
@@ -1957,6 +2011,8 @@ class Coupler:
             self._emit(dict(event="names", names=list(self.fb_iterates_names)))
         rec = self._iterate_record(self.fb_iterates_names, k, attempt, it, t, dt, inflow, V_mid, Psi, V_mid_out, Psi_out, rvec, tol_p, omega_in,
                                    E, Ew, Ed, F, accepted, gap_chunk, wets, cts, res, hs, cells_all, proposal=proposal)
+        if self._lineage is not None:                             # W4b-3b §11-6: the attempt's lineage (only under on_limit 'refine')
+            rec.update(self._lineage)
         self.fb_iterates.append(rec)
         self._emit(dict(event="iterate", rec=rec))
 
@@ -2047,9 +2103,9 @@ class Coupler:
         rec["retained"] = True
         self._emit(dict(event="accept", k=rec["k"], attempt=rec["attempt"], it=rec["it"], t=rec["t"], dt=rec["dt"], flagged=bool(flagged)))
 
-    def _chunk_commit(self, k, t0, dt, t1, flagged):
-        """Chunk k is booked: read back, its pending, clock and series written (the sink only)."""
-        self._emit(dict(event="chunk_commit", k=int(k), t=float(t0), dt=float(dt), t_end=float(t1), flagged=bool(flagged)))
+    def _chunk_commit(self, k, t0, dt, t1, flagged, **extra):
+        """Chunk k is booked: read back, its pending, clock and series written (the sink only). W4b-3b: `extra` = the lineage."""
+        self._emit(dict(event="chunk_commit", k=int(k), t=float(t0), dt=float(dt), t_end=float(t1), flagged=bool(flagged), **extra))
 
     def run(self, t_end, rain, V0=None, start=None, src_dir=None, schedule=None, on_chunk_start=None, stop_when=None, probe=None,
             probe_attempt=0, final_checkpoint=False, chunk_controls=None):
@@ -2100,6 +2156,8 @@ class Coupler:
         if start is not None:
             if V0 is not None:
                 raise ValueError("start= and V0= are exclusive")
+            if "refine_meta" in start:                            # W4b-3b §12-1
+                raise ValueError("start: continuation from a G3 checkpoint (refine_meta) is refused (W4b-3b §12-1)")
             dp, dm = start.get("drain_pieces"), start.get("drain_mode")    # W4b-2g §11-4: the checkpoint table
             if ("drain_pieces" in start and dp is None) or ("drain_mode" in start and dm is None):   # Codex's landed review, finding 4
                 raise ValueError("start: an explicit null drain_pieces / drain_mode tag is malformed (W4b-2g §11-4)")
@@ -2158,6 +2216,8 @@ class Coupler:
                 raise ValueError("schedule= does not tile [t_start, t_end] on the host clock")
         ctl = None
         if chunk_controls is not None:                            # W4b-2u M44
+            if self.feedback is not None and self.feedback.get("on_limit") == "refine":
+                raise ValueError("on_limit 'refine' with chunk_controls= (W4b-2u M44) is refused (W4b-3b §12-1)")
             if sched is None:
                 raise ValueError("chunk_controls (W4b-2u M44) needs schedule=")
             ctl = [dict(x) for x in chunk_controls]
@@ -2202,18 +2262,41 @@ class Coupler:
         runoff_prev = host.runoff_out
         fb = self.feedback
         hold_carry = False
+        refine = bool(fb is not None and fb.get("on_limit") == "refine")   # W4b-3b M50
+        self._refine_on, self._forced, self._cursor, self._next_id, self._flag_run = refine, [], 0, 0, 0
+        self._lineage, self._m40_refine = None, np.zeros(2)
+        self.refine_log, self.refine_depths = [], []
+        depth, parent_id, attempt_id, att_ix = 0, None, None, 0
         while t < t_end - 1e-9:
             k_chunk = len(times) - 1                             # this chunk's index in the run (X0: the absolute index)
+            if refine:                                            # W4b-3b §12-1: the stop rule's run of booked flags, recorded
+                fr = 0
+                for x in reversed(fbf[1:]):
+                    if not x:
+                        break
+                    fr += 1
+                self._flag_run = fr
             if on_chunk_start is not None:
                 on_chunk_start(k_chunk, self.checkpoint(t, V, removed_prev, q_hat, q_prev, overflow_rate, exch_rate))
             if self.substep_record:                               # W4b-2i M40: fresh step logs for the chunk
                 self._m40_attach()
-            if sched is None:
+            depth, parent_id = 0, None
+            if refine and self._forced:                           # W4b-3b M50: the forced queue before the rule or the schedule
+                dt, depth, parent_id = self._forced.pop(0)
+            elif sched is None:
                 dt = self.chunk_length(t, t_end, q_hat, q_prev)
             else:
-                if k_chunk >= len(sched):
+                ci = self._cursor if refine else k_chunk         # W4b-3b §11-2: under refine the cursor moves once per parent
+                if ci >= len(sched):
                     raise RuntimeError("schedule= exhausted before t_end")
-                dt = sched[k_chunk]
+                dt = sched[ci]
+                if refine:
+                    self._cursor += 1
+            if refine:
+                if quantize is not None and int(round(float(dt) / BASE_UNIT)) < int(self.drain_pieces):
+                    raise ValueError(f"W4b-3b §12-6: a chunk of {dt!r} d is shorter than drain_pieces={self.drain_pieces} base units")
+                attempt_id, att_ix = self._new_id(), 0
+                self._lineage = dict(depth=int(depth), parent=parent_id, attempt_id=int(attempt_id))
             if ctl is not None:                                   # W4b-2u M44: this chunk's parent-based ceilings
                 self.submodel_dt_frac = float(ctl[k_chunk]["radial_frac"])
                 self.substeps = int(ctl[k_chunk]["substeps"])
@@ -2311,7 +2394,7 @@ class Coupler:
                                                 Psi_out={k_: np.array(v_, float).copy() for k_, v_ in Psi_out.items()}, E=E.copy(), dt=float(dt), resid=fb_resid)
                             n_fb = it + 1
                             if arch:
-                                self._archive_iterate(k_chunk, halvings, it, t, dt, inflow, V_mid, Psi, V_mid_out, Psi_out, rvec, tol_p, om_used,
+                                self._archive_iterate(k_chunk, halvings + att_ix, it, t, dt, inflow, V_mid, Psi, V_mid_out, Psi_out, rvec, tol_p, om_used,
                                                       E, Ew, Ed, F, accepted, gap_chunk, wets, cts, res, hs, cells_all, proposal=prop)
                             if fb_resid <= 1.0 and (not m47 or self._m47_iter["converged_capture"]):
                                 converged = True
@@ -2338,6 +2421,28 @@ class Coupler:
                                 self.drywells[sid_]["E"] = e_.copy()
                             host.restore(snap, reason="failure")
                         raise
+                    if refine and not converged and depth < int(fb["max_refine"]):   # W4b-3b M50 (§11-1): refine the attempt
+                        halves = refine_split(dt, quantized=quantize is not None, drain_pieces=self.drain_pieces, dt_h_min=self.dt_h_min)
+                        if halves is not None:
+                            L1, L2 = halves
+                            self._restore_submodels(states0)      # the transaction: the chunk start, nothing of the attempt booked
+                            if m47:
+                                for sid_, e_ in dwE0.items():
+                                    self.drywells[sid_]["E"] = e_.copy()
+                            host.restore(snap, reason="refine"); n_rest += 1
+                            if self.substep_record:
+                                self._m40_discard()
+                            if arch:
+                                self._emit(dict(event="attempt_discard", k=int(k_chunk), attempt=int(halvings + att_ix), attempt_id=int(attempt_id),
+                                                reason="refine"))
+                            self.refine_log.append(dict(t=float(t), L=float(dt), L1=float(L1), L2=float(L2), depth=int(depth),
+                                                        attempt_id=int(attempt_id), k=int(k_chunk), resid=[float(x) for x in hist]))
+                            self._forced.insert(0, (float(L2), depth + 1, int(attempt_id)))
+                            parent_id, depth, dt = int(attempt_id), depth + 1, float(L1)
+                            attempt_id, att_ix = self._new_id(), att_ix + 1
+                            self._lineage = dict(depth=int(depth), parent=parent_id, attempt_id=int(attempt_id))
+                            self._m47_iter = None
+                            continue
                     if converged or fb.get("on_limit") != "halve" or halvings >= int(fb["max_halvings"]):
                         break
                     dt2 = float(quantize(dt / 2.0)) if quantize is not None else dt / 2.0
@@ -2428,8 +2533,11 @@ class Coupler:
                 self._m44["radial_frac"].append(float(self.submodel_dt_frac))
                 self._m44["host_cap"].append(float(host.max_step_abs))
                 self._m44["substeps"].append(int(self.substeps))
+            if refine:
+                self.refine_depths.append(int(depth))
             if self.archive_iterates:
-                self._chunk_commit(k_chunk, times[-2], dt, t, fb_flag)
+                self._chunk_commit(k_chunk, times[-2], dt, t, fb_flag,
+                                   **({} if not refine else dict(depth=int(depth), parent=parent_id, attempt_id=int(attempt_id))))
             if m47:                                               # W4b-2d M47 (§11-3, §11-6): the carry is published after the chunk's commit event
                 self._m47_carry = dict(carry)
             if stop_when is not None:                             # W4b-2n M29 (b)

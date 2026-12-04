@@ -1055,6 +1055,7 @@ def read_iterates_jsonl(path):
     if not evs or "event" not in evs[0]:
         return dict(schema=1, header=None, names=None, records=evs, partial=[], accepts=None, commits=None, end=None, complete=None, truncated=truncated)
     header, names, recs, idx, accepts, commits, end = None, None, [], {}, {}, {}, None
+    discards = set()                                              # W4b-3b §11-6: (k, attempt) of the attempts discarded by a refinement
     for ev in evs:
         kind = ev["event"]
         if kind == "header":
@@ -1075,12 +1076,23 @@ def read_iterates_jsonl(path):
             recs[idx[(ev["k"], ev["attempt"], ev["it"])]]["retained"] = True
         elif kind == "chunk_commit":
             commits[ev["k"]] = ev
+        elif kind == "attempt_discard":                          # W4b-3b M50
+            discards.add((ev["k"], ev["attempt"]))
         elif kind == "end":
             end = ev
         else:
             raise ValueError(f"{path}: unknown event {kind!r}")
+    lineage = bool(discards) or any("attempt_id" in r for r in recs)   # W4b-3b §11-6: a G3 stream; a legacy stream is returned as before
+    disc = [r for r in recs if (r["k"], r["attempt"]) in discards]
+    kept = [r for r in recs if (r["k"], r["attempt"]) not in discards]
+    out_rec = [r for r in kept if r["k"] in commits]
+    out_par = [r for r in kept if r["k"] not in commits]
+    if lineage:
+        for rr, lab in ((out_rec, "committed"), (out_par, "partial"), (disc, "discarded")):
+            for r in rr:
+                r["disposition"] = lab
     return dict(schema=header["schema"] if header else None, header=header, names=names,
-                records=[r for r in recs if r["k"] in commits], partial=[r for r in recs if r["k"] not in commits],
+                records=out_rec, partial=out_par, **({} if not lineage else dict(discarded=disc)),
                 accepts=[accepts[k] for k in sorted(accepts)], commits=[commits[k] for k in sorted(commits)], end=end,
                 complete=bool(end is not None and end.get("status") in ("ok", "stopped")), truncated=truncated)
 
