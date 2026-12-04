@@ -74,18 +74,28 @@ def g3_a0a_kw():
 # ---- §12-2: the name bijection and the mapped comparisons ---------------------------------------------------------------------------------
 def name_map(offset, k=None):
     """`c<k>r<n+offset>p<i>a<a>[d<m>]...` -> `c<k>[r<n>]p<i>a<a>[d<m>]...` and `src<k>r<n+offset>p<i>.pfb` likewise (chunk k only when given);
-    a name below the offset raises; other names pass unchanged."""
+    `offset` may be a dict {chunk: offset} (§14-1: each chunk by its own offset, other chunks unchanged); a name below its offset raises;
+    other names pass unchanged."""
+    offs = {int(c_): int(o_) for c_, o_ in offset.items()} if isinstance(offset, dict) else None
+
     def m(name):
-        if not offset:
+        if offs is None and not offset:
             return name
         for rx in (_RUN, _SRC):
             mm = rx.match(str(name))
             if mm:
-                if k is not None and int(mm.group(2)) != int(k):
+                ch = int(mm.group(2))
+                if offs is not None:
+                    o_ = offs.get(ch, 0)
+                elif k is not None and ch != int(k):
                     return name
-                n = int(mm.group(3) or 0) - int(offset)
+                else:
+                    o_ = int(offset)
+                if not o_:
+                    return name
+                n = int(mm.group(3) or 0) - o_
                 if n < 0:
-                    raise ValueError(f"{name}: restore index below the offset {offset}")
+                    raise ValueError(f"{name}: restore index below the offset {o_}")
                 tail = mm.group(5) if rx is _RUN else ""
                 return mm.group(1) + ("" if n == 0 else f"r{n}") + mm.group(4) + tail
         return name
@@ -101,8 +111,8 @@ def _safe(mp, x):
 
 def child_records_equal(new, old, offset, k_map=None, depth=1):
     """§12-2: a child's committed evaluations against B2's -- its lineage checked (depth, an integer parent and attempt id, committed), then
-    every field equal with only these mapped: the chunk index and attempt, the host's run name (the bijection) and its rejection count
-    (minus the offset)."""
+    every field equal with only these mapped: the chunk index and attempt, and the host's run name (the bijection). §14-1: the record's
+    `host.rejected` is the drain policy's count and is compared raw (the offset concerns the host rows' `rejections`)."""
     why = []
     if len(new) != len(old) or not old:
         why.append(f"{len(new)} evaluations against {len(old)}")
@@ -121,8 +131,6 @@ def child_records_equal(new, old, offset, k_map=None, depth=1):
                 hx["run_name"] = mp(hx["run_name"])
             except ValueError as err:
                 why.append(f"it {a_.get('it')}: {err}")
-        if "rejected" in hx:
-            hx["rejected"] = int(hx["rejected"]) - int(offset)
         x["host"] = hx
         if set(x) != set(y):
             why.append(f"it {a_.get('it')}: fields on one side only {sorted(set(x) ^ set(y))}")
@@ -133,15 +141,32 @@ def child_records_equal(new, old, offset, k_map=None, depth=1):
     return dict(pass_=not why, why=why[:20], n_why=len(why), n=len(old))
 
 
+def parent_records_equal(parent, old, k):
+    """§12-2, §14-1: the discarded parent against the source chunk k's evaluations -- every field equal except `retained` (the source booked
+    its last iterate; G3 discards the parent), the lineage stripped; apart from that, every parent evaluation booked discarded and not
+    retained."""
+    why = [] if parent else ["no parent evaluation"]
+    for x in parent:
+        if x.get("disposition") != "discarded" or x.get("retained") is not False:
+            why.append(f"it {x.get('it')}: disposition {x.get('disposition')!r}, retained {x.get('retained')!r}")
+    drop = lambda r_: {f: y for f, y in r_.items() if f != "retained"}   # noqa: E731
+    eq = dg.records_equal([dict(drop(_strip(x)), k=0) for x in parent], [drop(r_) for r_ in old], k)
+    why += eq["why"]
+    return dict(pass_=bool(not why and eq["pass_"]), why=why[:20], n_why=len(why), n=len(old))
+
+
 def _restore_index(name):
     mm = _RUN.match(name)
     return int(mm.group(3) or 0) if mm else -1
 
 
-def child_natives_equal(dn, do, k, offset, step_tables=True):
+def child_natives_equal(dn, do, k, offset, step_tables=True, ref_offsets=None):
     """§12-2: a child's complete native inventory (the decks of chunk k at restore index >= offset) against B2's, after the name map: the
-    deck keys (file names mapped), every referenced input and the pressure output byte for byte, the step tables."""
-    mp = name_map(offset, k=k)
+    deck keys (file names mapped), every referenced input and the pressure output byte for byte, the step tables. §14-1: `ref_offsets`
+    {chunk: offset} maps the names of other chunks inside these decks (the second child's decks name the first child's last output)."""
+    offs = {int(k): int(offset)}
+    offs.update({int(c_): int(o_) for c_, o_ in (ref_offsets or {}).items()})
+    mp = name_map(offs)
     nn = [x for x in dg._decks(dn, k) if not offset or _restore_index(x) >= int(offset)]
     no = dg._decks(do, k)
     why = []
@@ -588,13 +613,13 @@ def stage_nchild(out, run, deviation=None, log=print):
             ckb = sorted(glob.glob(os.path.join(b2, "checkpoints", "c*.npz")))
             z_ = np.load(os.path.join(wd, "coupled.npz"), allow_pickle=True)
             rl = json.loads(str(z_["refine_log"])) if "refine_log" in z_.files else []
-            G = dict(parent=dg.records_equal([dict(_strip(x), k=0) for x in parent], old, k_),
+            G = dict(parent=parent_records_equal(parent, old, k_),
                      structure=dict(pass_=bool(len(commits) == 2 and [c_.get("depth") for c_ in commits] == [1, 1]
                                                and not any(c_.get("flagged") for c_ in commits) and len(rl) == 1
                                                and len(cks) >= 3 and dg.dd.load_ck(cks[-1]).get("refine_meta", {}).get("queue") == []),
                                     commits=[dict(depth=c_.get("depth"), flagged=c_.get("flagged")) for c_ in commits], refinements=len(rl)),
                      child1=child_records_equal(c1, b1, N_OFFSET, k_map=0), child2=child_records_equal(c2, bb2, 0, k_map=1),
-                     natives1=child_natives_equal(wd, b2, k_, N_OFFSET), natives2=child_natives_equal(wd, b2, k_ + 1, 0))
+                     natives1=child_natives_equal(wd, b2, k_, N_OFFSET), natives2=child_natives_equal(wd, b2, k_ + 1, 0, ref_offsets={k_: N_OFFSET}))
             if len(cks) >= 3 and len(ckb) >= 3:
                 G["state1"] = dg.state_equal(_map_ck(dg.dd.load_ck(cks[1]), N_OFFSET, k_), dg.dd.load_ck(ckb[1]))
                 G["state2"] = dg.state_equal(_map_ck(dg.dd.load_ck(cks[-1]), 0, k_ + 1), dg.dd.load_ck(ckb[-1]))
