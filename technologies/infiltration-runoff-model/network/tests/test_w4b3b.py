@@ -122,7 +122,7 @@ def test_T5_the_projection_verifies_zero_activity_then_drops_only_the_enumerated
     assert not {"refine_log", "refine_depths", "host_work_log", "host_caught_aborts"} & set(z_.files)
     assert list(z_["m40_names"]) == ["march:n_acc", "other:contact_n_acc"] and z_["m40_other"].shape == (2, 1)
     lines = [json.loads(x) for x in open(tmp_path / "proj" / "iterates.jsonl")]
-    assert "depth" not in lines[1]["rec"] and "attempt_id" not in lines[2] and "on_limit" not in lines[0]["settings"]["feedback"]
+    assert "depth" not in lines[1]["rec"] and "attempt_id" not in lines[2] and lines[0]["settings"]["feedback"] == dict(on_limit="flag")
     for bad, kw in (("depth", dict(depth=1)), ("refine", dict(refine_log=[dict(t=0.1)])), ("abort", dict(caught=[dict(name="x")])),
                     ("rung", dict(rung=4)), ("queue", dict(queue=[[0.001, 1, 0]])), ("m40", dict(m40_refine=(3.0, 0.0)))):
         g_ = b.project_a0a(_g3_archive(tmp_path / bad, **kw), str(tmp_path / f"p_{bad}"))
