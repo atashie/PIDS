@@ -415,3 +415,31 @@ child's decks included.
 
 **Attempt 2:** a fresh archive `~/parflow-runs/w4b3b_a2/`, a new B (the suites, the manifest, N0, N50, N51), then stage A. Attempt 1's
 records stay as written and are reported.
+
+### 14-2 Attempt 2's stage A crashed at A4: my record code called a missing reader (2026-12-06; Arik's call "Repair, dry-check, fresh")
+
+**What happened.** Attempt 2 (`~/parflow-runs/w4b3b_a2/`, B at `5818b3d`, all on AC) passed B: package 62, network 1,673 with 2 expected
+failures, cases 207, the manifest; N0 and N50 (all nine parts) in all three arms; N51 ran (A1's chunk 20: one refinement, one eligible
+caught abort at rung 3 with 17 KINSOL failures and last code 3, rung 4 completed, two unflagged children). Stage A ran in order. A0a
+(80 chunks) and A0b (79 chunks) reached their ends with no flag and no G3 activity, and their meters passed (I1, I2). A4's model run and
+its control completed (189 chunks; control identity True). Then A4's child crashed while it wrote its record, so the parent wrote the
+crash record and the order check stopped stage A.
+
+**The cause: my error in the driver.** For a run that is not FOw, `stage_child` called `dg.m40_of`, but `m40_of` is in `w4b3.py`
+(W4b-3's §14-1 version), not in `w4b3diag.py`. A0a and A0b are FOw runs and take the other branch, so A4 was the first run to reach
+the line. No test exercised that branch. A static audit of `w4b3b.py` (every attribute of an imported module, and every global name a
+function reads) finds no other missing name.
+
+**The repair (tests first).** The run's readings move into one function, `run_readings`, which calls `b3.m40_of`. A test runs it on
+complete archives: attempt 2's A4 (G3, RC FO) and W4b-3's A2 (G2r, RC); the test skips without them.
+
+**The dry check before B (read only; the scratchpad; nothing written in an archive).** `run_readings` on APFS clones of attempt 2's A4
+and W4b-3's A2, A3 and A1 run directories; SA's readers on what the archives allow. B2, E and S need V8 runs and are not dry-checked.
+
+**Attempt 3:** a fresh archive `~/parflow-runs/w4b3b_a3/`, a new B (the suites, the manifest, N0, N50, N51), then stage A from the start.
+Attempt 2's records stay as written and are reported.
+
+**Disk (2026-12-06, Arik's call "Delete W4b-3 a1 natives").** Attempt 2's stage A first refused to start: 44 GB free, below the 50 GB
+rule (W4b-2d §10-12). I deleted the 200,994 `.pfb` files (14.54 GB) of W4b-3's superseded attempt 1 (`~/parflow-runs/w4b3/`, "reported
+only" in its record); none of them is in B's comparator manifest. Every other file is kept. The manifest of the deleted files (path,
+size, sha256) is `~/parflow-runs/w4b3/DELETED_pfb_manifest__2026-12-06.json`.
