@@ -247,3 +247,30 @@ def test_T10_the_N_gates_start_from_W4b3s_checkpoints_and_compare_with_W4b3_diag
     assert b.N_FIRST == dict(A1=15, A2=44, A3=32) and b.N_OFFSET == 8
     for a_ in ("A1", "A2", "A3"):
         assert os.path.exists(b._ck(a_, b.N_FIRST[a_])) and os.path.exists(os.path.join(SRCD, f"B2_{a_}", "iterates.jsonl"))
+
+
+# ==== T11: the run's readings for runs that are not FOw, on complete archives (§14-2; skip without them) ===================================
+READ_KEYS = ("rungs", "native_failures", "M40", "accepted_steps", "M43", "chunks")
+
+
+def test_T11a_the_run_readings_reproduce_W4b3s_A2_record():
+    wd = os.path.join(SRC3, "A2")
+    _need(os.path.join(wd, "coupled.npz"), os.path.join(SRC3, "W4b3_A2.json"))
+    b = _bb()
+    old = json.load(open(os.path.join(SRC3, "W4b3_A2.json")))
+    rec = {}
+    seen = b.run_readings(rec, wd, "rc_loam_dry", b.g3r_kw("rc_loam_dry", "L1"), log=lambda m_: None)
+    assert seen and set(READ_KEYS) <= set(rec) and rec["M40"]["present"] is True
+    assert {f: b.dg._canon(b.b3._skeys(rec[f])) for f in READ_KEYS} == {f: old[f] for f in READ_KEYS}
+    assert rec["g3_activity"]["refinements"] == 0 and rec["g3_activity"]["caught_aborts"] == 0
+
+
+def test_T11b_the_run_readings_complete_on_attempt_2s_A4():
+    wd = os.path.expanduser("~/parflow-runs/w4b3b_a2/A4")
+    _need(os.path.join(wd, "coupled.npz"))
+    b = _bb()
+    rec = {}
+    seen = b.run_readings(rec, wd, "rc_fo_loam_dry", b.g3r_kw("rc_fo_loam_dry", "L1"), log=lambda m_: None)
+    assert seen and set(READ_KEYS) <= set(rec) and rec["chunks"] == 189 and rec["M40"]["present"] is True
+    assert set(rec["g3_activity"]) == {"refinements", "committed", "depth_positive", "max_depth", "flagged", "caught_aborts", "rung4"}
+    json.dumps(b.b3._skeys(rec), default=b.dg._jsdefault)                    # the record serializes as _save writes it
