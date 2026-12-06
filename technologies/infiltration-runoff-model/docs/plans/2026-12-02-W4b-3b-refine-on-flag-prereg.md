@@ -443,3 +443,20 @@ Attempt 2's records stay as written and are reported.
 rule (W4b-2d §10-12). I deleted the 200,994 `.pfb` files (14.54 GB) of W4b-3's superseded attempt 1 (`~/parflow-runs/w4b3/`, "reported
 only" in its record); none of them is in B's comparator manifest. Every other file is kept. The manifest of the deleted files (path,
 size, sha256) is `~/parflow-runs/w4b3/DELETED_pfb_manifest__2026-12-06.json`.
+
+### 14-3 The dry check found two more defects in my driver (2026-12-06, before attempt 3's B; within §14-2's "Repair, dry-check, fresh")
+
+The dry check (§14-2) ran `stage_M` on a clone of attempt 2's A4 (378 of 378 chunks, I1 and I2 True) and `stage_SA` on a scratch output
+(attempt 2's A0a, A0b, A4 and their meters; W4b-3's A2, A3, A1 in their places). Both ran to the end. A0b's reading passed. A0a's
+reading failed on two parts of W4b-3's repaired identity against G2, and both come from my transcription of W4b-3's driver:
+1. **The meter record.** My `stage_M` writes the M2 record's `logs` as `{all_equal}`; W4b-3's `stage_M2` (and W4b-2g's G2 record)
+   write `{all_equal, not_equal}`. The identity compares the record, so the meter part fails. A key-by-key comparison of the M2 and link
+   records with W4b-3's finds no other difference (W4b-3b's `manifest_check.git_head` is not compared).
+2. **The stream header.** W4b-3 gives A0a and A0b G2's caller shape (`prereg`, `arm`, `window` "fo", `contact_override`, `change`); the
+   identity removes only `prereg`, `arm` and `change` (W4b-2u's free fields). My `stage_child` writes `prereg`, `run`, `case` and
+   `level`, so line 0 of the stream fails.
+
+**The repair (tests first):** the header from one function with W4b-3's rule (`change` names G3; it is free in the comparison); the
+M2 record's `logs` as W4b-3 writes it. **The dry check again** on a fresh scratch output: `stage_M` for A0a and A0b with the repaired
+code, and A0a's identity on the clone with its line-0 caller replaced by the repaired header (attempt 2's A0a ran with the old header;
+only a new run writes the new one). The other runs' readings are not changed by these repairs.
