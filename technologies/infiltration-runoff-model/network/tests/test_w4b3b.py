@@ -261,7 +261,12 @@ def test_T11a_the_run_readings_reproduce_W4b3s_A2_record():
     rec = {}
     seen = b.run_readings(rec, wd, "rc_loam_dry", b.g3r_kw("rc_loam_dry", "L1"), log=lambda m_: None)
     assert seen and set(READ_KEYS) <= set(rec) and rec["M40"]["present"] is True
-    assert {f: b.dg._canon(b.b3._skeys(rec[f])) for f in READ_KEYS} == {f: old[f] for f in READ_KEYS}
+    got = {f: b.dg._canon(b.b3._skeys(rec[f])) for f in READ_KEYS}
+    m40, m40_old = got.pop("M40"), old["M40"]
+    assert got == {f: old[f] for f in READ_KEYS if f != "M40"}
+    # W4b-3's landed review (46de4f8) added the census to m40_of after A2's record: the recorded parts equal, only the census added
+    assert {f: m40[f] for f in m40_old} == m40_old and set(m40) - set(m40_old) == {"census_why", "pass_", "uninstrumented"}
+    assert m40["pass_"] is True
     assert rec["g3_activity"]["refinements"] == 0 and rec["g3_activity"]["caught_aborts"] == 0
 
 
