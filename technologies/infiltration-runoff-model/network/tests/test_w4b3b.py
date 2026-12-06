@@ -279,3 +279,29 @@ def test_T11b_the_run_readings_complete_on_attempt_2s_A4():
     assert seen and set(READ_KEYS) <= set(rec) and rec["chunks"] == 189 and rec["M40"]["present"] is True
     assert set(rec["g3_activity"]) == {"refinements", "committed", "depth_positive", "max_depth", "flagged", "caught_aborts", "rung4"}
     json.dumps(b.b3._skeys(rec), default=b.dg._jsdefault)                    # the record serializes as _save writes it
+
+
+# ==== T12: the record formats W4b-3's identity compares (§14-3) =============================================================================
+def test_T12a_A0s_stream_header_has_G2s_caller_shape():
+    b = _bb()
+    free = set(b.u._STREAM_FREE)
+    for name in ("A0a", "A0b"):
+        h = b.log_header_of(name, "FOw", "L1")
+        assert set(h) == {"prereg", "arm", "window", "contact_override", "change"} and h["arm"] == name and "G3" in h["change"]
+        w3 = dict(prereg=b.b3.PREREG, arm=name, window="fo", contact_override=b.b3.G2R["contact_override"], change=b.b3.A0_CHANGE[name])
+        assert {k_: x for k_, x in h.items() if k_ not in free} == {k_: x for k_, x in w3.items() if k_ not in free}   # W4b-3's rule
+    assert b.log_header_of("A4", "rc_fo_loam_dry", "L1") == dict(prereg=b.PREREG, run="A4", case="rc_fo_loam_dry", level="L1")
+    g2 = os.path.join(b.b3.G2_DIR, "iterates.jsonl")
+    if os.path.exists(g2):                                                    # against G2's own header, as a0a_stream compares it
+        c2 = json.loads(open(g2).readline()).get("caller") or {}
+        assert {k_: x for k_, x in b.log_header_of("A0a", "FOw", "L1").items() if k_ not in free} == {k_: x for k_, x in c2.items() if k_ not in free}
+
+
+def test_T12b_the_M2_record_logs_as_W4b3_writes_them():
+    b = _bb()
+    recs = [dict(k=0, logs=dict(equal=True)), dict(k=1, logs=dict(equal=False)), dict(k=2, stalled=True)]
+    assert b.m2_logs(recs, 3) == dict(all_equal=False, not_equal=[1])
+    assert b.m2_logs(recs[:1], 1) == dict(all_equal=True, not_equal=[]) and b.m2_logs(recs[:1], 2)["all_equal"] is False
+    p_ = os.path.join(SRC3, "W4b3_M2_A0a.json")
+    if os.path.exists(p_):
+        assert set(json.load(open(p_))["logs"]) == set(b.m2_logs(recs, 3))
