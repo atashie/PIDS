@@ -726,6 +726,40 @@ def _activity(wd):
                 caught_aborts=len(js("host_caught_aborts")), rung4=sum(1 for x in js("host_work_log") if int(x.get("rung", 0)) >= 4))
 
 
+def log_header_of(name, case, lv):
+    """§14-3: the stream header's caller -- W4b-3's rule: A0a and A0b in G2's shape (`prereg`, `arm` and `change` free in the identity), the
+    other runs by run, case and level."""
+    if name in b3.A0_CHANGE:
+        return dict(prereg=PREREG, arm=name, window="fo", contact_override=b3.G2R["contact_override"], change=f"G3 (W4b-3b): {b3.A0_CHANGE[name]}")
+    return dict(prereg=PREREG, run=name, case=case, level=lv)
+
+
+def m2_logs(recs, n_):
+    """§14-3: the M2 record's `logs` as W4b-3's stage_M2 writes them."""
+    eq = [bool((x.get("logs") or {}).get("equal")) for x in recs if not x.get("stalled")]
+    return dict(all_equal=bool(recs and len(eq) == n_ and all(eq)),
+                not_equal=[x["k"] for x in recs if not x.get("stalled") and not (x.get("logs") or {}).get("equal")])
+
+
+def run_readings(rec, wd, case, kw, log=print):
+    """W4b-3's readings of a run from its archive, written into `rec`; returns the traced inputs. §14-2: M40 by W4b-3's `m40_of`."""
+    zp = os.path.join(wd, "coupled.npz")
+    with b3.traced_inputs() as seen:
+        if os.path.exists(zp):
+            zz = np.load(zp, allow_pickle=True)
+            n_ = int(np.asarray(zz["times"]).size - 1)
+            if case == "FOw":                                      # W4b-3 §11-2: the record W4b-2v's own-schedule readers read
+                rec.update(schedule=[ph.rnd(float(x)) for x in np.diff(np.asarray(zz["times"], float))], host_tol_factor=kw["host_tol_factor"])
+                i_._finish(rec, wd, log)
+            else:
+                rec.update(rungs=v.rungs(wd, kw["host_tol_factor"]), native_failures=v._native_failures(wd), M40=b3.m40_of(wd),
+                           accepted_steps=v.accepted_steps(json.loads(str(zz["rows"]))))
+            rec["M43"] = u.m43_check_u(zz, [int(kw["network_substeps"])] * n_)
+            rec["chunks"] = n_
+        rec["g3_activity"] = _activity(wd)
+    return seen
+
+
 def stage_child(out, name, deviation=None, log=print):
     """One screen or stage B run under G3 (A0a on C_id's schedule) with its matched control where registered; a model failure is a reading
     ('infeasible'), any other exception a crash; then W4b-3's readings and the run's G3 activity."""
@@ -738,7 +772,7 @@ def stage_child(out, name, deviation=None, log=print):
     case, lv = sp["case"], sp["lv"]
     cs = b3.case_spec(case)
     kw = g3_a0a_kw() if name == "A0a" else g3r_kw(case, lv)
-    kw["log_header"] = dict(prereg=PREREG, run=name, case=case, level=lv)
+    kw["log_header"] = log_header_of(name, case, lv)
     wd = os.path.join(out, name)
     rec = dict(prereg=PREREG, run=name, arm=name, case=case, level=lv, stage=sp["stage"], call=z.call_record((cs["cfg"], cs["kind"], cs["S_eff"], name), kw),
                ic=cs["ic"], power=pw, provenance=provenance(), manifest_check=mv, error=None, infeasible=None)
@@ -773,20 +807,7 @@ def stage_child(out, name, deviation=None, log=print):
         rec.update(t_end_coupler=cpl["t_end_coupler"], t_end_host=cpl["t_end_host"], coupled=b3._scalars(cpl))
     if ctl is not None:
         rec["control"] = b3._scalars(ctl)
-    zp = os.path.join(wd, "coupled.npz")
-    with b3.traced_inputs() as seen:
-        if os.path.exists(zp):
-            zz = np.load(zp, allow_pickle=True)
-            n_ = int(np.asarray(zz["times"]).size - 1)
-            if case == "FOw":                                      # W4b-3 §11-2: the record W4b-2v's own-schedule readers read
-                rec.update(schedule=[ph.rnd(float(x)) for x in np.diff(np.asarray(zz["times"], float))], host_tol_factor=kw["host_tol_factor"])
-                i_._finish(rec, wd, log)
-            else:
-                rec.update(rungs=v.rungs(wd, kw["host_tol_factor"]), native_failures=v._native_failures(wd), M40=dg.m40_of(wd),
-                           accepted_steps=v.accepted_steps(json.loads(str(zz["rows"]))))
-            rec["M43"] = u.m43_check_u(zz, [int(kw["network_substeps"])] * n_)
-            rec["chunks"] = n_
-        rec["g3_activity"] = _activity(wd)
+    seen = run_readings(rec, wd, case, kw, log)
     rec.update(outcome=("ran" if cpl is not None else "ran (infeasible)"), power_end=d.power(), inputs=dg.digests_strict(seen),
                manifest_end=_exit(out, name))
     _save(out, _key(name), rec)
@@ -858,11 +879,10 @@ def stage_M(out, name, deviation=None, log=print):
         rec.update(resid_ss_to=u.q._to_endpoints(t, rec["resid_ss_coupled"]), c_R_to=u.q._to_endpoints(t, rec["c_R_coupled"]))
     except Exception as err:                                       # noqa: BLE001
         rec.update(resid_ss_to=None, c_R_to=None, endpoints_error=repr(err))
-    eq = [bool((x.get("logs") or {}).get("equal")) for x in recs if not x.get("stalled")]
     rec.update(chunks=recs, info=info, n=n_, metered=sum(1 for x in recs if not x.get("stalled")),
                stalled=[x["k"] for x in recs if x.get("stalled")] + list(range(len(recs), n_)), I1=u.q._gate_summary(recs, "I1"),
                I2=u.q._gate_summary(recs, "I2"), steps=int(sum(int(x.get("steps") or 0) for x in recs)), norms=k.norm_gate([x.get("norms") for x in recs] + pad),
-               logs=dict(all_equal=bool(recs and len(eq) == n_ and all(eq))), replay_wall_s=info.get("wall_s"), wall_s=time.perf_counter() - t0,
+               logs=m2_logs(recs, n_), replay_wall_s=info.get("wall_s"), wall_s=time.perf_counter() - t0,
                cost_limited=bool(info.get("deadline_hit")), power_end=d.power(), manifest_end=_exit(out, f"M2 {name}"))
     _save(out, jkey, rec)
     m49recs = json.loads(str(zz["m49_pieces"])) if "m49_pieces" in zz.files else []
