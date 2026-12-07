@@ -569,3 +569,18 @@ def test_T29_R_scores_P5_unscored_when_N_I_stopped(tmp_path, monkeypatch):
     m._save(out, m._key("NI"), dict(outcome="stop", why="mismatch"))
     m.stage_R(out, log=lambda x: None)
     assert m._load(out, m._key("R"))["predictions"]["P5"] == "unscored"
+
+
+def test_T1b_an_accept_marks_its_evaluation_retained_as_the_ladder_reader_does(tmp_path):
+    m = _c()
+    _ladder()
+    import w4b_ladder as w
+    ev = _lineage(GEO(100, 0.9), GEO(50, 0.9), GEO(25, 0.9))
+    A = m.attempts_of(ev)
+    assert A[13]["evals"][1].get("retained") is True and not A[13]["evals"][0].get("retained")
+    p_ = tmp_path / "s.jsonl"
+    p_.write_text(json.dumps(dict(event="header", schema=w.ITERATES_JSONL_SCHEMA)) + "\n" + "".join(json.dumps(e_) + "\n" for e_ in ev))
+    st = w.read_iterates_jsonl(str(p_))
+    mine = {(r_["attempt_id"], r_["it"]): r_.get("retained") for a_ in A.values() for r_ in a_["evals"]}
+    ref = {(r_["attempt_id"], r_["it"]): r_.get("retained") for r_ in st["records"] + st["partial"] + st.get("discarded", [])}
+    assert mine == ref
