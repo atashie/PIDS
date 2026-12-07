@@ -489,3 +489,83 @@ def test_T23_a_lineage_record_holds_GA_the_attempts_the_paths_and_the_eligibilit
     assert len(fp) == 1 and fp[0]["path"] == [10, 11, 12] and fp[0]["projection"]["d_star"] == 4 and fp[0]["scaling"]["reading"] == "length-scaling"
     assert fp[0]["edges"] == ["shared start", "shared start"] and rec["eligibility"] == dict(eligible=True, depth=4, qualifying=["10-11-12"])
     assert [p_["path"] for p_ in rec["paths"] if not p_["flagged"]] == [[10, 11, 13], [10, 14]]
+
+
+# ==== Part 4 -- the stage pieces (written after the stage code's draft; committed before it) ================================================
+def test_T24_run_names():
+    m = _c()
+    assert m._parse("B0_A3_102") == ("B0", "A3", 102) and m._parse("T4_A1_18") == ("T4", "A1", 18)
+    for bad in ("B0_A2_5", "T5_A3_102", "B0_A3_999", "x"):
+        with pytest.raises(SystemExit):
+            m._parse(bad)
+
+
+def test_T25_the_start_projection():
+    m = _c()
+    _need(os.path.join(SRC, "A3", "checkpoints", "c0097.npz"))
+    ck = m.dg.dd.load_ck(os.path.join(SRC, "A3", "checkpoints", "c0097.npz"))
+    p_ = m.project_start(ck, 102)
+    assert "refine_meta" not in p_ and set(p_) == set(ck) - {"refine_meta"}
+    for bad in (dict(queue=[[0.001, 1, 5]]), dict(cursor=1), dict(next_id=101)):
+        with pytest.raises(SystemExit):
+            m.project_start(dict(ck, refine_meta=dict(ck["refine_meta"], **bad)), 102)
+    with pytest.raises(SystemExit):
+        m.project_start(dict(ck, extra=1), 102)
+
+
+def test_T26_the_cut_remainders_are_the_archived_end_queues():
+    m = _c()
+    for arm, root in (("A1", 49), ("A3", 114), ("A1", 18)):
+        _need(os.path.join(SRC, arm, "iterates.jsonl"))
+        A = m.attempts_of(m.events_of(os.path.join(SRC, arm, "iterates.jsonl")))
+        L = m.lineages(A)[root]
+        k, start, end, cut = m.ROOTS[arm][root]
+        q = (m.dg.dd.load_ck(os.path.join(SRC, arm, "checkpoints", end)).get("refine_meta") or {}).get("queue")
+        rem = m.remainder(L, A)
+        assert len(rem) == len(q) and all(abs(a_[0] - b_[0]) <= 1e-12 and list(a_[1:]) == list(b_[1:]) for a_, b_ in zip(rem, q)), (arm, root)
+        assert bool(rem) is cut
+
+
+def test_T27_the_owned_launches_and_the_census_add_up():
+    m = _c()
+    _need(os.path.join(SRC, "A1", "coupled.npz"))
+    arm_dir = os.path.join(SRC, "A1")
+    A = m.attempts_of(m.events_of(os.path.join(arm_dir, "iterates.jsonl")))
+    L = m.lineages(A)[18]
+    til = m.committed_tiling(L, A)
+    own = m.owned_launches(arm_dir, A, til)
+    assert own and all(os.path.exists(os.path.join(arm_dir, x + ".pfidb")) for x in own)
+    keys = {m._host_chunk(e_) for x in til for e_ in A[x["id"]]["evals"]}
+    assert all((int(x[1:5]), int((m._RUNK.match(x).group(2)) or 0)) in keys for x in own)
+    cen = m.host_census(arm_dir, L, A, failures={})
+    com = {str(x["id"]) for x in til}
+    assert sum(c_["launches"] for i, c_ in cen.items() if i in com) == len(own)
+    assert all(not c_["missing_evidence"] for c_ in cen.values())
+
+
+def test_T28_the_tile_reading(tmp_path):
+    m = _c()
+    _ladder()
+    import w4b_ladder as w
+    wd = tmp_path / "T"
+    wd.mkdir()
+    ev = [dict(event="header", schema=w.ITERATES_JSONL_SCHEMA)]
+    for k in range(4):
+        ev += [dict(event="iterate", rec=dict(k=k, attempt=0, it=0, resid_max=0.5, m47=dict(cap_resid_m3=0.0))),
+               dict(event="accept", k=k, attempt=0, it=0), dict(event="chunk_commit", k=k, t=0.1 * k, dt=0.1, t_end=0.1 * (k + 1), flagged=False)]
+    ev.append(dict(event="end", status="ok"))
+    (wd / "iterates.jsonl").write_text("".join(json.dumps(e_) + "\n" for e_ in ev))
+    got = m.tile_read(str(wd), [0.1] * 4, 0.4)
+    assert got["success"] is True and got["reached"] is True and len(got["leaves"]) == 4
+    assert m.tile_read(str(wd), [0.1] * 8, 0.8)["success"] is False
+
+
+def test_T29_R_scores_P5_unscored_when_N_I_stopped(tmp_path, monkeypatch):
+    m = _c()
+    out = str(tmp_path)
+    monkeypatch.setattr(m, "order_check", lambda out_, stage: dict(pass_=True))
+    monkeypatch.setattr(m, "_exit", lambda out_, name: dict(pass_=True))
+    m._save(out, m._key("A"), dict(predictions=dict(P1="hit", P2="miss", P3="hit", P4="unscored"), eligible=[dict(arm="A3", root=102, depth=3)]))
+    m._save(out, m._key("NI"), dict(outcome="stop", why="mismatch"))
+    m.stage_R(out, log=lambda x: None)
+    assert m._load(out, m._key("R"))["predictions"]["P5"] == "unscored"
