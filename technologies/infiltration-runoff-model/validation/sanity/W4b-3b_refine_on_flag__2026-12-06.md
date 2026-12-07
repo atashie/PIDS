@@ -257,3 +257,11 @@ other decks' logs;
 (i) B's pytest temporary directory (about 77 GB) inside the archive or removed after B.
 
 **The integration is complete (2026-12-06).** Next: Arik's call (§10).
+
+## 12. Closed (2026-12-07)
+
+**Arik's call (2026-12-07): "Late-flag diagnostic".** W4b-3b closes with its decision: under G3, V8 and V4 are "not run (screen)", and
+no stage B run is allowed. A2 completes under G3; A1 and A3 stop on depth-2 flags.
+
+**Next package:** an archive-first diagnostic of the depth-2 flags in A3 (drywell full) and A1 (channels only), on attempt 3's archive.
+Its build starts with §11's carry-forward fixes (a)–(i), tests first. A replay is added only if the archive reading calls for one.
