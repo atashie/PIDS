@@ -624,3 +624,236 @@ def remove_basetemp(tmp, out):
         raise ValueError(f"{tmp} is not inside {out}")
     if os.path.exists(rt):
         shutil.rmtree(rt)
+
+
+# ==== Part 3 -- the natives, the boundaries, the seals, the binding, the order, the stage records ===========================================
+import contextlib                                                  # noqa: E402
+import time                                                        # noqa: E402
+
+import pf_logs                                                     # noqa: E402
+
+z, d, v = b3.z, b3.d, b3.v
+REPO = b3.REPO
+TESTS = ("tests/test_w4b3c.py", "tests/test_w4b3c_carry.py", "tests/test_w4b3c_carry2.py")
+RUN_PATH = ("parflow/cases/w4b3c.py",)
+ALLOW_S = 7200.0                                                   # §7: stage B's allowance (N-I included)
+LAUNCH_CAP_S = 1800.0
+_NOTE = re.compile(r"(^|/)validation/sanity/W4b-3c_stageA__\d{4}-\d{2}-\d{2}\.md$")
+_PREREG_FILE = re.compile(r"(^|/)docs/plans/2026-12-07-W4b-3c-late-flags-prereg\.md$")
+LOCK = "W4b3c.lock"
+
+
+def _key(x):
+    return f"W4b3c_{x}"
+
+
+_save, _load = dg._save, dg._load
+
+
+def natives_equal_I(rep_dir, arch_dir, owned, offsets):
+    """§11-4, §12-4: the launches owned by the lineage's committed evaluations (the archive's names), mapped by the per-host-chunk offsets,
+    equal to the replay's deck inventory; each deck's keys equal after the map, its referenced inputs byte for byte, its evidence by the
+    per-launch contract."""
+    mp = bb.name_map(dict(offsets))
+    why = []
+    if not owned:
+        return dict(pass_=False, why=["an empty inventory"], n=0)
+    try:
+        mapped = {mp(x): x for x in owned}
+    except ValueError as err:
+        return dict(pass_=False, why=[str(err)], n=len(owned))
+    rep = {os.path.basename(p_)[:-len(".pfidb")] for p_ in glob.glob(os.path.join(rep_dir, "c*.pfidb"))}
+    if set(mapped) != rep:
+        why.append(f"inventory: only the replay {sorted(rep - set(mapped))[:5]}, only the archive {sorted(set(mapped) - rep)[:5]}")
+    for nm_n in sorted(set(mapped) & rep):
+        nm_o = mapped[nm_n]
+        dbn, dbo = pf_logs.read_pfidb(os.path.join(rep_dir, nm_n + ".pfidb")), pf_logs.read_pfidb(os.path.join(arch_dir, nm_o + ".pfidb"))
+        if {k_: bb._safe(mp, x) for k_, x in dbo.items()} != dbn:
+            why.append(f"{nm_n}: deck keys differ after the map")
+        for key_ in sorted(k_ for k_ in dbo if k_.endswith(".FileName")):
+            fa, fb = os.path.join(rep_dir, dbn.get(key_, "")), os.path.join(arch_dir, dbo[key_])
+            if not (os.path.isfile(fa) and os.path.isfile(fb)) or open(fa, "rb").read() != open(fb, "rb").read():
+                why.append(f"{nm_n}: input {key_}")
+        why += [f"{nm_n}: {x}" for x in bb.launch_equal(bb.launch_evidence(rep_dir, nm_n), bb.launch_evidence(arch_dir, nm_o))]
+    return dict(pass_=not why, why=why[:20], n_why=len(why), n=len(owned))
+
+
+def boundaries_equal(new_cks, old_cks, top_fn):
+    """§12-3: top storage (rebuilt from each checkpoint's host fields) and the pond at every boundary, n + 1 samples on both sides."""
+    def samples(cks):
+        return [(float(ck["t"]), float(top_fn(np.asarray(ck["host"]["press"]), np.asarray(ck["host"].get("satur")))),
+                 np.asarray(ck["host"]["pond"], float)) for ck in cks]
+    a_, b_ = samples(new_cks), samples(old_cks)
+    why = [] if (a_ and len(a_) == len(b_)) else [f"{len(a_)} boundaries against {len(b_)}"]
+    for i, (x, y) in enumerate(zip(a_, b_)):
+        if x[0] != y[0] or x[1] != y[1] or not np.array_equal(x[2], y[2]):
+            why.append(f"boundary {i} (t {y[0]}): " + ", ".join(n_ for n_, ok in (("t", x[0] == y[0]), ("top", x[1] == y[1]),
+                                                                                   ("pond", np.array_equal(x[2], y[2]))) if not ok))
+    return dict(pass_=not why, why=why[:20], n=len(b_))
+
+
+def seal(dirs, extra=()):
+    """§11-12 (g): every file under the bound directories (and the named extra files) with its sha256 -- a sealed inventory."""
+    fs = set(extra)
+    for d_ in dirs:
+        fs |= {p_ for p_ in glob.glob(os.path.join(d_, "**"), recursive=True) if os.path.isfile(p_)}
+    return dict(dirs=list(dirs), extra=list(extra), files=z.hash_files(sorted(fs)))
+
+
+def seal_verify(sl):
+    """A file added, removed or changed under a sealed directory refuses."""
+    fs = set(sl.get("extra") or [])
+    for d_ in sl.get("dirs") or []:
+        fs |= {p_ for p_ in glob.glob(os.path.join(d_, "**"), recursive=True) if os.path.isfile(p_)}
+    old = dict(sl.get("files") or {})
+    added, removed = sorted(fs - set(old)), sorted(set(old) - fs)
+    now = z.hash_files(sorted(fs & set(old)))
+    changed = sorted(p_ for p_, s_ in now.items() if s_ != old[p_])
+    why = ([f"{len(added)} added (first {added[0]})"] if added else []) + ([f"{len(removed)} removed (first {removed[0]})"] if removed else []) + \
+        ([f"{len(changed)} changed (first {changed[0]})"] if changed else []) + ([] if old else ["an empty seal"])
+    return dict(pass_=not why, why=why, n=len(old))
+
+
+# ---- the binding (§11-12) -------------------------------------------------------------------------------------------------------------------
+def source_files():
+    root = os.path.realpath(REPO) + os.sep
+    venv = os.path.join(os.path.realpath(REPO), ".venv") + os.sep
+    fs = set()
+    for mod in list(sys.modules.values()):
+        f_ = getattr(mod, "__file__", None)
+        if f_:
+            f_ = os.path.realpath(f_)
+            if f_.startswith(root) and not f_.startswith(venv) and f_.endswith(".py"):
+                fs.add(f_)
+    for t_ in TESTS:
+        fs.add(os.path.realpath(os.path.join(REPO, "network", t_)))
+    fs |= set(b3._test_helpers()) | set(dg._test_helpers())
+    fs.add(os.path.realpath(os.path.join(REPO, PREREG)))
+    return sorted(fs)
+
+
+def bound_seal():
+    """§11-12: attempt 3's three arm directories (streams, coupled.npz, checkpoints, natives) and its W4b3b records, sealed."""
+    return seal([os.path.join(SRC, a_) for a_ in ("A1", "A2", "A3")], extra=sorted(glob.glob(os.path.join(SRC, "W4b3b_*.json"))))
+
+
+def build_manifest(source_hashes):
+    en, libs = z.exe_now(), d.exe_libs()
+    why = [] if not (libs.get("error") or any(x is None for x in (libs.get("libs") or {}).values())) else ["the executable's libraries are not all hashed"]
+    return dict(pass_=not why, why=why, source=dict(source_hashes), seal=bound_seal(), exe=dict(ref=en, now=en), exe_libs=libs,
+                config=dict(sha256=bb._config_sha()), n_source=len(source_hashes))
+
+
+def manifest_verify(Mf):
+    src = dict(Mf.get("source") or {})
+    missing = sorted(p_ for p_ in src if not os.path.isfile(p_))
+    now = z.hash_files([p_ for p_ in src if p_ not in missing])
+    changed = sorted(p_ for p_, s_ in now.items() if s_ != src[p_])
+    sv = seal_verify(Mf.get("seal") or {})
+    en = z.exe_now()
+    ew = [kk for kk in z.EXE_KEYS if en.get(kk) != ((Mf.get("exe") or {}).get("ref") or {}).get(kk)]
+    why = (["no source"] if not src else []) + ([f"{len(changed)} source files changed (first {changed[0]})"] if changed else []) + \
+        ([f"{len(missing)} source files missing"] if missing else []) + [f"seal: {x}" for x in sv["why"]] + \
+        ([f"the executable differs: {ew}"] if ew else []) + ([] if d.exe_libs() == Mf.get("exe_libs") else ["the executable's libraries differ"]) + \
+        ([] if bb._config_sha() == (Mf.get("config") or {}).get("sha256") else ["the configuration differs"])
+    return dict(pass_=not why, why=why, n_source=len(src), n_sealed=sv["n"], at=time.strftime("%Y-%m-%dT%H:%M:%S"))
+
+
+def provenance():
+    p_ = d.provenance()
+    p_["driver_sha256"] = z._sha_file(os.path.abspath(__file__))
+    p_["run_path_status"] = [x for x in b3.h._git("status", "--porcelain", "--", *RUN_PATH).splitlines() if x.strip()]
+    return p_
+
+
+def _binding(out, rec, stage):
+    """B's manifest verified (source, seal, executable, configuration); the driver as recorded; commits since B may change only stage A's
+    note and this prereg (deviations)."""
+    v_ = manifest_verify(rec["manifest"])
+    if not v_["pass_"]:
+        raise SystemExit(f"{stage} refuses: the manifest does not verify: {v_['why'][:3]}")
+    a_, p_ = rec.get("provenance") or {}, provenance()
+    for kk in ("run_path_status", "driver_sha256"):
+        if a_.get(kk) != p_.get(kk):
+            raise SystemExit(f"{stage} refuses: {kk} differs from B's record")
+    if a_.get("git_head") != p_.get("git_head"):
+        ch = dg.commits_since(a_.get("git_head"), p_.get("git_head"))
+        if not all(all(_NOTE.search(x) or _PREREG_FILE.search(x) for x in c_) for c_ in ch):
+            raise SystemExit(f"{stage} refuses: the commits since B change {[x for c_ in ch for x in c_][:5]}")
+    return dict(pass_=True, n_source=v_["n_source"], n_sealed=v_["n_sealed"], at=v_["at"], git_head=p_.get("git_head"))
+
+
+def require_B(out, stage):
+    B = _load(out, _key("B"))
+    if B is None or not B.get("all_pass"):
+        raise SystemExit(f"{stage} refuses: B has not passed")
+    return _binding(out, B, stage)
+
+
+def note_committed(out):
+    """Stage A's note is committed at HEAD and names stage A's record by its sha256."""
+    p_ = os.path.join(out, _key("A") + ".json")
+    if not os.path.exists(p_):
+        return False
+    sha = z._sha_file(p_)
+    for f in dg._git_checked("ls-files", "--", "validation/sanity").splitlines():
+        if _NOTE.search(f) and sha in dg._git_checked("show", f"HEAD:./{f}"):
+            return True
+    return False
+
+
+def order_check(out, stage):
+    """§7 with §12-5: A after B; N-I after stage A's record and its committed note; stage B after N-I's pass; R after stage B (or N-I's
+    stop)."""
+    B = _load(out, _key("B"))
+    if B is None or not B.get("all_pass"):
+        raise SystemExit(f"{stage} refuses: B has not passed")
+    mv = _binding(out, B, stage)
+    if stage == "A":
+        return mv
+    if _load(out, _key("A")) is None:
+        raise SystemExit(f"{stage} refuses: stage A's record is missing")
+    if not note_committed(out):
+        raise SystemExit(f"{stage} refuses: stage A's note is not committed")
+    if stage == "NI":
+        return mv
+    NI = _load(out, _key("NI"))
+    if NI is None:
+        raise SystemExit(f"{stage} refuses: N-I has not run")
+    if stage == "Bt":
+        if NI.get("outcome") != "pass":
+            raise SystemExit(f"{stage} refuses: N-I stopped ({NI.get('why')}) -- Arik's call")
+        return mv
+    if stage == "R":
+        if NI.get("outcome") == "pass" and _load(out, _key("Bt")) is None:
+            raise SystemExit(f"{stage} refuses: stage B has not run")
+        return mv
+    raise SystemExit(f"not a W4b-3c stage: {stage!r}")
+
+
+# ---- stage A: one lineage's record (§3, §11-5 to §11-7, §12-2, §12-6) ----------------------------------------------------------------------
+def read_lineage(L, A, names=None, kinds=None, cut=False):
+    """A lineage's G-A, every attempt's summary, every maximal path (flagged or not) with its edges, X and ratios; for a flagged path the
+    descriptive scaling, the per-family ratios and the projection; the lineage's eligibility at the largest qualifying d*."""
+    ids = [L["root"]] + [c_ for ch in L["children"].values() for c_ in ch]
+    S = {str(i): {k_: x for k_, x in attempt_summary(A[i], names).items() if k_ != "R_all"} for i in sorted(ids)}
+    for i in sorted(ids):
+        S[str(i)]["R_all"] = attempt_summary(A[i], names)["R_all"]
+        lim = S[str(i)]["head_limiter"]
+        mm = re.match(r"^(?:far|fill):(\d+)", str(lim or ""))
+        S[str(i)]["head_segment_kind"] = (kinds or {}).get(int(mm.group(1))) if mm else None
+    P, dmap = [], {}
+    for p_ in paths(L, A):
+        fl = bool(A[p_[-1]]["terminal"] == "commit" and A[p_[-1]]["flagged"])
+        item = dict(path=p_, flagged=fl, edges=[edge_kind(A[a], A[b]) for a, b in zip(p_[:-1], p_[1:])],
+                    X=[S[str(i)]["X"] for i in p_], M=[S[str(i)]["M"] for i in p_],
+                    ratios=[(S[str(b)]["X"] / S[str(a)]["X"]) if (_fin(S[str(a)]["X"], S[str(b)]["X"]) and S[str(a)]["X"] > 0) else None
+                            for a, b in zip(p_[:-1], p_[1:])])
+        if fl:
+            item.update(scaling=scaling(p_, A), family=family_ratios(p_, A), projection=projection(p_, A))
+            dmap["-".join(str(i) for i in p_)] = item["projection"]["d_star"]
+        P.append(item)
+    ga = ga_gate(L, A, cut=cut)
+    if not ga["pass_"]:                                             # §12-6: a path through an attempt that fails G-A is unsupported
+        dmap = {k_: None for k_ in dmap}
+    return dict(root=L["root"], ga=ga, attempts=S, paths=P, eligibility=eligibility(dmap), cut=bool(cut))
