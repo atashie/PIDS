@@ -268,7 +268,7 @@ def test_T9_G3_flag_differs_from_G3_only_in_the_feedback_limit():
         assert fbf == {k_: x for k_, x in fb3.items() if k_ != "max_refine"} | dict(on_limit="flag") and gf["host_abort_rung"] is True
 
 
-@pytest.mark.parametrize("L, depth", [(0.003472, 3), (0.003123, 3), (0.002951, 4), (0.000593, 3)])
+@pytest.mark.parametrize("L, depth", [(0.003472, 3), (0.003123, 3), (0.002951, 4), (0.002372, 4)])   # parents' lengths (the floor is 1e-4 d)
 def test_T10_the_recursive_tile(L, depth):
     m = _c()
     leaves = m.tile_schedule(L, depth)
