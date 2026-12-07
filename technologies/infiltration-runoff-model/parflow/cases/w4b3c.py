@@ -68,6 +68,10 @@ def attempts_of(events):
                 A[aid]["evals"][j].update(e_["fields"])
         elif kind == "accept":
             accepts[(e_["k"], e_["attempt"])] = e_["it"]
+            key_ = (e_["k"], e_["attempt"], e_["it"])
+            if key_ in idx:                                       # as the ladder's reader: the accepted evaluation is retained
+                aid, j = idx[key_]
+                A[aid]["evals"][j]["retained"] = True
         elif kind == "chunk_commit" and e_.get("attempt_id") is not None:
             commits.setdefault(e_["attempt_id"], []).append(e_)
         elif kind == "attempt_discard" and e_.get("attempt_id") is not None:
