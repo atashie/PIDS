@@ -418,3 +418,209 @@ def launch_join(arm_dir):
     return dict(pass_=bool(wl and not unowned and not amb and inv), unowned=unowned[:20], ambiguous=amb[:20], inventory_equal=inv,
                 n=len(wl), owners=len(per), why=([] if inv else [f"decks only {sorted(decks - {x['name'] for x in wl})[:5]}",
                                                                f"log only {sorted({x['name'] for x in wl} - decks)[:5]}"]))
+
+
+# ==== Part 2 -- stage B's helpers (§4, §11-1 to §11-4, §11-9, §11-10, §12-1, §12-3, §12-5) and B's temporary directory (carry-forward (i)) ======
+DT_H_MIN = 1e-4                                                    # the coupler's refinement floor under G3's call (its default)
+LIN_I = ("depth", "parent", "attempt_id", "disposition")
+STATE_SERIES = ("times", "V_seg", "seg_carry")                     # §12-3: at boundaries, the interval's start included
+CHUNK_SERIES = ("seg_delivered", "seg_capture", "exchange_rate", "fb_flag", "fb_resid", "fb_iters", "outlet_vol", "network_inflow", "pond_sump")
+M40_SERIES = ("m40_booked", "m40_proposal")                        # §11-9: by their own chunk index; the refine columns apart
+
+
+def g3flag_kw(case):
+    """§4: G3's call with `on_limit` 'flag' and no `max_refine`; every other setting G3's (the abort rung on)."""
+    kw = bb.g3r_kw(case, "L1")
+    fb = {k_: x for k_, x in dict(kw["feedback"]).items() if k_ != "max_refine"}
+    fb["on_limit"] = "flag"
+    kw["feedback"] = fb
+    return kw
+
+
+def tile_schedule(L, depth, dt_h_min=DT_H_MIN, drain_pieces=2):
+    """§11-10: the interval split recursively by refine_split (base units, the first child takes the extra unit) to `depth`; a split below
+    the floor or below drain_pieces units refuses."""
+    from pids_network.sidecar.coupler import refine_split
+    leaves = [float(L)]
+    for _d in range(int(depth)):
+        nxt = []
+        for x in leaves:
+            h_ = refine_split(x, quantized=True, drain_pieces=drain_pieces, dt_h_min=dt_h_min)
+            if h_ is None:
+                raise ValueError(f"§11-10: {x!r} d cannot be split (floor {dt_h_min}, {drain_pieces} base units)")
+            nxt.extend(h_)
+        leaves = nxt
+    return leaves
+
+
+def committed_tiling(L, A):
+    """§4 B0: the lineage's committed attempts in time order with their recorded lengths."""
+    ids = [L["root"]] + [c_ for ch in L["children"].values() for c_ in ch]
+    com = sorted((A[i] for i in ids if A[i]["terminal"] == "commit"), key=lambda a_: a_["t"])
+    return [dict(id=a_["id"], k=a_["k"], t=a_["t"], dt=a_["dt"], ordinal=a_["ordinal"]) for a_ in com]
+
+
+def ordinals_valid(L, A):
+    """§12-1: each attempt's archived ordinal equals its index among the lineage's attempts in the same chunk (by id)."""
+    ids = [L["root"]] + [c_ for ch in L["children"].values() for c_ in ch]
+    byk, why = {}, []
+    for i in sorted(ids):
+        byk.setdefault(A[i]["k"], []).append(i)
+    for k_, xs in byk.items():
+        for j, i in enumerate(xs):
+            if A[i]["ordinal"] != j or any(int(e_["attempt"]) != j for e_ in A[i]["evals"]):
+                why.append(f"{i}: ordinal {A[i]['ordinal']} (want {j} in chunk {k_})")
+    return dict(pass_=not why, why=why)
+
+
+def _map_any(x, mp):
+    if isinstance(x, str):
+        return bb._safe(mp, x)
+    if isinstance(x, list):
+        return [_map_any(y, mp) for y in x]
+    if isinstance(x, tuple):
+        return tuple(_map_any(y, mp) for y in x)
+    if isinstance(x, dict):
+        return {k_: _map_any(y, mp) for k_, y in x.items()}
+    return x
+
+
+def records_equal_I(rep, arch, offsets):
+    """§11-9, §12-1: every committed evaluation, the archive's lineage validated then stripped; only the chunk index (the replay's local j),
+    the ordinal (the replay's 0) and the run names (the per-host-chunk offsets) are mapped; `host.rejected` is compared raw."""
+    mp = bb.name_map(dict(offsets))
+    why = []
+    for j, a_ in enumerate(arch):
+        old = sorted(a_["evals"], key=lambda r_: int(r_["it"]))
+        new = sorted((r_ for r_ in rep if int(r_["k"]) == j), key=lambda r_: int(r_["it"]))
+        if len(new) != len(old) or not old:
+            why.append(f"{a_['id']}: {len(new)} evaluations against {len(old)}")
+        for x, y in zip(new, old):
+            if y.get("attempt_id") != a_["id"] or int(y["attempt"]) != int(a_["ordinal"]) or int(x["attempt"]) != 0:
+                why.append(f"{a_['id']} it {y['it']}: lineage or ordinal")
+            xx = {f: v_ for f, v_ in x.items() if f not in ("k", "attempt")}
+            yy = {f: v_ for f, v_ in y.items() if f not in ("k", "attempt") + LIN_I}
+            h_ = dict(yy.get("host") or {})
+            if "run_name" in h_:
+                try:
+                    h_["run_name"] = mp(h_["run_name"])
+                except ValueError as err:
+                    why.append(f"{a_['id']} it {y['it']}: {err}")
+            yy["host"] = h_
+            if set(xx) != set(yy):
+                why.append(f"{a_['id']} it {y['it']}: fields on one side only {sorted(set(xx) ^ set(yy))}")
+                continue
+            bad = [f for f in sorted(xx) if dg._canon(xx[f]) != dg._canon(yy[f])]
+            if bad:
+                why.append(f"{a_['id']} it {y['it']}: unequal {bad[:8]}")
+    extra = sorted({int(r_["k"]) for r_ in rep} - set(range(len(arch))))
+    if extra:
+        why.append(f"replay chunks beyond the tiling: {extra}")
+    return dict(pass_=not why, why=why[:20], n_why=len(why))
+
+
+def rows_equal(new_rows, old_rows, offsets):
+    """§11-9, §12-1: the host (or piece) rows -- the names mapped, `rejections` minus the frozen offset of the row's host chunk, the rung
+    (`attempt`) and everything else compared unchanged."""
+    mp = bb.name_map(dict(offsets))
+    why = []
+    if not old_rows or len(new_rows) != len(old_rows):
+        why.append(f"{len(new_rows)} rows against {len(old_rows)}")
+    for i, (x, y) in enumerate(zip(new_rows, old_rows)):
+        yy = _map_any(dict(y), mp)
+        if "rejections" in yy:
+            yy["rejections"] = int(yy["rejections"]) - int(dict(offsets).get(int(y["chunk"]), 0))
+        if dg._canon(x) != dg._canon(yy):
+            why.append(f"row {i}: unequal {[f for f in sorted(set(x) | set(yy)) if dg._canon(x.get(f)) != dg._canon(yy.get(f))][:8]}")
+    return dict(pass_=not why, why=why[:20])
+
+
+def series_equal(new, old, i0, n):
+    """§12-3: state series at boundaries (n + 1 samples, the start included); per-chunk series without the replay's initialization row;
+    M40's arrays by their own chunk index (n rows). A registered series the archive holds must be in the replay, at the right length."""
+    why = []
+
+    def eq(a_, b_):
+        a_, b_ = np.asarray(a_), np.asarray(b_)
+        return a_.shape == b_.shape and (np.array_equal(a_, b_, equal_nan=True) if a_.dtype.kind == "f" else np.array_equal(a_, b_))
+    for f in STATE_SERIES + CHUNK_SERIES + M40_SERIES:
+        if f not in old:
+            continue
+        if f not in new:
+            why.append(f"{f}: missing in the replay")
+            continue
+        a_ = np.asarray(new[f])
+        want = n + 1 if f in STATE_SERIES + CHUNK_SERIES else n
+        if a_.shape[0] != want:
+            why.append(f"{f}: {a_.shape[0]} rows (want {want})")
+            continue
+        if f in STATE_SERIES:
+            ok = eq(a_, np.asarray(old[f])[i0:i0 + n + 1])
+        elif f in CHUNK_SERIES:
+            ok = eq(a_[1:], np.asarray(old[f])[i0 + 1:i0 + n + 1])
+        else:
+            ok = eq(a_, np.asarray(old[f])[i0:i0 + n])
+        if not ok:
+            why.append(f"{f}: unequal")
+    return dict(pass_=not why, why=why)
+
+
+def end_equal(new_ck, old_end, old_start, offsets, remainder=None):
+    """§11-1, §11-3: the replay's end against the archived end -- the archived queue empty, or (a cut lineage) equal to its unrun remainder,
+    then excluded; the host's `ic` mapped; `n_near` compared as the interval's increment; every other state field as W4b-3-diag's
+    state_equal compares it."""
+    why = []
+    q = [list(x) for x in ((old_end.get("refine_meta") or {}).get("queue") or [])]
+    want = [list(x) for x in (remainder or [])]
+    if len(q) != len(want) or any(abs(float(a_[0]) - float(b_[0])) > 1e-12 or list(a_[1:]) != list(b_[1:]) for a_, b_ in zip(q, want)):
+        why.append(f"the archived queue {q} against the remainder {want}")
+    x = {f: y for f, y in new_ck.items() if f != "refine_meta"}
+    y = {f: v_ for f, v_ in old_end.items() if f != "refine_meta"}
+    hy = dict(y.get("host") or {})
+    ic = hy.get("ic")
+    if isinstance(ic, (tuple, list)) and len(ic) == 2 and ic[0] == "pfb":
+        hy["ic"] = (ic[0], bb._safe(bb.name_map(dict(offsets)), ic[1]))
+    inc = int(hy.get("n_near", 0)) - int(((old_start.get("host") or {}).get("n_near", 0)))
+    if int((x.get("host") or {}).get("n_near", 0)) != inc:
+        why.append(f"n_near {(x.get('host') or {}).get('n_near')} against the increment {inc}")
+    y["host"] = hy
+    st = dg.state_equal(x, y, exempt=dg.END_EXEMPT + ("n_near",))
+    if not st["pass_"]:
+        why.append(f"state: {st.get('why') or st.get('differ') or st}"[:300])
+    return dict(pass_=not why, why=why)
+
+
+def tile_success(leaves, n_leaves, reached):
+    """§11-10: success = the complete prescribed interval reached and every committed leaf converged under M47 (R <= 1); a flagged leaf is
+    a failure whatever follows."""
+    att = len(leaves)
+    fl = sum(1 for x in leaves if x.get("flagged"))
+    ok = bool(reached and att == n_leaves and all(x.get("committed") and not x.get("flagged") and _fin(x.get("R")) and x["R"] <= 1.0 for x in leaves))
+    return dict(success=ok, attempted=att, flagged=fl, unrun=max(0, n_leaves - att),
+                why=None if ok else ("a flagged leaf" if fl else ("not reached" if not reached or att < n_leaves else "a leaf above R = 1")))
+
+
+def ni_outcome(res):
+    """§12-5: N-I passes when both B0 replays pass gate I; any other outcome stops stage B (the first by severity)."""
+    order = (("missing record", lambda X: X is None), ("crash", lambda X: str(X.get("outcome", "")).startswith("error")),
+             ("deadline", lambda X: str(X.get("outcome", "")).startswith("censored")), ("mismatch", lambda X: X.get("gate") is not True))
+    for why, bad in order:
+        if any(bad(X) for X in res.values()):
+            return dict(outcome="stop", why=why, runs={k_: (None if X is None else X.get("gate")) for k_, X in res.items()})
+    return dict(outcome="pass", why=None, runs={k_: X.get("gate") for k_, X in res.items()})
+
+
+def pytest_cmd(out, key_, args, xml):
+    """Carry-forward (i): a suite's pytest command with its temporary directory inside the archive."""
+    tmp = os.path.join(out, f"pytest_tmp_{key_}")
+    return [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", f"--junitxml={xml}", "--basetemp", tmp] + list(args), tmp
+
+
+def remove_basetemp(tmp, out):
+    """Carry-forward (i): the suite's temporary directory removed after its record is written; never a path outside the archive."""
+    import shutil
+    rt, ro = os.path.realpath(tmp), os.path.realpath(out)
+    if not rt.startswith(ro + os.sep):
+        raise ValueError(f"{tmp} is not inside {out}")
+    if os.path.exists(rt):
+        shutil.rmtree(rt)
