@@ -1684,6 +1684,48 @@ def _scalars(x):
     return {k_: y_ for k_, y_ in (x or {}).items() if not isinstance(y_, (list, dict))}
 
 
+def rungs_by_piece(wd, host_tol_factor, base_tol=None, abort_rung=False):
+    """W4b-3c (c): every booked native piece's ladder rung (`piece_rows`), checked against its deck's ResidualTol and its `tol_used` --
+    rung 4 (M51's ResidualTol x 100 at the baseline step) only with the abort rung -- then per booked chunk, the host's `attempts` entry
+    equals the pieces' maximum rung and its name. W4b-2v's `rungs` read four rungs and the last piece only."""
+    import collections
+    z = np.load(os.path.join(wd, "coupled.npz"), allow_pickle=True)
+    rows, att = json.loads(str(z["rows"])), json.loads(str(z["attempts"]))
+    prs = json.loads(str(z["piece_rows"])) if "piece_rows" in z.files else []
+    base_tol = ph.HostConfig.tol if base_tol is None else float(base_tol)
+    nl = len(ph.LADDER)
+
+    def expected(a):
+        if 0 <= a < nl:
+            return float(ph.ladder_settings(a, 1.0, base_tol, 1, host_tol_factor)[1])
+        return 100.0 * base_tol * float(host_tol_factor) if (a == nl and abort_rung) else None
+    pieces, bad, groups, order = [], [], {}, []
+    for i, pr in enumerate(prs):
+        a, exp = int(pr["attempt"]), expected(int(pr["attempt"]))
+        pdb = os.path.join(wd, f"{pr['name']}.pfidb")
+        dtol = float(pf_logs.read_pfidb(pdb)["Solver.Nonlinear.ResidualTol"]) if os.path.exists(pdb) else None
+        ok = bool(exp is not None and dtol is not None and v._close(dtol, exp) and v._close(pr["tol_used"], exp))
+        x = dict(i=i, chunk=int(pr["chunk"]), piece=int(pr.get("piece", 0)), rung=a, name=pr["name"], deck_tol=dtol, expected=exp, ok=ok)
+        pieces.append(x)
+        if x["chunk"] not in groups:
+            order.append(x["chunk"])
+            groups[x["chunk"]] = []
+        groups[x["chunk"]].append(x)
+        if not ok:
+            bad.append(f"piece {i} ({pr['name']})")
+    if not (len(order) == len(rows) == len(att)):
+        bad.append(f"{len(order)} piece groups, {len(rows)} rows, {len(att)} attempts")
+    chunks = []
+    for k, (ch, row, at) in enumerate(zip(order, rows, att)):
+        mx = max(x["rung"] for x in groups[ch])
+        ok = bool(int(at[0]) == int(ch) == int(row["chunk"]) and int(at[1]) == mx and at[2] == ph.rung_name(mx))
+        chunks.append(dict(k=k, chunk=int(ch), rung=mx, ok=ok))
+        if not ok:
+            bad.append(f"chunk {k}")
+    return dict(pass_=bool(prs and not bad), pieces=pieces, chunks=chunks, bad=bad[:20],
+                counts=dict(collections.Counter(str(x["rung"]) for x in pieces)), host_tol_factor=float(host_tol_factor), abort_rung=bool(abort_rung))
+
+
 MODEL_FAILURES = ("dt collapse", "step collapse", "stalled on every ladder rung")   # finding 6: the sub-models' and the host's own failures
 NATIVE_FAILURES = ("Time step failed", "Time increment is too small", "solver has failed")   # ParFlow's printed solver failures
 

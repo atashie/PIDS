@@ -109,13 +109,18 @@ def _safe(mp, x):
         return x
 
 
-def child_records_equal(new, old, offset, k_map=None, depth=1):
+def child_records_equal(new, old, offset, k_map=None, depth=1, parent_id=None):
     """§12-2: a child's committed evaluations against B2's -- its lineage checked (depth, an integer parent and attempt id, committed), then
     every field equal with only these mapped: the chunk index and attempt, and the host's run name (the bijection). §14-1: the record's
     `host.rejected` is the drain policy's count and is compared raw (the offset concerns the host rows' `rejections`)."""
     why = []
     if len(new) != len(old) or not old:
         why.append(f"{len(new)} evaluations against {len(old)}")
+    ids = {x.get("attempt_id") for x in new}
+    if len(ids) != 1:                                                 # W4b-3c (e): one attempt per child
+        why.append(f"attempt ids {sorted(ids, key=str)}")
+    if parent_id is not None and any(x.get("parent") != parent_id for x in new):
+        why.append(f"parents {sorted({x.get('parent') for x in new}, key=str)} against {parent_id}")   # W4b-3c (e): exact lineage
     mp = name_map(offset)
     for a_, b_ in zip(sorted(new, key=lambda x: int(x["it"])), sorted(old, key=lambda x: int(x["it"]))):
         if a_.get("depth") != depth or a_.get("disposition", "committed") != "committed" or not isinstance(a_.get("parent"), int) \
@@ -146,13 +151,114 @@ def parent_records_equal(parent, old, k):
     its last iterate; G3 discards the parent), the lineage stripped; apart from that, every parent evaluation booked discarded and not
     retained."""
     why = [] if parent else ["no parent evaluation"]
+    if len({x.get("attempt_id") for x in parent}) > 1:                # W4b-3c (e): the lineage validated before it is stripped
+        why.append(f"attempt ids {sorted({x.get('attempt_id') for x in parent}, key=str)}")
     for x in parent:
         if x.get("disposition") != "discarded" or x.get("retained") is not False:
             why.append(f"it {x.get('it')}: disposition {x.get('disposition')!r}, retained {x.get('retained')!r}")
+        if x.get("depth") != 0 or x.get("parent") is not None or not isinstance(x.get("attempt_id"), int):
+            why.append(f"it {x.get('it')}: lineage depth {x.get('depth')!r}, parent {x.get('parent')!r}, id {x.get('attempt_id')!r}")
     drop = lambda r_: {f: y for f, y in r_.items() if f != "retained"}   # noqa: E731
     eq = dg.records_equal([dict(drop(_strip(x)), k=0) for x in parent], [drop(r_) for r_ in old], k)
     why += eq["why"]
     return dict(pass_=bool(not why and eq["pass_"]), why=why[:20], n_why=len(why), n=len(old))
+
+
+_RK = re.compile(r"^c(\d{4})(?:r(\d+))?p\d+a\d+")
+
+
+def native_by_disposition(wd, failures=None):
+    """W4b-3c (a): the host's native launches and the decks with KINSOL failures, each owned by the evaluation whose run name holds its
+    chunk and restore index (`c<k>[r<n>]`), counted by that attempt's disposition (committed, discarded, partial). Every launch must
+    have one owner; the work log comes from coupled.npz or, failing that, the durable host_work_log.jsonl."""
+    st = w.read_iterates_jsonl(os.path.join(wd, "iterates.jsonl"))
+    own = {}
+    for lab in ("records", "partial", "discarded"):
+        for r_ in st.get(lab) or []:
+            mm = _RK.match(str((r_.get("host") or {}).get("run_name", "")))
+            if mm:
+                own.setdefault((int(mm.group(1)), int(mm.group(2) or 0)), set()).add(r_.get("disposition", lab))
+    amb = [f"c{k_[0]:04d}r{k_[1]}" for k_, x in sorted(own.items()) if len(x) > 1]
+    zp, jp = os.path.join(wd, "coupled.npz"), os.path.join(wd, "host_work_log.jsonl")
+    z_ = np.load(zp, allow_pickle=True) if os.path.exists(zp) else None
+    if z_ is not None and "host_work_log" in z_.files:
+        wl = json.loads(str(z_["host_work_log"]))
+    elif os.path.exists(jp):
+        wl = [json.loads(x) for x in open(jp).read().splitlines() if x.strip()]
+    else:
+        wl = []
+
+    def owner(name):
+        mm = _RK.match(str(name))
+        d_ = own.get((int(mm.group(1)), int(mm.group(2) or 0))) if mm else None
+        return next(iter(d_)) if d_ and len(d_) == 1 else None
+    launches, unowned = {}, []
+    for x in wl:
+        lab = owner(x["name"])
+        if lab is None:
+            unowned.append(x["name"])
+        else:
+            launches[lab] = launches.get(lab, 0) + 1
+    fails = failures if failures is not None else {x["name"]: x["failures"] for x in v._native_failures(wd)}
+    failed, unowned_f = {}, []
+    for nm in fails:
+        lab = owner(os.path.basename(str(nm)))
+        if lab is None:
+            unowned_f.append(nm)
+        else:
+            failed[lab] = failed.get(lab, 0) + 1
+    return dict(pass_=bool(wl and not unowned and not amb and not unowned_f), launches=launches, failed_decks=failed, total=len(wl),
+                unowned=unowned[:20], ambiguous=amb[:20], unowned_failed=unowned_f[:20])
+
+
+def _table_rows(log):
+    """A native log's step table, row by row (time, step, flag, the dump column where present, recompute), or None without a log."""
+    if not os.path.exists(log):
+        return None
+    rows, in_t = [], False
+    for line in open(log, errors="replace"):
+        if line.startswith("Sequence #"):
+            in_t = True
+            continue
+        if in_t:
+            parts = line.split()
+            if parts and parts[0].isdigit():
+                rows.append(parts[1:])
+            elif rows:
+                break
+    return rows
+
+
+def launch_evidence(wd, name):
+    """W4b-3c (e), W4b-3c prereg §11-4, §12-4: one native launch's evidence -- its deck, its .out.txt and whether it says 'Problem
+    solved', its last KINSOL return, its endpoint pressure file (sha256), its step table with the dump markers."""
+    f = lambda ext: os.path.join(wd, name + ext)                     # noqa: E731
+    kl, pp = f(".out.kinsol.log"), f(".out.press.00001.pfb")
+    rc = pf_logs.kinsol_returns(kl) if os.path.exists(kl) else None
+    return dict(deck=os.path.exists(f(".pfidb")), out_txt=os.path.exists(f(".out.txt")),
+                solved=(("Problem solved" in open(f(".out.txt"), errors="replace").read()) if os.path.exists(f(".out.txt")) else None),
+                kinsol=(rc[-1] if rc else None), press=(hashlib.sha256(open(pp, "rb").read()).hexdigest() if os.path.exists(pp) else None),
+                table=_table_rows(f(".out.log")))
+
+
+def launch_equal(new, old):
+    """The evidence contract: each side complete (a deck, an .out.txt, a log; a solved launch leaves its endpoint; an endpoint has its
+    step table), then the two sides equal on the solve, the last KINSOL return, the endpoint and the table with its dump markers. A
+    required file missing on both sides fails."""
+    why = []
+    for side, e_ in (("replay", new), ("archive", old)):
+        if not e_["deck"]:
+            why.append(f"{side}: no deck")
+        if not e_["out_txt"]:
+            why.append(f"{side}: no .out.txt")
+        if e_["table"] is None:
+            why.append(f"{side}: no log")
+        if e_["press"] is not None and not e_["table"]:
+            why.append(f"{side}: an endpoint without a step table")
+        if e_["solved"] and e_["press"] is None:
+            why.append(f"{side}: a solved launch without its endpoint")
+    why += [f"{f_} differs" for f_ in ("solved", "kinsol", "press", "table") if new[f_] != old[f_]]
+    return why
 
 
 def _restore_index(name):
@@ -185,11 +291,10 @@ def child_natives_equal(dn, do, k, offset, step_tables=True, ref_offsets=None):
             fa, fb = os.path.join(dn, dbn.get(key, "")), os.path.join(do, dbo[key])
             if os.path.isfile(fa) != os.path.isfile(fb) or (os.path.isfile(fa) and open(fa, "rb").read() != open(fb, "rb").read()):
                 why.append(f"{nm_o}: input {key}")
-        pa, pb = os.path.join(dn, nm_n + ".out.press.00001.pfb"), os.path.join(do, nm_o + ".out.press.00001.pfb")
-        if os.path.exists(pa) != os.path.exists(pb) or (os.path.exists(pa) and open(pa, "rb").read() != open(pb, "rb").read()):
-            why.append(f"{nm_o}: press.00001")
-        if step_tables and pf_logs.step_table(os.path.join(dn, nm_n + ".out.log")) != pf_logs.step_table(os.path.join(do, nm_o + ".out.log")):
-            why.append(f"{nm_o}: step table")
+        en, eo = launch_evidence(dn, nm_n), launch_evidence(do, nm_o)   # W4b-3c (e): the per-launch evidence contract
+        if not step_tables:                                           # the tables' presence is still required, their rows not compared
+            en, eo = dict(en, table=(en["table"] and ["present"])), dict(eo, table=(eo["table"] and ["present"]))
+        why += [f"{nm_o}: {x}" for x in launch_equal(en, eo)]
     return dict(pass_=not why, why=why[:20], n_why=len(why), decks=len(no))
 
 
@@ -212,7 +317,7 @@ def _strip(rec):
     return {f: y for f, y in rec.items() if f not in LIN}
 
 
-def project_a0a(src, dst):
+def project_a0a(src, dst, call=None):
     """Step 1: zero G3 activity (no refinement, every depth 0, empty queues, no caught abort, no rung-4 run, M40's refine columns zero, no
     discard event, the lineage at its no-trigger values). Step 2: a copy for W4b-3's identity -- the checkpoints without refine_meta;
     coupled.npz without the G3 keys and M40's refine columns; the stream and iterates.json without the lineage, the header's on_limit
@@ -220,6 +325,8 @@ def project_a0a(src, dst):
     why = []
     z_ = np.load(os.path.join(src, "coupled.npz"), allow_pickle=True)
     js = lambda key: json.loads(str(z_[key])) if key in z_.files else []   # noqa: E731
+    why += [f"missing G3 record {key_}" for key_ in _NPZ_G3 if key_ not in z_.files]   # W4b-3c (d): absent is not empty
+    n_ch = int(np.asarray(z_["times"]).size - 1) if "times" in z_.files else -1
     if js("refine_log"):
         why.append("a refinement")
     if "refine_depths" in z_.files and np.any(np.asarray(z_["refine_depths"]) != 0):
@@ -242,6 +349,15 @@ def project_a0a(src, dst):
         ck = np.load(p_, allow_pickle=True)["ck"].item()
         if (ck.get("refine_meta") or {}).get("queue"):
             why.append(f"{os.path.basename(p_)}: a forced queue")
+        rm, jj = ck.get("refine_meta"), int(os.path.basename(p_)[1:5]) - 1   # W4b-3c (d): c<j+1> = the start of chunk j
+        if not isinstance(rm, dict):
+            why.append(f"{os.path.basename(p_)}: no refine_meta")
+        else:
+            for key_, want in (("cursor", jj), ("next_id", jj), ("flag_run", 0)):
+                if rm.get(key_) != want:
+                    why.append(f"{os.path.basename(p_)}: {key_} {rm.get(key_)!r} (want {want})")
+            if "next" in rm and rm["next"] != dict(depth=0, parent=None, attempt_id=jj):
+                why.append(f"{os.path.basename(p_)}: next {rm['next']!r}")
         loaded.append((p_, ck))
     lines = []
     for ln in open(os.path.join(src, "iterates.jsonl")):
@@ -252,9 +368,24 @@ def project_a0a(src, dst):
             why.append("a discard event")
         if e_.get("event") == "iterate" and (e_["rec"].get("depth", 0) != 0 or e_["rec"].get("parent") is not None):
             why.append("an evaluation off depth 0")
-        if e_.get("event") == "chunk_commit" and e_.get("depth", 0) != 0:
-            why.append("a commit off depth 0")
+        if e_.get("event") == "iterate" and e_["rec"].get("attempt_id") != e_["rec"].get("k"):   # W4b-3c (d): one attempt per chunk
+            why.append("an evaluation's attempt id off its chunk")
+        if e_.get("event") == "chunk_commit" and (e_.get("depth", 0) != 0 or e_.get("parent") is not None or e_.get("attempt_id") != e_.get("k")):
+            why.append("a commit off depth 0 or off its attempt id")
+        if e_.get("event") == "header":                               # W4b-3c (d): the policy the projection rewrites, validated first
+            st_ = e_.get("settings") or {}
+            fbh = st_.get("feedback") or {}
+            if fbh.get("on_limit") != "refine" or fbh.get("max_refine") != 2:
+                why.append(f"header feedback {fbh.get('on_limit')!r} / max_refine {fbh.get('max_refine')!r}")
+            ar = st_.get("host_abort_rung")
+            if ar is None and call is not None:
+                ar = call.get("host_abort_rung", (call.get("kw") or {}).get("host_abort_rung"))
+            if ar is not True:
+                why.append("the abort rung is recorded neither in the header nor in the call")
         lines.append(e_)
+    commits = sorted(int(e_["k"]) for e_ in lines if e_.get("event") == "chunk_commit")
+    if commits != list(range(n_ch)):
+        why.append(f"commits {commits[:5]}... against {n_ch} chunks")
     act = dict(pass_=not why, why=sorted(set(why))[:20])
     if os.path.exists(dst):
         raise SystemExit(f"{dst} exists: the projection is fresh")
@@ -280,6 +411,7 @@ def project_a0a(src, dst):
             e_ = dict(e_)
             if e_.get("event") == "header" and isinstance((e_.get("settings") or {}).get("feedback"), dict):
                 e_["settings"] = dict(e_["settings"], feedback=fb_back(e_["settings"]["feedback"]))
+                e_["settings"].pop("host_abort_rung", None)           # W4b-3c (d): G2's header has no M51 option
             if e_.get("event") == "iterate":
                 e_["rec"] = _strip(e_["rec"])
             if e_.get("event") == "chunk_commit":
@@ -606,6 +738,7 @@ def stage_nchild(out, run, deviation=None, log=print):
             b2 = os.path.join(SRCD, f"B2_{arm}")
             s2 = w.read_iterates_jsonl(os.path.join(b2, "iterates.jsonl"))
             parent = [x for x in st.get("discarded", []) if int(x["k"]) == 0 and int(x["attempt"]) == 0]
+            pid = parent[0].get("attempt_id") if parent else None     # W4b-3c (e): the children must name this parent
             c1 = [x for x in st["records"] if int(x["k"]) == 0]
             c2 = [x for x in st["records"] if int(x["k"]) == 1]
             b1 = dg._chunk(s2["records"], 0)
@@ -618,7 +751,7 @@ def stage_nchild(out, run, deviation=None, log=print):
                                                and not any(c_.get("flagged") for c_ in commits) and len(rl) == 1
                                                and len(cks) >= 3 and dg.dd.load_ck(cks[-1]).get("refine_meta", {}).get("queue") == []),
                                     commits=[dict(depth=c_.get("depth"), flagged=c_.get("flagged")) for c_ in commits], refinements=len(rl)),
-                     child1=child_records_equal(c1, b1, N_OFFSET, k_map=0), child2=child_records_equal(c2, bb2, 0, k_map=1),
+                     child1=child_records_equal(c1, b1, N_OFFSET, k_map=0, parent_id=pid), child2=child_records_equal(c2, bb2, 0, k_map=1, parent_id=pid),
                      natives1=child_natives_equal(wd, b2, k_, N_OFFSET), natives2=child_natives_equal(wd, b2, k_ + 1, 0, ref_offsets={k_: N_OFFSET}))
             if len(cks) >= 3 and len(ckb) >= 3:
                 G["state1"] = dg.state_equal(_map_ck(dg.dd.load_ck(cks[1]), N_OFFSET, k_), dg.dd.load_ck(ckb[1]))
@@ -752,11 +885,15 @@ def run_readings(rec, wd, case, kw, log=print):
                 rec.update(schedule=[ph.rnd(float(x)) for x in np.diff(np.asarray(zz["times"], float))], host_tol_factor=kw["host_tol_factor"])
                 i_._finish(rec, wd, log)
             else:
-                rec.update(rungs=v.rungs(wd, kw["host_tol_factor"]), native_failures=v._native_failures(wd), M40=b3.m40_of(wd),
+                rec.update(rungs=(b3.rungs_by_piece(wd, kw["host_tol_factor"], abort_rung=True) if kw.get("host_abort_rung")
+                                  else v.rungs(wd, kw["host_tol_factor"])),   # W4b-3c (c): five rungs, piece by piece, under M51
+                           native_failures=v._native_failures(wd), M40=b3.m40_of(wd),
                            accepted_steps=v.accepted_steps(json.loads(str(zz["rows"]))))
             rec["M43"] = u.m43_check_u(zz, [int(kw["network_substeps"])] * n_)
             rec["chunks"] = n_
         rec["g3_activity"] = _activity(wd)
+        if os.path.exists(os.path.join(wd, "iterates.jsonl")) and kw.get("host_abort_rung"):
+            rec["native_by_disposition"] = native_by_disposition(wd)   # W4b-3c (a): the native work by attempt disposition
     return seen
 
 
@@ -911,7 +1048,7 @@ def a0a_reading(out):
     wd = os.path.join(out, "A0a")
     if X is None or not os.path.exists(os.path.join(wd, "coupled.npz")):
         return dict(pass_=False, state="not read", outcome=(X or {}).get("outcome"))
-    pj = project_a0a(wd, os.path.join(out, "A0a_projected"))
+    pj = project_a0a(wd, os.path.join(out, "A0a_projected"), call=X.get("call"))
     G2rec = json.load(open(os.path.join(g.OUT, "W4b2g_G2.json")))
     ident = b3.a0a_identity(pj["dst"], b3.G2_DIR, _load(out, _key("M2_A0a")), json.load(open(os.path.join(g.OUT, "W4b2g_M2_G2.json"))),
                             os.path.join(out, "M2_A0a_meter.npz"), os.path.join(g.OUT, "M2_G2_meter.npz"), repaired=True,

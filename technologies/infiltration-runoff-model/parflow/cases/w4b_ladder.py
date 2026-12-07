@@ -1239,7 +1239,8 @@ def run_coupled(cfg, kind, S_drain, wd, far="ring", r_out=R_OUT, refine=1.0, ent
             settings=dict(kind=kind, far=far, r_out=r_out, refine=refine, mapping=mapping, submodel_dt_frac=submodel_dt_frac, elevation=bool(elevation),
                           profile=profile, feedback=(dict(feedback) if feedback else None), host_tol_factor=float(host_tol_factor),
                           capacity_law=capacity_law, min_chunk_frac=min_chunk_frac, contact=contact, t_end=t_end, chain_kw=chain_kw,
-                          stop=dict(stop_flagged=stop_flagged, wall_cap_s=wall_cap_s, stop_t=stop_t, wall_cap="soft (chunk ends)")),
+                          stop=dict(stop_flagged=stop_flagged, wall_cap_s=wall_cap_s, stop_t=stop_t, wall_cap="soft (chunk ends)"),
+                          **({} if not host_abort_rung else dict(host_abort_rung=True))),   # W4b-3c (d): the M51 option, only when on
             start=(None if start is None else dict(t=float(start["t"]), src_dir=src_dir)), sids=[s.sid for s in net.segments],
             band=[int(b) for b in host.band], caller=log_header))
     if hooks:
