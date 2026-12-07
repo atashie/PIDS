@@ -138,8 +138,7 @@ def test_H3_an_evidenced_abort_fails_its_rung_and_the_ladder_goes_on(monkeypatch
                                                                   ("c0004p1a0", "completed")]
 
 
-@pytest.mark.parametrize("why, nat", [
-    ("validation errors", dict(vfail={"c0004p0a0": 2})),
+@pytest.mark.parametrize("why, nat", [                                     # W4b-3c (b): validation errors -> test_w4b3c_carry b1
     ("missing evidence", dict(no_evidence={"c0004p0a0"})),
     ("another code", dict(codes={"c0004p0a0": 2})),
     ("a message exit", dict(codes={"c0004p0a0": "refused"})),
