@@ -153,3 +153,74 @@ def test_f5_the_host_runs_each_evaluation_under_its_attempt_id(r_c):
     assert seen and set(seen) == set(ids) and "unset" not in seen and None not in seen
     c2, a2, ev2, cks2, seen2 = _g3c(r_c, FB)
     assert set(seen2) <= {None, "unset"}                                     # outside refine: no attempt ids
+
+
+# ==== (h) the full transaction on the RC chain, refined by the capture alone ================================================================
+HOST_SCI = ("press", "pond", "removed", "Q", "t")                       # the PolicyPieced mock's snapshot (n_chunk is its call counter)
+CK_SKIP = ("refine_meta", "host")
+
+
+def _same(a_, b_):
+    if isinstance(a_, dict) and isinstance(b_, dict):
+        return set(a_) == set(b_) and all(_same(a_[k_], b_[k_]) for k_ in a_)
+    if isinstance(a_, (list, tuple)) and isinstance(b_, (list, tuple)):
+        return len(a_) == len(b_) and all(_same(x, y) for x, y in zip(a_, b_))
+    if isinstance(a_, np.ndarray) or isinstance(b_, np.ndarray):
+        return np.array_equal(np.asarray(a_), np.asarray(b_))
+    return a_ == b_
+
+
+def _rc(r_c, fb_change, schedule=None, inject=None, n_chunks=4):
+    _ladder()
+    import w4b3 as b3
+    from test_w4b2g_coupler import PolicyPieced
+    w = b3.w
+    sp = b3.case_spec("rc_loam_dry")
+    cfg = sp["cfg"]
+    host = PolicyPieced(cfg, 3.0, r_c=r_c, kernel_cols=(5, 6, 7), ring_cols=(4, 8), q_on=(lambda t: 3.0 if t < 2 / 48 - 1e-12 else 0.0), m=2,
+                        p_end=-1.0)
+    kw = b3.coupler_kw(b3.g2r_kw("rc_loam_dry", "L1"))
+    kw.update(elevation=False, submodel_dt_frac=1 / 8)
+    kw["feedback"] = dict(kw["feedback"], **fb_change)
+    saved = w.N_SUB
+    w.N_SUB = 24
+    try:
+        c, net, info, rain, dd = w.coupler_for(cfg, "rc", sp["S_eff"], host, **kw)
+    finally:
+        w.N_SUB = saved
+    c.dt_h_fn, c.dt_h, c.adaptive_ratio = None, 1 / 48, None
+    if inject is not None:                                                     # the capture alone never converges on the chosen attempts
+        real = c._m47_books
+
+        def m47b(dt, hs, captured, A, carry):
+            R, tg, rec = real(dt, hs, captured, A, carry)
+            if inject(c.host.t, dt):
+                rec = dict(rec, cap_resid_m3=1e-4, cap_resid_scaled=1e3, converged_capture=False)
+            return R, tg, rec
+        c._m47_books = m47b
+    cks = {}
+    res = c.run(t_end=n_chunks / 48, rain=lambda t: 0.0, schedule=schedule, on_chunk_start=lambda k_, ck: cks.__setitem__(k_, ck))
+    return c, res, cks, info
+
+
+def test_h2_a_capture_only_refinement_on_the_drywell_chain_equals_its_prescribed_sub_chunks(r_c):
+    dt_ = 1 / 48
+    inj = lambda t_host, d: (2 * dt_ + 1e-12 < t_host <= 3 * dt_ + 1e-12) and d > 0.75 * dt_   # noqa: E731
+    c, a, cka, info = _rc(r_c, dict(on_limit="refine", max_refine=2), inject=inj)
+    inj = [x for x in c.refine_log if abs(x["t"] - 2 * dt_) <= 1e-9 and x["depth"] == 0]   # the mock also refines on its own elsewhere
+    assert info["drywells"] and len(inj) == 1
+    par = [r_ for r_ in c.fb_iterates if r_.get("attempt_id") == inj[0]["attempt_id"]]
+    assert len(par) == 8 and par[-1]["resid_max"] <= 1.0                     # the heads converged: the capture alone refined it
+    ret = sorted((r_ for r_ in c.fb_iterates if r_.get("retained")), key=lambda r_: (r_["t"], r_["k"]))
+    sched = [float(r_["dt"]) for r_ in ret]                                 # the attempts' own lengths (a diff of the clock differs by an ulp)
+    c2, b, ckb, _i = _rc(r_c, dict(on_limit="flag"), schedule=sched)
+    assert len(a.times) == len(b.times) > 5
+    SCI = ("times", "V_seg", "seg_carry", "seg_delivered", "seg_capture", "exchange_rate", "fb_flag", "fb_resid", "fb_iters", "outlet_vol",
+           "network_inflow")
+    assert [f for f in SCI if not np.array_equal(np.asarray(getattr(a, f)), np.asarray(getattr(b, f)))] == []
+    assert sorted(cka) == sorted(ckb)
+    for k_ in cka:                                                            # every chunk-start state: the transaction left nothing behind
+        x, y = cka[k_], ckb[k_]
+        assert set(x) - {"refine_meta"} == set(y) and all(_same(x[f], y[f]) for f in y if f not in CK_SKIP), k_
+        assert all(f in x["host"] for f in HOST_SCI) and all(_same(x["host"][f], y["host"][f]) for f in HOST_SCI), k_
+        assert _same(x["dw_E"], y["dw_E"]) and _same(x["dry"], y["dry"]) and _same(x.get("carry"), y.get("carry")), k_

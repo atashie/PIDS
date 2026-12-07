@@ -16,7 +16,7 @@ FB = dict(host=True, on_limit="flag", max_iter=16)                     # W4b-2d'
 FBR = dict(FB, on_limit="refine", max_refine=2)
 LINEAGE = ("depth", "parent", "attempt_id")
 SCI = ("times", "V_seg", "seg_carry", "seg_delivered", "seg_capture", "exchange_rate", "fb_flag", "fb_resid", "fb_iters", "outlet_vol",
-       "network_inflow", "pond_sump", "top_storage")
+       "network_inflow", "pond_sump")                                     # W4b-3c (h): top_storage is not produced by this mock (it was skipped)
 
 
 def _g3(r_c, fb, n_chunks=6, schedule=None, inject=None, start=None, **kw):
@@ -46,7 +46,8 @@ def _window(a, b, min_dt):
 
 
 def _sci_equal(x, y):
-    return [f for f in SCI if hasattr(x, f) and not np.array_equal(np.asarray(getattr(x, f)), np.asarray(getattr(y, f)))]
+    """W4b-3c (h): a field absent on either side is unequal (it used to be skipped)."""
+    return [f for f in SCI if not (hasattr(x, f) and hasattr(y, f)) or not np.array_equal(np.asarray(getattr(x, f)), np.asarray(getattr(y, f)))]
 
 
 # ==== M50's split rule (§11-2, §12-6) =======================================================================================================
