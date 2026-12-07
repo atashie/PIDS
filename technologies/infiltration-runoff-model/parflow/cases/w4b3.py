@@ -1696,8 +1696,18 @@ def classify_failure(err, wd):
         hit = [m_ for m_ in MODEL_FAILURES if m_ in str(err)]
         return dict(kind=("infeasible" if hit else "crash"), evidence=hit, message=str(err)[:200])
     if isinstance(err, SystemExit):
+        m51 = getattr(err, "m51", None)
+        if m51 is not None and not m51.get("eligible"):               # W4b-3c (b): an exit M51 found ineligible is never infeasible
+            return dict(kind="crash", why="M51: an exit without the registered abort evidence", deck=getattr(err, "pf_deck", None), m51=m51)
         if not isinstance(err.code, int) or err.code == 0:
             return dict(kind="crash", why="not an integer abort code", message=str(err)[:200])
+        deck = getattr(err, "pf_deck", None)
+        if deck is not None:                                          # W4b-3c (b): only the deck that exited is read
+            p_ = os.path.join(wd, f"{deck}.out.txt")
+            lines = ([f"{deck}.out.txt: {ln.strip()}"[:200] for ln in open(p_, errors="replace") if any(m_ in ln for m_ in NATIVE_FAILURES)]
+                     if os.path.exists(p_) else [])
+            return dict(kind=("infeasible" if lines else "crash"), deck=deck, evidence=lines[:5],
+                        **({} if os.path.exists(p_) else dict(why="the exiting deck left no .out.txt")))
         outs = [f for f in os.listdir(wd) if re.match(r"^c\d{4}.*\.out\.txt$", f)] if os.path.isdir(wd) else []
         if not outs:
             return dict(kind="crash", why="no native output")

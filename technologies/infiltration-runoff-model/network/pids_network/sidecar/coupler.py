@@ -1976,8 +1976,20 @@ class Coupler:
 
     def _refine_meta(self):
         """W4b-3b §12-1: the forced queue (the interval about to run included), the schedule cursor, the next id, the run of booked flags."""
+        nxt = (dict(depth=int(self._forced[0][1]), parent=(None if self._forced[0][2] is None else int(self._forced[0][2])))
+               if self._forced else dict(depth=0, parent=None))      # W4b-3c (f): the interval about to run, named
         return dict(queue=[[float(L), int(dp), (None if pa is None else int(pa))] for L, dp, pa in self._forced], cursor=int(self._cursor),
-                    next_id=int(self._next_id), flag_run=int(self._flag_run))
+                    next_id=int(self._next_id), flag_run=int(self._flag_run), next=dict(nxt, attempt_id=int(self._next_id)))
+
+    @staticmethod
+    def _flag_run_of(fbf):
+        """W4b-3b §12-1: the stop rule's run of consecutive booked flags at the end of the committed series."""
+        fr = 0
+        for x in reversed(fbf[1:]):
+            if not x:
+                break
+            fr += 1
+        return fr
 
     def _new_id(self):
         self._next_id += 1
@@ -1985,15 +1997,19 @@ class Coupler:
 
     def _m40_discard(self):
         """W4b-3b M50 (§11-1): a refined parent's marches (every model's log since the chunk start, copies included) go to the refine
-        work, and the logs start afresh for its first child."""
+        work, and the logs start afresh for its first child. W4b-3c (f): returns this attempt's (accepted, failed) step counts."""
+        n_acc = n_fail = 0
         for _j, _mi, m in self._m40_models():
             if m.steplog is None:
                 continue
             mars = [e[1] for e in m.steplog.events if e[0] == "march"] + list(m.steplog.copies)
             for mar in mars:
-                self._m40_refine[0] += sum(1 for st in mar["steps"] if st[1])
-                self._m40_refine[1] += sum(1 for st in mar["steps"] if not st[1])
+                n_acc += sum(1 for st in mar["steps"] if st[1])
+                n_fail += sum(1 for st in mar["steps"] if not st[1])
+        self._m40_refine[0] += n_acc
+        self._m40_refine[1] += n_fail
         self._m40_attach()
+        return n_acc, n_fail
 
     def _archive_iterate(self, k, attempt, it, t, dt, inflow, V_mid, Psi, V_mid_out, Psi_out, rvec, tol_p, omega_in,
                          E, Ew, Ed, F, accepted, gap_chunk, wets, cts, res, hs, cells_all, proposal=None):
@@ -2270,12 +2286,7 @@ class Coupler:
         while t < t_end - 1e-9:
             k_chunk = len(times) - 1                             # this chunk's index in the run (X0: the absolute index)
             if refine:                                            # W4b-3b §12-1: the stop rule's run of booked flags, recorded
-                fr = 0
-                for x in reversed(fbf[1:]):
-                    if not x:
-                        break
-                    fr += 1
-                self._flag_run = fr
+                self._flag_run = self._flag_run_of(fbf)
             if on_chunk_start is not None:
                 on_chunk_start(k_chunk, self.checkpoint(t, V, removed_prev, q_hat, q_prev, overflow_rate, exch_rate))
             if self.substep_record:                               # W4b-2i M40: fresh step logs for the chunk
@@ -2297,6 +2308,7 @@ class Coupler:
                     raise ValueError(f"W4b-3b §12-6: a chunk of {dt!r} d is shorter than drain_pieces={self.drain_pieces} base units")
                 attempt_id, att_ix = self._new_id(), 0
                 self._lineage = dict(depth=int(depth), parent=parent_id, attempt_id=int(attempt_id))
+                host.attempt_id = int(attempt_id)                 # W4b-3c (f): the host's launches carry the attempt id
             if ctl is not None:                                   # W4b-2u M44: this chunk's parent-based ceilings
                 self.submodel_dt_frac = float(ctl[k_chunk]["radial_frac"])
                 self.substeps = int(ctl[k_chunk]["substeps"])
@@ -2430,17 +2442,17 @@ class Coupler:
                                 for sid_, e_ in dwE0.items():
                                     self.drywells[sid_]["E"] = e_.copy()
                             host.restore(snap, reason="refine"); n_rest += 1
-                            if self.substep_record:
-                                self._m40_discard()
+                            md = self._m40_discard() if self.substep_record else None
                             if arch:
                                 self._emit(dict(event="attempt_discard", k=int(k_chunk), attempt=int(halvings + att_ix), attempt_id=int(attempt_id),
-                                                reason="refine"))
+                                                reason="refine", **({} if md is None else dict(m40_n_acc=int(md[0]), m40_n_fail=int(md[1])))))
                             self.refine_log.append(dict(t=float(t), L=float(dt), L1=float(L1), L2=float(L2), depth=int(depth),
                                                         attempt_id=int(attempt_id), k=int(k_chunk), resid=[float(x) for x in hist]))
                             self._forced.insert(0, (float(L2), depth + 1, int(attempt_id)))
                             parent_id, depth, dt = int(attempt_id), depth + 1, float(L1)
                             attempt_id, att_ix = self._new_id(), att_ix + 1
                             self._lineage = dict(depth=int(depth), parent=parent_id, attempt_id=int(attempt_id))
+                            host.attempt_id = int(attempt_id)     # W4b-3c (f)
                             self._m47_iter = None
                             continue
                     if converged or fb.get("on_limit") != "halve" or halvings >= int(fb["max_halvings"]):
@@ -2548,6 +2560,8 @@ class Coupler:
         if self.substep_record:
             self._m40_detach()
         if final_checkpoint and on_chunk_start is not None:      # W4b-2v M39: the end state, as the next chunk's start would be
+            if refine:                                            # W4b-3c (f): the run of flags refreshed for the end state
+                self._flag_run = self._flag_run_of(fbf)
             on_chunk_start(len(times) - 1, self.checkpoint(t, V, removed_prev, q_hat, q_prev, overflow_rate, exch_rate))
         pending = float(sum(removed_prev.values())) if not m47 else float(sum(carry.values()))   # W4b-2d M47: the carry
         led = dict(rain=rain_cum, dS_host=host.storage() - S_host0, dS_pond=host.pond_volume() - P0,

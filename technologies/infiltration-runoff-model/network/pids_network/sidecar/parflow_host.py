@@ -817,6 +817,8 @@ class ParFlowHost:
         self.rejected_reasons, self.restores = [], {}               # W4b-1d: why each rejected row was discarded; restores per reason
         self.abort_rung = bool(abort_rung)                          # W4b-3b M51: off by default (bit for bit)
         self.work_log, self.caught_aborts = [], []                  # W4b-3b §12-5: append-only, never cut back by a restore
+        self.attempt_id = None                                      # W4b-3c (f): the coupling attempt the coupler is running (refine only)
+        self.work_log_path = os.path.join(work_dir, "host_work_log.jsonl") if self.abort_rung else None   # W4b-3c (f): durable
         self.fbz = self.fbx = self.fby = None
         self.perm_pfb = self.por_pfb = None                         # W5-i B1: the fractional soil's fields
         for ax, f in (("perm_pfb", cfg.perm_field()), ("por_pfb", cfg.porosity_field())):
@@ -951,6 +953,17 @@ class ParFlowHost:
         self._S0 = None
 
     # ---- one chunk ----
+    def _log_work(self, entry):
+        """W4b-3b §12-5, W4b-3c (f): one native launch, with the coupling attempt id, appended to the in-memory log and -- with the abort
+        rung -- written at once to `host_work_log.jsonl` (flushed and synced), so an interrupted run keeps its launch history."""
+        entry = dict(entry, attempt_id=self.attempt_id)
+        self.work_log.append(entry)
+        if self.work_log_path is not None:
+            with open(self.work_log_path, "a") as fh:
+                fh.write(json.dumps(entry, default=float) + "\n")
+                fh.flush()
+                os.fsync(fh.fileno())
+
     def run_chunk(self, dt, top_flux, sub_source, top_of_piece=None):
         """One coupled chunk. W4b-2g: with `top_of_piece` (the refresh mode) each piece's top flux is top_of_piece(i, d_i, pond) with the
         pond at the piece's start (a copy); without it every piece takes `top_flux` (the restart mode; M45 at two pieces)."""
@@ -1018,31 +1031,40 @@ class ParFlowHost:
                                    slopes="pfb" if cfg.uses_pfb_fields else "const", manning="pfb" if self.sump else "const",
                                    fbz_pfb=self.fbz, fbx_pfb=self.fbx, fby_pfb=self.fby, perm_pfb=self.perm_pfb, por_pfb=self.por_pfb)
                 caught = None
+                wl = dict(name=name, k=self.k, rej=self.rej, piece=piece, rung=a, retry=m, t=self.t, dt=float(dt))
                 with _clean_argv(__file__):
                     if self.abort_rung:                   # W4b-3b M51 (§12-4): validated apart; only an evidenced solver abort is caught
                         errs = int(r.validate(working_directory=wd, enable_print=False))
+                        if errs:                          # W4b-3c (b): an invalid deck is refused before it runs
+                            self._log_work(dict(wl, outcome="invalid", validation_errors=errs))
+                            raise RuntimeError(f"{name}: {errs} validation error(s); M51 refuses the deck (W4b-3c (b))")
                         try:
                             r.run(working_directory=wd, skip_validation=True)
                         except SystemExit as err:
                             caught = abort_evidence(wd, name, err, errs)
                             if not caught["eligible"]:
+                                err.pf_deck, err.m51 = name, dict(caught)   # W4b-3c (b): the deck and the evidence travel with it
+                                self._log_work(dict(wl, outcome="raised"))
                                 raise
                     else:
-                        r.run(working_directory=wd)
+                        try:
+                            r.run(working_directory=wd)
+                        except SystemExit as err:
+                            err.pf_deck = name                    # W4b-3c (b): the deck travels with the exit
+                            raise
                 log = os.path.join(wd, f"{name}.out.log")
-                wl = dict(name=name, k=self.k, rej=self.rej, piece=piece, rung=a, retry=m, t=self.t, dt=float(dt))
                 if caught is not None:
                     self.caught_aborts.append(dict(caught, name=name, k=self.k, rej=self.rej, piece=piece, rung=a, retry=m))
-                    self.work_log.append(dict(wl, outcome="caught_abort"))
+                    self._log_work(dict(wl, outcome="caught_abort"))
                     break                                                   # the rung fails; no further dump retries at it
                 if not pf_logs.phase_complete(log, dt):
-                    self.work_log.append(dict(wl, outcome="failed"))
+                    self._log_work(dict(wl, outcome="failed"))
                     break                                                   # the next rung
                 if pf_logs.dump_at(log, dt):
-                    self.work_log.append(dict(wl, outcome="completed"))
+                    self._log_work(dict(wl, outcome="completed"))
                     done = (name, a, log)
                     break
-                self.work_log.append(dict(wl, outcome="early_dump"))
+                self._log_work(dict(wl, outcome="early_dump"))
                 self.dump_near_misses.append((self.k, name, pf_logs.dump_time(log), float(dt)))
             if done is not None:
                 break
