@@ -81,6 +81,16 @@ def test_T3b_the_parent_is_compared_without_retained_and_its_disposition_apart()
     assert b.parent_records_equal([], [], 15)["pass_"] is False                                                 # nothing to compare
 
 
+def _launch_files(dd, nm):
+    """W4b-3c (e): the evidence a completed native launch leaves (an .out.txt that says 'Problem solved', a log with its step table,
+    a KINSOL log) -- the per-launch contract requires them on both sides."""
+    (dd / f"{nm}.out.txt").write_text("Node 0: x\nProblem solved\n")
+    (dd / f"{nm}.out.log").write_text("Sequence #       Time         \\Delta t         Dumpfile #   Recompute?\n"
+                                      "  000000     0.000000e+00   0.000000e+00 i       000000          n\n"
+                                      "  000001     1.736000e-03   1.736000e-03 p       000001          y\n\nEND Log Info\n")
+    (dd / f"{nm}.out.kinsol.log").write_text("KINSol return value 1\n")
+
+
 def test_T4_the_mapped_natives_and_their_negative_cases(tmp_path):
     """§12-2: the first child's decks against B2's -- the deck keys equal after the name map (own name, initial pressure, EvapTrans), the
     referenced inputs and the pressure outputs byte-equal; a missing deck or a changed input fails."""
@@ -97,6 +107,7 @@ def test_T4_the_mapped_natives_and_their_negative_cases(tmp_path):
         piece = nm[nm.index("p") + 1]
         deck(dd / f"{nm}.pfidb", {"Geom.domain.ICPressure.FileName": ic, "Solver.EvapTrans.FileName": src, "TimingInfo.StopTime": "0.001736"})
         (dd / f"{nm}.out.press.00001.pfb").write_bytes(b"P" + piece.encode())
+        _launch_files(dd, nm)
         (dd / src).write_bytes(b"S" + piece.encode())
         if not (dd / ic).exists():
             (dd / ic).write_bytes(b"I")
@@ -123,6 +134,7 @@ def test_T4b_the_second_childs_decks_map_the_first_childs_names(tmp_path):
         for nm, src in (("c0016p0a0", "src0016p0.pfb"), ("c0016r1p0a0", "src0016r1p0.pfb")):
             deck(dd / f"{nm}.pfidb", {"Geom.domain.ICPressure.FileName": ic, "Solver.EvapTrans.FileName": src, "TimingInfo.StopTime": "0.001736"})
             (dd / f"{nm}.out.press.00001.pfb").write_bytes(b"P" + nm.encode())
+            _launch_files(dd, nm)
             (dd / src).write_bytes(b"S" + nm.encode())
     g, o = str(tmp_path / "g"), str(tmp_path / "o")
     got = b.child_natives_equal(g, o, 16, offset=0, step_tables=False, ref_offsets={15: 8})
@@ -157,9 +169,12 @@ def _g3_archive(d_, depth=0, refine_log=None, caught=None, rung=0, queue=None, m
              host_caught_aborts=json.dumps(caught or []))
     recs = [dict(k=0, attempt=0, it=0, depth=depth, parent=None, attempt_id=0, x=1.0)]
     with open(d_ / "iterates.jsonl", "w") as fh:
-        fh.write(json.dumps(dict(event="header", schema="iterates-events-2", settings=dict(feedback=dict(on_limit="refine", max_refine=2)))) + "\n")
+        fh.write(json.dumps(dict(event="header", schema="iterates-events-2", settings=dict(feedback=dict(on_limit="refine", max_refine=2),
+                                                                                         host_abort_rung=True))) + "\n")   # W4b-3c (d)
         fh.write(json.dumps(dict(event="iterate", rec=recs[0])) + "\n")
         fh.write(json.dumps(dict(event="chunk_commit", k=0, t=0.0, dt=0.1, t_end=0.1, flagged=False, depth=depth, parent=None, attempt_id=0)) + "\n")
+        fh.write(json.dumps(dict(event="iterate", rec=dict(recs[0], k=1, attempt_id=1))) + "\n")   # W4b-3c (d): every chunk committed
+        fh.write(json.dumps(dict(event="chunk_commit", k=1, t=0.1, dt=0.1, t_end=0.2, flagged=False, depth=0, parent=None, attempt_id=1)) + "\n")
     return str(d_)
 
 
@@ -259,7 +274,7 @@ def test_T11a_the_run_readings_reproduce_W4b3s_A2_record():
     b = _bb()
     old = json.load(open(os.path.join(SRC3, "W4b3_A2.json")))
     rec = {}
-    seen = b.run_readings(rec, wd, "rc_loam_dry", b.g3r_kw("rc_loam_dry", "L1"), log=lambda m_: None)
+    seen = b.run_readings(rec, wd, "rc_loam_dry", b.b3.g2r_kw("rc_loam_dry", "L1"), log=lambda m_: None)   # W4b-3's run is G2r's
     assert seen and set(READ_KEYS) <= set(rec) and rec["M40"]["present"] is True
     got = {f: b.dg._canon(b.b3._skeys(rec[f])) for f in READ_KEYS}
     m40, m40_old = got.pop("M40"), old["M40"]

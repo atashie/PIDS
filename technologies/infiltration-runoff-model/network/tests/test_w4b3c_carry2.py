@@ -37,7 +37,9 @@ def _launch(d, name, completed=True, table=True, press=True, dump_row=True, last
     lk = last_kinsol if last_kinsol is not None else (1 if completed else 3)
     (d / f"{name}.out.kinsol.log").write_text(f"KINSol return value 1\nKINSol return value {lk}\n")
     if press:
-        (d / f"{name}.out.press.00001.pfb").write_bytes(b"P" + name.encode())
+        (d / f"{name}.out.press.00001.pfb").write_bytes(b"P")          # the same endpoint on both sides
+    elif (d / f"{name}.out.press.00001.pfb").exists():
+        os.remove(d / f"{name}.out.press.00001.pfb")                    # a launch without an endpoint
 
 
 # ==== (c) the rung reader for five rungs, piece by piece ====================================================================================
