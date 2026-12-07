@@ -857,3 +857,471 @@ def read_lineage(L, A, names=None, kinds=None, cut=False):
     if not ga["pass_"]:                                             # §12-6: a path through an attempt that fails G-A is unsupported
         dmap = {k_: None for k_ in dmap}
     return dict(root=L["root"], ga=ga, attempts=S, paths=P, eligibility=eligibility(dmap), cut=bool(cut))
+
+
+# ==== Part 4 -- the stages: B, A, N-I, the replays (B0 with gate I, B-tile), stage B, R; the CLI ==========================================
+def _exit(out, name):
+    """The exit check: B's manifest still verifies, or nothing is saved."""
+    B = _load(out, _key("B")) or {}
+    v_ = manifest_verify(B.get("manifest") or {})
+    if not v_["pass_"]:
+        raise SystemExit(f"{name}: the exit check failed, nothing saved: {v_['why'][:3]}")
+    return v_
+
+
+def stage_B(out, deviation=None, log=print):
+    """§7, §12-5: the package tests, the network suite and the cases suite (each in its own temporary directory inside the archive, removed
+    after its record), the source closure before and after them, and the manifest with attempt 3's sealed inventory. No native run."""
+    import concurrent.futures as cf
+    import subprocess
+    import xml.etree.ElementTree as ET
+    if _load(out, _key("B")) is not None:
+        raise SystemExit("B exists (written once)")
+    pw = d.power_gate(deviation, log)
+    os.makedirs(out, exist_ok=True)
+    t0 = time.perf_counter()
+    for case in ARM_CASE.values():
+        g3flag_kw(case)
+    src0 = z.hash_files(source_files())
+    prov = provenance()
+    net_dir = os.path.join(REPO, "network")
+
+    def suite(key_, cwd, args):
+        xml = os.path.join(out, f"B_{key_}_junit.xml")
+        cmd, tmp = pytest_cmd(out, key_, args, xml)
+        p_ = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True)
+        cases = {}
+        for tc in ET.parse(xml).getroot().iter("testcase"):
+            st = ("failed" if tc.find("failure") is not None or tc.find("error") is not None else ("skipped" if tc.find("skipped") is not None else "passed"))
+            cases[f"{tc.get('classname')}::{tc.get('name')}"] = st
+        counts = {x: sum(1 for v_ in cases.values() if v_ == x) for x in ("passed", "failed", "skipped")}
+        remove_basetemp(tmp, out)                                    # carry-forward (i): after the suite's record
+        return key_, dict(returncode=p_.returncode, counts=counts, failed=[x for x, v_ in cases.items() if v_ == "failed"],
+                          tail=p_.stdout.splitlines()[-3:], wall_s=time.perf_counter() - t0, basetemp_removed=not os.path.exists(tmp))
+    jobs = [("P", net_dir, list(TESTS)), ("network", net_dir, ["tests"] + [f"--ignore={t_}" for t_ in TESTS]), ("cases", HERE, ["."])]
+    with cf.ThreadPoolExecutor(max_workers=len(jobs)) as ex:
+        res = dict(f_.result() for f_ in [ex.submit(suite, *jb) for jb in jobs])
+    for x, v_ in res.items():
+        log(f"  B {x}: {v_['counts']}; rc {v_['returncode']}; {v_['wall_s']:.0f} s")
+    tests_pass = bool(all(v_["returncode"] == 0 and v_["counts"]["failed"] == 0 for v_ in res.values()) and res["P"]["counts"]["skipped"] == 0
+                      and res["P"]["counts"]["passed"])
+    src1 = z.hash_files(list(src0))
+    frozen = dict(pass_=src0 == src1, changed=sorted(p_ for p_ in src0 if src0[p_] != src1.get(p_))[:20], n=len(src0))
+    mf, err = None, None
+    try:
+        mf = build_manifest(src0)
+        dirty = [x for x in b3.h._git("status", "--porcelain", "--", *[os.path.relpath(p_, REPO) for p_ in mf["source"]]).splitlines() if x.strip()]
+        mf["dirty"] = dirty
+        if dirty:
+            mf["pass_"], mf["why"] = False, mf["why"] + [f"the source closure is not clean in git: {dirty[:5]}"]
+    except Exception as e_:                                        # noqa: BLE001 -- recorded: B fails
+        err = repr(e_)
+    ok = bool(tests_pass and frozen["pass_"] and mf and mf.get("pass_"))
+    rec = dict(prereg=PREREG, power=pw, power_end=d.power(), provenance=prov, results=res, tests_pass=tests_pass, source_frozen=frozen,
+               manifest=mf, manifest_error=err, wall_s=time.perf_counter() - t0, all_pass=ok)
+    _save(out, _key("B"), rec)
+    log(f"  B: tests {tests_pass}; frozen {frozen['pass_']}; manifest {(mf or {}).get('pass_')} ({(mf or {}).get('n_source')} source, "
+        f"{len(((mf or {}).get('seal') or {}).get('files') or {})} sealed); all pass {ok}; free {d.free_gb(out):.0f} GB")
+
+
+def host_census(arm_dir, L, A, failures):
+    """§3 A-2, §11-8: per attempt of the lineage, its launches (by outcome and rung) from the work log, owned through §11-8's join, and the
+    KINSOL failures of its decks; a launch without its deck is 'missing evidence', never zero."""
+    z_ = np.load(os.path.join(arm_dir, "coupled.npz"), allow_pickle=True)
+    wl = json.loads(str(z_["host_work_log"]))
+    ids = [L["root"]] + [c_ for ch in L["children"].values() for c_ in ch]
+    key_of = {}
+    for i in ids:
+        for e_ in A[i]["evals"]:
+            hc = _host_chunk(e_)
+            if hc is not None:
+                key_of[hc] = i
+    out = {str(i): dict(launches=0, by_outcome={}, by_rung={}, kinsol_failures=0, missing_evidence=[]) for i in ids}
+    for x in wl:
+        mm = _RUNK.match(x["name"])
+        own = key_of.get((int(mm.group(1)), int(mm.group(2) or 0))) if mm else None
+        if own is None:
+            continue
+        c_ = out[str(own)]
+        c_["launches"] += 1
+        c_["by_outcome"][x["outcome"]] = c_["by_outcome"].get(x["outcome"], 0) + 1
+        c_["by_rung"][str(x["rung"])] = c_["by_rung"].get(str(x["rung"]), 0) + 1
+        if not os.path.exists(os.path.join(arm_dir, x["name"] + ".pfidb")):
+            c_["missing_evidence"].append(x["name"])
+        c_["kinsol_failures"] += int(failures.get(x["name"], 0))
+    return out
+
+
+def stage_A(out, log=print):
+    """§3 with §11-5 to §11-8, §12-2, §12-6: the archive reading, written once -- the population manifest; for every lineage of A1, A2 and A3
+    its record; for the six flagged roots their start checkpoints, offsets, ordinals, launch join and host census; the unrefined controls;
+    the eligible lineages, their depths and the replay order; P1-P4."""
+    if _load(out, _key("A")) is not None:
+        raise SystemExit("A exists (written once)")
+    mv = order_check(out, "A")
+    t0 = time.perf_counter()
+    with b3.traced_inputs() as seen:
+        man = population_manifest(SRC)
+        arms = {}
+        for arm in ("A1", "A2", "A3"):
+            ev = events_of(os.path.join(SRC, arm, "iterates.jsonl"))
+            names = next((e_["names"] for e_ in ev if e_.get("event") == "names"), None)
+            A = attempts_of(ev)
+            Ls = lineages(A)
+            kinds = _seg_kinds(ARM_CASE[arm])
+            cuts = {r_ for r_, x in ROOTS.get(arm, {}).items() if x[3]}
+            ar = dict(lineages={str(r_): read_lineage(L, A, names, kinds, cut=(r_ in cuts)) for r_, L in Ls.items()})
+            if arm in ROOTS:
+                fails = {x["name"]: x["failures"] for x in v._native_failures(os.path.join(SRC, arm))}
+                ar["starts"] = {str(r_): start_validate(SRC, arm, r_) for r_ in ROOTS[arm]}
+                ar["offsets"], ar["ordinals"], ar["census"] = {}, {}, {}
+                for r_ in ROOTS[arm]:
+                    try:
+                        ar["offsets"][str(r_)] = dict(pass_=True, offsets=committed_offsets(Ls[r_], A))
+                    except ValueError as err:
+                        ar["offsets"][str(r_)] = dict(pass_=False, why=str(err))
+                    ar["ordinals"][str(r_)] = ordinals_valid(Ls[r_], A)
+                    ar["census"][str(r_)] = host_census(os.path.join(SRC, arm), Ls[r_], A, fails)
+                ar["join"] = launch_join(os.path.join(SRC, arm))
+                ctl = man["unrefined_controls"].get(arm, {})
+                byk = {a_["k"]: a_ for a_ in A.values() if a_["depth"] == 0 and a_["terminal"] == "commit"}
+                ar["controls"] = {str(r_): {k_: x for k_, x in attempt_summary(byk[kc], names).items()} for r_, kc in ctl.items()}
+            arms[arm] = ar
+        elig, order = [], []
+        for arm in ("A3", "A1"):
+            for r_ in sorted(ROOTS[arm], key=lambda r_: ROOTS[arm][r_][0]):
+                Lr = arms[arm]["lineages"][str(r_)]
+                e_ = Lr["eligibility"]
+                if e_["eligible"] and Lr["ga"]["pass_"]:
+                    elig.append(dict(arm=arm, root=r_, depth=e_["depth"], qualifying=e_["qualifying"]))
+                    order.append(f"{arm}_{r_}")
+        leaves = {arm: [(r_, p_["path"][-1]) for r_ in ROOTS[arm] for p_ in arms[arm]["lineages"][str(r_)]["paths"] if p_["flagged"]]
+                  for arm in ("A1", "A3")}
+
+        def st(arm, r_, i):
+            Lr = arms[arm]["lineages"][str(r_)]
+            return Lr["attempts"][str(i)] if Lr["ga"]["pass_"] else None
+        P = dict(P1=score("P1", dict(statuses=[(st("A3", r_, i) or {}).get("status") for r_, i in leaves["A3"]])),
+                 P2=score("P2", dict(items=[(None if st("A1", r_, i) is None else (st("A1", r_, i)["status"], st("A1", r_, i)["head_limiter"],
+                                                                                  st("A1", r_, i)["head_segment_kind"])) for r_, i in leaves["A1"]])),
+                 P3=score("P3", dict(readings=[p_["scaling"]["reading"] if arms["A3"]["lineages"][str(r_)]["ga"]["pass_"] else "not read"
+                                               for r_ in ROOTS["A3"] for p_ in arms["A3"]["lineages"][str(r_)]["paths"] if p_["flagged"]])),
+                 P4=score("P4", dict(readings=[p_["scaling"]["reading"] if arms["A1"]["lineages"][str(r_)]["ga"]["pass_"] else "not read"
+                                               for r_ in ROOTS["A1"] for p_ in arms["A1"]["lineages"][str(r_)]["paths"] if p_["flagged"]])))
+    rec = dict(prereg=PREREG, manifest_population=man, arms=arms, eligible=elig, order=order, predictions=P, manifest_check=mv,
+               manifest_end=_exit(out, "A"), inputs=dg.digests_strict(seen), wall_s=time.perf_counter() - t0)
+    _save(out, _key("A"), rec)
+    log(f"  A: eligible {[(x['arm'], x['root'], x['depth']) for x in elig]}; " + "; ".join(f"{k_} {x}" for k_, x in P.items()))
+
+
+# ---- the replays ------------------------------------------------------------------------------------------------------------------------------
+def _used_s(out):
+    return sum(float((((_load(out, os.path.basename(p_)[:-5]) or {}).get("launch")) or {}).get("wall_s", 0.0))
+               for p_ in glob.glob(os.path.join(out, _key("launch_") + "*.json")))
+
+
+@contextlib.contextmanager
+def _locked(out, name):
+    lk = os.path.join(out, LOCK)
+    fd = os.open(lk, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    os.write(fd, f"{name} {os.getpid()}\n".encode())
+    os.close(fd)
+    try:
+        yield
+    finally:
+        os.remove(lk)
+
+
+def _launch_child(out, name, deviation, log):
+    """A replay in a child under its deadline (the smaller of 30 min and the allowance left, failed and killed launches charged); the launch
+    record with its command and AC check; a child that exits without its record is a crash, one killed at its deadline is censored."""
+    left = ALLOW_S - _used_s(out)
+    if left <= 0:
+        _save(out, _key(name), dict(prereg=PREREG, run=name, outcome="not attempted (allowance)"))
+        return None
+    pw = d.power_gate(deviation, log)
+    dl = min(LAUNCH_CAP_S, left)
+    cmd = ["caffeinate", "-s", "-i", sys.executable, os.path.abspath(__file__), "--stage", "child", "--run", name, "--out", out]
+    with _locked(out, name):
+        res = d.launch(cmd, dl, env=os.environ.copy(), cwd=HERE, log=log)
+    _save(out, _key(f"launch_{name}"), dict(prereg=PREREG, run=name, launch=res, power=pw, deadline_s=dl, cmd=cmd))
+    if _load(out, _key(name)) is None:
+        why = "terminated at its deadline" if res.get("killed") else f"the child exited {res.get('rc')} without a record"
+        _save(out, _key(name), dict(prereg=PREREG, run=name, outcome=("censored (deadline)" if res.get("killed") else f"error: {why}"), launch=res))
+        if not res.get("killed"):
+            raise SystemExit(f"{name}: {why} -- a stage crash, Arik's call")
+    return res
+
+
+def _parse(run):
+    mm = re.match(r"^(B0|T[34])_(A[13])_(\d+)$", run)
+    if not mm or int(mm.group(3)) not in ROOTS[mm.group(2)]:
+        raise SystemExit(f"not a W4b-3c run: {run!r}")
+    return mm.group(1), mm.group(2), int(mm.group(3))
+
+
+def stage_start(out, run, arm, start):
+    """§11-1, §11-12: the start checkpoint and the pressure file it names (with .dist) copied into this archive, with their digests."""
+    import shutil
+    sd = os.path.join(out, f"{run}_src")
+    if os.path.exists(sd):
+        raise SystemExit(f"{sd} exists: staging is fresh")
+    os.makedirs(sd)
+    src_ck = os.path.join(SRC, arm, "checkpoints", start)
+    shutil.copyfile(src_ck, os.path.join(sd, start))
+    ck = dg.dd.load_ck(os.path.join(sd, start))
+    staged = [start]
+    ic = tuple(ck["host"]["ic"])
+    if ic[0] == "pfb":
+        for suf in ("", ".dist"):
+            s_ = os.path.join(SRC, arm, ic[1] + suf)
+            if not os.path.exists(s_):
+                raise SystemExit(f"{run}: the staged input {ic[1] + suf} is missing in the source")
+            shutil.copyfile(s_, os.path.join(sd, ic[1] + suf))
+            staged.append(ic[1] + suf)
+    return sd, ck, {f: z._sha_file(os.path.join(sd, f)) for f in staged}
+
+
+def project_start(ck, root):
+    """§4 with §11-1: the G3 start projected for a fresh prescribed replay -- `refine_meta` dropped only with an empty queue, cursor 0 and the
+    root as the next id; nothing else changes."""
+    rm = ck.get("refine_meta") or {}
+    if rm.get("queue") != [] or rm.get("cursor") != 0 or rm.get("next_id") != root or set(ck) != set(G3_CK_KEYS):
+        raise SystemExit(f"the start does not project: {dict((x, rm.get(x)) for x in ('queue', 'cursor', 'next_id'))}")
+    return {f: y for f, y in ck.items() if f != "refine_meta"}
+
+
+def remainder(L, A):
+    """§11-1: a cut lineage's unrun remainder, as the coupler's queue holds it (deepest first): each refined ancestor of the last committed
+    attempt whose second child never ran, as [L2, depth + 1, its id]."""
+    from pids_network.sidecar.coupler import refine_split
+    com = committed_tiling(L, A)
+    out, x = [], A[com[-1]["id"]]
+    while x["parent"] is not None:
+        p_ = A[x["parent"]]
+        if len(L["children"].get(p_["id"], [])) == 1:
+            out.append([refine_split(float(p_["dt"]), quantized=True, drain_pieces=2, dt_h_min=0.0)[1], p_["depth"] + 1, p_["id"]])
+        x = p_
+    return out
+
+
+def owned_launches(arm_dir, A, til):
+    """§12-4: the archive's launches that belong to the committed attempts' evaluations (§11-8's join)."""
+    keys = {_host_chunk(e_) for x in til for e_ in A[x["id"]]["evals"]}
+    z_ = np.load(os.path.join(arm_dir, "coupled.npz"), allow_pickle=True)
+    out = []
+    for x in json.loads(str(z_["host_work_log"])):
+        mm = _RUNK.match(x["name"])
+        if mm and (int(mm.group(1)), int(mm.group(2) or 0)) in keys:
+            out.append(x["name"])
+    return out
+
+
+def gate_I(wd, arm, root, A, L, til, case):
+    """§11-9 with §11-1 to §11-4, §12-1, §12-3, §12-4: the replay of the committed tiling against the archive, object by object."""
+    k, start, end, cut = ROOTS[arm][root]
+    arm_dir = os.path.join(SRC, arm)
+    offs_list = committed_offsets(L, A)
+    offsets = {}
+    for x, off in zip(til, offs_list):
+        hc = _host_chunk(A[x["id"]]["evals"][0])[0]
+        if offsets.get(hc, off) != off:
+            raise SystemExit(f"two offsets for host chunk {hc}")
+        offsets[hc] = off
+    st = w.read_iterates_jsonl(os.path.join(wd, "iterates.jsonl"))
+    G = dict(ordinals=ordinals_valid(L, A),
+             records=records_equal_I(st["records"] + st["partial"], [A[x["id"]] for x in til], offsets))
+    zn, zo = np.load(os.path.join(wd, "coupled.npz"), allow_pickle=True), np.load(os.path.join(arm_dir, "coupled.npz"), allow_pickle=True)
+    to = np.asarray(zo["times"], float)
+    hit = np.flatnonzero(to == float(A[root]["t"]))
+    if hit.size != 1:
+        return dict(G, start=dict(pass_=False, why=f"{hit.size} archive rows at the root's time"), pass_=False)
+    i0, n = int(hit[0]), len(til)
+    G["series"] = series_equal({f: zn[f] for f in zn.files}, {f: zo[f] for f in zo.files}, i0, n)
+    rows_o = json.loads(str(zo["rows"]))[i0:i0 + n]
+    G["rows"] = rows_equal(json.loads(str(zn["rows"])), rows_o, offsets)
+    chunks_o = [int(r_["chunk"]) for r_ in rows_o]
+    G["piece_rows"] = rows_equal(json.loads(str(zn["piece_rows"])), [p_ for p_ in json.loads(str(zo["piece_rows"])) if int(p_["chunk"]) in chunks_o],
+                                 offsets)
+    G["natives"] = natives_equal_I(wd, arm_dir, owned_launches(arm_dir, A, til), offsets)
+    cks_n = sorted(glob.glob(os.path.join(wd, "checkpoints", "c*.npz")))
+    old_end, old_start = (dg.dd.load_ck(os.path.join(arm_dir, "checkpoints", x)) for x in (end, start))
+    G["end"] = (end_equal(dg.dd.load_ck(cks_n[-1]), old_end, old_start, offsets, remainder=(remainder(L, A) if cut else None)) if cks_n
+                else dict(pass_=False, why=["no checkpoints"]))
+    cs = b3.case_spec(case)
+    old_cks = [dg.dd.load_ck(os.path.join(arm_dir, "checkpoints", f"c{j:04d}.npz")) for j in range(int(start[1:5]), int(end[1:5]) + 1)]
+    G["boundaries"] = boundaries_equal([dg.dd.load_ck(p_) for p_ in cks_n], old_cks,
+                                       lambda p_, s_: w.top_storage(cs["cfg"], p_, s_, cs["top_cells"]))
+    nc = len(st["commits"] or [])
+    G["counts"] = dict(pass_=bool(nc == n), commits=nc, want=n)
+    return dict(G, pass_=bool(all(x["pass_"] for x in G.values())))
+
+
+def tile_read(wd, sched, t_end):
+    """§11-10: the replay's leaves -- each commit's flag and the R of its retained evaluation -- and whether the interval's end was reached."""
+    st = w.read_iterates_jsonl(os.path.join(wd, "iterates.jsonl"))
+    commits = sorted(st["commits"] or [], key=lambda x: int(x["k"]))
+    leaves = []
+    for c_ in commits:
+        ret = [r_ for r_ in st["records"] if int(r_["k"]) == int(c_["k"]) and r_.get("retained")]
+        leaves.append(dict(k=int(c_["k"]), committed=True, flagged=bool(c_.get("flagged")), R=(R_of(ret[-1]) if ret else float("nan")),
+                           dt=float(c_.get("dt", float("nan")))))
+    reached = bool(commits and abs(float(commits[-1]["t_end"]) - float(t_end)) <= 1e-9)
+    return dict(tile_success(leaves, len(sched), reached), leaves=leaves, reached=reached, n_leaves=len(sched))
+
+
+def stage_child(out, run, deviation=None, log=print):
+    """One replay (§4, §11-10, §12-5): B0 (the committed tiling, gate I) or T<d> (the parent's interval as 2^d sub-chunks) from the staged and
+    projected start, under G3-flag, in a fresh directory. A model failure inside is the replay's reading; any other exception a crash."""
+    kind, arm, root = _parse(run)
+    if _load(out, _key(run)) is not None:
+        raise SystemExit(f"{run} exists (written once)")
+    in_ni = kind == "B0" and (arm, root) in NI_ROOTS and _load(out, _key("NI")) is None
+    mv = order_check(out, "NI" if in_ni else "Bt")
+    pw = d.power_gate(deviation, log)
+    k, start, end, cut = ROOTS[arm][root]
+    case = ARM_CASE[arm]
+    cs = b3.case_spec(case)
+    A = attempts_of(events_of(os.path.join(SRC, arm, "iterates.jsonl")))
+    L = lineages(A)[root]
+    til = committed_tiling(L, A)
+    sv = start_validate(SRC, arm, root)
+    if not sv["pass_"]:
+        raise SystemExit(f"{run}: the start does not validate: {sv['why']}")
+    sd, ck, staged = stage_start(out, run, arm, start)
+    ckp = project_start(ck, root)
+    sched = [float(x["dt"]) for x in til] if kind == "B0" else tile_schedule(float(A[root]["dt"]), int(kind[1:]))
+    kw = g3flag_kw(case)
+    t_end = ph.rnd(float(ckp["t"]) + float(sum(sched)))
+    kw.update(start=ckp, src_dir=sd, schedule=sched, t_end=t_end, log_header=dict(prereg=PREREG, run=run, arm=arm, root=root, kind=kind))
+    wd = os.path.join(out, run)
+    rec = dict(prereg=PREREG, run=run, kind=kind, arm=arm, root=root, schedule=sched, t_end=t_end, staged=staged, start_check=sv, power=pw,
+               manifest_check=mv, provenance=provenance(), aborted=None)
+    t0 = time.perf_counter()
+    try:
+        w.run_coupled(cs["cfg"], cs["kind"], cs["S_eff"], w.fresh(wd), log=log, ic=cs["ic"], **kw)
+    except (RuntimeError, SystemExit) as err:
+        cl = b3.classify_failure(err, wd)
+        rec["failure_evidence"] = cl
+        if cl["kind"] != "infeasible":
+            rec.update(outcome=f"error: {err!r}", wall_s=time.perf_counter() - t0, power_end=d.power())
+            _save(out, _key(run), rec)
+            raise
+        rec["aborted"] = f"{type(err).__name__}: {err}"
+    rec["wall_s"] = time.perf_counter() - t0
+    with b3.traced_inputs() as seen:
+        if kind == "B0":
+            rec["gate"] = (gate_I(wd, arm, root, A, L, til, case) if not rec["aborted"]
+                           else dict(pass_=False, why=["the replay aborted; the archive holds no such failure"]))
+        else:
+            rec["tile"] = (tile_read(wd, sched, t_end) if os.path.exists(os.path.join(wd, "iterates.jsonl"))
+                           else dict(success=False, why="no stream"))
+    rec.update(outcome=("aborted" if rec["aborted"] else "ran"), power_end=d.power(), inputs=dg.digests_strict(seen), manifest_end=_exit(out, run))
+    _save(out, _key(run), rec)
+    log(f"  {run}: {rec['outcome']}; " + (f"gate I {rec['gate']['pass_']}" if kind == "B0" else f"tile {rec['tile'].get('success')}")
+        + f"; {rec['wall_s']:.0f} s")
+
+
+def stage_NI(out, deviation=None, log=print):
+    """§12-5: B0 on A3 root 102 and A1 root 18 after stage A's committed record; N-I passes when both pass gate I. The second runs after a
+    mismatch in the first; a crash stops at once."""
+    if _load(out, _key("NI")) is not None:
+        raise SystemExit("NI exists (written once)")
+    mv = order_check(out, "NI")
+    res = {}
+    for arm, root in NI_ROOTS:
+        run = f"B0_{arm}_{root}"
+        try:
+            _launch_child(out, run, deviation, log)
+        except SystemExit:
+            res[run] = _load(out, _key(run))
+            break
+        X = _load(out, _key(run))
+        res[run] = None if X is None else dict(X, gate=(X.get("gate") or {}).get("pass_"))
+    for arm, root in NI_ROOTS:
+        res.setdefault(f"B0_{arm}_{root}", None)
+    oc = ni_outcome(res)
+    sha = {r_: (z._sha_file(os.path.join(out, _key(r_) + ".json")) if os.path.exists(os.path.join(out, _key(r_) + ".json")) else None) for r_ in res}
+    _save(out, _key("NI"), dict(prereg=PREREG, outcome=oc["outcome"], why=oc["why"], runs=oc["runs"], sha256=sha, manifest_check=mv,
+                                manifest_end=_exit(out, "NI")))
+    log(f"  N-I: {oc['outcome']} ({oc['why']}); {oc['runs']}")
+
+
+def stage_Bt(out, deviation=None, log=print):
+    """§4 with §11-5, §11-10, §12-5: per frozen eligible lineage in stage A's order, B0 (N-I's, reused after its digest verifies) then the
+    tile at the lineage's depth; the reading per lineage."""
+    if _load(out, _key("Bt")) is not None:
+        raise SystemExit("Bt exists (written once)")
+    mv = order_check(out, "Bt")
+    Ar, NI = _load(out, _key("A")), _load(out, _key("NI"))
+    out_l = {}
+    for e_ in Ar["eligible"]:
+        arm, root, dep = e_["arm"], int(e_["root"]), int(e_["depth"])
+        b0 = f"B0_{arm}_{root}"
+        if (arm, root) in NI_ROOTS:
+            if z._sha_file(os.path.join(out, _key(b0) + ".json")) != (NI.get("sha256") or {}).get(b0):
+                raise SystemExit(f"{b0}: N-I's record does not verify")
+        elif _load(out, _key(b0)) is None:
+            _launch_child(out, b0, deviation, log)
+        X = _load(out, _key(b0)) or {}
+        if str(X.get("outcome", "")).startswith("censored") or X.get("outcome") == "not attempted (allowance)":
+            out_l[f"{arm}_{root}"] = dict(reading="censored", depth=dep)
+            continue
+        if not (X.get("gate") or {}).get("pass_"):
+            out_l[f"{arm}_{root}"] = dict(reading="unread", depth=dep)
+            continue
+        tr = f"T{dep}_{arm}_{root}"
+        _launch_child(out, tr, deviation, log)
+        T = _load(out, _key(tr)) or {}
+        tile = T.get("tile") or {}
+        if T.get("outcome") == "aborted" or (tile.get("flagged") or 0) > 0 or (T.get("outcome") == "ran" and not tile.get("success")):
+            reading = "not resolved at d*"
+        elif tile.get("success"):
+            reading = "resolved at d*"
+        else:
+            reading = "censored"
+        out_l[f"{arm}_{root}"] = dict(reading=reading, depth=dep, tile={k_: tile.get(k_) for k_ in ("success", "attempted", "flagged", "unrun", "why")})
+    _save(out, _key("Bt"), dict(prereg=PREREG, eligible=Ar["eligible"], lineages=out_l, used_s=_used_s(out), manifest_check=mv,
+                                manifest_end=_exit(out, "Bt")))
+    log(f"  stage B: {out_l}")
+
+
+def stage_R(out, log=print):
+    """The readings, written once: P1-P4 from stage A, P5 from stage B (unscored when N-I stopped or no lineage was eligible)."""
+    if _load(out, _key("R")) is not None:
+        raise SystemExit("R exists (written once)")
+    mv = order_check(out, "R")
+    Ar, NI, Bt = _load(out, _key("A")), _load(out, _key("NI")), _load(out, _key("Bt"))
+    P = dict(Ar["predictions"])
+    outs = [x["reading"] for x in (Bt or {}).get("lineages", {}).values()] if NI.get("outcome") == "pass" else []
+    if NI.get("outcome") == "pass":
+        outs += [None] * (len(Ar["eligible"]) - len(outs))
+    P["P5"] = score("P5", dict(outcomes=outs))
+    _save(out, _key("R"), dict(prereg=PREREG, predictions=P, ni=dict(outcome=NI.get("outcome"), why=NI.get("why")),
+                               stage_B=(Bt or {}).get("lineages"), eligible=Ar["eligible"], manifest_check=mv, manifest_end=_exit(out, "R")))
+    log("  R: " + "; ".join(f"{k_} {x}" for k_, x in P.items()))
+
+
+STAGES = dict(B=stage_B, A=stage_A, NI=stage_NI, child=stage_child, Bt=stage_Bt, R=stage_R)
+
+
+def main():
+    import argparse
+    ap = argparse.ArgumentParser(description="W4b-3c: the depth-2 flags under G3, archive first (prereg " + PREREG + ")")
+    ap.add_argument("--stage", required=True, choices=sorted(STAGES))
+    ap.add_argument("--run", default=None)
+    ap.add_argument("--out", default=OUT)
+    ap.add_argument("--battery-deviation", default=None)
+    a_ = ap.parse_args()
+    log = lambda m_: print(m_, flush=True)                          # noqa: E731
+    if a_.stage == "child":
+        if not a_.run:
+            raise SystemExit("--stage child needs --run")
+        return stage_child(a_.out, a_.run, deviation=a_.battery_deviation, log=log)
+    if a_.stage in ("B", "NI", "Bt"):
+        return STAGES[a_.stage](a_.out, deviation=a_.battery_deviation, log=log)
+    return STAGES[a_.stage](a_.out, log=log)
+
+
+if __name__ == "__main__":
+    main()
