@@ -17,7 +17,7 @@ changes no model and adopts no configuration.
   the per-evaluation features, the M47 success rule, the identity gate on replays, the two-sub-chunk refinement under G2r's rules.
 - W4b-2g (M47 same-chunk delivery, M49 piece-wise drain; the capture residual `m47.cap_resid_m3`, tolerance 1e-7 m³).
 
-**Status:** DRAFT FOR REVIEW when committed (`799950e`). **Amended 2026-12-07** on Codex's prereg review (§11; "Amend before building"); where §11 and the text above differ, §11 governs. The order: this registration, a Codex prereg review, the amendments, Arik's call, the build
+**Status:** DRAFT FOR REVIEW when committed (`799950e`). **Amended 2026-12-07** on Codex's prereg review (§11; "Amend before building"); where §11 and the text above differ, §11 governs. **Amended again 2026-12-07** on Codex's second prereg review (§12; "Amend again before building"); §12 governs over §11 and the text above. The order: this registration, a Codex prereg review, the amendments, Arik's call, the build
 (tests first), B, stage A (archive), stage B (conditional replays), the readings, the record, Codex's landed review, Arik's call.
 
 ## 0. What I know before this registration
@@ -338,3 +338,73 @@ leaf is a failure even if a deadline censors the remainder.
 - **Carry-forward roles:** stage A uses (a) through §11-8, (g) and (h); stage B uses (b), (c), (e), (f) and (g); (d) and the full G3
   continuation metadata in (f) are maintenance of W4b-3b's driver, built and tested here but not evidence for this package. (f)'s durable
   work log includes M40's discarded work (W4b-3b §12-5).
+
+## 12. Amendments before the build (Codex's second prereg review, 2026-12-07)
+
+The review: `validation/sanity/W4b-3c_prereg_critical_review2__2026-12-07.md` (untracked; sha256 a6d8b3462c0a72c7...; "Amend again before
+building"; 3 P1, 4 P2). Of the first review's 14 findings, 7 are resolved and 7 partly resolved; this section completes them. Where this
+section and §11 or the text above differ, this section governs. The review computed no registered reading.
+
+### 12-1 The attempt ordinals and the host-row counters (finding 1)
+
+- **The iterate's `attempt`:** the archived ordinals of a lineage's committed attempts include 0 for later siblings (A1 root 18: 2, 0, 1,
+  0; A3 root 102: 2, 0, 0). Each archived ordinal is validated against the attempt sequence reconstructed from the stream (zero
+  included), then mapped to the replay's 0.
+- **The host and piece rows:** their `rejections` is the host's restore counter; the frozen per-chunk offset (§11-2) is subtracted from it
+  before the comparison. The iterate record's `host.rejected` is compared unchanged. The rows' `attempt` field is the native ladder rung and
+  is compared unchanged.
+
+### 12-2 The capture component and the head component (finding 2)
+
+`m47.limiting` is the combined head and capture limiter; the archive keeps no capture-only limiter. So:
+- **The capture component** of an attempt is chosen on its terminal evaluation as the segment with the largest |delivered_m3 − target_m3|
+  in M47's per-segment arrays, in the construction's segment order; a tie goes to the lowest index. That segment is held fixed, and its
+  signed gap is read in every evaluation of the attempt.
+- **The head component** is the terminal evaluation's `limiting` name, resolved to its index through the stream's `names` vector; the
+  signed head residual is `resid_raw_m` at that index in every evaluation.
+- The combined limiter `m47.limiting` is reported apart and is not used to select either trajectory.
+
+### 12-3 Top storage and the alignment of the compared series (finding 3)
+
+- **Top storage:** the archived `top_storage` array is empty (shape (0, 2)) in A1 and A3. Gate I compares top storage **reconstructed
+  from the checkpoints** with W4b-3's method (`w4b3.py:146`) and the same construction and cells, at every boundary of the interval:
+  exactly the number of commits plus 1 samples on both sides. The intervening checkpoints of each compared interval are bound (§11-12).
+- **The alignment table**, frozen: state series at boundaries (times, V_seg, seg_carry, pond, top storage) include the interval's start;
+  per-chunk series (seg_delivered, seg_capture, exchange_rate, fb_flag, fb_resid, fb_iters, outlet_vol, network_inflow, pond_sump) exclude
+  the replay's initialization row and align chunk by chunk with the archive's rows of the interval; M40's arrays and the host and piece
+  rows are aligned by their own chunk and piece indices. A series of the wrong length fails.
+
+### 12-4 The launches B0 compares, early dumps included (finding 4)
+
+- **B0's inventory** = every launch that belongs to an evaluation of the lineage's **committed** attempts, selected through §11-8's join.
+  The discarded attempts' launches are in the census only.
+- **Each launch's frozen evidence:** its work-log outcome (`completed`, `failed`, `early_dump`, `caught_abort`), the dump time and the
+  native stop time, the files it must leave and the files it must not leave. An early dump is compared as an early dump: its pressure file
+  byte for byte and its dump marker in the log (a reader of the log's dump lines is built; `pf_logs.step_table` omits them); it is not an
+  endpoint, and its file is not required to be absent.
+
+### 12-5 The identity gate moves after stage A; its failure policy (findings 5, 6)
+
+- **B** = the package tests, the network suite, the cases suite and the manifest. B runs no native replay.
+- **The native identity gate N-I** runs **after** stage A's record is committed: B0 on A3 root 102 and A1 root 18, whatever stage A
+  reads. Before N-I, the structural populations, the features, the scoring code, the projection rules and the exclusions are frozen by B's
+  manifest and stage A's record.
+- **N-I's pass** = both B0 replays pass gate I. Expected archived flags do not fail B0: identity, not convergence, decides it.
+- **N-I's outcomes:** a mismatch in either replay, a model failure that the archive does not hold at the same launch, a deadline, a
+  missing record or an infrastructure failure stops stage B entirely (no B-tile anywhere); the stage B readings are "unread", and the
+  continuation is Arik's call. The second N-I replay still runs after a mismatch in the first, for the record.
+- **Accounting:** N-I is charged to stage B's 2 h allowance. Its records are sealed by digest, and stage B reuses the two B0 results
+  after verifying the digests; it does not run them again. A retry needs Arik's call and is recorded apart.
+- **The claim, narrowed:** N-I tests replay identity under the changed code. Validation-error handling (b), the durable work log and the
+  refined-checkpoint metadata (f) are tested only by their targeted unit tests.
+
+### 12-6 The projection's guards (finding 7)
+
+- **Eligibility** is computed only on a path whose three attempts pass G-A and whose projection inputs are all finite, with M(parent) >
+  0 and M(child) > 0; otherwise the path's projection is "unsupported".
+- **The per-family ratios** (head and capture, §11-6): a ratio with a zero or non-finite denominator, or a non-finite numerator, is
+  "undefined" and is reported as such.
+- **The descriptive reading does not filter:** eligibility uses only §11-5's projection; the label "length-scaling", "weakly scaling" or
+  "not scaling" never adds or removes an eligible lineage.
+- **Tests:** synthetic paths at the descriptive boundaries (ρ_w = 0.6 and 0.95), at the projection's boundaries (σ = 1; M(quarter) = 1; a
+  d* of exactly 2, 3, 4 and 5), with non-finite and zero inputs, and with a G-A failure in one attempt of a path.
