@@ -17,7 +17,7 @@ changes no model and adopts no configuration.
   the per-evaluation features, the M47 success rule, the identity gate on replays, the two-sub-chunk refinement under G2r's rules.
 - W4b-2g (M47 same-chunk delivery, M49 piece-wise drain; the capture residual `m47.cap_resid_m3`, tolerance 1e-7 m³).
 
-**Status:** DRAFT FOR REVIEW when committed (`799950e`). **Amended 2026-12-07** on Codex's prereg review (§11; "Amend before building"); where §11 and the text above differ, §11 governs. **Amended again 2026-12-07** on Codex's second prereg review (§12; "Amend again before building"); §12 governs over §11 and the text above. The order: this registration, a Codex prereg review, the amendments, Arik's call, the build
+**Status:** DRAFT FOR REVIEW when committed (`799950e`). **Built** 2026-12-07 (§13). **Amended 2026-12-07** on Codex's prereg review (§11; "Amend before building"); where §11 and the text above differ, §11 governs. **Amended again 2026-12-07** on Codex's second prereg review (§12; "Amend again before building"); §12 governs over §11 and the text above. The order: this registration, a Codex prereg review, the amendments, Arik's call, the build
 (tests first), B, stage A (archive), stage B (conditional replays), the readings, the record, Codex's landed review, Arik's call.
 
 ## 0. What I know before this registration
@@ -408,3 +408,33 @@ section and §11 or the text above differ, this section governs. The review comp
   "not scaling" never adds or removes an eligible lineage.
 - **Tests:** synthetic paths at the descriptive boundaries (ρ_w = 0.6 and 0.95), at the projection's boundaries (σ = 1; M(quarter) = 1; a
   d* of exactly 2, 3, 4 and 5), with non-finite and zero inputs, and with a G-A failure in one attempt of a path.
+
+## 13. Build readings (2026-12-07, before B)
+
+The build ran on Arik's "Build now" (2026-12-07), tests first, except where stated.
+
+- **W4b-3b's carry-forward (a)–(i):** (b) and (f) tests `c79b04d`, code `54c4eb9`; (a), (c), (d), (e) tests `19f5539`, test corrections
+  `9e80bdf`, code `fde3dad`; (h) tests `ca40710`; (i) in this driver (part 2). The test corrections, each forced by a stricter contract:
+  W4b-3b's T4/T4b deck fixtures gain the launch evidence the per-launch contract requires; T5's fixture commits its second chunk and
+  records the abort rung in its header; T11a reads W4b-3's G2r archive with G2r's call; H4's "validation errors" case moves to b1 (the
+  host now refuses the deck before it runs).
+- **(h) on the way:** the hardened `_sci_equal` exposed `top_storage`, which W4b-3b's pad mock never produces and the old helper skipped;
+  the list now names only produced fields. The new RC-chain test (h2) first failed by 1e-17 because my test built its prescribed schedule
+  from `np.diff(times)`, which differs from the refined attempts' own lengths by one ulp. With the recorded lengths the refined run and its
+  prescribed sub-chunks are bit-identical on every series and every chunk-start state (the drywell included). My test's error, not a
+  coupler defect.
+- **This driver** (`parflow/cases/w4b3c.py`): part 1 tests `8384f9a` (T8's count corrected `1479b67`), code `a742f08`; part 2 tests
+  `94dbf20` (T10's fourth case corrected `230ff76`: a quarter's length tiled below the registered floor), code `195314c`; part 3 tests
+  `304f209`, code `3857136`; part 4 (the stage orchestration) tests `c697046`, code `3b5989d`. **My breach of tests-first:** part 4's
+  stage code was drafted before its tests; the tests were written and committed before the code commit and ran against the draft.
+- **The dry check of the replay and gate I** (scratch only, no binding, no stage A value): W4b-3b's N50_A3 lineage (a discarded parent
+  and two committed children, read already in W4b-3b) replayed under G3-flag from its start checkpoint. Gate I first failed on the
+  records' `retained` alone: my `attempts_of` recorded each accept without marking its evaluation retained, as the ladder's reader does
+  (test T1b `800ffd6`, fix `4ec6a17`). After the fix gate I passes on every object: ordinals, records, series, rows, piece rows, natives,
+  end state, boundaries, counts -- the changed code reproduces that G3 lineage bit for bit.
+- **The archive's structure on the test suite (no registered reading):** the population manifest is the frozen one (6 flagged roots, 12
+  flagged paths, 29 resolved roots, the unrefined controls A1 14, 32, 32 and A3 95, 99, 103); all six start checkpoints validate; the
+  offsets are 16, 0, 8, 0 (A1 root 18) and 16, 0, 0 (A3 root 102); the launch join owns every launch in A1 and A3; the cut lineages'
+  remainders equal the archived end queues.
+- **Static audits** of `w4b3c.py`: no missing attribute, no undefined global. `test_w4b3c.py` passes (with the carry tests and W4b-3b's
+  host, coupler, ladder and driver tests).
