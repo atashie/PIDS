@@ -17,7 +17,7 @@ changes no model and adopts no configuration.
   the per-evaluation features, the M47 success rule, the identity gate on replays, the two-sub-chunk refinement under G2r's rules.
 - W4b-2g (M47 same-chunk delivery, M49 piece-wise drain; the capture residual `m47.cap_resid_m3`, tolerance 1e-7 m³).
 
-**Status:** DRAFT FOR REVIEW when committed. The order: this registration, a Codex prereg review, the amendments, Arik's call, the build
+**Status:** DRAFT FOR REVIEW when committed (`799950e`). **Amended 2026-12-07** on Codex's prereg review (§11; "Amend before building"); where §11 and the text above differ, §11 governs. The order: this registration, a Codex prereg review, the amendments, Arik's call, the build
 (tests first), B, stage A (archive), stage B (conditional replays), the readings, the record, Codex's landed review, Arik's call.
 
 ## 0. What I know before this registration
@@ -195,3 +195,146 @@ copies); a Codex run awaited by its sentinel file; the free disk checked after B
 ## 10. Deviations
 
 None.
+
+## 11. Amendments before the build (Codex's prereg review, 2026-12-07)
+
+The review: `validation/sanity/W4b-3c_prereg_critical_review__2026-12-07.md` (untracked; sha256 7f51a12982b88236...; "Amend before
+building"; 5 P1, 9 P2). Where this section and the text above differ, this section governs. Sections 0–10 stay as registered. The review
+computed no registered reading; it confirmed the populations, the counts in §0, the checkpoint addresses and the schedules' structural
+feasibility, which I state below.
+
+### 11-1 The start and end checkpoints (finding 1)
+
+The ladder writes the checkpoint at the start of chunk k as `c{k+1:04d}.npz` (`w4b_ladder.py:1231`). The frozen table (root = the
+lineage parent's `attempt_id`; k = its zero-based chunk index):
+
+| arm | root | k | start | end of the committed tiling |
+|---|---|---|---|---|
+| A1 | 18 | 17 | `c0018.npz` | `c0022.npz` |
+| A1 | 42 | 33 | `c0034.npz` | `c0038.npz` |
+| A1 | 49 | 37 | `c0038.npz` | `c0039.npz` (cut) |
+| A3 | 102 | 96 | `c0097.npz` | `c0100.npz` |
+| A3 | 108 | 100 | `c0101.npz` | `c0104.npz` |
+| A3 | 114 | 104 | `c0105.npz` | `c0108.npz` (cut) |
+
+Before the projection, the start is validated: its time equals the root's start, its host chunk index is k, its tags and schema keys
+equal a G3 checkpoint's, its queue is empty, and its cursor and identifiers equal the stream's. A replay is a fresh prescribed run (its
+stopping counter starts at 0). A cut end holds pending work: its queue is validated against the unrun remainder of the lineage, then
+excluded **for the end comparison only**.
+
+### 11-2 The name map and the restore offsets (finding 2)
+
+The host resets its restore counter when its chunk changes (`parflow_host.py:971`). The offset is frozen **per committed host chunk**: the
+number of restores in that chunk before the committed attempt's first evaluation, from the discarded attempts **in the same chunk**,
+and verified against the native names (for example, A1 root 18's committed tiling has offsets 16, 0, 8, 0; A3 root 102's 16, 0, 0). The
+records' `attempt` field (1 or 2 in the archive; 0 in a prescribed replay) is validated and mapped. One bijection maps every file name
+reference: decks, earlier sub-chunks' pressure outputs, source files, host rows and the end checkpoint's `ic`. The record's
+`host.rejected` is compared unchanged.
+
+### 11-3 The end comparison and `n_near` (finding 3)
+
+A fresh host starts its `dump_near_misses` empty and `restore_from` does not restore it. In the end comparison, the host's `n_near` is
+compared as the interval's increment (the replay's count against the archived end's minus the archived start's), and the replay's
+dump-retry inventory is checked against the archive's. No other state exemption is added; a further one would be a deviation, logged
+before any reading.
+
+### 11-4 The per-launch evidence contract (finding 4)
+
+Every archived launch of the compared interval (each deck: every piece, rung and dump retry) must appear in the replay, under the name
+map. A launch that left an endpoint pressure file must leave a byte-equal one; a launch that failed (no endpoint) must fail in the
+replay with the same failure evidence (its `.out.txt` status, its last KINSOL return) and no endpoint. Step tables are compared where the
+archive has them; an evidenced abort without a table matches an abort without a table. A required file missing on both sides fails.
+
+### 11-5 One replay depth per lineage, and the projection rule (findings 5, 6)
+
+The A-3 statistics stay **descriptive**: X (the median of R over the last four evaluations), ρ1, ρ2 and the reading. ρ̄ is replaced by
+**ρ_w = max(ρ1, ρ2)** (the worse transition), so the child does not cancel: "length-scaling" ρ_w ≤ 0.6; "weakly scaling" 0.6 < ρ_w <
+0.95; "not scaling" ρ_w ≥ 0.95; non-finite values → "not read". These are conventions, not tests of a geometric law.
+
+**The projection for replay selection** (separate): M = the maximum of R over an attempt's last four evaluations; σ1 = M(child) / M(parent),
+σ2 = M(quarter) / M(child), σ = max(σ1, σ2). When σ < 1 and M(quarter) > 1: d* = 2 + ⌈ln(1 / M(quarter)) / ln σ⌉ (computed in double
+precision; ⌈·⌉ is the mathematical ceiling). Otherwise the path's projection is "unsupported". A flagged quarter whose terminal R ≤ 1 is
+a consistency failure (G-A).
+
+**Eligibility and depth:** a lineage is eligible when at least one of its flagged paths has d* ∈ {3, 4}. It is replayed once, at the
+**largest qualifying d* among its paths**; every other path's projection is recorded. Stage A freezes the eligible lineages, their depths
+and the replay order (A3 before A1, roots by start time) in its record before stage B.
+
+### 11-6 Comparable edges, and the two limiters (findings 7, 8)
+
+- **Edges:** each parent → child and child → quarter edge is marked "shared start" (a first child, which starts from its parent's
+  state) or "later start" (a second child or quarter, which starts after an earlier commit). Claims of length scaling are restricted to
+  shared-start edges; on other edges the ratios are operational readings along the archived refinement policy.
+- **Head and capture apart:** besides R, the head residual r and the capture c are reported per evaluation, and ρ1, ρ2 are reported for
+  r and for c separately. A change of the limiting family (head or capture) or component between depths is marked.
+- **The limiters:** the head limiter (`limiting`, `limiting_raw_m`) and the M47 limiter (`m47.limiting`) are both reported, with both
+  tolerance tests (r > 1; c > 1e-7 m³). `cap_resid_m3` is a non-negative maximum, so |c| = c.
+- **Signed trajectories** hold the component fixed: the terminal evaluation's head component, read from `resid_raw_m` by index in every
+  evaluation; for capture, the signed gap `delivered_m3 − target_m3` of the terminal M47 component.
+- **The drywell's masks:** the head mask is `wl.slices`; the seepage mask is its complement (`coupler.py:639`). In A1 (no drywell) the
+  drywell fields are "not applicable". Input or trial contact state and output fullness stay apart.
+- **Words:** a discarded attempt's last evaluation is its "terminal" evaluation, not "booked".
+
+### 11-7 The population manifest and G-A (finding 9)
+
+Stage A freezes an ID-based manifest before any feature: the six flagged roots (A1 18, 42, 49; A3 102, 108, 114) and their twelve
+flagged paths; the 29 resolved roots (A3 6, A1 3, A2 20); the unrefined controls (A1 commits 14, 32 and 32; A3 95, 99 and 103). Control
+paths are the maximal observed root-to-leaf paths, depth-1 leaves included. **G-A** requires: unique attempt ids; valid depth and parent
+links; contiguous evaluation indices from 0; a terminal event per attempt (`chunk_commit` or `attempt_discard`); eight evaluations for
+every discarded refined attempt and every committed flagged attempt; an `accept` for a converged one; the lineage covering its parent's
+interval, except the two registered cuts, where a planned descendant that never ran is "not run" (not a missing record). W4b-3-diag's
+`_chunk` (attempt 0 only) is not reused.
+
+### 11-8 The host census (finding 10)
+
+Each launch in `host_work_log` is joined to the evaluation that owns it by its host chunk and restore index (`c<k>r<n>`): one owner per
+launch, every launch owned, and the work-log names equal to the native deck inventory. The census covers every piece, rung and dump
+retry. Missing native evidence is gated apart from the residuals and is never counted as zero failures. Carry-forward (a)'s
+disposition split is used by this reader.
+
+### 11-9 Gate I's compared objects (finding 11)
+
+Over the lineage's interval, gate I compares: every committed evaluation (all fields, after the lineage is validated and stripped, and
+`attempt`, `k` and names mapped); the committed scientific series (times, V_seg, seg_carry, seg_delivered, seg_capture, exchange_rate,
+fb_flag, fb_resid, fb_iters, outlet_vol, network_inflow, pond_sump, top_storage); the host rows and piece rows; M47's and M49's books; M40's
+booked and proposal arrays (the `other:refine_*` columns, which exist only under refinement and carry the discarded work, are reported
+apart); the natives under §11-4; the end state under §11-1 and §11-3; and the expected counts of commits, evaluations and launches. Tests
+make each of these fail alone: an omission on both sides, an extra commit, an altered scientific field.
+
+### 11-10 The B-tile contract (finding 12)
+
+The base unit is 1e-6 d. The parent's interval is split recursively by `refine_split` (the first child takes the extra unit) to depth d*;
+the leaves are equal up to one base unit. A split below the refinement floor (`dt_h_min`) or below `drain_pieces` units refuses. Each
+leaf runs with G3's per-chunk controls: two-piece refresh M49 (its second piece takes the extra unit), the host cap `round(leaf/32, 6)`,
+the sub-model fraction 1/128 and 40 network substeps. G3's `stop_flagged` 3 stays. Reported: attempted, flagged and unrun leaves.
+**Success** = the complete prescribed interval is reached and every committed leaf converges under M47 (R ≤ 1). A demonstrated flagged
+leaf is a failure even if a deadline censors the remainder.
+
+### 11-11 The predictions' scoring, frozen (finding 13)
+
+- **P1:** on each A3 flagged quarter's terminal committed evaluation: r ≤ 1 and c > 1e-7 m³. All 7 → hit; any read and not → miss.
+- **P2:** on each A1 flagged quarter's terminal committed evaluation: r > 1, and the head limiter is a `far:` component of a channel
+  segment. All 5 → hit; any read and not → miss.
+- **P3, P4:** on §11-5's descriptive reading (ρ_w), frozen now. P3: every A3 flagged path "length-scaling"; P4: every A1 flagged path
+  "not scaling". A path "not read" makes the prediction unscored unless another path already demonstrates a miss.
+- **P5:** any valid B-tile failure ("not resolved at d*") → miss; a non-empty frozen eligible set with every member "resolved" → hit;
+  otherwise (an empty set, or any member unread, censored or unlaunched without a demonstrated failure) → unscored. An I failure makes its
+  lineage "unread"; an I killed by a deadline makes it "censored".
+- The disclosed values of §0 informed P1 and P2; they are forecasts across configurations.
+
+### 11-12 The binding, the order and the conduct (finding 14)
+
+- **Bound before consumption** (sha256 in B's manifest, verified on use, additions and removals refused): attempt 3's three streams,
+  `coupled.npz`, the checkpoints of §11-1's table, the native inventories of the six flagged lineages and the controls' attempts, the
+  W4b3b parent records, the constructions, the executable and configuration, the projection recipe and the staged copies (their
+  digests at staging).
+- **B** = the package tests, the network suite, the cases suite and the manifest, and **one native gate: B0 on A3 root 102 and A1 root
+  18** (gate I as amended), run whatever stage A reads, so that the changed code (carry-forward (b), (f)) and gate I are tested before
+  any reading. Their results are B's records; the same B0 runs are not repeated in stage B.
+- **Stage A's record** freezes the population manifest, the readings, the eligible lineages, their depths and the replay order before
+  stage B.
+- **The allowance** (2 h for stage B) is charged with B0, failed, killed and repeated launches; deadlines are enforced on the process
+  group. Each launch's command and its AC-gate result are kept in a launch log in the archive.
+- **Carry-forward roles:** stage A uses (a) through §11-8, (g) and (h); stage B uses (b), (c), (e), (f) and (g); (d) and the full G3
+  continuation metadata in (f) are maintenance of W4b-3b's driver, built and tested here but not evidence for this package. (f)'s durable
+  work log includes M40's discarded work (W4b-3b §12-5).
