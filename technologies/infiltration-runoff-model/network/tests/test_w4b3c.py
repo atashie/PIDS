@@ -387,3 +387,105 @@ def test_T18_B_runs_each_suite_in_a_temporary_directory_inside_the_archive_and_r
     assert not os.path.exists(tmp)
     with pytest.raises(ValueError):
         m.remove_basetemp("/tmp", str(tmp_path))                             # never outside the archive
+
+
+# ==== Part 3 -- the natives, the boundaries, the sealed inventories, the order, stage A's lineage record =====================================
+def _deck3(path, kv):
+    path.write_text(f"{len(kv)}\n" + "".join(f"{len(k_)}\n{k_}\n{len(v_)}\n{v_}\n" for k_, v_ in kv.items()))
+
+
+def _launch3(d, name, ic, completed=True, press=True):
+    d.mkdir(parents=True, exist_ok=True)
+    _deck3(d / f"{name}.pfidb", {"Geom.domain.ICPressure.FileName": ic, "Solver.Nonlinear.ResidualTol": "1e-09"})
+    (d / f"{name}.out.txt").write_text("Node 0: x\n" + ("Problem solved\n" if completed else ""))
+    (d / f"{name}.out.log").write_text("Sequence #       Time         \\Delta t         Dumpfile #   Recompute?\n"
+                                       "  000000     0.000000e+00   0.000000e+00 i       000000          n\n"
+                                       "  000001     1.000000e-03   1.000000e-03 p       000001          y\n")
+    (d / f"{name}.out.kinsol.log").write_text("KINSol return value 1\n")
+    if press:
+        (d / f"{name}.out.press.00001.pfb").write_bytes(b"P")
+    if not (d / ic).exists():
+        (d / ic).write_bytes(b"I")
+
+
+def test_T19_the_natives_of_the_committed_launches_only(tmp_path):
+    m = _c()
+    a, r = tmp_path / "arch", tmp_path / "rep"
+    _launch3(a, "c0005p0a0", "c0004p1a0.out.press.00001.pfb")                # a discarded parent's launch (not compared)
+    _launch3(a, "c0005r16p0a0", "c0004p1a0.out.press.00001.pfb")
+    _launch3(a, "c0005r16p1a0", "c0005r16p0a0.out.press.00001.pfb")
+    _launch3(r, "c0005p0a0", "c0004p1a0.out.press.00001.pfb")
+    _launch3(r, "c0005p1a0", "c0005p0a0.out.press.00001.pfb")
+    owned = ["c0005r16p0a0", "c0005r16p1a0"]
+    assert m.natives_equal_I(str(r), str(a), owned, {5: 16})["pass_"] is True
+    _launch3(r, "c0005p0a1", "c0004p1a0.out.press.00001.pfb")                # an extra launch in the replay
+    assert m.natives_equal_I(str(r), str(a), owned, {5: 16})["pass_"] is False
+    os.remove(r / "c0005p0a1.pfidb")
+    (r / "c0005p1a0.out.txt").write_text("Node 0: x\n")                      # the evidence differs
+    assert m.natives_equal_I(str(r), str(a), owned, {5: 16})["pass_"] is False
+    assert m.natives_equal_I(str(r), str(a), [], {5: 16})["pass_"] is False   # an empty inventory
+
+
+def test_T20_the_boundaries_from_the_checkpoints():
+    m = _c()
+    ck = lambda t, p: dict(t=t, host=dict(press=np.full(3, p), satur=np.full(3, 0.5), pond=np.full(3, p / 10)))   # noqa: E731
+    top = lambda press, satur: float(press.sum() * satur.sum())               # noqa: E731
+    old = [ck(0.1, 1.0), ck(0.2, 2.0), ck(0.3, 3.0)]
+    assert m.boundaries_equal([ck(0.1, 1.0), ck(0.2, 2.0), ck(0.3, 3.0)], old, top)["pass_"] is True
+    assert m.boundaries_equal([ck(0.1, 1.0), ck(0.2, 2.5), ck(0.3, 3.0)], old, top)["pass_"] is False
+    assert m.boundaries_equal([ck(0.1, 1.0), ck(0.2, 2.0)], old, top)["pass_"] is False                  # n + 1 samples on both sides
+
+
+def test_T21_the_sealed_inventory_refuses_additions_removals_and_changes(tmp_path):
+    m = _c()
+    d_ = tmp_path / "arm"
+    d_.mkdir()
+    (d_ / "a.txt").write_text("a")
+    (d_ / "b.txt").write_text("b")
+    seal = m.seal([str(d_)])
+    assert m.seal_verify(seal)["pass_"] is True
+    (d_ / "c.txt").write_text("c")
+    assert m.seal_verify(seal)["pass_"] is False
+    os.remove(d_ / "c.txt")
+    (d_ / "a.txt").write_text("A")
+    assert m.seal_verify(seal)["pass_"] is False
+    (d_ / "a.txt").write_text("a")
+    os.remove(d_ / "b.txt")
+    assert m.seal_verify(seal)["pass_"] is False
+
+
+def test_T22_the_order(tmp_path, monkeypatch):
+    m = _c()
+    out = str(tmp_path)
+    monkeypatch.setattr(m, "_binding", lambda out_, rec, stage: dict(pass_=True))
+    with pytest.raises(SystemExit, match="B has not passed"):
+        m.order_check(out, "A")
+    m._save(out, m._key("B"), dict(all_pass=True))
+    m.order_check(out, "A")
+    with pytest.raises(SystemExit, match="stage A"):
+        m.order_check(out, "NI")
+    m._save(out, m._key("A"), dict(prereg=m.PREREG))
+    monkeypatch.setattr(m, "note_committed", lambda out_: False)
+    with pytest.raises(SystemExit, match="note"):
+        m.order_check(out, "NI")
+    monkeypatch.setattr(m, "note_committed", lambda out_: True)
+    m.order_check(out, "NI")
+    with pytest.raises(SystemExit, match="N-I"):
+        m.order_check(out, "Bt")
+    m._save(out, m._key("NI"), dict(outcome="stop", why="mismatch"))
+    with pytest.raises(SystemExit, match="stopped"):
+        m.order_check(out, "Bt")
+    with pytest.raises(FileExistsError):
+        m._save(out, m._key("NI"), dict(outcome="pass"))                     # records are written once
+
+
+def test_T23_a_lineage_record_holds_GA_the_attempts_the_paths_and_the_eligibility():
+    m = _c()
+    A = m.attempts_of(_lineage([16.0] * 8, [8.0] * 8, [4.0] * 8))
+    L = m.lineages(A)[10]
+    rec = m.read_lineage(L, A, names=None, kinds={1: "channel"})
+    assert rec["ga"]["pass_"] is True and sorted(rec["attempts"]) == ["10", "11", "12", "13", "14"]
+    fp = [p_ for p_ in rec["paths"] if p_["flagged"]]
+    assert len(fp) == 1 and fp[0]["path"] == [10, 11, 12] and fp[0]["projection"]["d_star"] == 4 and fp[0]["scaling"]["reading"] == "length-scaling"
+    assert fp[0]["edges"] == ["shared start", "shared start"] and rec["eligibility"] == dict(eligible=True, depth=4, qualifying=["10-11-12"])
+    assert [p_["path"] for p_ in rec["paths"] if not p_["flagged"]] == [[10, 11, 13], [10, 14]]
