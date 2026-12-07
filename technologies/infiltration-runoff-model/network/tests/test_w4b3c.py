@@ -256,3 +256,134 @@ def test_T8d_the_launch_join_owns_every_launch():
         _need(os.path.join(SRC, arm, "coupled.npz"))
         j = m.launch_join(os.path.join(SRC, arm))
         assert j["pass_"] is True and j["unowned"] == [] and j["inventory_equal"] is True, (arm, j.get("why"))
+
+
+# ==== Part 2 -- stage B's helpers: the call, the schedules, gate I's pieces, the success rule, N-I's policy, B's temporary directory =========
+def test_T9_G3_flag_differs_from_G3_only_in_the_feedback_limit():
+    m = _c()
+    for case in ("rc_clay_dry", "v8_open"):
+        g3, gf = m.bb.g3r_kw(case, "L1"), m.g3flag_kw(case)
+        assert {k_ for k_ in set(g3) | set(gf) if g3.get(k_) != gf.get(k_)} == {"feedback"}
+        fb3, fbf = dict(g3["feedback"]), dict(gf["feedback"])
+        assert fbf == {k_: x for k_, x in fb3.items() if k_ != "max_refine"} | dict(on_limit="flag") and gf["host_abort_rung"] is True
+
+
+@pytest.mark.parametrize("L, depth", [(0.003472, 3), (0.003123, 3), (0.002951, 4), (0.000593, 3)])
+def test_T10_the_recursive_tile(L, depth):
+    m = _c()
+    leaves = m.tile_schedule(L, depth)
+    units = [int(round(x / 1e-6)) for x in leaves]
+    assert len(leaves) == 2 ** depth and sum(units) == int(round(L / 1e-6)) and max(units) - min(units) <= 1
+    assert units == sorted(units, reverse=False) or units[0] >= units[-1]            # the first child takes the extra unit at each split
+    half = m.tile_schedule(L, 1)
+    assert half[0] >= half[1] and abs(sum(half) - L) <= 1e-12
+
+
+def test_T10b_an_impossible_split_refuses():
+    m = _c()
+    with pytest.raises(ValueError):
+        m.tile_schedule(0.000008, 3)                                         # 8 units: leaves of one unit, below drain_pieces = 2
+
+
+def test_T11_the_committed_tiling_and_the_ordinals():
+    m = _c()
+    A = m.attempts_of(_lineage(GEO(100, 0.9), GEO(50, 0.9), GEO(25, 0.9)))
+    til = m.committed_tiling(m.lineages(A)[10], A)
+    assert [x["id"] for x in til] == [12, 13, 14] and [x["dt"] for x in til] == [0.001, 0.001, 0.002]
+    assert m.ordinals_valid(m.lineages(A)[10], A)["pass_"] is True
+    bad = [dict(e_, rec=dict(e_["rec"], attempt=5)) if e_["event"] == "iterate" and e_["rec"]["attempt_id"] == 12 else e_ for e_ in
+           _lineage(GEO(100, 0.9), GEO(50, 0.9), GEO(25, 0.9))]
+    Ab = m.attempts_of(bad)
+    assert m.ordinals_valid(m.lineages(Ab)[10], Ab)["pass_"] is False
+
+
+def _rrec(k, it, run, **kw):
+    r_ = dict(k=k, attempt=0, it=it, t=0.1, dt=0.001, resid_max=0.5, m47=dict(cap_resid_m3=0.0), host=dict(run_name=run, rejected=0), retained=(it == 1))
+    r_.update(kw)
+    return r_
+
+
+def test_T12_the_record_comparison_maps_k_attempt_and_names_only():
+    m = _c()
+    arch = [dict(id=12, k=5, ordinal=2, evals=[dict(_rrec(5, i, f"c0005r{16 + i}p1a0"), attempt=2, depth=2, parent=11, attempt_id=12,
+                                                       disposition="committed") for i in range(2)])]
+    rep = [_rrec(0, i, f"c0005r{i}p1a0") if i else _rrec(0, i, "c0005p1a0") for i in range(2)]
+    offs = {5: 16}
+    assert m.records_equal_I(rep, arch, offs)["pass_"] is True
+    assert m.records_equal_I([rep[0], dict(rep[1], resid_max=0.6)], arch, offs)["pass_"] is False      # a scientific field
+    assert m.records_equal_I(rep + [_rrec(0, 2, "c0005r2p1a0")], arch, offs)["pass_"] is False          # an extra evaluation
+    assert m.records_equal_I(rep, arch, {5: 15})["pass_"] is False                                     # a wrong offset
+    assert m.records_equal_I([rep[0], dict(rep[1], host=dict(rep[1]["host"], rejected=16))], arch, offs)["pass_"] is False   # rejected raw
+
+
+def test_T13_the_rows_comparison_subtracts_the_offset_from_rejections_only():
+    m = _c()
+    old = [dict(name="c0005r17p1a0", source_file="src0005r17p1.pfb", pieces=["c0005r17p0a0", "c0005r17p1a0"], rejections=17, attempt=0,
+                chunk=5, resid=1e-9)]
+    new = [dict(name="c0005r1p1a0", source_file="src0005r1p1.pfb", pieces=["c0005r1p0a0", "c0005r1p1a0"], rejections=1, attempt=0,
+                chunk=5, resid=1e-9)]
+    assert m.rows_equal(new, old, {5: 16})["pass_"] is True
+    assert m.rows_equal([dict(new[0], attempt=1)], old, {5: 16})["pass_"] is False                     # the rung is compared unchanged
+    assert m.rows_equal([dict(new[0], rejections=17)], old, {5: 16})["pass_"] is False
+    assert m.rows_equal([], old, {5: 16})["pass_"] is False
+
+
+def test_T14_the_alignment_table():
+    m = _c()
+    n, i0 = 2, 3
+    old = dict(times=np.arange(7.0), V_seg=np.arange(14.0).reshape(7, 2), seg_carry=np.ones((7, 2)), exchange_rate=np.arange(7.0) * 2,
+               fb_flag=np.zeros(7, bool), m40_booked=np.arange(6.0 * 2).reshape(6, 2), m40_proposal=np.zeros((6, 2)))
+    new = dict(times=old["times"][i0:i0 + n + 1], V_seg=old["V_seg"][i0:i0 + n + 1], seg_carry=old["seg_carry"][i0:i0 + n + 1],
+               exchange_rate=np.r_[0.0, old["exchange_rate"][i0 + 1:i0 + n + 1]], fb_flag=np.r_[False, old["fb_flag"][i0 + 1:i0 + n + 1]],
+               m40_booked=old["m40_booked"][i0:i0 + n], m40_proposal=old["m40_proposal"][i0:i0 + n])
+    assert m.series_equal(new, old, i0, n)["pass_"] is True
+    bad = dict(new, exchange_rate=new["exchange_rate"] + np.r_[0.0, 1.0, 0.0])
+    assert m.series_equal(bad, old, i0, n)["pass_"] is False
+    assert m.series_equal(dict(new, V_seg=new["V_seg"][:-1]), old, i0, n)["pass_"] is False             # a series of the wrong length
+    assert m.series_equal(dict(new, exchange_rate=np.r_[9.0, new["exchange_rate"][1:]]), old, i0, n)["pass_"] is True   # the init row is excluded
+
+
+def test_T15_the_end_state_n_near_as_an_increment_and_the_cut_queue():
+    m = _c()
+    host = lambda n_near, ic: dict(press=np.zeros(2), pond=np.zeros(2), n_near=n_near, ic=("pfb", ic))   # noqa: E731
+    ck = lambda n_near, ic, q=None: dict(t=1.0, V=np.zeros(2), host=host(n_near, ic), refine_meta=dict(queue=q or []))   # noqa: E731
+    old_start, old_end = ck(5, "c0004r9p1a0.out.press.00001.pfb"), ck(7, "c0005r17p1a0.out.press.00001.pfb")
+    new_end = dict(t=1.0, V=np.zeros(2), host=host(2, "c0005r1p1a0.out.press.00001.pfb"))
+    assert m.end_equal(new_end, old_end, old_start, {5: 16})["pass_"] is True
+    assert m.end_equal(dict(new_end, host=host(7, "c0005r1p1a0.out.press.00001.pfb")), old_end, old_start, {5: 16})["pass_"] is False
+    assert m.end_equal(dict(new_end, V=np.ones(2)), old_end, old_start, {5: 16})["pass_"] is False
+    cut_end = ck(7, "c0005r17p1a0.out.press.00001.pfb", q=[[0.000739, 2, 118]])
+    assert m.end_equal(new_end, cut_end, old_start, {5: 16})["pass_"] is False                         # a pending queue on a lineage not cut
+    assert m.end_equal(new_end, cut_end, old_start, {5: 16}, remainder=[[0.000739, 2, 118]])["pass_"] is True
+    assert m.end_equal(new_end, cut_end, old_start, {5: 16}, remainder=[[0.0007, 2, 118]])["pass_"] is False
+
+
+@pytest.mark.parametrize("leaves, want", [
+    ([dict(committed=True, flagged=False, R=0.5)] * 8, True), ([dict(committed=True, flagged=False, R=0.5)] * 7 + [dict(committed=True, flagged=True, R=3.0)], False),
+    ([dict(committed=True, flagged=False, R=0.5)] * 7, False), ([dict(committed=True, flagged=False, R=0.5)] * 7 + [dict(committed=True, flagged=False, R=1.5)], False),
+])
+def test_T16_the_B_tile_success_rule(leaves, want):
+    m = _c()
+    assert m.tile_success(leaves, n_leaves=8, reached=(len(leaves) == 8))["success"] is want
+
+
+@pytest.mark.parametrize("res, want", [
+    (dict(a=dict(gate=True), b=dict(gate=True)), ("pass", None)), (dict(a=dict(gate=False), b=dict(gate=True)), ("stop", "mismatch")),
+    (dict(a=dict(gate=True), b=dict(outcome="censored (deadline)")), ("stop", "deadline")),
+    (dict(a=dict(gate=True), b=None), ("stop", "missing record")), (dict(a=dict(gate=True), b=dict(outcome="error: x")), ("stop", "crash")),
+])
+def test_T17_N_I_policy(res, want):
+    m = _c()
+    got = m.ni_outcome(res)
+    assert (got["outcome"], got["why"]) == want
+
+
+def test_T18_B_runs_each_suite_in_a_temporary_directory_inside_the_archive_and_removes_it(tmp_path):
+    m = _c()
+    cmd, tmp = m.pytest_cmd(str(tmp_path), "network", ["tests/"], "x.xml")
+    assert "--basetemp" in cmd and cmd[cmd.index("--basetemp") + 1] == tmp and tmp.startswith(str(tmp_path))
+    os.makedirs(os.path.join(tmp, "deep"))
+    m.remove_basetemp(tmp, str(tmp_path))
+    assert not os.path.exists(tmp)
+    with pytest.raises(ValueError):
+        m.remove_basetemp("/tmp", str(tmp_path))                             # never outside the archive
