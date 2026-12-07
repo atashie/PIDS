@@ -226,7 +226,7 @@ def test_T8_the_population_manifest_is_the_frozen_one():
     _need(*(os.path.join(SRC, a_, "iterates.jsonl") for a_ in ("A1", "A2", "A3")))
     man = m.population_manifest(SRC)
     assert {a_: sorted(x) for a_, x in man["flagged_roots"].items()} == dict(A1=[18, 42, 49], A3=[102, 108, 114])
-    assert sum(len(x) for x in man["flagged_paths"].values()) == 12
+    assert sum(len(ps) for x in man["flagged_paths"].values() for ps in x.values()) == 12     # one path per flagged quarter (A3 7, A1 5)
     assert {a_: len(x) for a_, x in man["resolved_roots"].items()} == dict(A1=3, A2=20, A3=6)
     assert man["unrefined_controls"] == dict(A1={18: 14, 42: 32, 49: 32}, A3={102: 95, 108: 99, 114: 103})
 
