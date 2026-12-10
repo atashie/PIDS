@@ -438,3 +438,26 @@ The build ran on Arik's "Build now" (2026-12-07), tests first, except where stat
   remainders equal the archived end queues.
 - **Static audits** of `w4b3c.py`: no missing attribute, no undefined global. `test_w4b3c.py` passes (with the carry tests and W4b-3b's
   host, coupler, ladder and driver tests).
+
+## 14. Deviations after the build
+
+### 14-1 N-I stopped on my gate code: a completeness rule that contradicts §12-4 (2026-12-10; Arik's call "Repair, fresh attempt")
+
+**What happened.** Attempt 1 (`~/parflow-runs/w4b3c/`, B at `e158cc0`, all on AC) passed B (99 / 1,738 with 2 expected failures / 207;
+210,380 files sealed). Stage A was written and its note committed (`bc340a1`; record sha256 `f36cd3d1...`). N-I ran: B0 on A3 root 102
+passed gate I on every object; B0 on A1 root 18 passed every object except the natives, so N-I stopped ("mismatch") and stage B did not
+run.
+
+**The cause: my code, not the replay.** The natives comparison found 0 differences between replay and archive over 60 launches. Its 8
+complaints were one completeness rule of mine, failing on both sides alike: `launch_equal` required an endpoint from every launch whose
+`.out.txt` says "Problem solved". ParFlow prints it on failed ladder launches too (W4b-3-diag §11-5; Codex's first review here, finding 4),
+and all 4 flagged launches have the work-log outcome "failed". §12-4 registered the contract by the work-log outcome; my rule contradicted
+it. The rule came in with carry-forward (e), which W4b-3b's N50 comparators share.
+
+**The repair (tests first):** a launch's required and forbidden files follow its archived work-log outcome: "completed" leaves its endpoint
+and a step table with the endpoint's dump; "early_dump" leaves its early dump; "failed" and "caught_abort" leave no endpoint. The replay's
+outcome for each launch must equal the archive's. Without an outcome (W4b-3b's N50 against G2r archives), no "Problem solved" rule
+applies; an endpoint still requires its step table.
+
+**Attempt 2:** a fresh archive `~/parflow-runs/w4b3c_a2/`: B, stage A (a new note), N-I, stage B, R. Stage A is deterministic on the sealed
+archive; attempt 1's records stay as written and are reported.
