@@ -114,11 +114,12 @@ def test_e1_the_launch_evidence_contract(tmp_path):
     g, o = tmp_path / "g", tmp_path / "o"
     _launch(g, "c0015r8p0a0")
     _launch(o, "c0015p0a0")
-    eq = lambda: b.launch_equal(b.launch_evidence(str(g), "c0015r8p0a0"), b.launch_evidence(str(o), "c0015p0a0"))   # noqa: E731
-    assert eq() == []
+    eq = lambda outcome=None: b.launch_equal(b.launch_evidence(str(g), "c0015r8p0a0"), b.launch_evidence(str(o), "c0015p0a0"),   # noqa: E731
+                                             outcome=outcome)
+    assert eq() == [] and eq("completed") == []
     os.remove(g / "c0015r8p0a0.out.press.00001.pfb")
     os.remove(o / "c0015p0a0.out.press.00001.pfb")
-    assert eq() != []                                                        # a completed launch's endpoint missing on both sides
+    assert eq("completed") != []                                             # W4b-3c §14-1: a completed launch's endpoint missing on both sides
     _launch(g, "c0015r8p0a0", table=False)
     _launch(o, "c0015p0a0", table=False)
     assert eq() != []                                                        # a completed launch without its step table on both sides
@@ -215,3 +216,26 @@ def test_d3_the_ladder_header_records_the_abort_rung_only_when_on():
     import inspect
     src = inspect.getsource(w.run_coupled)
     assert "host_abort_rung=True" in src.split("IterateLog(")[1].split("caller=")[0]   # the header's settings carry the option when on
+
+
+
+def test_e3_the_contract_follows_the_work_log_outcome(tmp_path):
+    """W4b-3c §14-1: 'Problem solved' is printed by failed ladder launches too; the required and forbidden files follow the archived
+    work-log outcome."""
+    b = _bb()
+    g, o = tmp_path / "g", tmp_path / "o"
+    for d_, nm in ((g, "c0018r8p0a0"), (o, "c0018p0a0")):                   # a failed launch that still says 'Problem solved', no endpoint
+        _launch(d_, nm, completed=True, press=False)
+    eq = lambda outcome=None: b.launch_equal(b.launch_evidence(str(g), "c0018r8p0a0"), b.launch_evidence(str(o), "c0018p0a0"),   # noqa: E731
+                                             outcome=outcome)
+    assert eq("failed") == [] and eq(None) == []                             # failed: no endpoint required; no outcome: no 'solved' rule
+    assert eq("completed") != []                                             # completed: the endpoint is required
+    for d_, nm in ((g, "c0018r8p0a0"), (o, "c0018p0a0")):
+        _launch(d_, nm, completed=True, press=True)
+    assert eq("failed") != [] and eq("caught_abort") != []                   # failed / aborted: an endpoint must not be there
+    assert eq("completed") == [] and eq("early_dump") == []
+    _launch(g, "c0018r8p0a0", table=False)
+    _launch(o, "c0018p0a0", table=False)
+    assert eq(None) != []                                                    # an endpoint without its step table, outcome or not
+    with pytest.raises(ValueError):
+        eq("unknown")

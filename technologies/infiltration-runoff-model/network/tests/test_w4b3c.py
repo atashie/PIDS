@@ -584,3 +584,21 @@ def test_T1b_an_accept_marks_its_evaluation_retained_as_the_ladder_reader_does(t
     mine = {(r_["attempt_id"], r_["it"]): r_.get("retained") for a_ in A.values() for r_ in a_["evals"]}
     ref = {(r_["attempt_id"], r_["it"]): r_.get("retained") for r_ in st["records"] + st["partial"] + st.get("discarded", [])}
     assert mine == ref
+
+
+
+def test_T19b_the_natives_follow_the_work_log_outcomes(tmp_path):
+    """§12-4 with §14-1: each launch's contract by its archived outcome, and the replay's outcome equal to the archive's."""
+    m = _c()
+    a, r = tmp_path / "arch", tmp_path / "rep"
+    _launch3(a, "c0005r16p0a0", "c0004p1a0.out.press.00001.pfb", completed=True, press=False)   # failed, though it says 'Problem solved'
+    _launch3(a, "c0005r16p0a1", "c0004p1a0.out.press.00001.pfb")
+    _launch3(r, "c0005p0a0", "c0004p1a0.out.press.00001.pfb", completed=True, press=False)
+    _launch3(r, "c0005p0a1", "c0004p1a0.out.press.00001.pfb")
+    owned = ["c0005r16p0a0", "c0005r16p0a1"]
+    old = {"c0005r16p0a0": "failed", "c0005r16p0a1": "completed"}
+    new = {"c0005p0a0": "failed", "c0005p0a1": "completed"}
+    assert m.natives_equal_I(str(r), str(a), owned, {5: 16}, outcomes_old=old, outcomes_new=new)["pass_"] is True
+    assert m.natives_equal_I(str(r), str(a), owned, {5: 16}, outcomes_old=old, outcomes_new=dict(new, c0005p0a0="completed"))["pass_"] is False
+    assert m.natives_equal_I(str(r), str(a), owned, {5: 16}, outcomes_old=old, outcomes_new={"c0005p0a1": "completed"})["pass_"] is False
+    assert m.natives_equal_I(str(r), str(a), owned, {5: 16}, outcomes_old=dict(old, c0005r16p0a0="completed"), outcomes_new=new)["pass_"] is False
