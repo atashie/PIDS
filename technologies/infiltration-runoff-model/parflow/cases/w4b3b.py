@@ -241,10 +241,16 @@ def launch_evidence(wd, name):
                 table=_table_rows(f(".out.log")))
 
 
-def launch_equal(new, old):
-    """The evidence contract: each side complete (a deck, an .out.txt, a log; a solved launch leaves its endpoint; an endpoint has its
-    step table), then the two sides equal on the solve, the last KINSOL return, the endpoint and the table with its dump markers. A
-    required file missing on both sides fails."""
+LAUNCH_OUTCOMES = ("completed", "early_dump", "failed", "caught_abort")   # W4b-3c §14-1: the host's work-log outcomes
+
+
+def launch_equal(new, old, outcome=None):
+    """The evidence contract: each side complete (a deck, an .out.txt, a log; an endpoint has its step table); with the archived work-log
+    `outcome` (W4b-3c §12-4, §14-1), 'completed' and 'early_dump' leave their endpoint and 'failed' and 'caught_abort' leave none --
+    'Problem solved' is printed by failed ladder launches too, so it decides nothing; then the two sides equal on the solve, the last
+    KINSOL return, the endpoint and the table with its dump markers. A required file missing on both sides fails."""
+    if outcome is not None and outcome not in LAUNCH_OUTCOMES:
+        raise ValueError(f"not a work-log outcome: {outcome!r}")
     why = []
     for side, e_ in (("replay", new), ("archive", old)):
         if not e_["deck"]:
@@ -255,8 +261,10 @@ def launch_equal(new, old):
             why.append(f"{side}: no log")
         if e_["press"] is not None and not e_["table"]:
             why.append(f"{side}: an endpoint without a step table")
-        if e_["solved"] and e_["press"] is None:
-            why.append(f"{side}: a solved launch without its endpoint")
+        if outcome in ("completed", "early_dump") and e_["press"] is None:
+            why.append(f"{side}: a {outcome} launch without its endpoint")
+        if outcome in ("failed", "caught_abort") and e_["press"] is not None:
+            why.append(f"{side}: a {outcome} launch with an endpoint")
     why += [f"{f_} differs" for f_ in ("solved", "kinsol", "press", "table") if new[f_] != old[f_]]
     return why
 

@@ -654,10 +654,10 @@ def _key(x):
 _save, _load = dg._save, dg._load
 
 
-def natives_equal_I(rep_dir, arch_dir, owned, offsets):
-    """§11-4, §12-4: the launches owned by the lineage's committed evaluations (the archive's names), mapped by the per-host-chunk offsets,
-    equal to the replay's deck inventory; each deck's keys equal after the map, its referenced inputs byte for byte, its evidence by the
-    per-launch contract."""
+def natives_equal_I(rep_dir, arch_dir, owned, offsets, outcomes_old=None, outcomes_new=None):
+    """§11-4, §12-4 with §14-1: the launches owned by the lineage's committed evaluations (the archive's names), mapped by the
+    per-host-chunk offsets, equal to the replay's deck inventory; each deck's keys equal after the map, its referenced inputs byte for byte,
+    its evidence by the per-launch contract of its archived work-log outcome, and the replay's outcome equal to the archive's."""
     mp = bb.name_map(dict(offsets))
     why = []
     if not owned:
@@ -678,8 +678,28 @@ def natives_equal_I(rep_dir, arch_dir, owned, offsets):
             fa, fb = os.path.join(rep_dir, dbn.get(key_, "")), os.path.join(arch_dir, dbo[key_])
             if not (os.path.isfile(fa) and os.path.isfile(fb)) or open(fa, "rb").read() != open(fb, "rb").read():
                 why.append(f"{nm_n}: input {key_}")
-        why += [f"{nm_n}: {x}" for x in bb.launch_equal(bb.launch_evidence(rep_dir, nm_n), bb.launch_evidence(arch_dir, nm_o))]
+        oc = None if outcomes_old is None else outcomes_old.get(nm_o, "missing")
+        if outcomes_old is not None and outcomes_new is not None and (outcomes_new.get(nm_n) != oc or oc == "missing"):
+            why.append(f"{nm_n}: outcome {outcomes_new.get(nm_n)!r} against the archive's {oc!r}")
+        try:
+            why += [f"{nm_n}: {x}" for x in bb.launch_equal(bb.launch_evidence(rep_dir, nm_n), bb.launch_evidence(arch_dir, nm_o),
+                                                             outcome=(None if oc == "missing" else oc))]
+        except ValueError as err:
+            why.append(f"{nm_n}: {err}")
     return dict(pass_=not why, why=why[:20], n_why=len(why), n=len(owned))
+
+
+def work_outcomes(run_dir):
+    """§12-4: each launch's work-log outcome (coupled.npz's host_work_log, or the durable host_work_log.jsonl)."""
+    zp, jp = os.path.join(run_dir, "coupled.npz"), os.path.join(run_dir, "host_work_log.jsonl")
+    z_ = np.load(zp, allow_pickle=True) if os.path.exists(zp) else None
+    if z_ is not None and "host_work_log" in z_.files:
+        wl = json.loads(str(z_["host_work_log"]))
+    elif os.path.exists(jp):
+        wl = [json.loads(x) for x in open(jp).read().splitlines() if x.strip()]
+    else:
+        return None
+    return {x["name"]: x["outcome"] for x in wl}
 
 
 def boundaries_equal(new_cks, old_cks, top_fn):
@@ -1147,7 +1167,8 @@ def gate_I(wd, arm, root, A, L, til, case):
     chunks_o = [int(r_["chunk"]) for r_ in rows_o]
     G["piece_rows"] = rows_equal(json.loads(str(zn["piece_rows"])), [p_ for p_ in json.loads(str(zo["piece_rows"])) if int(p_["chunk"]) in chunks_o],
                                  offsets)
-    G["natives"] = natives_equal_I(wd, arm_dir, owned_launches(arm_dir, A, til), offsets)
+    G["natives"] = natives_equal_I(wd, arm_dir, owned_launches(arm_dir, A, til), offsets,
+                                   outcomes_old=work_outcomes(arm_dir), outcomes_new=(work_outcomes(wd) or {}))   # §14-1
     cks_n = sorted(glob.glob(os.path.join(wd, "checkpoints", "c*.npz")))
     old_end, old_start = (dg.dd.load_ck(os.path.join(arm_dir, "checkpoints", x)) for x in (end, start))
     G["end"] = (end_equal(dg.dd.load_ck(cks_n[-1]), old_end, old_start, offsets, remainder=(remainder(L, A) if cut else None)) if cks_n
