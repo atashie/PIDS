@@ -18,7 +18,8 @@ except through their children).
 - **A3's late flags are capture-limited and do not scale with the attempt length.** On all 7 flagged paths, every attempt (parent, child,
   quarter) ends with its heads converged (r ≤ 1) and the M47 capture above tolerance (the quarters' c 2.1e-7 to 2.4e-6 m³). Halving the
   parent raises R (ρ1 1.6–1.8 on the six paths through a first child); halving the child lowers it sharply (ρ2 0.08–0.33), but no quarter
-  reaches the tolerance. No path's projection is supported (σ > 1), so no A3 lineage is replayed.
+  reaches the tolerance. No path's projection is supported (σ > 1), so no A3 lineage received a finer tile (A3 root 102 received N-I's
+  identity replay). *[Corrected 2026-12-10 on Codex's landed review, finding 9.]*
 - **A1's flags are head-limited, on far-side channel components.** Roots 18 and 49 do not scale (σ > 1). Root 42 reads "length-scaling"
   and projects d* = 4, but its first edge is a later start (the parent's second child) with a change of limiting family (the parent
   capture-limited, the child and quarters head-limited): an operational reading, not evidence of a length law (§11-6).
@@ -27,8 +28,9 @@ except through their children).
   last allowed evaluation), and the interval's end is reached: **"resolved at d* = 4"**. Its B0 replay and N-I's two (A3 root 102, A1
   root 18) reproduce the archive bit for bit on every compared object.
 - **Predictions:** P1 hit, P2 hit, P3 miss, P4 miss, P5 hit.
-- **The descriptive scaling does not separate resolved from flagged lineages in A1 and A3** (§4.3): in the lineages refinement resolved,
-  the children's X is usually higher than the parent's. Only A2's resolved lineages show X falling with the length.
+- **Increasing X can coexist with successful refinement** (§4.3): in the lineages refinement resolved, X rises from parent to child on 6
+  of A3's 12 control paths and on all 9 of A1's (6 of these through a discarded depth-1 attempt), and on 4 of A2's 44. The descriptive
+  ratios are kept apart from the M/σ projection, which these controls do not test. *[Corrected 2026-12-10 on Codex's landed review, finding 8.]*
 
 ## 1. What ran
 
@@ -53,8 +55,9 @@ on A1 root 18 every object but the natives, where the replay and the archive had
 - **The driver:** stage A's readers (attempts, lineages, paths; R, X, M, status; the descriptive ρ_w; the projection σ, d*; G-A; the
   frozen scoring), gate I (records, series, rows, piece rows, natives, end state, boundaries, counts with the §11-2 / §12-1 offsets and
   maps), the recursive tile, the stages and the binding.
-- **The dry check of gate I** (§13, scratch only): W4b-3b's N50_A3 lineage, replayed under G3-flag, found my reader's `retained` defect;
-  after the fix gate I passed on every object.
+- **An additional engineering diagnostic** (§13, scratch only, outside the registered replay inventory, without binding, its outputs since
+  deleted): W4b-3b's N50_A3 lineage replayed under G3-flag found my reader's `retained` defect; after the fix gate I passed on every object.
+  It is reported, not auditable from the archives, and not validation evidence. *[Corrected 2026-12-10 on Codex's landed review, finding 10.]*
 
 ## 3. B (attempt 2)
 
@@ -96,7 +99,7 @@ X(quarter) / X(child), ρ_w = max(ρ1, ρ2); σ the same ratios of M.
   capture dominates its R.
 - **Head and capture apart** (§11-6). On A3's six paths through a first child, ρ1 rises in both families (head 3.0–5.3; capture
   1.6–1.8) and the fall at the quarter is in both (head 0.05–0.32; capture 0.08–0.33); on 114's path through its second child both
-  families fall first and rise after (head 0.023 then 30.2; capture 0.049 then 8.1). A1 root 18: head 1.26 then 0.09; root 42: head 5.76 then 0.38–0.44, capture 0.01 then 0.05 (the parent's R was its capture).
+  families fall first and rise after (head 0.023 then 30.2; capture 0.049 then 8.1). A1 root 18: head 1.26, then 0.062–0.094 *[corrected, finding 11]*; root 42: head 5.76 then 0.38–0.44, capture 0.01 then 0.05 (the parent's R was its capture).
 
 ### 4.3 The controls (A-4)
 
@@ -106,9 +109,11 @@ X(quarter) / X(child), ρ_w = max(ρ1, ρ2); σ the same ratios of M.
 | A1 | 3 | 9 (3 at depth 1, 6 at depth 2) | median 3.84 (1.26 to 8.77) | median 1.78 (6 paths) |
 | A2 | 20 | 44 (36 at depth 1, 8 at depth 2) | median 0.33 (0.12 to 1.45) | median 0.46 (8 paths) |
 
-In A3 and A1 the children that converged usually have a higher X than their flagged parents: X is a median over an attempt's last four
-evaluations, and a converged attempt's last four include its unconverged ones (Codex's first prereg review, finding 6). The descriptive
-reading therefore does not separate the lineages refinement resolved from those it did not in these two arms. The unrefined controls
+X rises from parent to child on 6 of A3's 12 control paths (the other 6 fall), on all 9 of A1's (6 of them through a discarded depth-1
+attempt, so not nine converged children), and on 4 of A2's 44. X is a median over an attempt's last four evaluations, and a converged
+attempt's last four include its unconverged ones (Codex's first prereg review, finding 6). The table shows only that increasing X can
+coexist with successful refinement; these descriptive, path-weighted ratios do not test the separate M/σ eligibility rule, and they do not
+show that further refinement cannot help A3. *[Corrected 2026-12-10 on Codex's landed review, finding 8.]* The unrefined controls
 converge (A3 in 5–7 evaluations; A1 in 4–8).
 
 **Host census of the flagged lineages:** A3 roots 102, 108, 114: 76, 88 and 112 launches, all at rung 0 (8 and 16 early dumps; KINSOL
@@ -162,10 +167,15 @@ boundary, and the counts. **Both pass every object. N-I: pass.**
 
 - **A fix for the screen.** "Resolved at d* = 4" is one lineage's interval from its archived start. It names a candidate (a deeper
   refinement limit for A1) for a later registration; it does not show that A1 runs to its end, passes W4b-3's screen, or keeps A0's
-  identity under a deeper limit. The other A1 lineages (18, 49) and every A3 lineage were not replayed.
+  identity under a deeper limit. No other lineage received a finer tile: A1 roots 18 and 49 and every A3 lineage (A3 root 102 and A1 root
+  18 received N-I's identity replays only). *[Corrected 2026-12-10 on Codex's landed review, finding 9.]*
 - **A length law.** Root 42's eligibility rests on a later-start edge with a change of limiting family; the controls show that the
   descriptive X rises across refinement even where refinement succeeds (A1, A3). The projection rule happened to select a lineage that
   resolves; one case does not validate the rule.
+- **Stage A's full feature inventory.** The stage A record holds terminal r and c, the R trajectories, X, M, q, both limiters, the signed
+  fixed-component trajectories and the projections. It does not hold the registered per-evaluation head and capture series, the relaxation
+  factors, the switching inventory, the drywell mask complements, the state inventory, systematic family-change marks, the controls'
+  host censuses, or the refinement work apart (§11-9). No reading or score depends on them. *[Corrected 2026-12-10 on Codex's landed review, finding 5.]*
 - **A3's cause.** The capture residual stays above tolerance at every depth while the heads converge, with the drywell full; this package
   describes that and does not replay it (no supported projection). Whether a capture-side change (the M47 target, the clipping, the
   carry) or a further depth would resolve it is untested.
@@ -176,4 +186,49 @@ boundary, and the counts. **Both pass every object. N-I: pass.**
 
 Codex's landed review, its integration, then Arik's call. The open lines: (1) A3's capture-limited late flags at the full drywell (a
 capture-side diagnostic, not refinement); (2) a registered deeper refinement limit for A1, tested on a full A1 run with A0's identity;
-(3) the descriptive scaling is not a usable discriminator in A1 and A3 -- a later package should not select replays by it.
+(3) the descriptive X ratios did not discriminate resolved from flagged lineages in these controls; a later package that selects replays
+should state the selection rule's evidence apart from them. *[Corrected 2026-12-10 on Codex's landed review, finding 8.]*
+
+## 11. Codex's landed review, integrated (2026-12-10)
+
+**The review:** `validation/sanity/W4b-3c_landed_critical_review__2026-12-10.md` (untracked; sha256 da31d6e7fc8972db...; read again from
+disk at integration). **Verdict:** "Accept with corrections — the landed numerical readings, replay outcomes and P1–P5 scores reproduce, but
+several registered gate checks, feature reports and claims remain incomplete." Codex verified the binding (210,380 sealed files, 79
+source files, the executable, seven libraries, the configuration, 3,890 traced inputs), reconstructed stage A independently (35 lineages,
+904 evaluations, zero differences), reproduced the eligibility (σ 0.4036709028 and 0.3839271395 for A1 root 42), the controls' medians,
+the census (A1 670, A2 2,910, A3 1,379 launches), gate I for the three B0 replays (evaluations 22, 27, 29; launches 44, 60, 58;
+boundaries 4, 5, 5; the exported M49 books equal), the T4 split (2,368 units → 16 × 148) and reading, P1–P5 and the allowance (410.8 s).
+
+**The findings and what I did:**
+
+1. **[P1] G-A does not enforce the registered completeness and consistency rules** (required A-1 fields, flag/R consistency, a hole in a
+   cut lineage before its stop; P1's scorer counts "not read" as a miss). Demonstrated on in-memory probes; the archived populations pass
+   Codex's independent checks. Carried forward (j).
+2. **[P1] Gate I can pass missing series and omits the exported M49 book; `end_equal` drops the replay's `refine_meta`.** The actual
+   comparisons skip only the registered initialization rows, and the M49 books are equal in all three B0 runs. Carried forward (k).
+3. **[P1] The repaired launch contract still accepts thin evidence** (a "failed" launch without KINSOL evidence or table; a "completed" one
+   whose table holds only the initialization dump). The actual exceptions are sound (A1 B0: two matching early dumps; four failed launches
+   with no endpoint and last KINSOL return 3). Carried forward (l).
+4. **[P1] A deadline could erase a demonstrated tile failure from P5.** No landed launch timed out; P5's hit stands. Carried forward (m).
+5. **[P2] Stage A omits registered diagnostic output.** Corrected in place (§9: what the record holds and does not). No reading or score
+   depends on the omitted items. An archive-derived supplement is an option for Arik's call (§10).
+6. **[P2] Carry-forward (d) and (e) weaker than advertised** (the A0 projection's population checks; child ids against parent ids). W4b-3b
+   maintenance, not used by this package's readings. Carried forward (n).
+7. **[P2] Gate-output inventories are not sealed on reuse.** Stage B reused N-I's B0 by its record's digest only. Carried forward (o).
+8. **[P2] The controls' interpretation overstated.** Verified (A3 6 of 12 paths rise; A1 9 of 9, 6 through a discarded depth-1 attempt;
+   A2 4 of 44). Corrected in place (§0, §4.3, §10).
+9. **[P2] "Not replayed" was false.** A3 root 102 and A1 root 18 received identity replays. Corrected in place (§0, §9).
+10. **[P2] The pre-B dry check is unauditable.** Relabelled in place as an additional engineering diagnostic, not validation evidence (§2).
+11. **[P3] A1 root 18's head ratios.** Corrected in place (§4.2).
+
+**The readings do not change.** A3's late flags capture-limited and not scaling; A1's head-limited; A1 root 42 resolved at d* = 4; P1, P2,
+P5 hit, P3, P4 miss.
+
+**The carry-forward list (tests first, before any reuse of this driver or these gates):** (j) G-A validates the A-1 fields, the flag/R
+consistency and a cut lineage's trailing remainder only, and "not read" stays unscored; (k) gate I requires the full registered field set on
+both sides, compares the exported M49 books and rejects unexpected replay refinement metadata; (l) each launch outcome validated against
+its stop time, dump marker and failure evidence before the two sides are compared; (m) an interrupted tile's committed leaves recovered
+from its stream, a demonstrated flag before censoring; (n) the A0 projection's population checks and child-id validation; (o) gate records
+and replay-output inventories sealed and verified on reuse.
+
+**The integration is complete (2026-12-10).** Next: Arik's call (§10).
