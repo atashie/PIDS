@@ -400,14 +400,15 @@ def _deck3(path, kv):
     path.write_text(f"{len(kv)}\n" + "".join(f"{len(k_)}\n{k_}\n{len(v_)}\n{v_}\n" for k_, v_ in kv.items()))
 
 
-def _launch3(d, name, ic, completed=True, press=True):
+def _launch3(d, name, ic, completed=True, press=True, short=False, kinsol=1):
     d.mkdir(parents=True, exist_ok=True)
     _deck3(d / f"{name}.pfidb", {"Geom.domain.ICPressure.FileName": ic, "Solver.Nonlinear.ResidualTol": "1e-09", "TimingInfo.StopTime": "0.001"})
     (d / f"{name}.out.txt").write_text("Node 0: x\n" + ("Problem solved\n" if completed else ""))
     (d / f"{name}.out.log").write_text("Sequence #       Time         \\Delta t         Dumpfile #   Recompute?\n"
                                        "  000000     0.000000e+00   0.000000e+00 i       000000          n\n"
-                                       "  000001     1.000000e-03   1.000000e-03 p       000001          y\n")
-    (d / f"{name}.out.kinsol.log").write_text("KINSol return value 1\n")
+                                       + ("  000001     5.000000e-04   5.000000e-04 p                       y\n" if short else
+                                          "  000001     1.000000e-03   1.000000e-03 p       000001          y\n"))
+    (d / f"{name}.out.kinsol.log").write_text(f"KINSol return value {kinsol}\n")
     if press:
         (d / f"{name}.out.press.00001.pfb").write_bytes(b"P")
     if not (d / ic).exists():
@@ -597,9 +598,9 @@ def test_T19b_the_natives_follow_the_work_log_outcomes(tmp_path):
     """§12-4 with §14-1: each launch's contract by its archived outcome, and the replay's outcome equal to the archive's."""
     m = _c()
     a, r = tmp_path / "arch", tmp_path / "rep"
-    _launch3(a, "c0005r16p0a0", "c0004p1a0.out.press.00001.pfb", completed=True, press=False)   # failed, though it says 'Problem solved'
+    _launch3(a, "c0005r16p0a0", "c0004p1a0.out.press.00001.pfb", completed=True, press=False, short=True, kinsol=3)   # failed, 'Problem solved'
     _launch3(a, "c0005r16p0a1", "c0004p1a0.out.press.00001.pfb")
-    _launch3(r, "c0005p0a0", "c0004p1a0.out.press.00001.pfb", completed=True, press=False)
+    _launch3(r, "c0005p0a0", "c0004p1a0.out.press.00001.pfb", completed=True, press=False, short=True, kinsol=3)
     _launch3(r, "c0005p0a1", "c0004p1a0.out.press.00001.pfb")
     owned = ["c0005r16p0a0", "c0005r16p0a1"]
     old = {"c0005r16p0a0": "failed", "c0005r16p0a1": "completed"}

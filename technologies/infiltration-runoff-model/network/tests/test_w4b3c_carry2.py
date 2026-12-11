@@ -225,7 +225,7 @@ def test_e3_the_contract_follows_the_work_log_outcome(tmp_path):
     b = _bb()
     g, o = tmp_path / "g", tmp_path / "o"
     for d_, nm in ((g, "c0018r8p0a0"), (o, "c0018p0a0")):                   # a failed launch that still says 'Problem solved', no endpoint
-        _launch(d_, nm, completed=True, press=False)
+        _launch(d_, nm, completed=True, press=False, dump_row=False, last_kinsol=3)   # W4b-3d (l): its table short of the stop, KINSOL failing
     eq = lambda outcome=None: b.launch_equal(b.launch_evidence(str(g), "c0018r8p0a0"), b.launch_evidence(str(o), "c0018p0a0"),   # noqa: E731
                                              outcome=outcome)
     assert eq("failed") == [] and eq(None) == []                             # failed: no endpoint required; no outcome: no 'solved' rule
@@ -233,7 +233,7 @@ def test_e3_the_contract_follows_the_work_log_outcome(tmp_path):
     for d_, nm in ((g, "c0018r8p0a0"), (o, "c0018p0a0")):
         _launch(d_, nm, completed=True, press=True)
     assert eq("failed") != [] and eq("caught_abort") != []                   # failed / aborted: an endpoint must not be there
-    assert eq("completed") == [] and eq("early_dump") == []
+    assert eq("completed") == [] and eq("early_dump") != []                  # W4b-3d (l): no dump before the stop, so not an early dump
     _launch(g, "c0018r8p0a0", table=False)
     _launch(o, "c0018p0a0", table=False)
     assert eq(None) != []                                                    # an endpoint without its step table, outcome or not
