@@ -342,3 +342,44 @@ recipe) are sealed; its output is sealed, and B verifies both.
 The wet and U switches are both reported, never merged. Native work is reported per discarded attempt where the launch join owns it;
 M40's refinement work only at its committed-chunk aggregate (the source records no per-attempt M40 counters), never split among
 ancestors. The matrix's (n) row: identifier validation is needed here; the A0 projection's maintenance is separate.
+
+## 13. Build readings (2026-12-11, before the dry check and B)
+
+The build ran on Arik's "Build now" (2026-12-11), tests first, except where stated.
+
+- **The carry-forward (j)–(o):** tests `6a7da95`; W4b-3c fixture corrections forced by the stricter contracts `9660217` (T14's series
+  fixture holds every registered series; `_launch3`'s decks carry their stop time) and `e29113b` (e3's and T19b's failed launches carry
+  their failure evidence); code `97f8fc2`. A read-only check: the stricter gate I and G-A pass on W4b-3c attempt 2's three B0 replays.
+- **M52** (`coupler.py`): tests `5039a40` and `d003c03`, code `d9d1e40`. **One test correction after the code:** M52-2b's precondition
+  required every segment's target to be positive at a debt of −0.002 m³; two segments capture nothing (R = 0). The precondition now
+  covers the capturing segments only; the relaxed-recurrence assertions before it passed. **The clipping test needed a resumed debt:** the
+  legacy RC chain has no clipped evaluation (29 evaluations, none with R + c < 0), so M52-2b resumes its chunk 1 with a debt on every
+  segment. The M47-family suites pass with M52 (417 tests).
+- **This driver** (`parflow/cases/w4b3d.py`): tests `9500eb7`, code `fa3d192`. **One test correction after the code:** D1e's tie was not a
+  tie in floating point (0.010001 − 0.01 ≠ 0.020001 − 0.02); it now uses exact binary gaps. Two draft-test defects were corrected before
+  the tests were committed (a base gap whose terminal value fell under 1e-7 m³; a family test whose head value did not dominate).
+- **An aborted arm cannot be valid.** `run_coupled` writes `coupled.npz` only when the run returns, so an aborted BR or BM has no host
+  rows and fails its identity check (§12-4 requires the rows from both inventories). Such an arm is a diagnostic and never scores: P3's
+  "a valid BM aborted" miss clause and P4's "aborted" hit clause cannot be met by an aborted arm. A censored arm whose commit is recovered
+  from its stream has the same limit. The contract is unchanged; this states what it can show.
+- **The predictor's cap** (§11-2, reported apart where rebuilt) is not rebuilt in this build; stage A's record says so. The labels do not
+  use it.
+- **C1's recipe** (A3's committed unrefined depth-0 attempts starting in [0.29, 0.3148] d) reproduces the frozen ids; the driver checks the
+  recipe against the frozen F, C1 and C2 counts and reads nothing when they differ.
+- **Build checks on the archive, no value printed:** `read_archive` (stage A's computation) runs on the archive and serializes. I printed
+  only its key names and its structural gates: the populations reproduce the frozen ids; the streams' segment order is the
+  constructions'; G-A passes on all 8 A3 groups (3 lineages, 5 C1 attempts) and all 20 A2 lineages; the launch joins own every launch.
+  No label, ratio, cap pair or prediction was printed or read. On W4b-3c attempt 2's `B0_A3_102`, the first-evaluation identity and the
+  host evidence of its first eight evaluations pass against themselves (2 launches and 1 row each, from the booked and rejected
+  inventories).
+- **The archive's structure on the test suite (no registered reading):** the frozen populations, the quarter table (each quarter the
+  lineage's first committed flagged attempt, at the root's start, restore offset 16, its end checkpoint present), the segment order, the
+  M49 coverage of the sump cells, the dry view's shape (8 evaluations, 1 commit, 16 owned launches, checkpoints `c0001`, `c0002`).
+- **My exposure while building** (in addition to §11-0): while I inspected the `m49_pieces` structure I printed the first M49 entry of
+  W4b-3c attempt 2's `B0_A3_102` (quarter 104's retained evaluation): the first seven cells' `cap_m_d` 2.99–5.42 m/d, piece 0's d
+  0.000371 d, the first four cells' `W_start_m` 0.0024–0.0055 m. I did not identify the gap segment's cells or compute any label. P2's
+  reading uses the terminal evaluation of each flagged quarter in the source archive; quarter 104's terminal evaluation is the one
+  printed, since the replay reproduced it.
+- **Static audits** of `w4b3d.py`: every attribute it uses on the imported modules exists; ruff finds no undefined name.
+- **The order from here:** the dry check (stage D) writes into `~/parflow-runs/w4b3d/`; its sealed inputs include this driver, so a later
+  driver change requires a fresh archive. Then B, stage A, its note, stage B, R.
