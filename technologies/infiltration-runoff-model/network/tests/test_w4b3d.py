@@ -116,7 +116,7 @@ def test_D1d_the_fixed_component_is_guarded_apart_and_never_suppresses_the_label
 
 def test_D1e_a_tie_selects_the_lowest_index():
     m = _m()
-    seq = [([0.01 + 1e-6, 0.02 + 1e-6], [0.01, 0.02])] * 4
+    seq = [([1.5, 2.5], [1.0, 2.0])] * 4                                     # exact binary gaps of 0.5 on both segments
     assert m.gap_reading(_att(seq))["fixed_seg"] == 0
 
 
