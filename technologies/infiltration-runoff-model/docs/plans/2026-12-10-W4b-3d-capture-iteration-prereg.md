@@ -14,7 +14,7 @@ one chunk per A3 lineage only to test the two controls that the reading names. I
   at the first evaluation, the target max(R + c, 0), the capture residual max over segments of |A − target|, the unrelaxed update.
 - W4b-2g (M49, the two-piece refresh drain) and W4b-3b (G3 = G2r + M50 + M51; attempt 3's archive `~/parflow-runs/w4b3b_a3/`).
 
-**Status:** DRAFT FOR REVIEW when committed. The order: this registration, a Codex prereg review, the amendments, Arik's call, the build
+**Status:** DRAFT FOR REVIEW when committed (`c2c1f33`). **Amended 2026-12-10** on Codex's prereg review (§11; "Amend before building"); where §11 and the text above differ, §11 governs. The order: this registration, a Codex prereg review, the amendments, Arik's call, the build
 (tests first), B, stage A (archive), stage B (one-chunk replays), the readings, the record, Codex's landed review, Arik's call.
 
 ## 0. What I know before this registration
@@ -132,3 +132,116 @@ A1 (its flags are head-limited), V8 and V4, any change of default, a deeper refi
 ## 10. Deviations
 
 None.
+
+## 11. Amendments before the build (Codex's prereg review, 2026-12-10)
+
+The review: `validation/sanity/W4b-3d_prereg_critical_review__2026-12-10.md` (untracked; sha256 8c4195deea770639...; "Amend before building";
+3 P1, 6 P2). Where this section and §0–§10 differ, this section governs. The review computed no registered reading.
+
+### 11-0 What I knew, stated in full (finding 9)
+
+This is a new analysis of an archive W4b-3c already examined. Besides §0: W4b-3c's stage A record (`W4b3c_A.json`) holds, for every
+attempt, the terminal-selected capture component, its signed capture trajectory, the fixed head trajectory and the R trajectory. I read
+from it, for the seven A3 flagged quarters, **q (the median of the last three ratios R_{i+1} / R_i) 0.43, 0.70, 0.45, 0.92, 0.58, 0.75,
+0.59 and 0–1 increases among those ratios**; R is dominated by the capture there. I did not read the capture trajectories, the
+per-segment A, R or targets, or any M49 piece. W4b-3c's attempt-2 identity replay of root 102 includes its first quarter (104). The lineage
+selection and C1's window come from W4b-3c's outcomes. The predictions below are written with this knowledge.
+
+### 11-1 The gap ratios, not a capture-map derivative (finding 1)
+
+With T_i = max(R_i + c, 0) and e_i = A_i − T_i, M47's update A_{i+1} = T_i gives e_{i+1} / e_i = (T_{i+1} − T_i) / (A_{i+1} − A_i): the
+**observed signed gap ratio** of the coupled iteration (the heads, the network and the host move too). It replaces g and G. Per attempt:
+E_i = max over segments of |A_i − T_i|; the gap segment's signed ratios and E's ratios over **exactly the three transitions among the last
+four evaluations** (fewer than four evaluations, or any |A_{i+1} − A_i| ≤ 1e-12 m³ on the gap segment, or a non-finite input → "not read");
+their absolute values, the maximum, and the cumulative change E_last / E_{last−3}; the clipping activity (T = 0) and the gap segment's
+changes. **The labels**, in this order: "capture-converged" (the terminal E ≤ 1e-7 m³); "uniform observed decrease" (all three |E ratios| <
+1); "mixed or nondecreasing" (otherwise); "not read". No threshold claims convergence within a budget, and no reading is a causal stability
+claim. For a scalar λ, ω-relaxation gives 1 − ω + ωλ: at ω = 0.5 it contracts for −3 < λ < 1 and is slower than λ for 0 < λ < 1.
+
+### 11-2 The cap test, per cell and piece (finding 2)
+
+On the terminal evaluation, for each sump cell of the gap segment and each M49 piece (from the evaluation's `m49` block: the cell, the
+evaluated `cap_m_d`, the piece's starting pond, request, drain and capture): the piece is **"cap-active"** if its pond rate W / d exceeds the
+evaluated cap by more than 1e-12 m/d, **"pond-active"** if W / d is at most the cap, "zero request" if W = 0; the capture against the
+scaled requested volume is reported apart ("full acceptance" within 1e-12 m³, or "partial"). **The quarter's label:** "cap-active" if every
+piece with a nonzero request is cap-active; "pond-active" if every such piece is pond-active; "mixed" otherwise; "unavailable" if the M49
+data are missing. The drywell has no sump cells; its fullness can act on the channels only through the network. The chunk-start
+predictor's cap is reported apart where it can be rebuilt from the construction and the attempt's start checkpoint; the labels do not use
+it. A label is an association, not the causal dependence of capture on delivery.
+
+### 11-3 The predictions, re-based and frozen (finding 3)
+
+| | prediction | basis | hit | miss | unscored |
+|---|---|---|---|---|---|
+| P1 | at least 5 of the 7 A3 flagged quarters read "uniform observed decrease" | §11-0's q and increases | 5 or more read so | 3 or more read otherwise | otherwise |
+| P2 | at least 5 of the 7 flagged quarters are "cap-active" | the channels near the network's capacity | 5 or more | 3 or more "pond-active" or "mixed" | otherwise |
+| P3 | BM succeeds on all three lineages | a decreasing gap reaches the tolerance with more evaluations | all three | any BM flagged or aborted | otherwise |
+| P4 | BR does not succeed on any lineage | for 0 < λ < 1, ω = 0.5 slows the decrease | none succeeds, all three read | any BR succeeds | otherwise |
+
+Each prediction is scored apart; a demonstrated counterexample is a miss before any "unscored"; "not read" and "unavailable" are never
+counterexamples.
+
+### 11-4 The arms' statuses and the lineage reading (finding 3)
+
+Each arm (B0, BR, BM) ends with one status: **"success"** (exactly one commit, at the prescribed endpoint, unflagged, R ≤ 1); **"flagged"**
+(one commit at the endpoint, flagged); **"aborted"** (an evidenced model failure, W4b-3's `classify_failure` as corrected); **"censored"**
+(a deadline or the allowance; a commit already in the stream is recovered first, (m)); **"crash"** (any other exception: the stage stops for
+Arik's call). Expected model aborts are readings, not failures. **The lineage reading:** "budget" (BM success, BR flagged or aborted),
+"relaxation" (BR success, BM flagged or aborted), "either" (both success), "neither" (both flagged or aborted), "partial" (a censored arm
+and no reading above). B0 that fails the quarter gate makes the lineage "unread"; BR and BM still run (§11-7).
+
+### 11-5 M52, its executable contract (finding 4)
+
+`feedback["capture_relax"] = ω`, finite, 0 < ω ≤ 1. **Absent or ω = 1 executes the existing assignment A = T exactly** (a separate branch,
+not A + 1·(T − A)). Otherwise: the first delivery stays max(P + c, 0); later evaluations deliver A_{i+1} = A_i + ω (T_i − A_i) with T_i the
+clipped target; convergence uses the unrelaxed mismatch max |A_i − T_i| ≤ 1e-7 m³ (M47's books); the heads' Aitken update is unchanged; the
+committed delivery is the committed evaluation's A, and the carry stays c + R − A (signed, no clipping), with the debt reported apart;
+rollback and refinement transactions as M47 (each child recomputes its predictor for its own start and length; a discarded parent does not
+advance the carry); M47's refusal of ordinary halving and `hold_rate` stays; M49 unchanged (its coarse cap frozen across pieces, the
+ponds refreshed, the checked piece captures aggregated). **Mock tests** (tests first): ω absent and ω = 1 bit for bit with M47 on the pad
+and RC chains (every committed series, record and chunk-start state); clipping; the signed carry; a refinement rollback; a piece failure;
+a restart from a checkpoint.
+
+### 11-6 The quarter gate and BM (finding 5)
+
+**The frozen table:** root 102: quarter 104, start `c0097.npz`, end `c0098.npz`; root 108: 110, `c0101.npz`, `c0102.npz`; root 114: 116,
+`c0105.npz`, `c0106.npz`; restore offset 16. **The quarter gate** (gate I as corrected by (k), (l), for one chunk): the end checkpoint's two
+pending queue entries are validated against the lineage's remaining tiling (the first child's second quarter, then the root's second child)
+before the source's refinement metadata are excluded; the replay must carry none; exactly two boundaries, one committed chunk, its
+evaluations, books, rows, pieces and owned native launches are compared, with the ordinal and name maps and the `n_near` increment.
+**BM** runs from the same projected start and one-quarter schedule; its configuration differs only in `max_iter` (8 → 32), asserted; its
+first eight evaluations must equal B0's on every physical output and book (their continuation and retention metadata differ at the eighth).
+**BR**'s first evaluation must equal B0's (the same delivery). **A dry check of the quarter gate**, registered here: an archive-only
+comparison of W4b-3c attempt 2's existing `B0_A3_102` replay (its first committed chunk is quarter 104) against the source, before B; no
+native run.
+
+### 11-7 The populations, the replays unconditional, the binding (findings 6, 8)
+
+- **Populations, frozen now by attempt id:** F = the 14 distinct attempts on A3's seven flagged paths; C1 = attempts 99, 100, 101, 107, 113
+  (the inclusive window rule); C2 = A2's 20 refined roots and their 68 observed attempts. Each attempt is counted once; the paths are kept
+  apart. No outcome filters them; the drywell's fill and convergence are reported, not used to select.
+- **G-A** (as corrected by (j)) also validates the segment order (the construction's sids), the 21-segment dimensions, the M49 cell and
+  piece coverage and every field the features read; stream updates are applied before the relaxation factors are read.
+- **The replays are unconditional:** B0, BR and BM run on all three A3 lineages, whatever stage A reads (§1's "only where the reading
+  names" is withdrawn). The order: lineages by root (102, 108, 114); per lineage B0, BR, BM.
+- **The binding:** the final registration, the population recipe, the readers and scorers (the source closure), W4b-3b's sealed archive,
+  the quarter checkpoints, the constructions, the executable and configuration, and the staged inputs; stage A's record and every gate
+  output sealed and verified on consumption (o). **The allowance** (1 h for stage B): each launch's deadline the smaller of 30 min and the
+  allowance left, enforced on the process group; failed, killed and repeated launches charged; exhaustion makes the remaining arms
+  "censored (allowance)". No unregistered tuning and no native dry check.
+
+### 11-8 The carry-forward, and the A3 supplement (finding 7)
+
+| item | used here for | |
+|---|---|---|
+| (j) | stage A's validation; "not read" never a counterexample | needed |
+| (k), (l) | the quarter gate; the launch outcomes validated | needed |
+| (m) | a committed quarter recovered from an interrupted stream | needed |
+| (n) | identifier validation (the A0 projection part is maintenance) | maintenance |
+| (o) | sealed stage A and gate outputs, verified on use | needed |
+
+**A-6 becomes the "A3 supplement"** (A1 stays out of scope): per evaluation of F, the state inventory (V and V_max per segment, the
+ponds at the gap segment's cells, `full_seg`, `network_full`, the drywell's fill), the fixed-component head and capture trajectories, the
+switching inventory (the lumped contact and `contact_dry`, `wet_frac` or U crossing 0, the drywell's head mask and its complement, the
+water-limited branch), the family and component changes; the host censuses of C1 and C2; the discarded attempts' work (their launches
+and M40's refine columns). W4b-3c's records are kept as they are.
