@@ -14,7 +14,7 @@ one chunk per A3 lineage only to test the two controls that the reading names. I
   at the first evaluation, the target max(R + c, 0), the capture residual max over segments of |A − target|, the unrelaxed update.
 - W4b-2g (M49, the two-piece refresh drain) and W4b-3b (G3 = G2r + M50 + M51; attempt 3's archive `~/parflow-runs/w4b3b_a3/`).
 
-**Status:** DRAFT FOR REVIEW when committed (`c2c1f33`). **Amended 2026-12-10** on Codex's prereg review (§11; "Amend before building"); where §11 and the text above differ, §11 governs. The order: this registration, a Codex prereg review, the amendments, Arik's call, the build
+**Status:** DRAFT FOR REVIEW when committed (`c2c1f33`). **Amended 2026-12-10** on Codex's prereg review (§11; "Amend before building"); where §11 and the text above differ, §11 governs. **Amended again 2026-12-11** on Codex's second prereg review (§12; "Amend again before building"); §12 governs over §11 and the text above. The order: this registration, a Codex prereg review, the amendments, Arik's call, the build
 (tests first), B, stage A (archive), stage B (one-chunk replays), the readings, the record, Codex's landed review, Arik's call.
 
 ## 0. What I know before this registration
@@ -245,3 +245,100 @@ ponds at the gap segment's cells, `full_seg`, `network_full`, the drywell's fill
 switching inventory (the lumped contact and `contact_dry`, `wet_frac` or U crossing 0, the drywell's head mask and its complement, the
 water-limited branch), the family and component changes; the host censuses of C1 and C2; the discarded attempts' work (their launches
 and M40's refine columns). W4b-3c's records are kept as they are.
+
+## 12. Amendments before the build (Codex's second prereg review, 2026-12-11)
+
+The review: `validation/sanity/W4b-3d_prereg_critical_review2__2026-12-10.md` (untracked; sha256 787a34e2ea266455...; "Amend again before
+building"; 3 P1, 3 P2; of the first review's 9 findings, 1 resolved and 8 partly). Where this section and §11 or the text above differ, this
+section governs. The review computed no registered reading.
+
+### 12-0 What the predictions can show
+
+P1 is a secondary archive check informed by §11-0's summaries of the same tails; it is not independent predictive confirmation. P2 tests
+the newly defined piece activity. P3 and P4 are falsifiable intervention forecasts; their scalar-λ reasoning is a heuristic (positive E
+ratios do not establish a positive eigenvalue of the coupled iteration, a convergence within 32 evaluations, or a slower relaxed iteration).
+
+### 12-1 The cap test's decision table (finding 1)
+
+Over the **cell–piece pairs** of the gap segment's sump cells on the terminal evaluation, from `m49`: the cell, `cap_m_d` (cap), `scale`,
+and per piece `d`, `W_start_m` (W), `request_m_d`, `drain_m_d`, `capture_m3`; the cell area from the bound construction.
+
+| pair | condition (in this order) |
+|---|---|
+| invalid | a field missing or non-finite, or d ≤ 0 |
+| no demand | W ≤ 0 |
+| cap-blocked | W > 0 and cap ≤ 0 |
+| cap-active | W / d > cap · (1 + 1e-12) |
+| pond-active | W / d < cap · (1 − 1e-12) |
+| tie | otherwise (within the band) |
+
+**Acceptance** per pair with W > 0: the comparator is `drain_m_d × d × area`; "no scaled demand" if it is 0 (a zero policy scale shows
+here); "full acceptance" if |capture − comparator| ≤ 1e-12 m³ + 1e-9 · comparator; "shortfall" or "excess" beyond that band. Reported, not
+used by the label. **The quarter's label:** "unavailable" if any pair is invalid or the segment has no sump cells; "no demand" if no pair
+has W > 0; "cap-active" if every pair with W > 0 is cap-active or cap-blocked; "pond-active" if every such pair is pond-active; "mixed"
+otherwise (ties included). **P2:** hit when 5 or more quarters read "cap-active"; miss when 3 or more read "pond-active", "mixed" or "no
+demand"; otherwise unscored ("unavailable" is never a counterexample).
+
+### 12-2 The gap label's precedence (finding 2)
+
+After G-A: (1) a valid terminal E ≤ 1e-7 m³ reads **"capture-converged"**, whatever the number of evaluations; (2) otherwise, with at
+least four evaluations and E_{last−3}, E_{last−2}, E_{last−1} finite and positive and the three ratios finite: **"uniform observed
+decrease"** if all three E ratios are below 1, **"mixed or nondecreasing"** otherwise; (3) otherwise **"not read"**. The fixed
+terminal-selected component's signed ratios are guarded apart (|A_{i+1} − A_i| > 1e-12 m³ on that segment, finite values) and marked
+"unavailable" where the guard fails; they never suppress the E label. Both the fixed component and the per-evaluation maximiser of E are
+reported.
+
+### 12-3 Validity before scoring; the statuses completed (finding 3)
+
+Each arm records its **execution outcome** and, apart, its **evidence validity**. Outcomes: "success" (exactly one commit, its end within
+1e-9 d of the prescribed endpoint, unflagged, and R_combined = max(r, E / 1e-7 m³) ≤ 1 on its retained evaluation); "flagged" (one commit at
+the endpoint, flagged, R_combined > 1); "aborted" (an evidenced model failure; a commit or decisive abort evidence in the stream is
+recovered first); "censored" (a deadline or the allowance); "unrun (stage stopped)"; "invalid completion" (a normal return with a wrong
+commit count or endpoint, or inconsistent flag and R_combined: a validation crash, the stage stops for Arik's call); "crash". Validity: B0
+passes the quarter gate; BM passes its prefix identity with B0 (§12-4); BR passes its first-evaluation identity with B0. **An arm counts for
+P3 or P4 only when B0 and its own identity check passed**; otherwise it is kept as a diagnostic and is never a counterexample. **P3:** hit
+when all three BM arms are valid successes; miss on any valid BM "flagged" or "aborted"; otherwise unscored. **P4:** miss on any valid BR
+success; hit when all three BR arms are valid and none succeeds; otherwise unscored. A valid demonstrated counterexample defeats censoring
+elsewhere.
+
+### 12-4 BM's prefix schema; BR's first evaluation; M52's tests (finding 4)
+
+**BM against B0, evaluations 1–8:** the incoming head relaxation (`omega_in`), every evaluated input and output state, the M47 and M49
+blocks, and each evaluation's own host evidence (its rows taken from both the host's booked and rejected inventories, owned by the
+evaluation through §11-8's join) are equal; the outgoing weight (`omega_out`) is equal through evaluation 7; at evaluation 8, B0's record
+has `omega_out` null and is retained (the limit), and BM's has a finite `omega_out` and is not retained -- validated as the expected
+difference. **BR against B0, evaluation 1:** every evaluated state, both blocks, the host evidence and the outgoing head update are equal
+(M52 changes the delivery only from evaluation 2); later head trajectories may differ ("unchanged Aitken" means the algorithm).
+**M52's mock tests** compare against the pinned legacy implementation (ω absent) on discarded as well as committed evaluations, name the
+provenance-only exemptions (the log header), and exercise the relaxation, the rollback, a piece failure and a restart at ω = 0.5 as well
+as the legacy branches.
+
+### 12-5 The dry check's view and binding (finding 5)
+
+The registered dry check reads a **first-quarter view** of W4b-3c attempt 2's `B0_A3_102`: replay chunk 0 (8 evaluations), checkpoints
+`c0001` and `c0002`, the series and books aligned to that chunk, and its 16 owned launches. It first validates the containing replay
+(W4b-3c's gate I record for it passed) and the ownership of the 16 launches, then excludes the later suffix. The quarter-end queue is
+validated by the recursive base-unit split. Fresh B0 runs keep the exact-one-quarter requirement. **Before the dry check**, its inputs
+(W4b-3c attempt 2's records and the `B0_A3_102` replay inventory, the parent registrations, records and reviews it reads, and the view's
+recipe) are sealed; its output is sealed, and B verifies both.
+
+### 12-6 The A3 supplement's sources (finding 6)
+
+| quantity | source | time | unit | unavailable when |
+|---|---|---|---|---|
+| segment volume | `wl.books.V_end` | evaluation end | m³ | missing |
+| segment V_max | the bound construction (`net.V_max()`) | fixed | m³ | — |
+| fill | V_end / V_max | evaluation end | 1 | either missing |
+| ponds | `m49` pieces' `W_start_m` per cell | piece start (no end ponds) | m | no M49 block |
+| fullness | `full_seg`, `network_full` | evaluation output | flag | missing |
+| contact switch | `contact`, `contact_dry` between consecutive evaluations | input / trial | label | missing |
+| wet switch | `wet_frac` changing between 0 and > 0 | evaluation | 1 | missing |
+| U switch | `u_sum` changing sign | evaluation | m³ | missing |
+| drywell masks | `wl.slices[20].head` and its complement over the full slice dimension | evaluation | flags | missing |
+| branch | `wl.branch` | evaluation | label | missing |
+| head trajectory | `resid_raw_m` at the terminal head limiter's `names` index | evaluation | m | not in `names` |
+| capture trajectory | the terminal gap segment's `delivered_m3 − target_m3` | evaluation | m³ | missing |
+
+The wet and U switches are both reported, never merged. Native work is reported per discarded attempt where the launch join owns it;
+M40's refinement work only at its committed-chunk aggregate (the source records no per-attempt M40 counters), never split among
+ancestors. The matrix's (n) row: identifier validation is needed here; the A0 projection's maintenance is separate.
