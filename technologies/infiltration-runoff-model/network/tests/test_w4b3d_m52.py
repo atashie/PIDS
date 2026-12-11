@@ -10,6 +10,7 @@ import pytest
 from test_w4b2g_coupler import r_c, DT                                     # noqa: E402,F401
 from test_w4b3b_coupler import FB, FBR, _window                            # noqa: E402
 from test_w4b3c_carry import _g3c, _rc, _same, HOST_SCI                    # noqa: E402
+from test_w4b_extensions import _ladder                                    # noqa: E402
 
 SER = ("times", "V_seg", "seg_carry", "seg_delivered", "seg_capture", "exchange_rate", "fb_flag", "fb_resid", "fb_iters", "outlet_vol",
        "network_inflow", "pond_sump")
@@ -32,6 +33,7 @@ def test_M52_1_absent_and_one_are_M47_bit_for_bit_on_the_pad_and_RC_chains(r_c):
     d0, x, cka, _i = _rc(r_c, dict(on_limit="flag"))
     d1, y, ckb, _j = _rc(r_c, dict(on_limit="flag", capture_relax=1.0))
     assert _series_equal(x, y) == [] and _js(d0.fb_iterates) == _js(d1.fb_iterates)
+    assert sorted(cka) == sorted(ckb) and all(_same(cka[k_], ckb[k_]) for k_ in cka)
 
 
 # ==== M52-2, M52-3: the relaxed delivery from the second evaluation; the unrelaxed mismatch decides ===========================================
@@ -66,6 +68,57 @@ def test_M52_3_the_carry_is_M47s_signed_recurrence(r_c):
     car, cap, dl = (np.asarray(getattr(y, f), float) for f in ("seg_carry", "seg_capture", "seg_delivered"))
     for k_ in range(1, car.shape[0]):
         assert np.array_equal(car[k_], car[k_ - 1] + cap[k_] - dl[k_])
+
+
+def _rc_from(r_c, fb_change, start, t_end):
+    """W4b-3c's RC chain (`_rc`), resumed from a chunk-start checkpoint with a fresh host."""
+    _ladder()
+    import w4b3 as b3
+    from test_w4b2g_coupler import PolicyPieced
+    sp = b3.case_spec("rc_loam_dry")
+    host = PolicyPieced(sp["cfg"], 3.0, r_c=r_c, kernel_cols=(5, 6, 7), ring_cols=(4, 8), q_on=(lambda t: 3.0 if t < 2 / 48 - 1e-12 else 0.0),
+                        m=2, p_end=-1.0)
+    kw = b3.coupler_kw(b3.g2r_kw("rc_loam_dry", "L1"))
+    kw.update(elevation=False, submodel_dt_frac=1 / 8)
+    kw["feedback"] = dict(kw["feedback"], **fb_change)
+    saved = b3.w.N_SUB
+    b3.w.N_SUB = 24
+    try:
+        c, net, info, rain, dd = b3.w.coupler_for(sp["cfg"], "rc", sp["S_eff"], host, **kw)
+    finally:
+        b3.w.N_SUB = saved
+    c.dt_h_fn, c.dt_h, c.adaptive_ratio = None, 1 / 48, None
+    return c, c.run(t_end=t_end, rain=lambda t: 0.0, start=start)
+
+
+@pytest.mark.parametrize("debt", [-0.002, -0.004])
+def test_M52_2b_clipping_the_first_delivery_and_the_target_at_half_weight(r_c, debt):
+    """Chunk 1 of the RC chain (plan 1.5625e-3, capture 3.125e-3 m^3 per segment) resumed with a debt on every segment: at -0.002 the
+    first delivery max(P + c, 0) clips to 0 and the relaxed deliveries climb toward the clipped target; at -0.004 the target
+    max(R + c, 0) clips to 0, nothing is delivered, and the carry stays signed (the debt reported apart, not clipped)."""
+    import copy
+    d1, x, cka, _i = _rc(r_c, dict(on_limit="flag"))
+    st = copy.deepcopy(cka[1])
+    st["carry"] = {sid: float(debt) for sid in st["carry"]}
+    c, res = _rc_from(r_c, dict(on_limit="flag", capture_relax=0.5), st, 2 / 48)
+    b_ = _by_attempt(c)
+    assert sorted(b_) == [(0, 0)]                                                                   # the resumed chunk, one attempt
+    ev = b_[(0, 0)]
+    P, R0, A0, T0 = (np.asarray(ev[0]["m47"][f], float) for f in ("plan_m3", "capture_m3", "delivered_m3", "target_m3"))
+    assert np.array_equal(A0, np.maximum(P + debt, 0.0)) and np.all(P + debt < 0)                # the first delivery clipped
+    for e0, e1 in zip(ev[:-1], ev[1:]):
+        m0 = e0["m47"]
+        A_, R_, c_, T_ = (np.asarray(m0[f], float) for f in ("delivered_m3", "capture_m3", "carry_in_m3", "target_m3"))
+        assert np.array_equal(T_, np.maximum(R_ + c_, 0.0))                                      # the clipped target
+        assert np.array_equal(np.asarray(e1["m47"]["delivered_m3"], float), A_ + 0.5 * (T_ - A_))
+    if debt == -0.004:
+        assert np.all(R0 + debt < 0) and np.all(T0 == 0.0) and len(ev) >= 1
+    else:
+        assert np.all(R0 + debt > 0) and len(ev) >= 2 and np.any(np.asarray(ev[1]["m47"]["delivered_m3"], float) > 0)
+    car, cap, dl = (np.asarray(getattr(res, f), float) for f in ("seg_carry", "seg_capture", "seg_delivered"))
+    assert np.array_equal(car[0], np.full(car.shape[1], debt)) and np.array_equal(car[1], car[0] + cap[1] - dl[1])
+    if debt == -0.004:
+        assert np.all(car[1] < 0)                                                                   # signed: the debt stays
 
 
 # ==== M52-4: validation ======================================================================================================================
