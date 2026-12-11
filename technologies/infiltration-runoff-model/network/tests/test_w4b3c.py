@@ -333,9 +333,15 @@ def test_T14_the_alignment_table():
     n, i0 = 2, 3
     old = dict(times=np.arange(7.0), V_seg=np.arange(14.0).reshape(7, 2), seg_carry=np.ones((7, 2)), exchange_rate=np.arange(7.0) * 2,
                fb_flag=np.zeros(7, bool), m40_booked=np.arange(6.0 * 2).reshape(6, 2), m40_proposal=np.zeros((6, 2)))
+    for f in ("seg_delivered", "seg_capture"):                               # W4b-3d (k): every registered series on both sides
+        old[f] = np.arange(14.0).reshape(7, 2) + 1
+    for f in ("fb_resid", "fb_iters", "outlet_vol", "network_inflow", "pond_sump"):
+        old[f] = np.arange(7.0) + 3
     new = dict(times=old["times"][i0:i0 + n + 1], V_seg=old["V_seg"][i0:i0 + n + 1], seg_carry=old["seg_carry"][i0:i0 + n + 1],
                exchange_rate=np.r_[0.0, old["exchange_rate"][i0 + 1:i0 + n + 1]], fb_flag=np.r_[False, old["fb_flag"][i0 + 1:i0 + n + 1]],
                m40_booked=old["m40_booked"][i0:i0 + n], m40_proposal=old["m40_proposal"][i0:i0 + n])
+    for f in ("seg_delivered", "seg_capture", "fb_resid", "fb_iters", "outlet_vol", "network_inflow", "pond_sump"):
+        new[f] = np.concatenate([np.zeros_like(old[f][:1]), old[f][i0 + 1:i0 + n + 1]])
     assert m.series_equal(new, old, i0, n)["pass_"] is True
     bad = dict(new, exchange_rate=new["exchange_rate"] + np.r_[0.0, 1.0, 0.0])
     assert m.series_equal(bad, old, i0, n)["pass_"] is False
@@ -396,7 +402,7 @@ def _deck3(path, kv):
 
 def _launch3(d, name, ic, completed=True, press=True):
     d.mkdir(parents=True, exist_ok=True)
-    _deck3(d / f"{name}.pfidb", {"Geom.domain.ICPressure.FileName": ic, "Solver.Nonlinear.ResidualTol": "1e-09"})
+    _deck3(d / f"{name}.pfidb", {"Geom.domain.ICPressure.FileName": ic, "Solver.Nonlinear.ResidualTol": "1e-09", "TimingInfo.StopTime": "0.001"})
     (d / f"{name}.out.txt").write_text("Node 0: x\n" + ("Problem solved\n" if completed else ""))
     (d / f"{name}.out.log").write_text("Sequence #       Time         \\Delta t         Dumpfile #   Recompute?\n"
                                        "  000000     0.000000e+00   0.000000e+00 i       000000          n\n"
