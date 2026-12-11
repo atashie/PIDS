@@ -507,6 +507,14 @@ class Coupler:
                 why.append("the host's pieces only through drain_pieces (M45 restart_split = drain_pieces, W4b-2g §10-4)")
             if why:
                 raise ValueError(f"native_handoff='same' (W4b-2d M47) needs: {'; '.join(why)}")
+        self.m52_relax = None                                      # W4b-3d M52 (prereg §11-5): opt-in, absent = M47's assignment
+        if self.feedback is not None and "capture_relax" in self.feedback:
+            w52 = self.feedback["capture_relax"]
+            if native_handoff != "same":
+                raise ValueError("feedback['capture_relax'] (W4b-3d M52) needs native_handoff='same' (M47)")
+            if isinstance(w52, bool) or not isinstance(w52, (int, float)) or not np.isfinite(w52) or not 0.0 < float(w52) <= 1.0:
+                raise ValueError(f"feedback['capture_relax'] (W4b-3d M52) must be finite with 0 < w <= 1, got {w52!r}")
+            self.m52_relax = float(w52)
         if mapping == "layers":
             for need in ("cfg", "band", "psi_layers"):
                 if not hasattr(host, need):
@@ -2424,7 +2432,11 @@ class Coupler:
                                 Psi = {sid: Psi[sid] + om * (Psi_out[sid] - Psi[sid]) for sid in Psi}
                                 host.restore(snap, reason="feedback"); n_rest += 1
                             if m47:                                   # the next iterate delivers the clipped target, unrelaxed (omega = 1)
-                                A = dict(tgt47)
+                                if self.m52_relax is None or self.m52_relax == 1.0:
+                                    A = dict(tgt47)
+                                else:                                 # W4b-3d M52 (§11-5): A + w (T - A), T the clipped target
+                                    w52 = self.m52_relax
+                                    A = {sid: A[sid] + w52 * (tgt47[sid] - A[sid]) for sid in A}
                                 inflow = np.array([A[s.sid] / dt for s in net.segments])
                     except Exception:
                         if m47:                                   # W4b-2d M47 (§10-3, §11-3): before the commit point -- the chunk start
