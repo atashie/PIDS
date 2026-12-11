@@ -109,7 +109,7 @@ def _safe(mp, x):
         return x
 
 
-def child_records_equal(new, old, offset, k_map=None, depth=1, parent_id=None):
+def child_records_equal(new, old, offset, k_map=None, depth=1, parent_id=None, expect_id=None):
     """§12-2: a child's committed evaluations against B2's -- its lineage checked (depth, an integer parent and attempt id, committed), then
     every field equal with only these mapped: the chunk index and attempt, and the host's run name (the bijection). §14-1: the record's
     `host.rejected` is the drain policy's count and is compared raw (the offset concerns the host rows' `rejections`)."""
@@ -119,6 +119,10 @@ def child_records_equal(new, old, offset, k_map=None, depth=1, parent_id=None):
     ids = {x.get("attempt_id") for x in new}
     if len(ids) != 1:                                                 # W4b-3c (e): one attempt per child
         why.append(f"attempt ids {sorted(ids, key=str)}")
+    if expect_id is not None and ids != {expect_id}:                  # W4b-3d (n): the child's own id
+        why.append(f"attempt ids {sorted(ids, key=str)} against {expect_id}")
+    if parent_id is not None and parent_id in ids:
+        why.append(f"a child carries its parent's id {parent_id}")
     if parent_id is not None and any(x.get("parent") != parent_id for x in new):
         why.append(f"parents {sorted({x.get('parent') for x in new}, key=str)} against {parent_id}")   # W4b-3c (e): exact lineage
     mp = name_map(offset)
@@ -235,13 +239,50 @@ def launch_evidence(wd, name):
     f = lambda ext: os.path.join(wd, name + ext)                     # noqa: E731
     kl, pp = f(".out.kinsol.log"), f(".out.press.00001.pfb")
     rc = pf_logs.kinsol_returns(kl) if os.path.exists(kl) else None
-    return dict(deck=os.path.exists(f(".pfidb")), out_txt=os.path.exists(f(".out.txt")),
+    db = pf_logs.read_pfidb(f(".pfidb")) if os.path.exists(f(".pfidb")) else {}
+    try:
+        stop = float(db["TimingInfo.StopTime"]) if "TimingInfo.StopTime" in db else None
+    except (TypeError, ValueError):
+        stop = None
+    return dict(deck=os.path.exists(f(".pfidb")), out_txt=os.path.exists(f(".out.txt")), stop=stop,
                 solved=(("Problem solved" in open(f(".out.txt"), errors="replace").read()) if os.path.exists(f(".out.txt")) else None),
                 kinsol=(rc[-1] if rc else None), press=(hashlib.sha256(open(pp, "rb").read()).hexdigest() if os.path.exists(pp) else None),
                 table=_table_rows(f(".out.log")))
 
 
 LAUNCH_OUTCOMES = ("completed", "early_dump", "failed", "caught_abort")   # W4b-3c §14-1: the host's work-log outcomes
+
+
+def _rows_t(table):
+    out = []
+    for r_ in table or []:
+        try:
+            t_ = float(r_[0])
+        except (ValueError, IndexError):
+            continue
+        out.append((t_, len(r_) >= 5 and str(r_[3]).isdigit()))
+    return out
+
+
+def outcome_evidence(e_, outcome, tol=1e-9):
+    """W4b-3d (l): what a work-log outcome requires of a launch's evidence -- 'completed': its endpoint and a dump at the stop time;
+    'early_dump': its endpoint and a dump before the stop; 'failed': no endpoint, a step table, and a table short of the stop or a failing
+    last KINSOL return; 'caught_abort': no endpoint, a failing last KINSOL return, no 'Problem solved' (no table needed)."""
+    rows, stop = _rows_t(e_.get("table")), e_.get("stop")
+    dumps = [t_ for i, (t_, dmp) in enumerate(rows) if dmp and i > 0]
+    bad_k = e_.get("kinsol") is not None and e_.get("kinsol") not in pf_logs.KINSOL_OK
+    if stop is None:
+        return ["no stop time in the deck"]
+    if outcome == "completed":
+        return [] if (e_["press"] is not None and any(abs(t_ - stop) <= tol for t_ in dumps)) else ["a 'completed' launch without its dump at the stop"]
+    if outcome == "early_dump":
+        return [] if (e_["press"] is not None and any(t_ < stop - tol for t_ in dumps)) else ["an 'early_dump' launch without an early dump"]
+    if outcome == "failed":
+        short = bool(rows) and rows[-1][0] < stop - tol
+        return [] if (e_["press"] is None and rows and (short or bad_k)) else ["a 'failed' launch without its failure evidence"]
+    if outcome == "caught_abort":
+        return [] if (e_["press"] is None and bad_k and not e_.get("solved")) else ["a 'caught_abort' launch without its abort evidence"]
+    return [f"not a work-log outcome: {outcome!r}"]
 
 
 def launch_equal(new, old, outcome=None):
@@ -252,6 +293,9 @@ def launch_equal(new, old, outcome=None):
     if outcome is not None and outcome not in LAUNCH_OUTCOMES:
         raise ValueError(f"not a work-log outcome: {outcome!r}")
     why = []
+    if outcome is not None:                                           # W4b-3d (l): the outcome validated against its evidence
+        for side, e_ in (("replay", new), ("archive", old)):
+            why += [f"{side}: {x}" for x in outcome_evidence(e_, outcome)]
     for side, e_ in (("replay", new), ("archive", old)):
         if not e_["deck"]:
             why.append(f"{side}: no deck")
@@ -394,6 +438,13 @@ def project_a0a(src, dst, call=None):
     commits = sorted(int(e_["k"]) for e_ in lines if e_.get("event") == "chunk_commit")
     if commits != list(range(n_ch)):
         why.append(f"commits {commits[:5]}... against {n_ch} chunks")
+    if not any(e_.get("event") == "header" for e_ in lines):          # W4b-3d (n): the population, complete
+        why.append("no stream header")
+    want_ck = [f"c{j + 1:04d}.npz" for j in range(n_ch + 1)]
+    if [os.path.basename(p_) for p_, _c in loaded] != want_ck:
+        why.append(f"checkpoints {len(loaded)} against {n_ch + 1} (c0001..c{n_ch + 1:04d})")
+    if "refine_depths" in z_.files and np.asarray(z_["refine_depths"]).size != n_ch:
+        why.append(f"refine_depths of {np.asarray(z_['refine_depths']).size} against {n_ch} chunks")
     act = dict(pass_=not why, why=sorted(set(why))[:20])
     if os.path.exists(dst):
         raise SystemExit(f"{dst} exists: the projection is fresh")

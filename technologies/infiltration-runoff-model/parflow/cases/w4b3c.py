@@ -253,24 +253,51 @@ def eligibility(dmap):
 
 
 # ---- G-A (§11-7) ----------------------------------------------------------------------------------------------------------------------------
-def ga_gate(L, A, cut=False):
+REQ_GA = ("it", "k", "attempt", "t", "dt", "resid_max", "limiting")      # W4b-3d (j): the fields the readers read
+REQ_GA_NESTED = (("m47", "cap_resid_m3"), ("host", "run_name"))
+
+
+def _ancestors(A, aid):
+    out, x = set(), A.get(aid)
+    while x is not None and x["parent"] is not None:
+        out.add(x["parent"])
+        x = A.get(x["parent"])
+    return out
+
+
+def ga_gate(L, A, cut=False, required=REQ_GA, nested=REQ_GA_NESTED):
     """§11-7: unique attempts with valid depth and parent links; contiguous evaluations from 0; exactly one terminal event, a discard for a
     refined attempt and a commit for a leaf; eight evaluations for every discarded refined attempt and every committed flagged one; an
     acceptance for a converged commit; each refined attempt tiled by its children as refine_split gives (first child, extra unit). A cut
-    lineage may lack the attempts after its last run, never mis-tile the present ones."""
+    lineage may lack the attempts after its last run, never mis-tile the present ones. W4b-3d (j): every evaluation holds the fields the
+    readers read; a flagged commit ends above R = 1 and a converged commit's accepted evaluation is at most 1; a cut lineage lacks only the
+    second children of the last committed attempt's ancestors (its trailing remainder)."""
     from pids_network.sidecar.coupler import refine_split
     why = []
     ids = [L["root"]] + [c_ for ch in L["children"].values() for c_ in ch]
     if len(ids) != len(set(ids)):
         why.append("duplicate attempt ids")
+    com = [A[i] for i in ids if i in A and A[i]["terminal"] == "commit"]
+    tail = _ancestors(A, max(com, key=lambda a_: a_["t"])["id"]) if com else set()
     for aid in ids:
         a_ = A.get(aid)
         if a_ is None:
             why.append(f"{aid}: missing")
             continue
-        its = [int(e_["it"]) for e_ in a_["evals"]]
+        miss = sorted({f for e_ in a_["evals"] for f in required if f not in e_} |
+                      {f"{a}.{b}" for e_ in a_["evals"] for a, b in nested if b not in (e_.get(a) or {})})
+        if miss:
+            why.append(f"{aid}: missing fields {miss[:6]}")
+        its = [int(e_["it"]) for e_ in a_["evals"] if "it" in e_]
         if not its or its != list(range(len(its))):
             why.append(f"{aid}: evaluations {its[:10]}")
+        if a_["terminal"] == "commit" and a_["evals"] and not miss:
+            if a_["flagged"] and not (_fin(R_of(a_["evals"][-1])) and R_of(a_["evals"][-1]) > 1.0):
+                why.append(f"{aid}: flagged with a terminal R of {R_of(a_['evals'][-1])}")
+            if not a_["flagged"] and a_["accepted"] is not None:
+                acc = [e_ for e_ in a_["evals"] if int(e_["it"]) == int(a_["accepted"])]
+                if not acc or not (_fin(R_of(acc[0])) and R_of(acc[0]) <= 1.0):
+                    why.append(f"{aid}: converged with an accepted R of {R_of(acc[0]) if acc else None}")
         if a_["terminals"] != 1:
             why.append(f"{aid}: {a_['terminals']} terminal events")
         refined = aid in L["children"]
@@ -293,7 +320,7 @@ def ga_gate(L, A, cut=False):
             halves = refine_split(float(a_["dt"]), quantized=True, drain_pieces=2, dt_h_min=0.0)
             ch = [A[c_] for c_ in L["children"][aid] if c_ in A]
             want = [] if halves is None else [(float(a_["t"]), halves[0]), (float(a_["t"]) + halves[0], halves[1])]
-            if halves is None or len(ch) > 2 or (len(ch) < 2 and not cut) or not ch:
+            if halves is None or len(ch) > 2 or (len(ch) < 2 and not (cut and aid in tail)) or not ch:
                 why.append(f"{aid}: {len(ch)} children for its split {halves}")
             for x, (t0, L_) in zip(ch, want):
                 if abs(float(x["t"]) - t0) > 1e-12 or abs(float(x["dt"]) - L_) > 1e-12:
@@ -306,12 +333,13 @@ def score(name, inp):
     """A demonstrated failure first (miss), then a hit, otherwise unscored."""
     if name == "P1":
         xs = list(inp.get("statuses") or [])
-        return "miss" if any(x is not None and x != "capture-limited" for x in xs) else (
+        return "miss" if any(x not in (None, "not read") and x != "capture-limited" for x in xs) else (
             "hit" if len(xs) == 7 and all(x == "capture-limited" for x in xs) else "unscored")
     if name == "P2":
         xs = list(inp.get("items") or [])
         ok = lambda it: it[0] == "head-limited" and str(it[1]).startswith("far:") and it[2] == "channel"   # noqa: E731
-        return "miss" if any(x is not None and not ok(x) for x in xs) else ("hit" if len(xs) == 5 and all(x is not None for x in xs) else "unscored")
+        read = [x for x in xs if x is not None and x[0] != "not read"]
+        return "miss" if any(not ok(x) for x in read) else ("hit" if len(xs) == 5 and len(read) == 5 else "unscored")
     if name in ("P3", "P4"):
         want = "length-scaling" if name == "P3" else "not scaling"
         xs = list(inp.get("readings") or [])
@@ -547,11 +575,9 @@ def series_equal(new, old, i0, n):
     def eq(a_, b_):
         a_, b_ = np.asarray(a_), np.asarray(b_)
         return a_.shape == b_.shape and (np.array_equal(a_, b_, equal_nan=True) if a_.dtype.kind == "f" else np.array_equal(a_, b_))
-    for f in STATE_SERIES + CHUNK_SERIES + M40_SERIES:
-        if f not in old:
-            continue
-        if f not in new:
-            why.append(f"{f}: missing in the replay")
+    for f in STATE_SERIES + CHUNK_SERIES + M40_SERIES:              # W4b-3d (k): every registered series on both sides
+        if f not in old or f not in new:
+            why.append(f"{f}: missing in {'the archive' if f not in old else 'the replay'}")
             continue
         a_ = np.asarray(new[f])
         want = n + 1 if f in STATE_SERIES + CHUNK_SERIES else n
@@ -569,11 +595,54 @@ def series_equal(new, old, i0, n):
     return dict(pass_=not why, why=why)
 
 
+def m49_equal(new, old, i0, n):
+    """W4b-3d (k): the exported M49 book (one entry per committed chunk), the replay's n entries against the archive's from i0."""
+    if new is None or old is None:
+        return dict(pass_=False, why=["the M49 book is missing on a side"])
+    why = [] if (len(new) == n and len(old) >= i0 + n) else [f"{len(new)} entries against the archive's {len(old[i0:i0 + n])} (want {n})"]
+    why += [f"entry {j}: unequal" for j, (x, y) in enumerate(zip(new, old[i0:i0 + n])) if dg._canon(x) != dg._canon(y)]
+    return dict(pass_=not why, why=why[:20])
+
+
+def stream_outcome(run_dir, t_end):
+    """W4b-3d (m): a run's committed chunk read from its stream (a killed run's too): the commits, the last commit's status at the
+    prescribed end ('success' unflagged with its retained R <= 1, 'flagged'), and whether the stream ended."""
+    p_ = os.path.join(run_dir, "iterates.jsonl")
+    if not os.path.exists(p_):
+        return None
+    st = w.read_iterates_jsonl(p_)
+    com = sorted(st["commits"] or [], key=lambda x: int(x["k"]))
+    out = dict(commits=len(com), status=None, complete=bool(st.get("complete")), truncated=bool(st.get("truncated")))
+    if com and abs(float(com[-1].get("t_end", float("nan"))) - float(t_end)) <= 1e-9:
+        last = com[-1]
+        ret = [r_ for r_ in (st["records"] or []) if int(r_["k"]) == int(last["k"]) and r_.get("retained")]
+        if last.get("flagged"):
+            out["status"] = "flagged"
+        elif ret and _fin(R_of(ret[-1])) and R_of(ret[-1]) <= 1.0:
+            out["status"] = "success"
+        else:
+            out["status"] = "inconsistent"
+    return out
+
+
+def seal_run(out, run):
+    """W4b-3d (o): a run's directory and record sealed (written once)."""
+    sl = seal([os.path.join(out, run)], extra=[os.path.join(out, _key(run) + ".json")])
+    _save(out, _key(f"seal_{run}"), sl)
+    return sl
+
+
+def verify_run_seal(out, run):
+    """W4b-3d (o): the run's sealed inventory verified before its record or outputs are reused."""
+    sl = _load(out, _key(f"seal_{run}"))
+    return seal_verify(sl) if sl else dict(pass_=False, why=["no seal"], n=0)
+
+
 def end_equal(new_ck, old_end, old_start, offsets, remainder=None):
     """§11-1, §11-3: the replay's end against the archived end -- the archived queue empty, or (a cut lineage) equal to its unrun remainder,
     then excluded; the host's `ic` mapped; `n_near` compared as the interval's increment; every other state field as W4b-3-diag's
     state_equal compares it."""
-    why = []
+    why = [] if "refine_meta" not in new_ck else ["the replay carries refinement metadata"]   # W4b-3d (k)
     q = [list(x) for x in ((old_end.get("refine_meta") or {}).get("queue") or [])]
     want = [list(x) for x in (remainder or [])]
     if len(q) != len(want) or any(abs(float(a_[0]) - float(b_[0])) > 1e-12 or list(a_[1:]) != list(b_[1:]) for a_, b_ in zip(q, want)):
@@ -1167,6 +1236,8 @@ def gate_I(wd, arm, root, A, L, til, case):
     chunks_o = [int(r_["chunk"]) for r_ in rows_o]
     G["piece_rows"] = rows_equal(json.loads(str(zn["piece_rows"])), [p_ for p_ in json.loads(str(zo["piece_rows"])) if int(p_["chunk"]) in chunks_o],
                                  offsets)
+    G["m49_book"] = m49_equal(json.loads(str(zn["m49_pieces"])) if "m49_pieces" in zn.files else None,
+                              json.loads(str(zo["m49_pieces"])) if "m49_pieces" in zo.files else None, i0, n)   # W4b-3d (k)
     G["natives"] = natives_equal_I(wd, arm_dir, owned_launches(arm_dir, A, til), offsets,
                                    outcomes_old=work_outcomes(arm_dir), outcomes_new=(work_outcomes(wd) or {}))   # §14-1
     cks_n = sorted(glob.glob(os.path.join(wd, "checkpoints", "c*.npz")))
