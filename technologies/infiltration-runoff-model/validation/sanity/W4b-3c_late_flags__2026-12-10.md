@@ -232,3 +232,12 @@ from its stream, a demonstrated flag before censoring; (n) the A0 projection's p
 and replay-output inventories sealed and verified on reuse.
 
 **The integration is complete (2026-12-10).** Next: Arik's call (§10).
+
+## 12. Closed (2026-12-10)
+
+**Arik's call (2026-12-10): "A3 capture diagnostic".** W4b-3c closes with its readings: A3's late flags capture-limited at the full
+drywell and not resolved by the depths tried; A1's head-limited, root 42 resolved at d* = 4; P1, P2, P5 hit, P3, P4 miss.
+
+**Next package:** an archive-first diagnostic of why M47's capture residual stays above tolerance in A3 at the full drywell (the target,
+the clipping, the carry, the switching inventory and the drywell masks), with the review's stage A supplement and the carry-forward fixes
+(j)–(o), tests first; a replay only if the archive reading calls for one.
