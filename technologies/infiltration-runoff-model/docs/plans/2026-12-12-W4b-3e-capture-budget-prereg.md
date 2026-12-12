@@ -314,3 +314,40 @@ review → Arik's call. **No B2, stage B or E** in this package; the text above 
 order, §4, §6 and §7's stage B costs) is superseded. SA's "proceeds" means eligibility for a possible later package. **The resolution:
 L1 only** (§9's "L1 and L2" is superseded). A0b keeps its own-schedule acceptance (the 1,640 keys, at most 109 exceedances above
 2.606604330443991 b) and is not held to A0a's identity; both A0 arms carry §11-1's activity gate.
+
+## 13. Build readings (2026-12-12, before B)
+
+The build ran on Arik's "Build now" (2026-12-12), tests first.
+
+- **G4's coupler tests** `0a6bd00` (`test_w4b3e_coupler.py`): written before the driver; the coupler is unchanged (`max_iter` is an
+  existing setting) and they pass on it: convergence at 9 and at exactly 32 commits without refinement where `max_iter` 8 refines;
+  non-convergence at 32 refines and the children converge; the depth limit books a flag after 32 at depth 2; the floor books one at depth
+  0; convergence before the old limit and at exactly 8 is bit for bit; a head-only trigger continues past 8; a refinement after 32 equals
+  its prescribed halves.
+- **The driver** `parflow/cases/w4b3e.py`: tests `e388237`, code `fe40ec0` (parts 1–2); route tests `86bce4a`, code `2dcf16f` (part 3,
+  the stages through the production route with mocked children: a sealed child record and the order, a deadline kill with a flag
+  recovered from its stream, the allowance spent, a crash, a disk refusal writing nothing, a sealed not-available meter, a changed source
+  refused, the chain stopping on a crash). No test was corrected after its code.
+- **The dry checks (no W4b-3e run; W4b-3d's and W4b-3b's archives only; nothing of this package's runs exists):**
+  - `replay_equal` on W4b-3d's real replays **crashed**: the checkpoints hold dictionaries keyed by cell tuples. Test `e7a41f1`, fix
+    `7d4daef` (a canonical form keyed by repr, arrays by dtype, shape and sha256).
+  - The same check found **one more varying native file**: ParFlow's `.out.timing.csv` differs between W4b-3d's B0 and BM on all 16 of
+    their shared launches. It is a wall-clock timing table (§12-1's class "wall-clock timings"); it is now compared by its timer names and
+    FLOP counts, its time and MFLOPS columns exempt. Test `92e2696`, fix `7d4daef`. After both fixes: BM against BM and B0 against B0 pass
+    (758 and 676 files); BM against B0 differs only scientifically (BM's ninth evaluation and its end state); every native file of their
+    16 shared launches compares equal.
+  - Stage A's readers on W4b-3b attempt 3's archive, crash-only (their values are W4b-3b's, already recorded there): A3 reads
+    "decisive" with 7 flags and no contradiction, A2 "complete" with its screen passing, G3 has no budget activity; on a scratch copy of
+    W4b-3b's A0 records, A0a's projection reads the identity against G2 as passing and fails its activity gate on the three `max_iter`
+    checks (G3 ran with 8, as designed); A0b's reading passes.
+- **The exemptions (§12-1), each with its test:** the stream header's `created`, its caller identifiers (prereg, run, arm, root,
+  quarter: values exempt, keys compared) and `start.src_dir`; the ledger's `wall_s`; the `.out.log` lines "Run Name", "wall clock
+  time", "wall MFLOPS" and "Total Run Time"; the absolute directory prefixes in `.out.pfmetadata`; the time and MFLOPS columns of
+  `.out.timing.csv` (F8, F8d). Everything else, every native output and the checkpoints included, is compared byte for byte or by its
+  canonical form.
+- **The comparator inventory (§12-4):** 767,483 files, none missing (building it takes about 4 min): by root `w4b2u` 345,139, `w4b2d`
+  266,226, `w4b2g` 89,266, `w4b2v` 40,351, `w4b3_a2` 11,641, `trench_v1` 7,810, `w4b3diag` 4,813, `w4b3d_a2` 1,444, `w4b3b_a3` 666,
+  `w4b2k` 82, the repository 13, `w4b3c_a2` 13. The recipe is `inventory_files()`; B's manifest records every path with its sha256.
+- **P5's baselines on the archive:** W4b-3b's A2 has 24 refinement events and A3 13, each reconciled with its refine log; all 13 of
+  A3's start before 314,793 base units.
+- **Static audits** of `w4b3e.py`: every attribute it uses on the imported modules exists; ruff finds no undefined name.
