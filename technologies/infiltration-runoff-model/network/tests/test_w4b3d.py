@@ -541,3 +541,26 @@ def test_D12d_the_dry_checks_view_has_the_registered_shape():
     V = m.view_bundle(os.path.join(DRY, "B0_A3_102"), k=0)
     assert len(V["records"]) == 8 and len(V["commits"]) == 1 and len(V["decks"]) == 16 and V["join"]["pass_"] is True
     assert [os.path.basename(p_) for p_ in V["checkpoints"]] == ["c0001.npz", "c0002.npz"]
+
+
+# ==== D13: B refuses before the suites without the executable (§14-1) ========================================================================
+def test_D13_B_refuses_before_the_suites_without_the_executable(tmp_path, monkeypatch):
+    m = _m()
+    good_exe = lambda: dict(parflow="/p/bin/parflow", parflow_sha256="cd")                      # noqa: E731
+    monkeypatch.setattr(m.z, "exe_now", good_exe)
+    monkeypatch.setattr(m.d, "exe_libs", lambda: dict(error="no executable at bin/parflow"))
+    assert m.exe_gate()["pass_"] is False
+    monkeypatch.setattr(m.d, "exe_libs", lambda: dict(libs={"/x/libA.dylib": "ab", "/x/libB.dylib": None}, n=2))
+    assert m.exe_gate()["pass_"] is False
+    monkeypatch.setattr(m.d, "exe_libs", lambda: dict(libs={"/x/libA.dylib": "ab"}, n=1))
+    assert m.exe_gate()["pass_"] is True
+    monkeypatch.setattr(m.z, "exe_now", lambda: dict(parflow="bin/parflow", parflow_sha256=None))
+    assert m.exe_gate()["pass_"] is False
+    monkeypatch.setattr(m, "dry_verified", lambda out: dict(pass_=True, why=[]))
+
+    def no_suite(*a, **k):
+        raise AssertionError("a suite ran")
+    monkeypatch.setattr(m.c3, "pytest_cmd", no_suite)
+    with pytest.raises(SystemExit, match="executable"):
+        m.stage_B(str(tmp_path / "out"), deviation="test")
+    assert not os.path.exists(tmp_path / "out" / "W4b3d_B.json")
