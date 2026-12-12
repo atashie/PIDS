@@ -681,3 +681,498 @@ def _launch_child(out, name, stage_arg, cap, allow, used, deviation, log):
     elif _load(out, _key(f"seal_{name}")) is None:
         seal_run(out, name)
     return res
+
+
+# ---- the native gates N32 and N0 (§11-2, §12-1) ---------------------------------------------------------------------------------------------
+N_COMPARATOR = dict(N32="BM_A3_102", N0="B0_A3_102")
+N_ROOT, N_QUARTER = 102, 104
+
+
+def stage_nchild(out, run, deviation=None, log=print):
+    """One native gate: G4-flag (N32) or G3-flag (N0) on quarter 104 from root 102's projected start, in a fresh directory; the whole
+    replay against W4b-3d's archived replay (its seal verified first); N0 also through W4b-3d's quarter gate (its ancestry)."""
+    if run not in N_COMPARATOR:
+        raise SystemExit(f"not a W4b-3e gate: {run!r}")
+    if _load(out, _key(run)) is not None:
+        raise SystemExit(f"{run} exists (written once)")
+    mv = require_B(out, run, key="Bpre")
+    pw = d.power_gate(deviation, log)
+    A = c3.attempts_of(c3.events_of(os.path.join(SRC_B, "A3", "iterates.jsonl")))
+    L = c3.lineages(A)[N_ROOT]
+    sv = c3.start_validate(SRC_B, "A3", N_ROOT)
+    if not sv["pass_"]:
+        raise SystemExit(f"{run}: the start does not validate: {sv['why']}")
+    cmp_ = N_COMPARATOR[run]
+    cs_ = d3.verify_run(SRC_D, cmp_)
+    if not cs_["pass_"]:
+        raise SystemExit(f"{run}: the comparator's seal does not verify: {cs_['why'][:2]}")
+    sd, ck, staged = c3.stage_start(out, run, "A3", c3.ROOTS["A3"][N_ROOT][1])
+    ckp = c3.project_start(ck, N_ROOT)
+    sched = [float(A[N_QUARTER]["dt"])]
+    kw = flag_kw(G4_MAX_ITER if run == "N32" else G3_MAX_ITER)
+    t_end = ph.rnd(float(ckp["t"]) + sched[0])
+    kw.update(start=ckp, src_dir=sd, schedule=sched, t_end=t_end,
+              log_header=dict(prereg=PREREG, run=run, arm=run, root=N_ROOT, quarter=N_QUARTER))
+    cs = b3.case_spec("rc_clay_dry")
+    wd = os.path.join(out, run)
+    rec = dict(prereg=PREREG, run=run, comparator=cmp_, schedule=sched, t_end=t_end, staged=staged, start_check=sv, comparator_seal=cs_, power=pw,
+               manifest_check=mv, provenance=provenance(), aborted=None)
+    t0 = time.perf_counter()
+    try:
+        w.run_coupled(cs["cfg"], cs["kind"], cs["S_eff"], w.fresh(wd), log=log, ic=cs["ic"], **kw)
+    except (RuntimeError, SystemExit) as err:
+        cl = b3.classify_failure(err, wd)
+        rec["failure_evidence"] = cl
+        if cl["kind"] != "infeasible":
+            rec.update(outcome=f"error: {err!r}", wall_s=time.perf_counter() - t0)
+            _save(out, _key(run), rec)
+            seal_run(out, run)
+            raise
+        rec["aborted"] = f"{type(err).__name__}: {err}"
+    rec["wall_s"] = time.perf_counter() - t0
+    with b3.traced_inputs() as seen:
+        G = dict(replay=(replay_equal(wd, os.path.join(SRC_D, cmp_)) if not rec["aborted"] else dict(pass_=False, why=["aborted"])))
+        if run == "N0" and not rec["aborted"]:
+            G["ancestry"] = d3.quarter_gate(d3.bundle(wd), N_ROOT, A, L)
+    rec.update(gate=dict(G, pass_=bool(all(x["pass_"] for x in G.values()))), outcome=("aborted" if rec["aborted"] else "ran"),
+               power_end=d.power(), inputs=dg.digests_strict(seen), manifest_end=_exit(out, run, "Bpre"))
+    _save(out, _key(run), rec)
+    seal_run(out, run)
+    log(f"  {run}: {rec['outcome']}; gate {rec['gate']['pass_']} {[(k_, x.get('why')) for k_, x in G.items() if not x['pass_']][:2]}; "
+        f"{rec['wall_s']:.0f} s")
+
+
+# ---- B (§6, §7, §11-6, §11-8) ---------------------------------------------------------------------------------------------------------------
+def stage_B(out, deviation=None, log=print):
+    """The executable guard first (W4b-3d §14-1); the package tests, the network and cases suites (temporary directories inside the archive,
+    removed after their records); the source closure before and after; the manifest with the complete inventory (Bpre); then N32 and N0
+    in children (30 min each). B passes when all of them pass."""
+    import concurrent.futures as cf
+    import subprocess
+    import xml.etree.ElementTree as ET
+    if _load(out, _key("B")) is not None or _load(out, _key("Bpre")) is not None:
+        raise SystemExit("B exists (written once)")
+    eg = d3.exe_gate()
+    if not eg["pass_"]:
+        raise SystemExit(f"B refuses before the suites: the executable is not found and hashed: {eg['why']} (set PARFLOW_DIR)")
+    pw = d.power_gate(deviation, log)
+    os.makedirs(out, exist_ok=True)
+    t0 = time.perf_counter()
+    _config()
+    src0 = z.hash_files(source_files())
+    prov = provenance()
+    net_dir = os.path.join(REPO, "network")
+
+    def suite(key_, cwd, args):
+        xml = os.path.join(out, f"B_{key_}_junit.xml")
+        cmd, tmp = c3.pytest_cmd(out, key_, args, xml)
+        p_ = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True)
+        cases = {}
+        for tc in ET.parse(xml).getroot().iter("testcase"):
+            st = ("failed" if tc.find("failure") is not None or tc.find("error") is not None else ("skipped" if tc.find("skipped") is not None else "passed"))
+            cases[f"{tc.get('classname')}::{tc.get('name')}"] = st
+        counts = {x: sum(1 for v_ in cases.values() if v_ == x) for x in ("passed", "failed", "skipped")}
+        c3.remove_basetemp(tmp, out)
+        return key_, dict(returncode=p_.returncode, counts=counts, failed=[x for x, v_ in cases.items() if v_ == "failed"],
+                          skipped=[x for x, v_ in cases.items() if v_ == "skipped"], tail=p_.stdout.splitlines()[-3:], wall_s=time.perf_counter() - t0,
+                          basetemp_removed=not os.path.exists(tmp))
+    jobs = [("P", net_dir, list(TESTS)), ("network", net_dir, ["tests"] + [f"--ignore={t_}" for t_ in TESTS]), ("cases", HERE, ["."])]
+    with cf.ThreadPoolExecutor(max_workers=len(jobs)) as ex:
+        res = dict(f_.result() for f_ in [ex.submit(suite, *jb) for jb in jobs])
+    for x, v_ in res.items():
+        log(f"  B {x}: {v_['counts']}; rc {v_['returncode']}; {v_['wall_s']:.0f} s")
+    tests_pass = bool(all(v_["returncode"] == 0 and v_["counts"]["failed"] == 0 for v_ in res.values()) and res["P"]["counts"]["skipped"] == 0
+                      and res["P"]["counts"]["passed"])
+    src1 = z.hash_files(list(src0))
+    frozen = dict(pass_=src0 == src1, changed=sorted(p_ for p_ in src0 if src0[p_] != src1.get(p_))[:20], n=len(src0))
+    mf, err = None, None
+    try:
+        mf = build_manifest(src0)
+        dirty = [x for x in b3.h._git("status", "--porcelain", "--", *[os.path.relpath(p_, REPO) for p_ in mf["source"]]).splitlines() if x.strip()]
+        mf["dirty"] = dirty
+        if dirty:
+            mf["pass_"], mf["why"] = False, mf["why"] + [f"the source closure is not clean in git: {dirty[:5]}"]
+    except Exception as e_:                                        # noqa: BLE001 -- recorded: B fails
+        err = repr(e_)
+    pre_ok = bool(tests_pass and frozen["pass_"] and mf and mf.get("pass_"))
+    _save(out, _key("Bpre"), dict(prereg=PREREG, power=pw, provenance=prov, results=res, tests_pass=tests_pass, source_frozen=frozen, manifest=mf,
+                                  manifest_error=err, exe_gate=eg, pass_=pre_ok))
+    log(f"  Bpre: tests {tests_pass}; frozen {frozen['pass_']}; manifest {(mf or {}).get('pass_')} ({(mf or {}).get('n_source')} source, "
+        f"{(mf or {}).get('n_comparators')} comparators); pass {pre_ok}")
+    if not pre_ok:
+        raise SystemExit("B failed before the native gates: nothing runs")
+    gates = {}
+    for run in N_RUNS:
+        used = sum(float((((_load(out, _key(f"launch_{x}")) or {}).get("launch")) or {}).get("wall_s", 0.0)) for x in N_RUNS)
+        _launch_child(out, run, "nchild", N_CAP_S, 2 * N_CAP_S, used, deviation, log)
+        X = _load(out, _key(run)) or {}
+        gates[run] = dict(outcome=X.get("outcome"), gate=(X.get("gate") or {}).get("pass_"), sha256=z._sha_file(os.path.join(out, _key(run) + ".json")),
+                          seal=verify_run(out, run)["pass_"])
+    n_ok = all(gates[r_]["gate"] is True and gates[r_]["seal"] for r_ in N_RUNS)
+    rec = dict(prereg=PREREG, power=pw, power_end=d.power(), provenance=prov, results=res, tests_pass=tests_pass, source_frozen=frozen, manifest=mf,
+               manifest_error=err, gates=gates, wall_s=time.perf_counter() - t0, all_pass=bool(pre_ok and n_ok))
+    _save(out, _key("B"), rec)
+    log(f"  B: N gates {[(r_, gates[r_]['gate']) for r_ in N_RUNS]}; all pass {rec['all_pass']}")
+    if not rec["all_pass"]:
+        raise SystemExit("B failed: stage A does not run")
+
+
+# ---- stage A: the runs and the meters (§3, §11-6, §11-7, §12-2) -----------------------------------------------------------------------------
+def log_header_of(name, case, lv):
+    if name in b3.A0_CHANGE:
+        return dict(prereg=PREREG, arm=name, window="fo", contact_override=b3.G2R["contact_override"], change=f"G4 (W4b-3e): {b3.A0_CHANGE[name]}")
+    return dict(prereg=PREREG, run=name, case=case, level=lv)
+
+
+def stage_child(out, name, deviation=None, log=print):
+    """One screen run under G4 (A0a on C_id's schedule) with its fresh matched control where registered; an evidenced model failure is a
+    reading ('ran (infeasible)', located in the coupled run or its control), any other exception a crash; then W4b-3's readings, the budget
+    activity, the continuations, the refinement events and the traced-input check; the record sealed with the run's directories."""
+    if name not in RUNS:
+        raise SystemExit(f"not a W4b-3e run: {name!r}")
+    if _load(out, _key(name)) is not None:
+        raise SystemExit(f"{name} exists (written once)")
+    mv = order_check(out, name)
+    pw = d.power_gate(deviation, log)
+    case, lv = ARM_RUN[name]
+    cs = b3.case_spec(case)
+    kw = g4_a0a_kw() if name == "A0a" else g4_kw(case, lv)
+    kw["log_header"] = log_header_of(name, case, lv)
+    wd = os.path.join(out, name)
+    rec = dict(prereg=PREREG, run=name, arm=name, case=case, level=lv, call=z.call_record((cs["cfg"], cs["kind"], cs["S_eff"], name), kw),
+               ic=cs["ic"], t_end=kw.get("t_end"), power=pw, provenance=provenance(), manifest_check=mv, error=None, infeasible=None)
+    saved = w.Coupler_stop_rule
+    w.Coupler_stop_rule = d.disk_rule(saved, out)
+    t0 = time.perf_counter()
+    cpl = ctl = None
+    try:
+        if name in CONTROLLED:
+            dd_ = w.pair(out, name, cs["cfg"], cs["kind"], cs["S_eff"], log, ic_of=((lambda _c: cs["ic"]) if cs["ic"] is not None else None), **kw)
+            cpl, ctl = dd_["coupled"], dd_["control"]
+        else:
+            cpl, _res, _host = w.run_coupled(cs["cfg"], cs["kind"], cs["S_eff"], w.fresh(wd), log=log, ic=cs["ic"], **kw)
+    except (RuntimeError, SystemExit) as err:
+        cl = b3.classify_failure(err, wd)
+        rec["failure_evidence"] = cl
+        rec["failure_where"] = "control" if os.path.exists(os.path.join(wd, "coupled.npz")) else "coupled"
+        if cl["kind"] != "infeasible" and not (rec["failure_where"] == "control" and b3.classify_failure(err, wd + "_ctl")["kind"] == "infeasible"):
+            rec.update(outcome=f"error: {err!r}", error=repr(err), wall_s=time.perf_counter() - t0, power_end=d.power())
+            _save(out, _key(name), rec)
+            seal_run(out, name)
+            raise
+        rec["infeasible"] = f"{type(err).__name__}: {err}"
+    except BaseException as err:                                   # noqa: BLE001 -- a crash: recorded, sealed, raised
+        rec.update(outcome=f"error: {err!r}", error=repr(err), wall_s=time.perf_counter() - t0, power_end=d.power())
+        _save(out, _key(name), rec)
+        seal_run(out, name)
+        raise
+    finally:
+        w.Coupler_stop_rule = saved
+    rec["wall_s"] = time.perf_counter() - t0
+    rec["native"] = n2.native_totals(wd)
+    rec["stopped"] = (cpl or {}).get("stopped")
+    if cpl is not None:
+        rec.update(t_end_coupler=cpl["t_end_coupler"], t_end_host=cpl["t_end_host"], coupled=b3._scalars(cpl))
+    if ctl is not None:
+        rec["control"] = b3._scalars(ctl)
+    seen = bb.run_readings(rec, wd, case, kw, log)
+    sj = os.path.join(wd, "iterates.jsonl")
+    if os.path.exists(sj):
+        rec.update(budget=budget_activity(sj), continuations=continuations(sj), refine_events=refine_events(sj, os.path.join(wd, "coupled.npz")),
+                   decisive=decisive_flags(sj))
+    dig = dg.digests_strict(seen)
+    rec.update(outcome=("ran" if cpl is not None else "ran (infeasible)"), power_end=d.power(), inputs=dig,
+               traced=traced_check(dig, inventory_files(), out, list(((_load(out, _key("B")) or {}).get("manifest") or {}).get("source") or {})),
+               manifest_end=_exit(out, name))
+    _save(out, _key(name), rec)
+    seal_run(out, name)
+    log(f"  {name}: {rec['wall_s']:.0f} s; stopped {rec['stopped']}; infeasible {rec['infeasible']}; budget {(rec.get('budget') or {}).get('n')}; "
+        f"refinements {(rec.get('refine_events') or {}).get('n')}")
+
+
+def stage_run(out, name, deviation=None, log=print):
+    """A run's parent: the order and the binding, fresh directories, the disk rule (50 GB at the launch; a refusal writes nothing), then
+    the child under min(its cap, the allowance left)."""
+    if name not in RUNS:
+        raise SystemExit(f"not a W4b-3e run: {name!r}")
+    order_check(out, name)
+    if _load(out, _key(name)) is not None:
+        raise SystemExit(f"{name} exists (written once)")
+    for p_ in _seal_paths(out, name):
+        if os.path.exists(p_):
+            raise SystemExit(f"{p_} exists: a run directory is fresh")
+    gb = d.free_gb(out)
+    if gb < d.DISK_MIN_GB:
+        raise SystemExit(f"{name} refuses: {gb:.0f} GB free, fewer than {d.DISK_MIN_GB:.0f} GB")
+    with _locked(out, name):
+        _launch_child(out, name, "child", CAP_S[name], ALLOW_S, _used_s(out), deviation, log)
+
+
+def _meter_na(out, name, why):
+    """§12-2: a meter with nothing to read writes sealed 'not available' records."""
+    _save(out, _key(f"M2_{name}"), dict(prereg=PREREG, arm=name, kind="M2", outcome="not available", why=why))
+    _save(out, _key(f"link_{name}"), dict(prereg=PREREG, run=name, outcome="not available", why=why))
+    _seal_file(out, f"seal_M2_{name}", [os.path.join(out, _key(x) + ".json") for x in (f"M2_{name}", f"link_{name}")])
+
+
+def stage_M(out, name, deviation=None, log=print):
+    """W4b-3 §11-5, §12-3 (as W4b-3b's stage_M): the M2 meter of an FO run (A0a, A0b, A4) and its per-piece link; a run without its archive
+    gets sealed 'not available' records; the meter's deadline is W4b-3's, outside the allowance; the outputs sealed."""
+    if name not in METERED:
+        raise SystemExit(f"{name}: the M2 meter reads A0a, A0b and A4 only")
+    jkey, lkey = _key(f"M2_{name}"), _key(f"link_{name}")
+    for kk in (jkey, lkey):
+        if _load(out, kk) is not None:
+            raise SystemExit(f"{kk} exists (written once)")
+    mv = order_check(out, f"M:{name}")
+    md, wd = os.path.join(out, f"M2_{name}"), os.path.join(out, name)
+    if not os.path.exists(os.path.join(wd, "coupled.npz")):
+        _meter_na(out, name, "the run has no coupled.npz")
+        log(f"  M2 {name}: not available")
+        return
+    if os.path.exists(md):
+        raise SystemExit(f"{md} exists: fresh")
+    pw = d.power_gate(deviation, log)
+    _case, lv = ARM_RUN[name]
+    ds = float(b3.M_DEADLINE_S[lv])
+    rec = dict(prereg=PREREG, arm=name, kind="M2", power=pw, provenance=provenance(), deadline_s=ds, manifest_check=mv,
+               rule="W4b-2u §8-7's no-solve terminal-step rule on every booked piece; the pieces aggregated per coupled chunk (W4b-2g §10-5)")
+    zz = np.load(os.path.join(wd, "coupled.npz"), allow_pickle=True)
+    t = np.asarray(zz["times"], float)
+    rows = json.loads(str(zz["piece_rows"]))
+    n_ = len(rows)
+    t0 = time.perf_counter()
+    with _locked(out, f"M2_{name}"):
+        try:
+            g_, reg = b3.meter_geom(ARM_RUN[name][0])
+            with u._no_solve_patch():
+                recs, meters, info = k.replay_set(out, f"M2_{name}", wd, rows, n_, 1.0, g_, reg, True, deadline=u._clock() + ds, clock=u._clock,
+                                                  log=log, booked=True)
+        except Exception as err:                                   # noqa: BLE001 -- recorded
+            recs, meters, info = [], [], dict(deadline_hit=False, error=repr(err), n=n_, n_done=0)
+    rec["no_solve"] = u._no_solve_check(wd, md, recs)
+    pad = [None] * max(0, n_ - len(recs))
+    per = [None if x.get("stalled") else x.get("resid_ss_meter") for x in recs] + pad
+    cR = [None if x.get("stalled") else x.get("c_R") for x in recs] + pad
+    allm = list(meters) + [None] * max(0, n_ - len(meters))
+    pnpz = os.path.join(out, f"M2_{name}_pieces_meter.npz")
+    u.q._save_meters(pnpz, allm)
+    mnpz = os.path.join(out, f"M2_{name}_meter.npz")
+    u.q._save_meters(mnpz, g.aggregate_meters_g(rows, allm, b3.G2R["drain_pieces"]))
+    by, byc = {}, {}
+    for r_, a_, c_ in zip(rows, per, cR):
+        by.setdefault(int(r_["chunk"]), []).append(a_)
+        byc.setdefault(int(r_["chunk"]), []).append(c_)
+    rec.update(n_coupled=len(by), resid_ss_coupled=[None if any(x is None for x in by[c_]) else float(sum(by[c_])) for c_ in sorted(by)],
+               c_R_coupled=[None if any(x is None for x in byc[c_]) else float(sum(byc[c_])) for c_ in sorted(byc)])
+    try:
+        rec.update(resid_ss_to=u.q._to_endpoints(t, rec["resid_ss_coupled"]), c_R_to=u.q._to_endpoints(t, rec["c_R_coupled"]))
+    except Exception as err:                                       # noqa: BLE001
+        rec.update(resid_ss_to=None, c_R_to=None, endpoints_error=repr(err))
+    rec.update(chunks=recs, info=info, n=n_, metered=sum(1 for x in recs if not x.get("stalled")),
+               stalled=[x["k"] for x in recs if x.get("stalled")] + list(range(len(recs), n_)), I1=u.q._gate_summary(recs, "I1"),
+               I2=u.q._gate_summary(recs, "I2"), steps=int(sum(int(x.get("steps") or 0) for x in recs)),
+               norms=k.norm_gate([x.get("norms") for x in recs] + pad), logs=bb.m2_logs(recs, n_), replay_wall_s=info.get("wall_s"),
+               wall_s=time.perf_counter() - t0, cost_limited=bool(info.get("deadline_hit")), power_end=d.power(), manifest_end=_exit(out, f"M2 {name}"))
+    _save(out, jkey, rec)
+    m49recs = json.loads(str(zz["m49_pieces"])) if "m49_pieces" in zz.files else []
+    _save(out, lkey, dict(prereg=PREREG, run=name, link=b3.piece_meter_link(m49recs, rows, pnpz, np.asarray(zz["seg_capture"], float)),
+                          sink=b3.sink_report(pnpz, n_)))
+    sl = c3.seal([md], extra=[os.path.join(out, _key(x) + ".json") for x in (f"M2_{name}", f"link_{name}")] + [pnpz, mnpz])
+    _save(out, _key(f"seal_M2_{name}"), sl)
+    log(f"  M2 {name}: {rec['metered']} / {n_}; I1 {rec['I1']['pass_']}; I2 {rec['I2']['pass_']}")
+
+
+def stage_chainA(out, deviation=None, log=print):
+    """Stage A in its registered order; a stage crash or refusal stops the chain (Arik's call); then SA and S."""
+    for step in ORDER:
+        if step.startswith("M:"):
+            if _load(out, _key(f"M2_{step[2:]}")) is None:
+                stage_M(out, step[2:], deviation=deviation, log=log)
+        elif _load(out, _key(step)) is None:
+            stage_run(out, step, deviation=deviation, log=log)
+    if _load(out, _key("SA")) is None:
+        stage_SA(out, log=log)
+    if _load(out, _key("S")) is None:
+        stage_S(out, log=log)
+
+
+# ---- SA and S (§3, §5, §11-3, §11-4, §11-7, §12-2, §12-3) -----------------------------------------------------------------------------------
+def a0a_reading_e(out):
+    """W4b-3b's A0a reading with §11-1's projection: zero G3 and G4 activity, then W4b-3's repaired identity on the projected copy against
+    G2; the link, the cap, the controls and the meter link on the run's own archive."""
+    X = _load(out, _key("A0a"))
+    wd = os.path.join(out, "A0a")
+    if X is None or not os.path.exists(os.path.join(wd, "coupled.npz")):
+        return dict(pass_=False, state="not read", outcome=(X or {}).get("outcome"))
+    pj = project_a0a_e(wd, os.path.join(out, "A0a_projected"), X.get("call"))
+    G2rec = json.load(open(os.path.join(g.OUT, "W4b2g_G2.json")))
+    ident = b3.a0a_identity(pj["dst"], b3.G2_DIR, _load(out, _key("M2_A0a")), json.load(open(os.path.join(g.OUT, "W4b2g_M2_G2.json"))),
+                            os.path.join(out, "M2_A0a_meter.npz"), os.path.join(g.OUT, "M2_G2_meter.npz"), repaired=True,
+                            **b3._native_inventory(X, G2rec))
+    zz = np.load(os.path.join(wd, "coupled.npz"), allow_pickle=True)
+    sp, net, ss, _info = b3._constructed("FOw")
+    area = float(sp["cfg"].dx * sp["cfg"].dy)
+    recs = json.loads(str(zz["m49_pieces"]))
+    ret = sorted((r_ for r_ in json.load(open(os.path.join(wd, "iterates.json")))["records"] if r_.get("retained")), key=lambda r_: int(r_["k"]))
+    link = b3.m49_link(recs, np.asarray(zz["seg_capture"], float), ss, [s_.sid for s_ in net.segments], area)
+    cap = b3.cap_check(recs, [r_["accepted"] for r_ in ret], np.asarray(zz["V_seg"], float), np.asarray(zz["times"], float), net, ss, area)
+    ctrl = b3.controls_audit(wd)
+    mlink = (_load(out, _key("link_A0a")) or {}).get("link") or dict(pass_=False, why=["no meter link record"])
+    ok = bool(pj["activity"]["pass_"] and ident["pass_"] and link["pass_"] and cap["pass_"] and ctrl["pass_"] and mlink.get("pass_"))
+    return dict(pass_=ok, state=("pass" if ok else "fail"), activity=pj["activity"], identity=ident, link=link, cap=cap, controls=ctrl, meter_link=mlink)
+
+
+def a0b_reading_e(out):
+    """W4b-3b's A0b reading on G4's A0b (its own-schedule acceptance, the frozen 1,640 keys and W4b-3's thresholds) with §11-1's activity
+    gate: any budget activity fails A0b."""
+    X = _load(out, _key("A0b"))
+    wd = os.path.join(out, "A0b")
+    if X is None or not os.path.exists(os.path.join(wd, "coupled.npz")):
+        return dict(pass_=False, state="not read", outcome=(X or {}).get("outcome"))
+    Xa, items = b3.obs_items(out, "A0b", _key("A0b"), _key("M2_A0b"), os.path.join(out, "M2_A0b_meter.npz"))
+    PG, PD = g.part_g2(g.OUT, "G2")["P"]["items"], d.part_d(g.SRC_D, "D160")["P"]["items"]
+    pop = b3.obs_population(PG, "G2", PD, "D160")
+    frozen = ((json.load(open(os.path.join(bb.SRC3, "W4b3_B.json"))).get("readings") or {}).get("a0b_reader") or {}).get("pop_sha")
+    pop_ok = bool(len(pop) == b3.A0B_N and b3.pop_sha(pop) == frozen)
+    rd = b3.a0b_reading(b3.obs_distance(items, "A0b", PG, "G2", pop), b3.obs_distance(items, "A0b", PD, "D160", pop))
+    zz = np.load(os.path.join(wd, "coupled.npz"), allow_pickle=True)
+    sp, net, ss, _info = b3._constructed("FOw")
+    recs = json.loads(str(zz["m49_pieces"]))
+    pc = g.piece_checks(json.loads(str(zz["rows"])), json.loads(str(zz["piece_rows"])), b3.G2R["drain_pieces"], b3.G2R["drain_mode"], recs)
+    link = b3.m49_link(recs, np.asarray(zz["seg_capture"], float), ss, [s_.sid for s_ in net.segments], float(sp["cfg"].dx * sp["cfg"].dy))
+    mlink = (_load(out, _key("link_A0b")) or {}).get("link") or dict(pass_=False, why=["no meter link record"])
+    act = budget_activity(os.path.join(wd, "iterates.jsonl"))
+    gates = dict(accepted=bool(Xa.get("accepted")), A5=bool(((Xa.get("A") or {}).get("A5") or {}).get("pass_")), piece_checks=pc["pass_"],
+                 link=link["pass_"], meter_link=bool(mlink.get("pass_")), population=pop_ok, no_budget_activity=act["n"] == 0)
+    ok = bool(rd["pass_"] and all(gates.values()))
+    return dict(pass_=ok, state=("pass" if ok else "fail"), reading=rd, gates=gates, budget=act, activity=bb._activity(wd),
+                schedule=b3.schedule_diff(np.asarray(zz["times"], float), b3.cid_schedule()))
+
+
+def _a0_state(X):
+    return None if X is None or X.get("state") == "not read" else ("pass" if X.get("pass_") else "fail")
+
+
+def arm_reading(out, name):
+    """§11-3, §12-2: an arm's class, its validity (its seal, its traced inputs, a consistent flag record) and, for a valid complete run with
+    its control, the screen S1-S5 ('pass' / 'fail'; 'not available' without the control or, for A4, the meter link)."""
+    X = _load(out, _key(name))
+    wd = os.path.join(out, name)
+    sj = os.path.join(wd, "iterates.jsonl")
+    t_end = (X or {}).get("t_end") or g4_kw(ARM_RUN[name][0])["t_end"]
+    oc = outcome_class(X, sj if os.path.exists(sj) else None, t_end)
+    seal_ok = verify_run(out, name)["pass_"] if X is not None else False
+    traced_ok = bool(((X or {}).get("traced") or {}).get("pass_", True))
+    out_ = dict(oc, valid=bool(oc.get("valid") and seal_ok and traced_ok), seal=seal_ok, traced=traced_ok, screen=None)
+    if out_["cls"] == "complete" and out_["valid"]:
+        ctl = wd + "_ctl" if name in CONTROLLED else None
+        if ctl is not None and not os.path.exists(os.path.join(ctl, "control.npz")):
+            out_.update(cls="not available", why="no control")
+            return out_, None
+        ev = b3.run_evidence(wd, ARM_RUN[name][0], X, ctl_dir=ctl)
+        if name in METERED and "m49" in ev:
+            lk = (_load(out, _key(f"link_{name}")) or {}).get("link")
+            if lk is None:
+                out_.update(cls="not available", why="no meter link")
+                return out_, None
+            ev["m49"] = dict(ev["m49"], meter_link=lk, pass_=bool(ev["m49"].get("pass_") and lk.get("pass_")))
+        scr = b3.screen(ev, rc=(b3.case_spec(ARM_RUN[name][0])["kind"] == "rc"))
+        out_["screen"] = "pass" if b3._screen_ok(scr) else "fail"
+        return out_, scr
+    return out_, None
+
+
+def p5_inputs(out):
+    """§11-4, §12-3: A2's refinement events over its run (covered when complete), A3's before the boundary (covered past it)."""
+    res = {}
+    for arm in ("A2", "A3"):
+        sj = os.path.join(out, arm, "iterates.jsonl")
+        if not os.path.exists(sj) or not verify_run(out, arm)["pass_"]:
+            res[arm] = dict(valid=False, n=0, covered=False)
+            continue
+        R = refine_events(sj, os.path.join(out, arm, "coupled.npz"))
+        X = _load(out, _key(arm)) or {}
+        t_end = X.get("t_end") or g4_kw(ARM_RUN[arm][0])["t_end"]
+        if arm == "A2":
+            n, cov = R["n"], _reached(sj, t_end)
+        else:
+            com = [a_["commit"] for a_ in _attempts(sj).values() if a_["commit"] is not None]
+            n = count_before(R, BOUNDARY_UNITS)
+            cov = bool(com and max(_units(c_.get("t_end", 0.0)) for c_ in com) >= BOUNDARY_UNITS)
+        res[arm] = dict(valid=bool(R["valid"]), n=n, covered=cov, events_total=R["n"], reconciled=R["reconciled"], why=R["why"])
+    return res
+
+
+def stage_SA(out, log=print):
+    """Stage A's reading, written once and sealed: A0, the screens, the outcome classes and validity, the references, the proceed table
+    (eligibility for a later package), the continuations, the refinement events, P1-P5."""
+    if _load(out, _key("SA")) is not None:
+        raise SystemExit("SA exists (written once)")
+    for step in ORDER:
+        if not _step_done(out, step):
+            raise SystemExit(f"SA refuses: {step} has not run")
+        if not _step_seal(out, step)["pass_"]:
+            raise SystemExit(f"SA refuses: {step}'s seal does not verify")
+    mv = require_B(out, "SA")
+    t0 = time.perf_counter()
+    with b3.traced_inputs() as seen:
+        A0a, A0b = a0a_reading_e(out), a0b_reading_e(out)
+        arms, screens = {}, {}
+        for a_ in ("A3", "A4", "A2", "A1"):
+            arms[a_], screens[a_] = arm_reading(out, a_)
+        refs = bb.reused_refs()
+        A0 = dict(pass_=bool(A0a.get("pass_") and A0b.get("pass_")))
+        table = b3.sa_table(A0, screens, refs)
+        p5 = p5_inputs(out)
+        report = {a_: dict(budget=(_load(out, _key(a_)) or {}).get("budget"), continuations=(_load(out, _key(a_)) or {}).get("continuations"),
+                           refine_events=(_load(out, _key(a_)) or {}).get("refine_events"), activity=bb._activity(os.path.join(out, a_))) for a_ in RUNS}
+        P = dict(P1=score("P1", dict(A0a=_a0_state(A0a), A0b=_a0_state(A0b))), P2=score("P2", dict(A3=arms["A3"])),
+                 P3=score("P3", dict(A4=arms["A4"], A2=arms["A2"])), P4=score("P4", dict(A1=arms["A1"])), P5=score("P5", p5))
+    dig = dg.digests_strict(seen)
+    tc = traced_check(dig, inventory_files(), out, list((((_load(out, _key("B")) or {}).get("manifest")) or {}).get("source") or {}))
+    me = _exit(out, "SA")
+    rec = dict(prereg=PREREG, table=table, A0a=A0a, A0b=A0b, arms=arms, screens=screens, references=refs, p5=p5, report=report, predictions=P,
+               traced=tc, manifest_check=mv, manifest_end=me, inputs=dig, wall_s=time.perf_counter() - t0)
+    _save(out, _key("SA"), b3._skeys(rec))
+    _seal_file(out, "seal_SA", [os.path.join(out, _key("SA") + ".json")])
+    log(f"  SA: A0 {A0}; classes {[(a_, x['cls'], x['valid'], x['screen']) for a_, x in arms.items()]}; " + "; ".join(f"{kk} {x}" for kk, x in P.items()))
+
+
+def stage_S(out, log=print):
+    """The scorer, written once: this package's P1-P5 only, from SA's sealed record."""
+    if _load(out, _key("S")) is not None:
+        raise SystemExit("S exists (written once)")
+    if not _verify(out, "seal_SA")["pass_"]:
+        raise SystemExit("S refuses: SA's record does not verify")
+    mv = require_B(out, "S")
+    SA = _load(out, _key("SA"))
+    P = {kk: SA["predictions"][kk] for kk in ("P1", "P2", "P3", "P4", "P5")}
+    _save(out, _key("S"), dict(prereg=PREREG, predictions=P, sa_sha256=z._sha_file(os.path.join(out, _key("SA") + ".json")), manifest_check=mv,
+                               manifest_end=_exit(out, "S")))
+    _seal_file(out, "seal_S", [os.path.join(out, _key("S") + ".json")])
+    log("  S: " + "; ".join(f"{kk} {x}" for kk, x in P.items()))
+
+
+STAGES = dict(B=stage_B, nchild=stage_nchild, run=stage_run, child=stage_child, M=stage_M, chainA=stage_chainA, SA=stage_SA, S=stage_S)
+
+
+def main():
+    ap = argparse.ArgumentParser(description="W4b-3e: a larger coupled budget under G3 (G4), then W4b-3's screen (prereg " + PREREG + ")")
+    ap.add_argument("--stage", required=True, choices=sorted(STAGES))
+    ap.add_argument("--run", default=None)
+    ap.add_argument("--out", default=OUT)
+    ap.add_argument("--battery-deviation", default=None)
+    a_ = ap.parse_args()
+    log = lambda m_: print(m_, flush=True)                          # noqa: E731
+    if a_.stage in ("nchild", "run", "child", "M"):
+        if not a_.run:
+            raise SystemExit(f"--stage {a_.stage} needs --run")
+        return STAGES[a_.stage](a_.out, a_.run, deviation=a_.battery_deviation, log=log)
+    if a_.stage in ("B", "chainA"):
+        return STAGES[a_.stage](a_.out, deviation=a_.battery_deviation, log=log)
+    return STAGES[a_.stage](a_.out, log=log)
+
+
+if __name__ == "__main__":
+    main()
