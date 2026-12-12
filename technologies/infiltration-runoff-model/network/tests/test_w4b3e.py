@@ -316,3 +316,16 @@ def test_F11_the_N_gate_sources_and_P5s_baselines():
         assert R["valid"] is True and R["n"] == n
     R3 = m.refine_events(os.path.join(SRCB, "A3", "iterates.jsonl"))
     assert m.count_before(R3, m.BOUNDARY_UNITS) == 13 and m.P5_BASE == dict(A2=24, A3=13)
+
+
+def test_F8c_checkpoints_with_tuple_keys_and_arrays_compare(tmp_path):
+    """The real checkpoints hold dictionaries keyed by cell tuples (the dry check on W4b-3d's replays found the comparator could not
+    serialize them)."""
+    m = _m()
+    a = _replay(tmp_path / "a", dict(prereg="a", run="r", arm="x", root=102, quarter=104), "/x")
+    b = _replay(tmp_path / "b", dict(prereg="b", run="r", arm="x", root=102, quarter=104), "/y")
+    for d_, v in ((a, 1.0), (b, 1.0)):
+        np.savez(os.path.join(d_, "checkpoints", "c0001.npz"), ck=np.array(dict(t=0.1, removed_prev={(0, 5): np.array([v, 2.0])}), dtype=object))
+    assert m.replay_equal(a, b)["pass_"] is True
+    np.savez(os.path.join(b, "checkpoints", "c0001.npz"), ck=np.array(dict(t=0.1, removed_prev={(0, 5): np.array([1.5, 2.0])}), dtype=object))
+    assert m.replay_equal(a, b)["pass_"] is False
