@@ -169,7 +169,7 @@ def test_n2_a_child_id_must_be_its_own():
     base = dict(k=0, attempt=0, it=0, resid_max=1.5, limiting="far:1:0", host=dict(run_name="c0015p1a0", rejected=0, rung=0))
     g3 = dict(base, attempt=1, depth=1, parent=7, attempt_id=8, disposition="committed", host=dict(run_name="c0015r8p1a0", rejected=0, rung=0))
     assert b.child_records_equal([g3], [base], offset=8, k_map=0, parent_id=7, expect_id=8)["pass_"] is True
-    assert b.child_records_equal([dict(g3, attempt_id=7)], [base], offset=8, k_map=0, parent_id=7)["pass_"] is False   # its parent's id
+    assert b.child_records_equal([dict(g3, attempt_id=7)], [base], offset=8, k_map=0, parent_id=7, expect_id=8)["pass_"] is False   # its parent's id
     assert b.child_records_equal([dict(g3, attempt_id=999)], [base], offset=8, k_map=0, parent_id=7, expect_id=8)["pass_"] is False
 
 

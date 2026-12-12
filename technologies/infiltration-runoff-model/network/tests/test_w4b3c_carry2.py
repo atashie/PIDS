@@ -139,8 +139,8 @@ def test_e2_a_child_must_name_its_parent_and_a_parent_its_own_lineage():
                 contact=["head"], wl=dict(slices=[None]), m47=dict(cap_resid_m3=0.0), contact_dry=["seepage"], full_seg=[False],
                 wet_frac=[0.5], u_sum=[0.1])
     g3 = dict(base, attempt=1, depth=1, parent=7, attempt_id=8, disposition="committed", host=dict(run_name="c0015r8p1a0", rejected=0, rung=0))
-    assert b.child_records_equal([g3], [base], offset=8, k_map=0, parent_id=7)["pass_"] is True
-    assert b.child_records_equal([dict(g3, parent=999)], [base], offset=8, k_map=0, parent_id=7)["pass_"] is False
+    assert b.child_records_equal([g3], [base], offset=8, k_map=0, parent_id=7, expect_id=8)["pass_"] is True
+    assert b.child_records_equal([dict(g3, parent=999)], [base], offset=8, k_map=0, parent_id=7, expect_id=8)["pass_"] is False
     req = dict(resid_max=1.5, limiting="far:1:0", contact=["head"], contact_dry=["seepage"], full_seg=[False], wet_frac=[0.5], u_sum=[0.1],
                wl=dict(slices=[None]), m47=dict(cap_resid_m3=0.0), host=dict(run_name="c0015p1a0", rejected=0))
     old = [dict(req, k=15, attempt=0, it=i, retained=(i == 1)) for i in range(2)]

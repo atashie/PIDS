@@ -55,14 +55,14 @@ def test_T3_the_mapped_record_comparison_and_its_negative_cases():
                 wet_frac=[0.5], u_sum=[0.1])
     g3 = dict(base, attempt=1, depth=1, parent=0, attempt_id=1, disposition="committed",
               host=dict(run_name="c0015r8p1a0", rejected=0, rung=0))
-    assert b.child_records_equal([g3], [base], offset=8, k_map=0)["pass_"] is True
-    assert b.child_records_equal([dict(g3, resid_max=1.6)], [base], offset=8, k_map=0)["pass_"] is False      # a scientific field
+    assert b.child_records_equal([g3], [base], offset=8, k_map=0, expect_id=1)["pass_"] is True
+    assert b.child_records_equal([dict(g3, resid_max=1.6)], [base], offset=8, k_map=0, expect_id=1)["pass_"] is False      # a scientific field
     # §14-1: the record's `rejected` is the drain policy's count, compared raw; the offset is the host rows' `rejections` only
-    assert b.child_records_equal([dict(g3, host=dict(g3["host"], rejected=8))], [base], offset=8, k_map=0)["pass_"] is False
-    assert b.child_records_equal([dict(g3, host=dict(g3["host"], rejected=1))], [base], offset=8, k_map=0)["pass_"] is False
-    assert b.child_records_equal([dict(g3, host=dict(g3["host"], run_name="c0015p1a0"))], [base], offset=8, k_map=0)["pass_"] is False
-    assert b.child_records_equal([dict(g3, depth=2)], [base], offset=8, k_map=0)["pass_"] is False             # the lineage is checked
-    assert b.child_records_equal([g3, g3], [base], offset=8, k_map=0)["pass_"] is False                        # an extra evaluation
+    assert b.child_records_equal([dict(g3, host=dict(g3["host"], rejected=8))], [base], offset=8, k_map=0, expect_id=1)["pass_"] is False
+    assert b.child_records_equal([dict(g3, host=dict(g3["host"], rejected=1))], [base], offset=8, k_map=0, expect_id=1)["pass_"] is False
+    assert b.child_records_equal([dict(g3, host=dict(g3["host"], run_name="c0015p1a0"))], [base], offset=8, k_map=0, expect_id=1)["pass_"] is False
+    assert b.child_records_equal([dict(g3, depth=2)], [base], offset=8, k_map=0, expect_id=1)["pass_"] is False             # the lineage is checked
+    assert b.child_records_equal([g3, g3], [base], offset=8, k_map=0, expect_id=1)["pass_"] is False                        # an extra evaluation
 
 
 def test_T3b_the_parent_is_compared_without_retained_and_its_disposition_apart():
