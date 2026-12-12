@@ -10,8 +10,8 @@ B, §8). **Source, read only and sealed:** W4b-3b's attempt 3, `~/parflow-runs/w
 attempt 2, `~/parflow-runs/w4b3c_a2/`.
 
 **The records (attempt 2):** D `79a9635b...`; B `09395d76...`; A `25b735e9...`; Bq `4a08fe8f...`; R `2ce96d3f...`; each replay's record and
-directory sealed (`W4b3d_seal_<run>.json`). **Stage A note:** `validation/sanity/W4b-3d_stageA__2026-12-12.md` (`1115bc2`). **Power:** B,
-every replay and every stage record hold AC; every launch ran behind the `pmset` gate.
+directory sealed (`W4b3d_seal_<run>.json`). **Stage A note:** `validation/sanity/W4b-3d_stageA__2026-12-12.md` (`1115bc2`). **Power:** B's
+record and the nine replay records hold AC samples; D, A, Bq and R record no power sample (each launched behind the `pmset` gate). *[Corrected 2026-12-12 on Codex's landed review, finding 9.]*
 
 ## 0. The result
 
@@ -25,14 +25,16 @@ every replay and every stage record hold AC; every launch ran behind the `pmset`
   and 31 of 32 (114). BR (M52, ω = 0.5) stays flagged on all three; its E at the eighth evaluation is 1.5–1.7e-6 m³, against B0's 2.1e-7,
   2.7e-7 and 1.4e-6. **Reading per lineage: "budget" (3 of 3)**, every arm valid.
 - **Predictions:** P1 hit, P2 hit, P3 hit, P4 hit. P4's hit does not confirm its stated basis (§9).
-- **Root 114's success is marginal:** from its 15th evaluation E decreases by about 4 % per evaluation (2.0e-7 to 9.8e-8 m³ over 16
-  evaluations) and reaches the tolerance at the 31st of 32.
+- **Root 114's success is marginal:** from its 15th evaluation E decreases by 4.4 % per evaluation on geometric average (2.0e-7 to
+  9.8e-8 m³ over 16 evaluations; successive ratios 0.894–0.983, the last three 0.972) and reaches the tolerance at the 31st of 32
+  (E₃₀ 1.011e-7, E₃₁ 9.82e-8 m³). *[Corrected 2026-12-12 on Codex's landed review, finding 7.]*
 
 ## 1. What ran
 
-**Attempt 2** (`~/parflow-runs/w4b3d_a2/`, all on AC): the dry check (stage D) passed; B at `56d4a07` (2026-12-11 ~18:30 to 2026-12-12
-~00:45) passed; stage A (14 s) wrote its record and its note was committed; stage B ran B0, BR and BM on roots 102, 108 and 114 (15–87 s
-each; 466 s of the 3,600 s allowance); R scored the predictions.
+**Attempt 2** (`~/parflow-runs/w4b3d_a2/`, on AC): the dry check (stage D) passed; B at `56d4a07` (2026-12-11 22:00:14 to 2026-12-12
+00:46:41, 9,987 s; the stage A note's "~18:30" is my error) passed; stage A (14 s) wrote its record and its note was committed; stage B
+ran B0, BR and BM on roots 102, 108 and 114 (15–87 s each; 466 s of the 3,600 s allowance); R scored the predictions. *[Corrected
+2026-12-12 on Codex's landed review, finding 9.]*
 
 **Attempt 1** (`~/parflow-runs/w4b3d/`, 2026-12-11): the dry check passed; B failed on the manifest's executable check (§8). Nothing
 else ran.
@@ -65,8 +67,8 @@ streams' segment order is the constructions'; G-A passes on all 8 A3 groups and 
 
 Each gap segment has one sump cell (2 cell–piece pairs); every pair has full acceptance. Two segments' targets are clipped (T = 0) at
 every quarter's terminal evaluation. The first evaluation's maximiser of E is segment 12, 14 or 18 in six quarters (3 in 119); it stays
-on the gap segment for the last three to five evaluations in 104, 105 and 111 and alternates between two segments to the end in 110,
-116, 117 and 119. The fixed component's ratios equal the E ratios in size in 104 (negative: its gap changes sign each evaluation) and 111,
+on the gap segment for the last three to five evaluations in 104, 105 and 111; over the last four evaluations it alternates between two
+segments in 110, 116 and 119, and in 117 it is 2, 3, 5, 3 (the stage A note's "alternates" is wrong for 117). *[Corrected 2026-12-12 on Codex's landed review, finding 10.]* The fixed component's ratios equal the E ratios in size in 104 (negative: its gap changes sign each evaluation) and 111,
 and in two of three transitions in 105; in 110 and 116 they are negative and differ in size; in 117 and 119 they swing in sign and size
 while E decreases. At every terminal evaluation the drywell (segment 20) is full (fill 1.0) and `network_full` is true.
 
@@ -100,11 +102,13 @@ fresh directory. E and r per evaluation:
 - **B0** reproduces each archived quarter on every compared object (its terminal R equals the quarter's: 2.08, 2.71, 14.1).
 - **BM** equals B0 for eight evaluations (the registered prefix identity, with the eighth's continuation as the expected difference) and
   then continues: 102 and 108 reach the tolerance one and two evaluations later at the ratio B0 had (about 0.42); 114 drops to 5.8e-7 at
-  the ninth, then oscillates between 2.0e-7 and 5.9e-7 for five evaluations and decreases by about 4 % per evaluation from the 15th to the
-  31st.
+  the ninth, then oscillates between 2.0e-7 and 5.9e-7 for five evaluations and decreases by 4.4 % per evaluation on geometric average
+  from the 15th to the 31st (successive ratios 0.894–0.983, the last three 0.972). *[Corrected 2026-12-12 on Codex's landed review, finding 7.]*
 - **BR** equals B0 at its first evaluation; then it halves E at each of the first four transitions (ratio 0.501–0.503 on all three
   lineages) and slows to 0.55–0.74 for the last three. Its terminal gap segment moves to 12 (102) and 13 (108, 114), against B0's 0, 1 and
-  3; all are channel segments. Its head residual is lower than B0's from the third evaluation (r 2.1–2.3 against 3.7–4.9).
+  3; all are channel segments. Its head residual is lower than B0's at evaluations 3–6 on every lineage (at the third 2.1–2.3 against
+  3.7–4.9), higher at the seventh on every lineage (0.089–0.120 against 0.021–0.055), and at the eighth higher on 102 (0.087 against 0.059)
+  and lower on 108 and 114. *[Corrected 2026-12-12 on Codex's landed review, finding 7.]*
 
 ## 5. The predictions
 
@@ -144,10 +148,14 @@ Stage B used 466 s; BM 114's 31 evaluations took 87 s against 18–23 s for an e
 - **That 32 is enough.** Root 114 converges at its 31st evaluation after a near-stagnant tail; a quarter with a slower tail, or a later
   chunk, could exceed 32.
 - **P4's basis.** P4 reasoned from a scalar ratio λ in (0, 1), for which ω = 0.5 slows the decrease. The archived fixed-component ratios
-  are negative in 104, 110 and 116 (−0.30 to −0.99), where the same heuristic (1 − ω + ωλ) gives a faster decrease. BR's observed ratios
-  (0.50, then 0.55–0.74) and its moved gap segment do not follow that heuristic. The prediction hit; its reasoning is not confirmed (§12-0).
-- **A cause.** The cap label is an association: the gap segments' sump cells are cap-active while the network is full, and the
-  converging controls are pond-active. This package does not show that the cap's dependence on the network's room sets the iteration's
+  are negative in 104, 110 and 116 (−0.30 to −0.99). For −1 < λ < 0 the heuristic's factor |1 − ω + ωλ| at ω = 0.5 is below |λ| only
+  when λ < −1/3: it is faster at every archived transition of these three quarters but one (110's −0.30, where it gives 0.35). BR's
+  observed ratios (0.50, then 0.55–0.74) and its moved gap segment do not follow the heuristic. The prediction hit; its reasoning is not
+  confirmed (§12-0). *[Corrected 2026-12-12 on Codex's landed review, finding 8.]*
+- **A cause.** The cap label is an association: the gap segments' sump cells are cap-active at both pieces in 5 quarters and at one
+  of two in the other 2 while the network is full; the controls are pond-active in 69 of 73 attempts (no demand 3, mixed 1; among the 72
+  capture-converged, 68 pond-active). *[Corrected 2026-12-12 on Codex's landed review, finding 8.]* BM raises the whole coupled iteration budget (the heads' evaluations
+  with the capture's); a capture-only continuation is an untested proposal. This package does not show that the cap's dependence on the network's room sets the iteration's
   ratio, nor why E starts at 8.9e-5 m³ in every replay.
 - **P1's independence.** P1 is a secondary archive check informed by W4b-3c's summaries of the same tails (§11-0, §12-0).
 - **L1 only**, this construction (rc_clay_dry), these initial states and forcing.
@@ -156,5 +164,39 @@ Stage B used 466 s; BM 114's 31 evaluations took 87 s against 18–23 s for an e
 
 Codex's landed review, its integration, then Arik's call. The open lines: (1) a registered capture budget for G3 under M47 (max_iter 32,
 or a capture-only continuation while r ≤ 1), tested on a full A3 run with A0's identity and W4b-3's screen; (2) the slow tail at root 114
-(E near 1e-7 m³ at a ratio of about 0.96) before any budget is fixed; (3) why the first delivery's gap is 8.9e-5 m³ in every replay (the
+(E near 1e-7 m³ at a ratio of about 0.97 over its last three evaluations) before any budget is fixed *[Corrected 2026-12-12 on Codex's landed review, finding 7.]*; (3) why the first delivery's gap is 8.9e-5 m³ in every replay (the
 plan against the capture at a full network).
+
+## 11. Codex's landed review, integrated (2026-12-12)
+
+**The review:** `validation/sanity/W4b-3d_landed_critical_review__2026-12-12.md` (untracked; sha256 `e24cfce2b2d9b6bd...`; re-read from
+disk at integration). **Verdict: "Accept with corrections"** -- the archived results, the three "budget" readings and P1–P4's hits
+reproduce; several gates, registered outputs and record claims need correction. Its independent checks: the order and binding of
+attempt 2 (224,205 files hashed, no mismatch); the seven quarters' E series, components, guarded ratios, cap pairs and acceptance; the
+controls; the dry view's and the three fresh B0s' gates (16, 16 and 32 launches); BM's prefix and BR's first-evaluation identities; one
+endpoint commit per arm with the terminal E values of §4; 465.86 s charged. **No reading, gate outcome or score changes.**
+
+| finding | what | disposition |
+|---|---|---|
+| 1 [P1] | BR/BM's host identity passed with the rows absent (empty lists compared) | fixed: tests `a0468d7`, code `858c234` -- every inventory required; each side's one row and two piece rows owned by the evaluation's launches. The landed archives hold them (1 row, 2 pieces per evaluation) |
+| 2 [P1] | G-A did not reconcile `cap_resid_m3` with the vectors, nor check the readers' sized fields | fixed (same commits): the residual equals the vectors' max \|A − T\|, its scaled value and flag agree; a supplied construction-sized field has the construction's length (an absent one stays "unavailable"). G-A still passes on the archive (the addendum) |
+| 3 [P1] | recovery and sealing partly helpers only; production child ids unchecked; the driver's fallback records unsealed (R would refuse) | fixed (same commits): `stream_outcome` recovers a flagged commit before the end; `child_records_equal` requires `expect_id` and W4b-3b's N50 gate passes each child's id from its commit event (fixtures corrected: 10 calls); fallback records and a record left unsealed are sealed. W4b-3c's closed stage paths keep their landed form (its archive has no run seals); W4b-3d's paths seal and verify. None of the nine arms took an exceptional path |
+| 4 [P2] | registered features omitted (ratios of converged attempts; A-1's books; V_max; the controls' supplement) | fixed (same commits) and supplied post hoc: the addendum `W4b3d_A_addendum.json` (sha256 `25116b2481015a41...`, sealed beside the untouched stage A record) reports the ratios for every attempt with four valid evaluations (C1 5 of 5, C2 65 of 68; C1 attempt 100: 1.8277, 0.0474, 0.1654, as the review computed), the per-evaluation books, V_max and the supplement for every featured attempt. Its check against the sealed record passes: the population check, the seven quarters' labels and P1, P2 are equal |
+| 5 [P2] | features beyond the frozen population (attempts 106, 112); the population check acted on after the features | fixed (same commits): the populations are checked first and features are read for F ∪ C1 and C2 only. The landed stage A record holds features for 106 and 112 (siblings in the lineages, in neither F nor C1); neither entered a count or a score. **Prereg §13's "reads nothing when they differ" was false for the landed code** |
+| 6 [P2] | M52's pinned legacy comparison missing (M52-1 is an absent-versus-one equivalence) | added `0894b77`: digests produced by the pre-M52 coupler (`d003c03`, in a worktree) on the pad chain, the RC chain flagged and the RC chain refined with 32 discarded evaluations; the current coupler with ω absent and ω = 1 reproduces all 44. Written after M52's code (unchanged since `d9d1e40`); not vacuous (ω = 0.5 differs on 35 of 44) |
+| 7 [P2] | BR's head residual "lower from the third evaluation" false at the seventh; BM 114's "about 4 %" a geometric average | §4 and §0 corrected |
+| 8 [P2] | §9's "faster decrease" for every negative ratio false for 110's −0.30; the cap summary hid the exceptions | §9 corrected; BM raises the whole coupled budget, a capture-only continuation is untested |
+| 9 [P2] | B's start was 22:00:14, not ~18:30; A, Bq and R carry no power sample | the header and §1 corrected; the stage A note's time stays as committed (it froze the record), corrected here |
+| 10 [P3] | quarter 117's maximiser does not alternate between two segments over the last four | §3 corrected; the stage A note's sentence is wrong for 117, corrected here |
+
+**On my pre-B computation (§13):** the review confirms that `read_archive` computed features and predictions, not only structure, and
+that the repository cannot show which values I viewed. My statement stands as my account: I printed only the key names and the
+structural gates.
+
+**Tests after the integration (exit 0):** `test_w4b3d_review` (19), `test_w4b3d` (65), `test_w4b3d_carry`, `test_w4b3d_m52`,
+`test_w4b3d_m52_legacy` (2), `test_w4b3c`, `test_w4b3c_carry`, `test_w4b3c_carry2`, `test_w4b3b`.
+
+## 12. Next
+
+Arik's call. The open lines are §10's: (1) a registered capture budget for G3 under M47, tested on a full A3 run with A0's identity
+and W4b-3's screen; (2) root 114's slow tail before any budget is fixed; (3) the 8.9e-5 m³ first-delivery gap.
