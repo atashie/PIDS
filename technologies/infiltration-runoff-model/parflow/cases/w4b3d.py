@@ -867,6 +867,15 @@ def stage_D(out, log=print):
 
 
 # ---- B (§7): the suites, the manifest, the dry check's seals --------------------------------------------------------------------------------
+def exe_gate():
+    """§14-1: the ParFlow executable found and hashed, and its linked libraries all hashed -- the manifest's executable check, at B's start."""
+    en, libs = z.exe_now(), d.exe_libs()
+    unhashed = [k_ for k_, x in (libs.get("libs") or {}).items() if x is None]
+    why = ([] if en.get("parflow_sha256") else [f"no executable hash ({en.get('parflow')})"]) + \
+        ([f"libraries: {libs['error']}"] if libs.get("error") else []) + ([f"libraries not hashed: {unhashed[:3]}"] if unhashed else [])
+    return dict(pass_=not why, why=why)
+
+
 def stage_B(out, deviation=None, log=print):
     """The package tests, the network suite and the cases suite (each with its temporary directory inside the archive, removed after its
     record), the source closure before and after them, the manifest with attempt 3's sealed inventory, and the dry check verified."""
@@ -878,6 +887,9 @@ def stage_B(out, deviation=None, log=print):
     dv = dry_verified(out)
     if not dv["pass_"]:
         raise SystemExit(f"B refuses: {dv['why'][:3]}")
+    eg = exe_gate()
+    if not eg["pass_"]:
+        raise SystemExit(f"B refuses before the suites: the executable is not found and hashed: {eg['why']} (§14-1; set PARFLOW_DIR)")
     pw = d.power_gate(deviation, log)
     t0 = time.perf_counter()
     for case in ARM_CASE.values():
