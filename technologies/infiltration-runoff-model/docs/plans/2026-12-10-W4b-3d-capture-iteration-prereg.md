@@ -383,3 +383,20 @@ The build ran on Arik's "Build now" (2026-12-11), tests first, except where stat
 - **Static audits** of `w4b3d.py`: every attribute it uses on the imported modules exists; ruff finds no undefined name.
 - **The order from here:** the dry check (stage D) writes into `~/parflow-runs/w4b3d/`; its sealed inputs include this driver, so a later
   driver change requires a fresh archive. Then B, stage A, its note, stage B, R.
+
+## 14. Deviations after the build
+
+### 14-1 B failed on my launch error; a guard and a fresh attempt (2026-12-11, Arik's call)
+
+**What happened.** Attempt 1 (`~/parflow-runs/w4b3d/`): the dry check passed (16:2x); B ran 15:22–18:08 on AC. The package tests (94),
+the network suite (1,836 passed, 5 skipped) and the cases suite (207) returned 0, the source closure stayed frozen and the dry check
+verified, but the manifest failed: "the executable's libraries are not all hashed" (`exe_libs`: "no executable at bin/parflow"). **My
+error:** I launched B without `PARFLOW_DIR=~/parflow/install`, which every native launch needs. The same omission skipped three native
+ParFlow tests (`test_parflow_host` ×2, `test_w4b_extensions` ×1; W4b-3c's B had only the two registered skips). B's gate caught it; B's
+record stays as written (`all_pass` false) and attempt 1 ends there. No stage A, note or replay ran.
+
+**Arik's call (2026-12-11): "Guard + fresh attempt".** (1) A guard, tests first: B refuses before the suites when the executable or its
+linked libraries are not all found and hashed (the manifest's own executable check, moved to B's start); nothing is saved. (2) Attempt 2
+in a fresh archive, `~/parflow-runs/w4b3d_a2/`: the dry check again (its sealed inputs include the changed driver), then B with
+`PARFLOW_DIR` set, then the rest of §7's order unchanged. Nothing registered changes: the readings, the gates, the predictions and the
+scoring are §11 and §12's.
