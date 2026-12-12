@@ -1,0 +1,56 @@
+{
+ "_provenance": {
+  "commit": "d003c03664191ed77aed98d2835dffb0aebf075f",
+  "what": "the coupler before M52 (no capture_relax); digests of every committed series, the evaluation records (discarded included), the chunk-start checkpoints and the pad chain's events"
+ },
+ "pad": {
+  "checkpoints": "795523e00e77ec898e325e178ff4d67d9d9bd357f925bf4fc74709c538c55283",
+  "events": "06593f7d1c7dc6ecbb6e2c7d4105740b5075994b30d43196ddcc8e1c82d4274b",
+  "iterates": "f1e4b94686c429bfbec2f16d72ed208ce864d042a454baa752237b47f8996ab2",
+  "series.V_seg": "9f26be0fa654b9501b89ff855f5c8d52881482920fcce9159e5017d233377b2f",
+  "series.exchange_rate": "4169a35eff67e0e488dc6a73be0785b8df7d16ff18d31883074c0e51a875e13c",
+  "series.fb_flag": "237e3ae6ddbe4328f54f8b1efe6fa232e6f9ef58a187a8880f5630c5e31bcd23",
+  "series.fb_iters": "b8c88b4f56d2349ef0211aaefd0c58a64f95105991ffe7e24375310e10f5757d",
+  "series.fb_resid": "ec639b3b36417753c5cb4ee54e6e7cdb9edc1cc1958a376b661cc7eb87f6e523",
+  "series.network_inflow": "0e234e42c9674ea845a9193249b2b50280066dd1ee67bb0238ed73fb4cf76683",
+  "series.outlet_vol": "4fed9a11218ce2adeed152f173ec862e4c12b6a0104718559dbe9349b63549f2",
+  "series.pond_sump": "602d61c85b3029eff37f803425f6f6e8498ef2e21260fbd28658e0dde24b9ee4",
+  "series.seg_capture": "19cd219f0f90c78e4af8bcf78b0f92d881a2e955f62b14ff3236c38296b92b5c",
+  "series.seg_carry": "2464302c6193ce8edbc6aa10e31032af6534a38bc12dd3b93055e21847a4c738",
+  "series.seg_delivered": "19cd219f0f90c78e4af8bcf78b0f92d881a2e955f62b14ff3236c38296b92b5c",
+  "series.times": "8d33d3c3f7f519b2c64701ea9eb652be96bc19fabd7c85cd665248a0e6df434c"
+ },
+ "rc_flag": {
+  "checkpoints": "30a1ccaaf04e1a5cd010435553f6e6bd67d0e5fe5c497fd2b854fa61bc5da51b",
+  "iterates": "9bd3cf537b19c0b7ee48d05302b454537177b3fd85c459dbaac1d6eaad13f0c9",
+  "series.V_seg": "ea818883519c5924bf121a1d2ff311ccc18b5106181305ac0376a77bb3bec01a",
+  "series.exchange_rate": "9ab036fc531a0f09a5687cd0702bf1550a3b76f544264abf08f78b1204af6841",
+  "series.fb_flag": "8b370df1a604e13792fc646ff401d9c0c7645dc2cf5dcbc73bc7c954ee60fc88",
+  "series.fb_iters": "7aa051dc29071fb825a969c73ba295f42c4a4eccd3477e6eaadba213221c742b",
+  "series.fb_resid": "7364ea99ced405f2c02610b9d55a23e82c0529f7c4d06686da2eb0dd7f7b1769",
+  "series.network_inflow": "d8f7ba08f955cc9e0f0566e2e27e04caad54810d59be2844fac61b0dd0a624b0",
+  "series.outlet_vol": "2d2973af712ebc7fdfee920df4ec11810010421346f15aae67fe90f68e876f27",
+  "series.pond_sump": "d12e186b50a74656e6acfb9fcd98a7d6d4be061b5e439dc77562338ec5774fd9",
+  "series.seg_capture": "05a74fde8106a6a8e3455fb1d513514f65647ca0a44bb17c849e67f74b22904c",
+  "series.seg_carry": "3539cbc021dd446d4fcbbdd07d6689df59d3ef3f259ede61a25b30df21840983",
+  "series.seg_delivered": "05a74fde8106a6a8e3455fb1d513514f65647ca0a44bb17c849e67f74b22904c",
+  "series.times": "7ca6388739e62e5b1e83f9c6b8f26f00c76acc2559e55767062d5463302e8cb0"
+ },
+ "rc_refine": {
+  "checkpoints": "2d0364985fdf25ba52943630771c9f549bc288bc499458de9e54e8c453297cc6",
+  "iterates": "67377113427aae4ea8a3ba67f0cd060005fd1430e6f76e5bcf2b7bd236bdaa4b",
+  "n_discarded_evaluations": 32,
+  "series.V_seg": "219cfb12132cf623bb81f6833f0cb68745f7b9c367ee823b43a9116888443d67",
+  "series.exchange_rate": "8e08d9f542cc2801cb108080bec9b83702fa9105d3ac99d8c1d811b576f1b2a3",
+  "series.fb_flag": "613983426fbb9e45b013626fa93f33eaf73b4a772a1018611449cddf36917541",
+  "series.fb_iters": "7ea38f100983c422ae0a3fb324db0f19326c207700c822010433fcc7217cbe9f",
+  "series.fb_resid": "019fbdd07f6cedc8883b6873030c574531c06f868ba1d9e334893b045c4918d8",
+  "series.network_inflow": "633a10ff82d1a72c5cb71aaf05ba7792dce400902df9c7e2779b004623429651",
+  "series.outlet_vol": "3253c6da1166bf46818ebdd03ba0c3738e113105a6221f000d76df1f3edb38a9",
+  "series.pond_sump": "719ae1b1b9e508fd68bf29f88387fa20a2d04b67ccf6935b4fdf25bc0c63d9a1",
+  "series.seg_capture": "5478f0c5adc512bf3e3cffae3a05ce36490dc4a3dd5908b1a8db75da1296d700",
+  "series.seg_carry": "61344584770b39db96942cb0fbd8b37a216051e1f1da8d787c4e41ea24bd1b76",
+  "series.seg_delivered": "5478f0c5adc512bf3e3cffae3a05ce36490dc4a3dd5908b1a8db75da1296d700",
+  "series.times": "0b9d61ad7dccee6af1d5e65d032358bef125ee46df7280f7440760940d28df03"
+ }
+}
