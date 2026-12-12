@@ -388,7 +388,7 @@ The build ran on Arik's "Build now" (2026-12-11), tests first, except where stat
 
 ### 14-1 B failed on my launch error; a guard and a fresh attempt (2026-12-11, Arik's call)
 
-**What happened.** Attempt 1 (`~/parflow-runs/w4b3d/`): the dry check passed (16:2x); B ran 15:22–18:08 on AC. The package tests (94),
+**What happened.** Attempt 1 (`~/parflow-runs/w4b3d/`): the dry check passed (15:22); B ran 15:22–18:08 on AC. The package tests (94),
 the network suite (1,836 passed, 5 skipped) and the cases suite (207) returned 0, the source closure stayed frozen and the dry check
 verified, but the manifest failed: "the executable's libraries are not all hashed" (`exe_libs`: "no executable at bin/parflow"). **My
 error:** I launched B without `PARFLOW_DIR=~/parflow/install`, which every native launch needs. The same omission skipped three native
