@@ -16,7 +16,7 @@ attempt reaches eight evaluations, and repeats W4b-3's screen under G4 and, wher
 - W4b-3c (A1's flags head-limited; refinement to d* = 4 resolved A1 root 42) and W4b-3d (BM, the replay machinery, the carry-forward
   (j)–(o) as corrected by its landed review).
 
-**Status:** DRAFT FOR REVIEW when committed (`750c6a4`). **Amended 2026-12-12** on Codex's prereg review (§11; "Amend before building"); where §11 and the text above differ, §11 governs. The order: this registration, a Codex prereg review, the amendments, Arik's call, the build
+**Status:** DRAFT FOR REVIEW when committed (`750c6a4`). **Amended 2026-12-12** on Codex's prereg review (§11; "Amend before building"); where §11 and the text above differ, §11 governs. **Amended again 2026-12-12** on Codex's second prereg review (§12; "Amend again before building"); §12 governs over §11 and the text above. The order: this registration, a Codex prereg review, the amendments, Arik's call, the build
 (tests first), B, stage A, SA, stage B (V8 only, where SA allows), E, S, the record, Codex's landed review, Arik's call.
 
 ## 0. What is known before this registration
@@ -235,3 +235,82 @@ disposition.
   deadline kill, an allowance exhaustion, a crash, a disk stop and a recovered flagged commit.
 - **Carried forward in full:** W4b-3d §14-1's pre-suite guard on the executable and its libraries; B's pytest temporary directories in
   the archive, removed after their records; the stream recovery of a flagged commit before the end.
+
+## 12. Amendments before the build (Codex's second prereg review, 2026-12-12)
+
+The review: `validation/sanity/W4b-3e_prereg_critical_review2__2026-12-12.md` (untracked; sha256 3c09c1ab0a3a995d...; "Amend again before
+building"; 1 P1, 3 P2, 1 P3; of the first review's 9 findings, 5 resolved and 4 partly). Where this section and §11 or the text above
+differ, this section governs. The review ran no model.
+
+### 12-1 N32 and N0: a policy-specific schema and the exemptions (finding 1)
+
+- **The schema by policy:** the refinement exports (`refine_log`, `refine_depths`) must be **absent** on both sides of N32 and N0 (flag
+  policy) and **present** in every G4 stage A run (refine policy). No missing field is read as empty.
+- **The exemptions, enumerated before B in §13 with a test each:** the stream header's `created`; the header's caller identifiers
+  (registration, run, arm, root), mapped; `start.src_dir`; the ledger's `wall_s`; the native logs' absolute run-directory prefixes and
+  wall-clock timings. **Not exempt:** the scientific times, the step tables, the residuals, the iteration counts and the outcomes; the
+  file-name relationships and the referenced files' hashes; `host.ic`, `source_file` and the launches' ownership.
+- **The stage-record wrappers** (the driver's JSON records) are audited field by field, not compared. N0's ancestry (W4b-3d's quarter
+  gate: offset 16, quarter 104, `c0097` to `c0098`, the pending remainder) stays apart from the full N0-to-B0 comparison.
+
+### 12-2 Validity classes and the complete outcome table (finding 2)
+
+**Validity, by class:**
+- **A complete screen:** the run reached its end; its `coupled.npz`, final checkpoint, control record and outputs, and (A0a, A0b, A4) its
+  meter and links are present, sealed and verified; the readers' required fields are present.
+- **A decisive committed prefix:** the sealed stream holds a booked flagged chunk: a `chunk_commit` with `flagged` true, joined to its
+  `accept` (same k and attempt, flagged) and its accepted evaluation; coherent identifiers (k, attempt, attempt id); a finite head residual
+  and capture mismatch on that evaluation with R = max(r, E / 1e-7 m³) > 1. **Every commit is inspected:** an earlier booked flag fails S2
+  even when the endpoint is unflagged. A flag whose residuals contradict it is invalid evidence (and stops stage A for Arik's call).
+- **An evidenced model failure:** `classify_failure`'s "infeasible" with its evidence (a host abort or a sub-model failure), located in the
+  coupled run. A control's failure is recorded apart: the screen is then "not available", never a numerical failure of G4.
+- **Resource censoring:** a deadline, the allowance, a disk refusal or stop, or "not attempted"; recorded and sealed; never a counterexample.
+
+**The outcomes:** reached; stopped on flags; an evidenced model failure in the coupled run; a control failure; the coupled run complete
+but its control or meter interrupted ("screen not available", with sealed "not available" control and meter records); censored (deadline,
+allowance); not attempted (allowance spent or a gate refusal); a disk refusal before the launch or a disk stop at a chunk end; a crash
+(stage A stops for Arik's call).
+
+**P4** hits on a valid demonstrated numerical screen failure of A1 (a decisive committed prefix, an evidenced model failure in the
+coupled run, or a complete run failing S1–S5); misses on a valid complete pass; otherwise unscored. The hit tests the failure forecast,
+not its head-limitation explanation.
+
+**The recovery is this package's own reader** (W4b-3c's `stream_outcome` checks neither the accept join nor the residuals). **Tested
+through the production route:** a flag followed by censoring; a contradictory flag and residual record; an unflagged endpoint after an
+earlier flag; a control interrupted after a complete coupled run; a disk refusal.
+
+### 12-3 P5's count when a run is interrupted (finding 3)
+
+- **The count** is the number of unique, validated `attempt_discard` events with reason "refine" in the sealed stream, each joined to its
+  attempt's start time (its first evaluation's t). When `refine_log` exists, the two must reconcile exactly (count and starts); a mismatch
+  is invalid evidence.
+- **The A3 boundary** is in the base unit (1e-6 d): an event counts when its attempt starts before 314,793 units (strictly). Attempts 114
+  and 118 start before it and end near 0.315532 d; they count, as in G3's 13. The prefix is of attempt starts, not of evaluated time.
+- **Validity for hit and miss:** a miss needs the counterexample arm's sealed, valid stream; a hit needs both arms valid and complete
+  over their horizons (A2 to 0.9 d; A3 past the boundary).
+- **Tested:** a spanning parent, a spanning child, censoring before the export, duplicate and missing events, an incomplete arm that has
+  already reached its comparator. G4's later A3 events are reported apart.
+
+### 12-4 The complete comparator inventory (finding 4)
+
+The binding seals and verifies, as mandatory inputs (a missing one fails; no existing-files-only glob):
+- **A0's comparators:** G2's FO-window run `~/parflow-runs/w4b2g/G2/` with `W4b2g_G2.json`, its M2 record and meter arrays; D160's run,
+  record and meters; W4b-3 attempt 2's B record (the frozen 1,640-key population) and the budgets; the acceptance dependencies the readers
+  trace (the 80 `w4b2k/H32p/*.pfidb` files, the four `w4b2n` inputs, `w4b2w/W4b2w_A_fo.json`).
+- **The references:** the ten `w4b3_a2/W4b3_AR_*.json` records, their `AR_*` tightened chains and restart dependencies, the
+  `trench_v1/runs` and `summaries` inputs, and the banked `validation/sanity/reference_series` files; the two wet-clay chains keep their
+  incomplete structure.
+- **P5's baselines:** W4b-3b attempt 3's A2 and A3 streams and `coupled.npz`.
+- **N32 and N0:** W4b-3d attempt 2's `BM_A3_102` and `B0_A3_102` with their records and seals, and W4b-3b attempt 3's A3 objects that
+  N0's ancestry reads.
+
+Every external input a stage traces must belong to this inventory (asserted at the stage's exit); the build lists the exact paths in §13
+before B.
+
+### 12-5 The operative scope (finding 5)
+
+**The order:** B (tests, suites, N32, N0) → A0a → M A0a → A0b → M A0b → A3 → A4 → M A4 → A2 → A1 → SA → S → the record → Codex's landed
+review → Arik's call. **No B2, stage B or E** in this package; the text above that prescribes them (the decision paragraph, the status's
+order, §4, §6 and §7's stage B costs) is superseded. SA's "proceeds" means eligibility for a possible later package. **The resolution:
+L1 only** (§9's "L1 and L2" is superseded). A0b keeps its own-schedule acceptance (the 1,640 keys, at most 109 exceedances above
+2.606604330443991 b) and is not held to A0a's identity; both A0 arms carry §11-1's activity gate.
