@@ -329,3 +329,17 @@ def test_F8c_checkpoints_with_tuple_keys_and_arrays_compare(tmp_path):
     assert m.replay_equal(a, b)["pass_"] is True
     np.savez(os.path.join(b, "checkpoints", "c0001.npz"), ck=np.array(dict(t=0.1, removed_prev={(0, 5): np.array([1.5, 2.0])}), dtype=object))
     assert m.replay_equal(a, b)["pass_"] is False
+
+
+def test_F8d_the_timing_table_is_compared_without_its_time_and_rate_columns(tmp_path):
+    """ParFlow's .out.timing.csv: the timer names and FLOP counts are compared, the wall-clock time and the MFLOPS rate are exempt (the dry
+    check on W4b-3d's replays found it the one native file that differs between B0 and BM on their shared launches)."""
+    m = _m()
+    a = _replay(tmp_path / "a", dict(prereg="a", run="r", arm="x", root=102, quarter=104), "/x")
+    b = _replay(tmp_path / "b", dict(prereg="b", run="r", arm="x", root=102, quarter=104), "/y")
+    hdr = "Timer,Time (s),MFLOPS (mops/s),FLOP (op)\n"
+    open(os.path.join(a, "c0096p0a0.out.timing.csv"), "w").write(hdr + "Solver,0.316100,231.05,7.30371e+07\n")
+    open(os.path.join(b, "c0096p0a0.out.timing.csv"), "w").write(hdr + "Solver,0.317800,229.82,7.30371e+07\n")
+    assert m.replay_equal(a, b)["pass_"] is True
+    open(os.path.join(b, "c0096p0a0.out.timing.csv"), "w").write(hdr + "Solver,0.317800,229.82,7.31000e+07\n")
+    assert m.replay_equal(a, b)["pass_"] is False
