@@ -82,12 +82,14 @@ def gap_reading(a_):
     E = [g["E"] if g else float("nan") for g in G]
     arg = [g["seg"] if g else None for g in G]
     label, ratios = NR, None
-    if E and _fin(E[-1]) and E[-1] <= CAP_TOL:
-        label = CC
-    elif len(E) >= 4 and _fin(*E[-4:-1]) and all(x > 0 for x in E[-4:-1]):
+    if len(E) >= 4 and _fin(*E[-4:-1]) and all(x > 0 for x in E[-4:-1]):   # review finding 4: reported whatever the label
         rr = [E[-3] / E[-4], E[-2] / E[-3], E[-1] / E[-2]]
         if _fin(*rr):
-            ratios, label = rr, (U if all(x < 1.0 for x in rr) else MX)
+            ratios = rr
+    if E and _fin(E[-1]) and E[-1] <= CAP_TOL:
+        label = CC
+    elif ratios is not None:
+        label = U if all(x < 1.0 for x in ratios) else MX
     cum = (E[-1] / E[-4]) if (len(E) >= 4 and _fin(E[-1], E[-4]) and E[-4] > 0) else None
     fixed = G[-1]["seg"] if (G and G[-1]) else None
     fr = []
@@ -224,7 +226,7 @@ def supplement(a_, names, vmax, cells_gap, gap_seg):
         s["cap_traj"] = g["signed"][gap_seg] if (g is not None and gap_seg is not None and gap_seg < len(g["signed"])) else "unavailable"
         out.append(s)
         prev = e_
-    return dict(evals=out, head_index=hi, gap_seg=gap_seg)
+    return dict(evals=out, head_index=hi, gap_seg=gap_seg, vmax=[float(x) for x in vmax])
 
 
 def family_marks(a_):
@@ -264,9 +266,37 @@ def _m49_cover(m49, cells):
     return why
 
 
+SIZED = ("full_seg", "wet_frac", "u_sum", "contact", "contact_dry")
+WL_SIZED = (("books", "V_end"), ("branch",), ("slices",))
+
+
+def _sized(e_, n_seg):
+    """Review finding 2: a supplied construction-sized field the readers consume has the construction's length (an absent one is
+    'unavailable' to the supplement, not malformed)."""
+    bad = [f for f in SIZED if f in e_ and (not isinstance(e_[f], list) or len(e_[f]) != n_seg)]
+    if "network_full" in e_ and not isinstance(e_["network_full"], bool):
+        bad.append("network_full")
+    wl = e_.get("wl")
+    if "wl" in e_ and not isinstance(wl, dict):
+        return bad + ["wl"]
+    for path in WL_SIZED:
+        x, ok = wl or {}, True
+        for p_ in path:
+            if isinstance(x, dict) and p_ in x:
+                x = x[p_]
+            else:
+                ok = False
+                break
+        if ok and (not isinstance(x, list) or len(x) != n_seg):
+            bad.append("wl." + ".".join(path))
+    return bad
+
+
 def ga_extra(a_, sump, n_seg=21):
     """§11-7: every evaluation's M47 lists at the construction's segment count and its capture residual; the M49 block on the terminal
-    evaluation (and wherever present) covering every sump cell of the construction, with two pieces of the cells' length."""
+    evaluation (and wherever present) covering every sump cell of the construction, with two pieces of the cells' length. Review finding 2:
+    the recorded residual equals the vectors' max |A - T| and its scaled value and convergence flag agree with it; the supplied
+    construction-sized fields have the construction's length."""
     cells = {tuple(int(x) for x in c_) for c_ in sump}
     why = []
     for j, e_ in enumerate(a_["evals"]):
@@ -274,6 +304,19 @@ def ga_extra(a_, sump, n_seg=21):
         bad = [f for f in M47_LISTS if not isinstance(m.get(f), list) or len(m[f]) != n_seg] + ([] if "cap_resid_m3" in m else ["cap_resid_m3"])
         if bad:
             why.append(f"{a_['id']} it {e_.get('it')}: m47 {bad}")
+        else:
+            g, cap, tol = gaps(e_), m.get("cap_resid_m3"), m.get("tol_cap_m3", CAP_TOL)
+            if g is None or not _fin(cap, tol) or abs(g["E"] - float(cap)) > 1e-12 * max(abs(g["E"]), abs(float(cap))) + 1e-20:
+                why.append(f"{a_['id']} it {e_.get('it')}: the capture residual {cap!r} against the vectors' {None if g is None else g['E']!r}")
+            else:
+                if "converged_capture" in m and bool(m["converged_capture"]) != bool(float(cap) / float(tol) <= 1.0):
+                    why.append(f"{a_['id']} it {e_.get('it')}: converged_capture {m['converged_capture']!r} against the residual")
+                sc = m.get("cap_resid_scaled")
+                if sc is not None and (not _fin(sc) or abs(float(sc) - float(cap) / float(tol)) > 1e-12 * max(1.0, abs(float(sc)))):
+                    why.append(f"{a_['id']} it {e_.get('it')}: cap_resid_scaled {sc!r} against the residual")
+        sz = _sized(e_, n_seg)
+        if sz:
+            why.append(f"{a_['id']} it {e_.get('it')}: malformed {sz}")
         if e_.get("m49") is not None or j == len(a_["evals"]) - 1:
             why += [f"{a_['id']} it {e_.get('it')}: {x}" for x in _m49_cover(e_.get("m49"), cells)]
     return dict(pass_=not why, why=why[:20])
@@ -501,12 +544,28 @@ def host_evidence(run_dir, rec):
     launches, by its host run's (chunk, restore) key."""
     key = c3._host_chunk(rec)
     z_ = np.load(os.path.join(run_dir, "coupled.npz"), allow_pickle=True)
+    miss = [f for f in ("rows", "rejected_rows", "piece_rows", "rejected_piece_rows", "host_work_log") if f not in z_.files]
+    if miss:                                                       # review finding 1: an absent inventory is not an empty one
+        raise ValueError(f"{run_dir}: inventories missing {miss}")
     rows = [r_ for r_ in _npz_json(z_, "rows") if _key_of(r_.get("name")) == key] + \
         [r_ for _k, r_ in _npz_json(z_, "rejected_rows") if _key_of(r_.get("name")) == key]
     prow = [r_ for r_ in _npz_json(z_, "piece_rows") + _npz_json(z_, "rejected_piece_rows") if _key_of(r_.get("name")) == key]
     wl = [x for x in _npz_json(z_, "host_work_log") if _key_of(x.get("name")) == key]
     return dict(key=key, rows=sorted(rows, key=lambda r_: json.dumps(dg._canon(r_), sort_keys=True)),
                 piece_rows=sorted(prow, key=lambda r_: (int(r_.get("piece", 0)), str(r_.get("name")))), launches=sorted(wl, key=lambda x: x["name"]))
+
+
+def _coverage(ev):
+    """Review finding 1: one row and the two piece rows (pieces 0 and 1), each named by one of the evaluation's launches."""
+    names = {x["name"] for x in ev["launches"]}
+    why = [] if len(ev["rows"]) == 1 else [f"{len(ev['rows'])} rows (want 1)"]
+    pcs = sorted(int(r_.get("piece", -1)) for r_ in ev["piece_rows"])
+    if pcs != [0, 1]:
+        why.append(f"pieces {pcs} (want [0, 1])")
+    unowned = [r_.get("name") for r_ in ev["rows"] + ev["piece_rows"] if r_.get("name") not in names]
+    if unowned:
+        why.append(f"rows without their launch {unowned[:3]}")
+    return why
 
 
 def _deck_equal(dir_a, dir_b, nm):
@@ -532,6 +591,8 @@ def host_evidence_equal(dir_a, rec_a, dir_b, rec_b):
     why = []
     if not ea["launches"] or not eb["launches"]:
         why.append(f"no launches for {ea['key']} on a side ({len(ea['launches'])}, {len(eb['launches'])})")
+    for side, ev_ in (("new", ea), ("old", eb)):                    # review finding 1: the evaluation's row and pieces, owned
+        why += [f"{side}: {x}" for x in _coverage(ev_)]
     for f in ("rows", "piece_rows", "launches"):
         if dg._canon(ea[f]) != dg._canon(eb[f]):
             why.append(f"{f} differ")
@@ -954,9 +1015,10 @@ def m40_refine(arm_dir):
     return dict(times=times[:mo.shape[0]].tolist(), names=[other[j] for j in cols], rows=mo[:, cols].tolist())
 
 
-def read_attempt(a_, names, cons, ok, full=False):
+def read_attempt(a_, names, cons, ok):
     """One attempt's features when its G-A passed: the gap reading, the family marks, the cap table on its terminal evaluation at the
-    terminal gap segment's sump cells, and (F) the supplement; 'not read' / 'unavailable' otherwise."""
+    terminal gap segment's sump cells, the per-evaluation books (A-1: A, R, T, c, P, E, r and the raw head residuals) and the supplement
+    (review finding 4: for every featured attempt); 'not read' / 'unavailable' otherwise."""
     sids, sump, vmax, area = cons
     if not ok:
         return dict(id=a_["id"], ga=False, gap=dict(label=NR), cap=dict(label="unavailable"))
@@ -965,10 +1027,17 @@ def read_attempt(a_, names, cons, ok, full=False):
     cells = sump.get(sids[seg], []) if seg is not None else []
     out = dict(id=a_["id"], ga=True, depth=a_["depth"], t=a_["t"], dt=a_["dt"], terminal=a_["terminal"], flagged=a_["flagged"], gap=g,
                marks=family_marks(a_), cap=cap_table(a_["evals"][-1], cells, area), gap_segment=(None if seg is None else sids[seg]),
-               omega=[(e_.get("omega_in"), e_.get("omega_out")) for e_ in a_["evals"]])
-    if full:
-        out["supplement"] = supplement(a_, names, vmax, cells, seg)
+               omega=[(e_.get("omega_in"), e_.get("omega_out")) for e_ in a_["evals"]], books=[_books(e_) for e_ in a_["evals"]],
+               supplement=supplement(a_, names, vmax, cells, seg))
     return out
+
+
+def _books(e_):
+    g = gaps(e_)
+    out = dict(it=e_.get("it"), r=e_.get("resid_max"), head_raw=e_.get("resid_raw_m"))
+    if g is None:
+        return dict(out, unavailable=True)
+    return dict(out, A=g["A"], R=g["R"], T=g["T"], c=g["c"], P=g["P"], E=g["E"], seg=g["seg"])
 
 
 def read_archive(src=SRC):
@@ -978,6 +1047,11 @@ def read_archive(src=SRC):
     P = populations(src)
     pop = dict(pass_=bool(P["F"] == sorted(F_IDS) and P["C1"] == sorted(C1_IDS) and (len(P["C2_roots"]), len(P["C2"])) == C2_N
                           and len(P["quarters"]) == 7), F=P["F"], C1=P["C1"], C2_roots=P["C2_roots"], n_C2=len(P["C2"]), quarters=P["quarters"])
+    if not pop["pass_"]:                                           # review finding 5: no feature is read when the populations differ
+        return dict(populations=pop, arms={}, quarters=[dict(id=i, gap=NR, cap="unavailable") for i in P["quarters"]],
+                    predictions=dict(P1=score("P1", dict(labels=[])), P2=score("P2", dict(labels=[]))),
+                    predictor_cap="not rebuilt in this build (§11-2: reported apart where rebuilt; the labels do not use it)")
+    featured = dict(A3=set(F_IDS) | set(C1_IDS), A2=set(P["C2"]))  # review finding 5: features for the registered ids only
     arms = {}
     for arm in ("A3", "A2"):
         ad = os.path.join(src, arm)
@@ -1002,13 +1076,11 @@ def read_archive(src=SRC):
             ok = bool(g1["pass_"] and sc["pass_"] and all(x["pass_"] for x in gx.values()))
             ga[gk] = dict(pass_=ok, lineage=g1, extra={k_: x for k_, x in gx.items() if not x["pass_"]}, sids=sc["pass_"])
             for i in ids:
-                if i in A:
-                    feats[str(i)] = read_attempt(A[i], names, cons, ok, full=(arm == "A3" and i in F_IDS))
+                if i in A and i in featured[arm]:
+                    feats[str(i)] = read_attempt(A[i], names, cons, ok)
             census[gk] = c3.host_census(ad, L, A, fails)
         arms[arm] = dict(sids=sc, ga=ga, attempts=feats, census=census, m40_refine=m40_refine(ad), join=c3.launch_join(ad))
     q_lab = [(i, arms["A3"]["attempts"][str(i)]["gap"]["label"], arms["A3"]["attempts"][str(i)]["cap"]["label"]) for i in P["quarters"]]
-    if not pop["pass_"]:
-        q_lab = [(i, NR, "unavailable") for i, _a, _b in q_lab]
     pred = dict(P1=score("P1", dict(labels=[x[1] for x in q_lab])), P2=score("P2", dict(labels=[x[2] for x in q_lab])))
     return dict(populations=pop, arms=arms, quarters=[dict(id=i, gap=a_, cap=b_) for i, a_, b_ in q_lab], predictions=pred,
                 predictor_cap="not rebuilt in this build (§11-2: reported apart where rebuilt; the labels do not use it)")
@@ -1027,6 +1099,35 @@ def stage_A(out, log=print):
     _seal_file(out, "seal_A", [os.path.join(out, _key("A") + ".json")])
     log(f"  A: populations {R_['populations']['pass_']}; quarters {[(x['id'], x['gap'], x['cap']) for x in R_['quarters']]}; "
         + "; ".join(f"{k_} {x}" for k_, x in R_["predictions"].items()))
+
+
+def addendum_check(A_old, A_new):
+    """Review finding 4: the addendum keeps the sealed record's populations check, the quarters' labels and the predictions."""
+    def q(R):
+        return [(x["id"], x["gap"], x["cap"]) for x in (R.get("quarters") or [])]
+    why = ([] if q(A_old) == q(A_new) else ["the quarters' labels differ"]) + \
+        ([] if A_old.get("predictions") == A_new.get("predictions") else ["the predictions differ"]) + \
+        ([] if (A_old.get("populations") or {}).get("pass_") == (A_new.get("populations") or {}).get("pass_") else ["the population check differs"])
+    return dict(pass_=not why, why=why)
+
+
+def stage_Aadd(out, log=print):
+    """Codex's landed review, findings 4 and 5 (post hoc, after the record): stage A's computation with the review's corrections, written
+    once beside the sealed record (which stays as it is) and sealed; its quarters' labels and predictions checked against the record."""
+    if _load(out, _key("A_addendum")) is not None:
+        raise SystemExit("A_addendum exists (written once)")
+    if not _verify(out, "seal_A")["pass_"]:
+        raise SystemExit("A_addendum refuses: stage A's record does not verify")
+    A = _load(out, _key("A"))
+    t0 = time.perf_counter()
+    with b3.traced_inputs() as seen:
+        R_ = read_archive(SRC)
+    chk = addendum_check(A, R_)
+    _save(out, _key("A_addendum"), dict(prereg=PREREG, kind="post hoc addendum (Codex's landed review, findings 4 and 5)",
+                                        stage_A_sha256=z._sha_file(os.path.join(out, _key("A") + ".json")), check=chk, **R_,
+                                        provenance=provenance(), inputs=dg.digests_strict(seen), wall_s=time.perf_counter() - t0))
+    _seal_file(out, "seal_A_addendum", [os.path.join(out, _key("A_addendum") + ".json")])
+    log(f"  A addendum: check {chk['pass_']} {chk['why']}")
 
 
 # ---- the replays (§4, §11-4, §11-6, §11-7, §12-3, §12-4) -----------------------------------------------------------------------------------
@@ -1053,6 +1154,7 @@ def _launch_child(out, name, deviation, log):
     dl = deadline_s(ALLOW_S - _used_s(out))
     if dl is None:
         _save(out, _key(name), dict(prereg=PREREG, run=name, outcome="not attempted (allowance)"))
+        seal_run(out, name)                                        # review finding 3: a fallback record is sealed
         return None
     pw = d.power_gate(deviation, log)
     cmd = ["caffeinate", "-s", "-i", sys.executable, os.path.abspath(__file__), "--stage", "child", "--run", name, "--out", out]
@@ -1062,8 +1164,11 @@ def _launch_child(out, name, deviation, log):
     if _load(out, _key(name)) is None:
         why = "terminated at its deadline" if res.get("killed") else f"the child exited {res.get('rc')} without a record"
         _save(out, _key(name), dict(prereg=PREREG, run=name, outcome=("censored (deadline)" if res.get("killed") else f"error: {why}"), launch=res))
+        seal_run(out, name)                                        # review finding 3: the record and whatever partial inventory exists
         if not res.get("killed"):
             raise SystemExit(f"{name}: {why} -- a stage crash, Arik's call")
+    elif _load(out, _key(f"seal_{name}")) is None:
+        seal_run(out, name)                                        # a child stopped between its record and its seal
     return res
 
 
@@ -1223,7 +1328,7 @@ def stage_R(out, log=print):
     log("  R: " + "; ".join(f"{k_} {x}" for k_, x in P.items()))
 
 
-STAGES = dict(D=stage_D, B=stage_B, A=stage_A, child=stage_child, Bq=stage_Bq, R=stage_R)
+STAGES = dict(D=stage_D, B=stage_B, A=stage_A, child=stage_child, Bq=stage_Bq, R=stage_R, Aadd=stage_Aadd)
 
 
 def main():

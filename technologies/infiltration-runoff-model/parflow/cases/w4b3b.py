@@ -109,7 +109,7 @@ def _safe(mp, x):
         return x
 
 
-def child_records_equal(new, old, offset, k_map=None, depth=1, parent_id=None, expect_id=None):
+def child_records_equal(new, old, offset, k_map=None, depth=1, parent_id=None, *, expect_id):
     """§12-2: a child's committed evaluations against B2's -- its lineage checked (depth, an integer parent and attempt id, committed), then
     every field equal with only these mapped: the chunk index and attempt, and the host's run name (the bijection). §14-1: the record's
     `host.rejected` is the drain policy's count and is compared raw (the offset concerns the host rows' `rejections`)."""
@@ -119,7 +119,7 @@ def child_records_equal(new, old, offset, k_map=None, depth=1, parent_id=None, e
     ids = {x.get("attempt_id") for x in new}
     if len(ids) != 1:                                                 # W4b-3c (e): one attempt per child
         why.append(f"attempt ids {sorted(ids, key=str)}")
-    if expect_id is not None and ids != {expect_id}:                  # W4b-3d (n): the child's own id
+    if ids != {expect_id}:                                            # W4b-3d (n), review finding 3: the child's own id, required
         why.append(f"attempt ids {sorted(ids, key=str)} against {expect_id}")
     if parent_id is not None and parent_id in ids:
         why.append(f"a child carries its parent's id {parent_id}")
@@ -798,6 +798,7 @@ def stage_nchild(out, run, deviation=None, log=print):
             s2 = w.read_iterates_jsonl(os.path.join(b2, "iterates.jsonl"))
             parent = [x for x in st.get("discarded", []) if int(x["k"]) == 0 and int(x["attempt"]) == 0]
             pid = parent[0].get("attempt_id") if parent else None     # W4b-3c (e): the children must name this parent
+            cid = [c_.get("attempt_id") for c_ in commits] + [None, None]   # W4b-3d review finding 3: each child's id from its commit event
             c1 = [x for x in st["records"] if int(x["k"]) == 0]
             c2 = [x for x in st["records"] if int(x["k"]) == 1]
             b1 = dg._chunk(s2["records"], 0)
@@ -810,7 +811,8 @@ def stage_nchild(out, run, deviation=None, log=print):
                                                and not any(c_.get("flagged") for c_ in commits) and len(rl) == 1
                                                and len(cks) >= 3 and dg.dd.load_ck(cks[-1]).get("refine_meta", {}).get("queue") == []),
                                     commits=[dict(depth=c_.get("depth"), flagged=c_.get("flagged")) for c_ in commits], refinements=len(rl)),
-                     child1=child_records_equal(c1, b1, N_OFFSET, k_map=0, parent_id=pid), child2=child_records_equal(c2, bb2, 0, k_map=1, parent_id=pid),
+                     child1=child_records_equal(c1, b1, N_OFFSET, k_map=0, parent_id=pid, expect_id=cid[0]),
+                     child2=child_records_equal(c2, bb2, 0, k_map=1, parent_id=pid, expect_id=cid[1]),
                      natives1=child_natives_equal(wd, b2, k_, N_OFFSET), natives2=child_natives_equal(wd, b2, k_ + 1, 0, ref_offsets={k_: N_OFFSET}))
             if len(cks) >= 3 and len(ckb) >= 3:
                 G["state1"] = dg.state_equal(_map_ck(dg.dd.load_ck(cks[1]), N_OFFSET, k_), dg.dd.load_ck(ckb[1]))

@@ -606,13 +606,15 @@ def m49_equal(new, old, i0, n):
 
 def stream_outcome(run_dir, t_end):
     """W4b-3d (m): a run's committed chunk read from its stream (a killed run's too): the commits, the last commit's status at the
-    prescribed end ('success' unflagged with its retained R <= 1, 'flagged'), and whether the stream ended."""
+    prescribed end ('success' unflagged with its retained R <= 1, 'flagged'), and whether the stream ended. W4b-3d review finding 3: a
+    flagged commit before the end is a demonstrated flag ('flagged (before the end)'), recovered before any censoring."""
     p_ = os.path.join(run_dir, "iterates.jsonl")
     if not os.path.exists(p_):
         return None
     st = w.read_iterates_jsonl(p_)
     com = sorted(st["commits"] or [], key=lambda x: int(x["k"]))
-    out = dict(commits=len(com), status=None, complete=bool(st.get("complete")), truncated=bool(st.get("truncated")))
+    out = dict(commits=len(com), flagged_commits=sum(1 for c_ in com if c_.get("flagged")), status=None, complete=bool(st.get("complete")),
+               truncated=bool(st.get("truncated")))
     if com and abs(float(com[-1].get("t_end", float("nan"))) - float(t_end)) <= 1e-9:
         last = com[-1]
         ret = [r_ for r_ in (st["records"] or []) if int(r_["k"]) == int(last["k"]) and r_.get("retained")]
@@ -622,6 +624,8 @@ def stream_outcome(run_dir, t_end):
             out["status"] = "success"
         else:
             out["status"] = "inconsistent"
+    if out["status"] is None and out["flagged_commits"]:
+        out["status"] = "flagged (before the end)"
     return out
 
 
