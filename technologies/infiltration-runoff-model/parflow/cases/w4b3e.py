@@ -394,11 +394,40 @@ def _text(p_):
     return open(p_, errors="replace").read()
 
 
+def _timing(p_):
+    """ParFlow's timing table without its wall-clock time and MFLOPS columns: the timer names and the FLOP counts."""
+    rows = [x.split(",") for x in _text(p_).splitlines() if x.strip()]
+    return [(r_[0], r_[3] if len(r_) > 3 else None) for r_ in rows]
+
+
+def _deep(x):
+    """A checkpoint's canonical form: mappings by the repr of their keys (cells are tuples), arrays by dtype, shape and the sha256 of their
+    bytes (object arrays element by element), floats by repr."""
+    if isinstance(x, np.ndarray):
+        a_ = np.ascontiguousarray(x)
+        if a_.dtype == object:
+            return ["nd-object", list(a_.shape), [_deep(y) for y in a_.ravel().tolist()]]
+        return ["nd", str(a_.dtype), list(a_.shape), hashlib.sha256(a_.tobytes()).hexdigest()]
+    if isinstance(x, dict):
+        return [[repr(k_), _deep(v_)] for k_, v_ in sorted(x.items(), key=lambda kv: repr(kv[0]))]
+    if isinstance(x, (list, tuple)):
+        return [type(x).__name__, [_deep(v_) for v_ in x]]
+    if isinstance(x, (bool, np.bool_)):
+        return bool(x)
+    if isinstance(x, (int, np.integer)):
+        return int(x)
+    if isinstance(x, (float, np.floating)):
+        return repr(float(x))
+    if x is None or isinstance(x, str):
+        return x
+    return [type(x).__name__, repr(x)]
+
+
 def replay_equal(new, old):
     """§11-2, §12-1: a replay against its comparator, object by object -- the file inventory; the stream's events (the header's created,
     caller identifiers and src_dir exempt); every array and entry of coupled.npz (the ledger's wall_s exempt; the refinement exports must
-    be absent under the flag policy); the checkpoints; the logs without their run-name, wall-clock and MFLOPS lines; the metadata without
-    absolute directory prefixes; every other file byte for byte."""
+    be absent under the flag policy); the checkpoints; the logs without their run-name, wall-clock and MFLOPS lines; the timing tables
+    without their time and MFLOPS columns; the metadata without absolute directory prefixes; every other file byte for byte."""
     fn, fo = _files(new), _files(old)
     why = []
     if fn != fo:
@@ -410,7 +439,7 @@ def replay_equal(new, old):
         elif rel == "coupled.npz":
             why += [f"coupled.npz: {x}" for x in _npz_equal(a, b)]
         elif rel.startswith("checkpoints" + os.sep) and rel.endswith(".npz"):
-            if dg._canon(dg.dd.load_ck(a)) != dg._canon(dg.dd.load_ck(b)):
+            if _deep(dg.dd.load_ck(a)) != _deep(dg.dd.load_ck(b)):
                 why.append(f"{rel} differs")
         elif rel.endswith(".out.log"):
             la = [x for x in _text(a).splitlines() if not _LOG_EXEMPT.search(x)]
@@ -419,6 +448,9 @@ def replay_equal(new, old):
                 why.append(f"{rel} differs")
         elif rel.endswith(".pfmetadata"):
             if _ABS.sub(r'"\2"', _text(a)) != _ABS.sub(r'"\2"', _text(b)):
+                why.append(f"{rel} differs")
+        elif rel.endswith(".out.timing.csv"):
+            if _timing(a) != _timing(b):
                 why.append(f"{rel} differs")
         elif open(a, "rb").read() != open(b, "rb").read():
             why.append(f"{rel} differs")
