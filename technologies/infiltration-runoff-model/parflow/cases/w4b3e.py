@@ -317,6 +317,31 @@ def drywell_report(path, vmax, seg=20):
     return out
 
 
+def _limitation(rec):
+    g_ = d3.gaps(rec)
+    r_ = rec.get("resid_max")
+    E = g_["E"] if g_ else None
+    lim = (None if not (c3._fin(r_) and E is not None) else
+           ("both" if (r_ > 1.0 and E > CAP_TOL) else ("head" if r_ > 1.0 else ("capture" if E > CAP_TOL else "converged"))))
+    return dict(r=r_, E_vec=E, E_rec=(rec.get("m47") or {}).get("cap_resid_m3"), limitation=lim)
+
+
+CAP_TOL = 1e-7
+
+
+def flag_residuals(path):
+    """Landed review finding 1: per booked flag, its head residual and its capture residual recomputed from the vectors at its end and at its
+    eighth evaluation, each classified head, capture, both or converged."""
+    out = []
+    for a_ in sorted(_attempts(path).values(), key=lambda a_: (a_["k"], a_["attempt"])):
+        if not (a_["commit"] and a_["commit"].get("flagged")):
+            continue
+        ev = a_["evals"]
+        out.append(dict(k=a_["k"], attempt=a_["attempt"], attempt_id=a_["attempt_id"], depth=a_["depth"], t=ev[0].get("t"), n=len(ev),
+                        end=_limitation(ev[-1]), at8=(_limitation(ev[EIGHT_IT - 1]) if len(ev) >= EIGHT_IT else None)))
+    return out
+
+
 def _counter(x):
     """A valid demonstrated numerical failure of a screened arm."""
     return bool(x and x.get("valid") and (x.get("cls") in ("decisive", "model failure") or (x.get("cls") == "complete" and x.get("screen") == "fail")))
@@ -1349,7 +1374,32 @@ def stage_S(out, log=print):
     log("  S: " + "; ".join(f"{kk} {x}" for kk, x in P.items()))
 
 
-STAGES = dict(B=stage_B, nchild=stage_nchild, run=stage_run, child=stage_child, M=stage_M, chainA=stage_chainA, SA=stage_SA, S=stage_S)
+def stage_SAfix(out, log=print):
+    """Codex's landed review, findings 1, 2 and 8 (post hoc, after the record): the proceed table recomputed from SA's sealed classes and
+    screens with valid demonstrated failures as failing screens; A3's drywell report per continued or flagged attempt; every booked flag's
+    residuals at its end and its eighth evaluation. Written once beside the sealed SA (which stays as it is) and sealed."""
+    if _load(out, _key("SA_correction")) is not None:
+        raise SystemExit("SA_correction exists (written once)")
+    if not _verify(out, "seal_SA")["pass_"]:
+        raise SystemExit("SA_correction refuses: SA does not verify")
+    SA = _load(out, _key("SA"))
+    for a_ in ("A3", "A1"):
+        if not verify_run(out, a_)["pass_"]:
+            raise SystemExit(f"SA_correction refuses: {a_}'s seal does not verify")
+    A0 = dict(pass_=bool((SA.get("A0a") or {}).get("pass_") and (SA.get("A0b") or {}).get("pass_")))
+    table = b3.sa_table(A0, sa_screens(SA["arms"], SA.get("screens") or {}), SA.get("references") or {})
+    vmax = d3.construction("rc_clay_dry")[2]
+    fl = {a_: flag_residuals(os.path.join(out, a_, "iterates.jsonl")) for a_ in ("A3", "A1")}
+    rec = dict(prereg=PREREG, kind="post hoc correction (Codex's landed review, findings 1, 2 and 8)",
+               sa_sha256=z._sha_file(os.path.join(out, _key("SA") + ".json")), table_sealed=SA.get("table"), table=table,
+               drywell_A3=drywell_report(os.path.join(out, "A3", "iterates.jsonl"), vmax), flags=fl, provenance=provenance())
+    _save(out, _key("SA_correction"), rec)
+    _seal_file(out, "seal_SA_correction", [os.path.join(out, _key("SA_correction") + ".json")])
+    log(f"  SA correction: V8 {table['V8']['outcome']} {table['V8']['failing']}; V4 {table['V4']['outcome']} {table['V4']['failing']}")
+
+
+STAGES = dict(B=stage_B, nchild=stage_nchild, run=stage_run, child=stage_child, M=stage_M, chainA=stage_chainA, SA=stage_SA, S=stage_S,
+              SAfix=stage_SAfix)
 
 
 def main():
