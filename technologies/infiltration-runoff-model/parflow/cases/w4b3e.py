@@ -157,16 +157,32 @@ def continuations(path):
 
 # ---- the decisive flag (§12-2) -------------------------------------------------------------------------------------------------------------
 def decisive_flags(path):
-    """§12-2: every booked flagged commit joined to its accept (same k and attempt, flagged) and its accepted evaluation, with a finite
-    R = max(r, E / 1e-7 m^3) > 1; a flagged commit without that evidence, or with R <= 1, is a contradiction. Every commit is inspected."""
+    """§12-2 with the landed review's finding 6: every raw chunk commit joined to exactly one attempt (its k and attempt id; its depth and
+    parent coherent); a flagged commit joined to its accept (same k and attempt, flagged) and its accepted evaluation with a finite
+    R = max(r, E / 1e-7 m^3) > 1. A commit without its attempt, an ambiguous or incoherent one, a duplicate, or a flag without that evidence
+    or with R <= 1 is a contradiction."""
     A = _attempts(path)
-    flags, bad, n = [], [], 0
-    for a_ in sorted(A.values(), key=lambda a_: (a_["k"], a_["attempt"])):
-        c_ = a_["commit"]
-        if c_ is None:
+    flags, bad, n, seen = [], [], 0, set()
+    for e_ in _events(path):
+        if e_.get("event") != "chunk_commit":
             continue
         n += 1
-        if not c_.get("flagged"):
+        k_, aid = int(e_["k"]), e_.get("attempt_id")
+        cand = [a_ for a_ in A.values() if a_["k"] == k_ and a_["discard"] is None and (aid is None or a_["attempt_id"] == aid)]
+        item = dict(k=k_, attempt_id=aid, depth=e_.get("depth"), t=e_.get("t"), t_end=e_.get("t_end"))
+        if len(cand) != 1:
+            bad.append(dict(item, why=f"{len(cand)} attempts for the commit"))
+            continue
+        a_ = cand[0]
+        key = (a_["k"], a_["attempt"])
+        if key in seen:
+            bad.append(dict(item, why="a duplicate commit"))
+            continue
+        seen.add(key)
+        if ("depth" in e_ and e_.get("depth") != a_["depth"]) or ("parent" in e_ and e_.get("parent") != a_["parent"]):
+            bad.append(dict(item, why=f"depth/parent {e_.get('depth')}/{e_.get('parent')} against {a_['depth']}/{a_['parent']}"))
+            continue
+        if not e_.get("flagged"):
             continue
         acc = a_["accept"]
         why = None
@@ -179,7 +195,7 @@ def decisive_flags(path):
                 why = "no accepted evaluation"
             elif not (c3._fin(R) and R > 1.0):
                 why = f"R {R!r} with a flag"
-        item = dict(k=a_["k"], attempt=a_["attempt"], attempt_id=a_["attempt_id"], depth=a_["depth"], t=c_.get("t"), t_end=c_.get("t_end"))
+        item = dict(item, attempt=a_["attempt"], depth=a_["depth"])
         (bad if why else flags).append(dict(item, why=why) if why else item)
     return dict(flags=flags, contradictions=bad, commits=n)
 
@@ -246,17 +262,59 @@ def outcome_class(rec, stream, t_end):
     if o.startswith("not attempted") or o.startswith("censored"):
         return dict(cls="censored", valid=True, decisive=D)
     if o == "ran (infeasible)":
-        return dict(cls=("not available" if rec.get("failure_where") == "control" else "model failure"), valid=True, decisive=D)
+        ok = (rec.get("failure_evidence") or {}).get("kind") == "infeasible"    # landed review finding 6: the evidence required
+        return dict(cls=("not available" if rec.get("failure_where") == "control" else "model failure"), valid=bool(ok), decisive=D,
+                    why=(None if ok else "no failure evidence"))
     if o == "ran":
-        st = str(rec.get("stopped") or "")
+        st = rec.get("stopped")
+        st = str((st.get("reason") if isinstance(st, dict) else st) or "")      # landed review finding 6: the ladder's dict parsed
         if st.startswith("disk") or st == "wall_cap":
             return dict(cls="censored", valid=True, decisive=D)
         if st == "flagged":
             return dict(cls="invalid", valid=False, decisive=D, why="stopped on flags without a decisive flag")
         if stream and _reached(stream, t_end):
-            return dict(cls="complete", valid=True, decisive=D)
+            ok = os.path.exists(os.path.join(os.path.dirname(stream), "coupled.npz"))
+            return dict(cls="complete", valid=bool(ok), decisive=D, why=(None if ok else "complete without its archive"))
         return dict(cls="censored", valid=True, decisive=D, why="the end not reached")
     return dict(cls="crash", valid=True)
+
+
+FAIL_CLASSES = ("decisive", "model failure")
+
+
+def sa_screens(arms, screens):
+    """Landed review finding 2: the proceed table's screens -- a read screen as it is; a valid demonstrated numerical failure (decisive or
+    a model failure) as a failing screen; anything else missing (not attempted, censored, not available, invalid)."""
+    out = {}
+    for a_, x in arms.items():
+        s_ = (screens or {}).get(a_)
+        if s_ is not None:
+            out[a_] = s_
+        elif x.get("valid") and x.get("cls") in FAIL_CLASSES:
+            out[a_] = dict(pass_=False, why=x["cls"])
+        else:
+            out[a_] = None
+    return out
+
+
+def drywell_report(path, vmax, seg=20):
+    """Landed review finding 8 (§3's report): per continued or flagged attempt, its terminal evaluation's midpoint fill of the drywell
+    (V_mid_out / V_max), its full flags and the network's, its end-of-evaluation fill (wl.books.V_end) when present."""
+    out = []
+    for a_ in sorted(_attempts(path).values(), key=lambda a_: (a_["k"], a_["attempt"])):
+        flagged = bool(a_["commit"] and a_["commit"].get("flagged"))
+        if not (_cont(a_) or flagged):
+            continue
+        e_ = a_["evals"][-1]
+        vm = e_.get("V_mid_out")
+        ve = ((e_.get("wl") or {}).get("books") or {}).get("V_end")
+        fs = e_.get("full_seg")
+        out.append(dict(k=a_["k"], attempt=a_["attempt"], attempt_id=a_["attempt_id"], depth=a_["depth"], n=len(a_["evals"]),
+                        disposition=a_["disposition"], flagged=flagged,
+                        fill_mid=(float(vm[seg]) / float(vmax[seg]) if isinstance(vm, list) and len(vm) > seg else None),
+                        fill_end=(float(ve[seg]) / float(vmax[seg]) if isinstance(ve, list) and len(ve) > seg else None),
+                        full=(bool(fs[seg]) if isinstance(fs, list) and len(fs) > seg else None), network_full=e_.get("network_full")))
+    return out
 
 
 def _counter(x):
@@ -423,13 +481,30 @@ def _deep(x):
     return [type(x).__name__, repr(x)]
 
 
-def replay_equal(new, old):
+CORE_FILES = ("iterates.jsonl", "coupled.npz", "host_work_log.jsonl", os.path.join("checkpoints", "c0001.npz"), os.path.join("checkpoints", "c0002.npz"))
+REQUIRED_NPZ = ("times", "V_seg", "seg_carry", "seg_delivered", "seg_capture", "fb_flag", "fb_iters", "fb_resid", "rows", "piece_rows",
+                "rejected_rows", "rejected_piece_rows", "host_work_log", "m49_pieces", "ledger", "m40_booked", "m40_proposal")
+
+
+def _population(d_, required_npz):
+    """Landed review finding 7: the core files, a stream with its header, evaluations and a commit, two checkpoints, the schema's keys."""
+    why = [f"missing {f}" for f in CORE_FILES if not os.path.isfile(os.path.join(d_, f))]
+    if not why:
+        ev = _events(os.path.join(d_, "iterates.jsonl"))
+        kinds = {e_.get("event") for e_ in ev}
+        why += [f"the stream has no {x}" for x in ("header", "iterate", "chunk_commit") if x not in kinds]
+        zf = set(np.load(os.path.join(d_, "coupled.npz"), allow_pickle=True).files)
+        why += [f"coupled.npz lacks {f}" for f in required_npz if f not in zf]
+    return why
+
+
+def replay_equal(new, old, required_npz=()):
     """§11-2, §12-1: a replay against its comparator, object by object -- the file inventory; the stream's events (the header's created,
     caller identifiers and src_dir exempt); every array and entry of coupled.npz (the ledger's wall_s exempt; the refinement exports must
     be absent under the flag policy); the checkpoints; the logs without their run-name, wall-clock and MFLOPS lines; the timing tables
     without their time and MFLOPS columns; the metadata without absolute directory prefixes; every other file byte for byte."""
     fn, fo = _files(new), _files(old)
-    why = []
+    why = [f"replay: {x}" for x in _population(new, required_npz)] + [f"comparator: {x}" for x in _population(old, required_npz)]
     if fn != fo:
         why.append(f"files: only the replay {sorted(fn - fo)[:5]}, only the comparator {sorted(fo - fn)[:5]}")
     for rel in sorted(fn & fo):
@@ -485,10 +560,46 @@ def inventory_files():
     return sorted(os.path.realpath(p_) for p_ in fs)
 
 
+def mandatory_files():
+    """Landed review finding 3: the comparators named explicitly, apart from discovery -- G2's record, M2 record and meter; D160's record,
+    meter record and meter; W4b-3's B record and its ten reference records; W4b-3d's BM and B0 replays (stream, archive, record, seal);
+    W4b-3b's A3 start and quarter-end checkpoints; P5's baselines."""
+    fs = [os.path.join(g.OUT, x) for x in ("W4b2g_G2.json", "W4b2g_M2_G2.json", "M2_G2_meter.npz")]
+    fs += [os.path.join(g.SRC_D, x) for x in ("W4b2d_D160.json", "W4b2d_M_D160.json", "M_D160_meter.npz")]
+    fs += [os.path.join(bb.SRC3, "W4b3_B.json")] + [os.path.join(bb.SRC3, f"W4b3_AR_{r_['ref']}.json") for r_ in b3.AR_REFS]
+    for r_ in ("BM_A3_102", "B0_A3_102"):
+        fs += [os.path.join(SRC_D, r_, "iterates.jsonl"), os.path.join(SRC_D, r_, "coupled.npz"), os.path.join(SRC_D, f"W4b3d_{r_}.json"),
+               os.path.join(SRC_D, f"W4b3d_seal_{r_}.json")]
+    fs += [os.path.join(SRC_B, "A3", "checkpoints", x) for x in ("c0097.npz", "c0098.npz")]
+    fs += [os.path.join(SRC_B, a_, f) for a_ in ("A2", "A3") for f in ("iterates.jsonl", "coupled.npz")]
+    return [os.path.realpath(p_) for p_ in fs]
+
+
 def inventory_check(paths):
     """A mandatory input that does not exist fails (no existing-files-only glob)."""
     missing = sorted(p_ for p_ in paths if not os.path.isfile(p_))
     return dict(pass_=not missing, missing=missing[:20], n=len(paths))
+
+
+def assert_traced(traced, Mf, out):
+    """Landed review finding 5: every external input a stage traced is in the frozen manifest (source or comparators) with the digest the
+    manifest froze; otherwise the stage refuses before it saves a reading. Its own archive apart."""
+    allowed = {os.path.realpath(p_): s_ for p_, s_ in list((Mf.get("source") or {}).items()) + list((Mf.get("comparators") or {}).items())}
+    ro = os.path.realpath(out) + os.sep
+    bad, changed = [], []
+    for p_, s_ in traced.items():
+        rp = os.path.realpath(p_)
+        if rp.startswith(ro):
+            continue
+        if rp not in allowed:
+            bad.append(p_)
+        elif allowed[rp] != s_:
+            changed.append(p_)
+    if bad:
+        raise SystemExit(f"refused: {len(bad)} untracked inputs (first {bad[0]})")
+    if changed:
+        raise SystemExit(f"refused: {len(changed)} inputs whose digest differs from the manifest's (first {changed[0]})")
+    return dict(pass_=True, n=len(traced))
 
 
 def traced_check(traced, inventory, out, sources):
@@ -500,7 +611,7 @@ def traced_check(traced, inventory, out, sources):
 
 
 # ==== Part 3 -- records, seals, the binding, the order, the stages, the CLI ==================================================================
-TESTS = ("tests/test_w4b3e.py", "tests/test_w4b3e_coupler.py")
+TESTS = ("tests/test_w4b3e.py", "tests/test_w4b3e_coupler.py", "tests/test_w4b3e_route.py", "tests/test_w4b3e_review.py")
 RUN_PATH = ("parflow/cases/w4b3e.py",)
 _save, _load = dg._save, dg._load
 
@@ -510,19 +621,28 @@ def _key(x):
 
 
 def _seal_paths(out, run):
-    return [os.path.join(out, run), os.path.join(out, run + "_ctl")]
+    return [os.path.join(out, run), os.path.join(out, run + "_ctl"), os.path.join(out, run + "_src")]
 
 
 def seal_run(out, run, extra=()):
-    """§11-8: a run's directory, its control's directory, its record (and any named extra files) sealed once."""
-    sl = c3.seal(_seal_paths(out, run), extra=[os.path.join(out, _key(run) + ".json")] + list(extra))
+    """§11-8: a run's directory, its control's directory, its staged inputs, its record and (when written) its launch record sealed once."""
+    lr = os.path.join(out, _key(f"launch_{run}") + ".json")
+    sl = c3.seal(_seal_paths(out, run), extra=[os.path.join(out, _key(run) + ".json")] + ([lr] if os.path.exists(lr) else []) + list(extra))
     _save(out, _key(f"seal_{run}"), sl)
     return sl
 
 
 def verify_run(out, run):
+    """The run's seal, and its launch record's own seal when the launch record was written after the run's seal."""
     sl = _load(out, _key(f"seal_{run}"))
-    return c3.seal_verify(sl) if sl else dict(pass_=False, why=["no seal"], n=0)
+    if not sl:
+        return dict(pass_=False, why=["no seal"], n=0)
+    v_ = c3.seal_verify(sl)
+    ls_ = _load(out, _key(f"seal_launch_{run}"))
+    if ls_:
+        v2 = c3.seal_verify(ls_)
+        v_ = dict(v_, pass_=bool(v_["pass_"] and v2["pass_"]), why=list(v_["why"]) + [f"launch: {x}" for x in v2["why"]])
+    return v_
 
 
 def _seal_file(out, name, paths):
@@ -586,13 +706,25 @@ def source_files():
 
 def build_manifest(source_hashes):
     inv = inventory_files()
-    ic = inventory_check(inv)
+    mand = mandatory_files()
+    ic = inventory_check(inv + [p_ for p_ in mand if p_ not in set(inv)])
     eg = d3.exe_gate()
     libs = d.exe_libs()
     why = ([] if eg["pass_"] else [f"the executable: {eg['why']}"]) + ([] if ic["pass_"] else [f"inventory missing {ic['missing'][:3]}"])
     present = [p_ for p_ in inv if os.path.isfile(p_)]
     return dict(pass_=not why, why=why, source=dict(source_hashes), comparators=z.hash_files(present), inventory_missing=ic["missing"],
                 exe=dict(ref=z.exe_now()), exe_libs=libs, config=dict(sha256=_config_sha()), n_source=len(source_hashes), n_comparators=len(present))
+
+
+def membership_check(Mf):
+    """Landed review finding 3: the regenerated inventory's membership equals the frozen one, and every mandatory comparator is in it."""
+    now = {os.path.realpath(p_) for p_ in inventory_files()}
+    frozen = {os.path.realpath(p_) for p_ in (Mf.get("comparators") or {})}
+    mand = set(mandatory_files())
+    why = ([f"{len(now - frozen)} inventory members added (first {sorted(now - frozen)[0]})"] if now - frozen else []) + \
+        ([f"{len(frozen - now)} inventory members gone (first {sorted(frozen - now)[0]})"] if frozen - now else []) + \
+        ([f"{len(mand - frozen)} mandatory comparators outside the manifest"] if mand - frozen else [])
+    return dict(pass_=not why, why=why)
 
 
 def manifest_verify(Mf):
@@ -621,6 +753,9 @@ def _binding(out, rec, stage):
     v_ = manifest_verify(rec["manifest"])
     if not v_["pass_"]:
         raise SystemExit(f"{stage} refuses: the manifest does not verify: {v_['why'][:3]}")
+    mc = membership_check(rec["manifest"])
+    if not mc["pass_"]:
+        raise SystemExit(f"{stage} refuses: the inventory's membership differs: {mc['why'][:3]}")
     a_, p_ = rec.get("provenance") or {}, provenance()
     for kk in ("run_path_status", "driver_sha256"):
         if a_.get(kk) != p_.get(kk):
@@ -633,9 +768,18 @@ def _binding(out, rec, stage):
 
 
 def require_B(out, stage, key="B"):
+    """B (or Bpre) passed, its record's seal verifies (landed review finding 4), its native gates' records match their stored digests and
+    their seals verify; then the binding."""
     B = _load(out, _key(key))
     if B is None or not (B.get("all_pass") if key == "B" else B.get("pass_")):
         raise SystemExit(f"{stage} refuses: {key} has not passed")
+    sv = _verify(out, f"seal_{key}")
+    if not sv["pass_"]:
+        raise SystemExit(f"{stage} refuses: {key}'s seal does not verify: {sv['why'][:2]}")
+    for r_, gt in (B.get("gates") or {}).items():
+        p_ = os.path.join(out, _key(r_) + ".json")
+        if not os.path.exists(p_) or z._sha_file(p_) != gt.get("sha256") or not verify_run(out, r_)["pass_"]:
+            raise SystemExit(f"{stage} refuses: {key}'s gate {r_} does not verify")
     return _binding(out, B, stage)
 
 
@@ -704,6 +848,8 @@ def _launch_child(out, name, stage_arg, cap, allow, used, deviation, log):
     cmd = ["caffeinate", "-s", "-i", sys.executable, os.path.abspath(__file__), "--stage", stage_arg, "--run", name, "--out", out]
     res = d.launch(cmd, dl, env=os.environ.copy(), cwd=HERE, log=log)
     _save(out, _key(f"launch_{name}"), dict(prereg=PREREG, run=name, launch=res, power=pw, deadline_s=dl, cmd=cmd))
+    if _load(out, _key(f"seal_{name}")) is not None:              # landed review finding 4: a launch record written after the run's seal
+        _seal_file(out, f"seal_launch_{name}", [os.path.join(out, _key(f"launch_{name}") + ".json")])
     if _load(out, _key(name)) is None:
         why = "terminated at its deadline" if res.get("killed") else f"the child exited {res.get('rc')} without a record"
         _save(out, _key(name), dict(prereg=PREREG, run=name, outcome=("censored (deadline)" if res.get("killed") else f"error: {why}"), launch=res))
@@ -763,7 +909,8 @@ def stage_nchild(out, run, deviation=None, log=print):
         rec["aborted"] = f"{type(err).__name__}: {err}"
     rec["wall_s"] = time.perf_counter() - t0
     with b3.traced_inputs() as seen:
-        G = dict(replay=(replay_equal(wd, os.path.join(SRC_D, cmp_)) if not rec["aborted"] else dict(pass_=False, why=["aborted"])))
+        G = dict(replay=(replay_equal(wd, os.path.join(SRC_D, cmp_), required_npz=REQUIRED_NPZ) if not rec["aborted"]
+                         else dict(pass_=False, why=["aborted"])))
         if run == "N0" and not rec["aborted"]:
             G["ancestry"] = d3.quarter_gate(d3.bundle(wd), N_ROOT, A, L)
     rec.update(gate=dict(G, pass_=bool(all(x["pass_"] for x in G.values()))), outcome=("aborted" if rec["aborted"] else "ran"),
@@ -829,6 +976,7 @@ def stage_B(out, deviation=None, log=print):
     pre_ok = bool(tests_pass and frozen["pass_"] and mf and mf.get("pass_"))
     _save(out, _key("Bpre"), dict(prereg=PREREG, power=pw, provenance=prov, results=res, tests_pass=tests_pass, source_frozen=frozen, manifest=mf,
                                   manifest_error=err, exe_gate=eg, pass_=pre_ok))
+    _seal_file(out, "seal_Bpre", [os.path.join(out, _key("Bpre") + ".json")])
     log(f"  Bpre: tests {tests_pass}; frozen {frozen['pass_']}; manifest {(mf or {}).get('pass_')} ({(mf or {}).get('n_source')} source, "
         f"{(mf or {}).get('n_comparators')} comparators); pass {pre_ok}")
     if not pre_ok:
@@ -844,6 +992,7 @@ def stage_B(out, deviation=None, log=print):
     rec = dict(prereg=PREREG, power=pw, power_end=d.power(), provenance=prov, results=res, tests_pass=tests_pass, source_frozen=frozen, manifest=mf,
                manifest_error=err, gates=gates, wall_s=time.perf_counter() - t0, all_pass=bool(pre_ok and n_ok))
     _save(out, _key("B"), rec)
+    _seal_file(out, "seal_B", [os.path.join(out, _key(x) + ".json") for x in ("B", "Bpre")])
     log(f"  B: N gates {[(r_, gates[r_]['gate']) for r_ in N_RUNS]}; all pass {rec['all_pass']}")
     if not rec["all_pass"]:
         raise SystemExit("B failed: stage A does not run")
@@ -913,9 +1062,14 @@ def stage_child(out, name, deviation=None, log=print):
         rec.update(budget=budget_activity(sj), continuations=continuations(sj), refine_events=refine_events(sj, os.path.join(wd, "coupled.npz")),
                    decisive=decisive_flags(sj))
     dig = dg.digests_strict(seen)
-    rec.update(outcome=("ran" if cpl is not None else "ran (infeasible)"), power_end=d.power(), inputs=dig,
-               traced=traced_check(dig, inventory_files(), out, list(((_load(out, _key("B")) or {}).get("manifest") or {}).get("source") or {})),
-               manifest_end=_exit(out, name))
+    try:
+        tr = assert_traced(dig, (_load(out, _key("B")) or {}).get("manifest") or {}, out)
+    except SystemExit as err:                                      # landed review finding 5: the reading refused, the stage stops
+        rec.update(outcome=f"error: {err}", inputs=dig, power_end=d.power())
+        _save(out, _key(name), rec)
+        seal_run(out, name)
+        raise
+    rec.update(outcome=("ran" if cpl is not None else "ran (infeasible)"), power_end=d.power(), inputs=dig, traced=tr, manifest_end=_exit(out, name))
     _save(out, _key(name), rec)
     seal_run(out, name)
     log(f"  {name}: {rec['wall_s']:.0f} s; stopped {rec['stopped']}; infeasible {rec['infeasible']}; budget {(rec.get('budget') or {}).get('n')}; "
@@ -935,9 +1089,18 @@ def stage_run(out, name, deviation=None, log=print):
             raise SystemExit(f"{p_} exists: a run directory is fresh")
     gb = d.free_gb(out)
     if gb < d.DISK_MIN_GB:
+        nm = f"refusal_{name}_{time.strftime('%Y%m%dT%H%M%S')}"    # landed review finding 6: the refusal recorded and sealed, not the run
+        _save(out, _key(nm), dict(prereg=PREREG, run=name, outcome="refused (disk)", free_gb=gb, min_gb=d.DISK_MIN_GB))
+        _seal_file(out, f"seal_{nm}", [os.path.join(out, _key(nm) + ".json")])
         raise SystemExit(f"{name} refuses: {gb:.0f} GB free, fewer than {d.DISK_MIN_GB:.0f} GB")
     with _locked(out, name):
         _launch_child(out, name, "child", CAP_S[name], ALLOW_S, _used_s(out), deviation, log)
+    X = _load(out, _key(name))
+    if X is not None and not _crashed(X):                          # landed review finding 6: invalid evidence stops the chain
+        sj = os.path.join(out, name, "iterates.jsonl")
+        oc = outcome_class(X, sj if os.path.exists(sj) else None, X.get("t_end") or g4_kw(ARM_RUN[name][0])["t_end"])
+        if not oc.get("valid"):
+            raise SystemExit(f"{name}: invalid evidence ({oc.get('why') or oc.get('cls')}) -- Arik's call")
 
 
 def _meter_na(out, name, why):
@@ -1155,14 +1318,14 @@ def stage_SA(out, log=print):
             arms[a_], screens[a_] = arm_reading(out, a_)
         refs = bb.reused_refs()
         A0 = dict(pass_=bool(A0a.get("pass_") and A0b.get("pass_")))
-        table = b3.sa_table(A0, screens, refs)
+        table = b3.sa_table(A0, sa_screens(arms, screens), refs)
         p5 = p5_inputs(out)
         report = {a_: dict(budget=(_load(out, _key(a_)) or {}).get("budget"), continuations=(_load(out, _key(a_)) or {}).get("continuations"),
                            refine_events=(_load(out, _key(a_)) or {}).get("refine_events"), activity=bb._activity(os.path.join(out, a_))) for a_ in RUNS}
         P = dict(P1=score("P1", dict(A0a=_a0_state(A0a), A0b=_a0_state(A0b))), P2=score("P2", dict(A3=arms["A3"])),
                  P3=score("P3", dict(A4=arms["A4"], A2=arms["A2"])), P4=score("P4", dict(A1=arms["A1"])), P5=score("P5", p5))
     dig = dg.digests_strict(seen)
-    tc = traced_check(dig, inventory_files(), out, list((((_load(out, _key("B")) or {}).get("manifest")) or {}).get("source") or {}))
+    tc = assert_traced(dig, (_load(out, _key("B")) or {}).get("manifest") or {}, out)
     me = _exit(out, "SA")
     rec = dict(prereg=PREREG, table=table, A0a=A0a, A0b=A0b, arms=arms, screens=screens, references=refs, p5=p5, report=report, predictions=P,
                traced=tc, manifest_check=mv, manifest_end=me, inputs=dig, wall_s=time.perf_counter() - t0)

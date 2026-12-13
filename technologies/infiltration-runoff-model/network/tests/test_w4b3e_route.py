@@ -18,6 +18,7 @@ def _setup(tmp_path, monkeypatch):
     src.write_text("x = 1\n")
     inv.write_text("{}")
     monkeypatch.setattr(m, "inventory_files", lambda: [str(inv)])
+    monkeypatch.setattr(m, "mandatory_files", lambda: [str(inv)])                       # landed review finding 3: the mandatory set, consistent
     monkeypatch.setattr(m, "source_files", lambda: [str(src)])
     out = tmp_path / "out"
     out.mkdir()
