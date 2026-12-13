@@ -12,7 +12,7 @@ size compares with the host's own water-balance residual and with the volume it 
 `parflow/cases/w4b3e.py`: the stream reader, the flag residuals); W4b-3d (M47's books, `gaps`); W4b-2d (M47's tolerance 1e-7 m³);
 the host's ledger (`parflow_host.ledger_row`: resid = net_top_in + source_in − dS − dPond − overland_out, m³; resid_ss = resid − dS_ss).
 
-**Status:** DRAFT FOR REVIEW when committed (`9245bf2`). **Amended 2026-12-13** on Codex's prereg review (§10; "Amend before building"); where §10 and the text above differ, §10 governs. The order: this registration, a Codex prereg review, the amendments, Arik's call, the
+**Status:** DRAFT FOR REVIEW when committed (`9245bf2`). **Amended 2026-12-13** on Codex's prereg review (§10; "Amend before building"); where §10 and the text above differ, §10 governs. **Amended again 2026-12-13** on Codex's second prereg review (§11; "Amend again before building"); §11 governs over §10 and the text above. The order: this registration, a Codex prereg review, the amendments, Arik's call, the
 build (tests first), B, the reading (stage A), the record, Codex's landed review, Arik's call.
 
 ## 0. What I know before this registration
@@ -163,3 +163,58 @@ unscored. One contrary attempt is not a miss. **P1:** success "slow"; contrary a
 success "E > 10 H"; contrary "E ≤ H" or "H < E ≤ 10 H"; hit at ≥ 30, miss at ≥ 10. These are outcome-informed, conditional forecasts on
 an archive whose terminal values were seen (§0), not independent validation. An exposure log (what was printed before the reading) is
 kept in the build readings.
+
+## 11. Amendments before the build (Codex's second prereg review, 2026-12-13)
+
+The review: `validation/sanity/W4b-3f_prereg_critical_review2__2026-12-13.md` (untracked; sha256 f49d59e62138f898...; "Amend again before
+building"; 2 P1, 4 P2; of the first review's 7 findings, 4 resolved and 3 partly). Where this section and §10 or the text above differ, this
+section governs. The review computed no registered reading; it reproduced the populations (39, 168, 59, 179) from the raw streams.
+
+### 11-1 The tail labels, completed (finding 1)
+
+Over i = 17..32 with ρ, ρ_early, ρ_late and the steps ΔE_i as in §10-2 (negligible: |ΔE_i| ≤ 1e-12 m³). **The trend label, in this
+order:** "not read" (any E_i non-finite or zero in the window); "stationary" (all 15 steps negligible); "growing" (E_32 − E_17 > 1e-12 m³);
+"late rebound" (E_32 − E_24 > 1e-12 m³); "flat" (ρ_late ≥ 0.99 and ρ_early ≥ 0.99); "late plateau" (ρ_late ≥ 0.99 and ρ_early < 0.99);
+"slow" (0.95 ≤ ρ_late < 0.99); "contracting" (ρ_late < 0.95). After "growing" and "late rebound" are excluded, ρ_late ≤ 1 up to the
+negligible band. **"Oscillating" is a separate flag** (n_rev ≥ 4), reported with every label and independent of the trend.
+**P1:** success "slow"; contrary every other trend label except "not read". **P2:** success a trend label in {stationary, growing, late
+rebound, flat, late plateau} or the oscillating flag; contrary "slow" or "contracting" without the oscillating flag. Thresholds as §10-7.
+
+### 11-2 KINSOL per piece (finding 2)
+
+The aggregate host row carries the last piece's `native` record only. The KINSOL evidence is the two joined piece rows' `native` records,
+each with its piece identity: its total nonlinear iterations, failures, steps and the last `fnorm` (an L2 norm, not the stopping norm) and
+return code. No combined summary; no residual norms are added.
+
+### 11-3 The arithmetic domains (finding 3)
+
+**The extrapolation** n* = ceil(ln(1e-7 / E_32) / ln ρ_late) is computed only when E_32 > 1e-7 m³ and 0 < ρ_late < 1; it reads "no finite
+crossing" when ρ_late ≥ 1 and "unavailable" otherwise. **The controls:** a ratio E_{i+1}/E_i is available when E_i is finite and positive
+and E_{i+1} finite (a zero numerator gives 0); ρ_8 when E_8 is finite and positive and E_n finite. An unavailable transition ratio does not
+remove the endpoint summaries.
+
+### 11-4 The availability of each quantity (finding 4)
+
+**E:** every consumed vector (A, T, R) finite with its length equal to the stream header's number of unique sids, else the evaluation's E
+"not read". **E/H** is available when H is finite and positive. **The scale label** is available when E and H are finite (H ≥ 0): with
+H = 0 and E > 0 it reads "E > 10 H". A missing or non-finite H makes the label "not read". Missing R or pond evidence never affects E/H or
+its label. **The populations' raw events:** exactly one accept and one commit per member attempt (duplicates in the raw stream are
+invalid evidence, not overwritten).
+
+### 11-5 The capture change and the pond scale, indexed (finding 5)
+
+Under M47's unrelaxed update A_i − T_i = T_{i−1} − T_i with T_i = max(R_i + c, 0); it equals R_{i−1} − R_i only while the carry is unchanged
+and the clipping inactive (both reported). **The capture change** is |R_i − R_{i−1}| at the terminal-selected segment's index for the 15
+within-window transitions i = 18..32. **The pond scale:** the case's segment-to-sump mapping and cell area from W4b-3d's `construction`
+(bound in the source closure), validated against the archived M49 cells (the segment's sump cells among them); per piece, Σ W_start_m ×
+area over the segment's sump cells indexed through `m49.cells`, and E over each piece's volume; a segment without sump cells reads "no
+sump cells"; a missing M49 block "not read".
+
+### 11-6 B's scope (finding 6)
+
+B's network suite includes two native ParFlow regression toys (`test_parflow_host`, `test_w4b_extensions`); they are permitted. **The
+executable and library guard returns** (W4b-3d §14-1: B refuses before the suites without them; `PARFLOW_DIR` set). **The allowed skips are
+frozen:** `test_v1c_a2_weakest_rung_registered_failure` and `test_band_mapping_preserves_hydrostatic_equilibrium`; any other skip, a failure
+or a collected node without an execution outcome fails B. With the disk freed (170 GiB free after Arik's cleanup of the unbound archives'
+ParFlow outputs, 2026-12-13), B runs the suite unbatched when at least 100 GiB are free at its start, otherwise in the §10-4 batches with
+the node assertion. §7's "any model run" refers to this package's readings, not to B's regression toys.
