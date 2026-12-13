@@ -139,3 +139,17 @@ def test_V8_the_drywell_report_per_continued_or_flagged_attempt(tmp_path):
             e_["rec"].update(V_mid_out=[0.0] * 20 + [2.0], full_seg=[False] * 20 + [True], network_full=True)
     R = m.drywell_report(_write(tmp_path / "s", ev), vmax=[1.0] * 20 + [2.0])
     assert [(x["k"], x["fill_mid"], x["full"]) for x in R] == [(0, 1.0, True)]                # only the continued attempt
+
+
+# ==== the flags' residuals (finding 1) ==========================================================================================================
+def test_V9_each_flag_is_classified_at_its_end_and_at_the_eighth_with_E_from_its_vectors(tmp_path):
+    m = _m()
+    ev = _attempt(0, 0, 32, flagged=True, last_cap=5e-7) + _attempt(1, 0, 32, flagged=True, last_cap=5e-8, last_r=1.7)
+    for e_ in ev:
+        if e_["event"] == "iterate":
+            c_ = e_["rec"]["m47"]["cap_resid_m3"]
+            e_["rec"]["m47"].update(delivered_m3=[0.01, 0.01 + c_], target_m3=[0.01, 0.01], capture_m3=[0.0, 0.0], carry_in_m3=[0.0, 0.0],
+                                    plan_m3=[0.0, 0.0])
+    F = m.flag_residuals(_write(tmp_path / "s", ev))
+    assert [(x["k"], x["end"]["limitation"], x["at8"]["limitation"]) for x in F] == [(0, "capture", "both"), (1, "head", "both")]
+    assert F[0]["end"]["E_vec"] == pytest.approx(5e-7) and F[1]["end"]["r"] == 1.7
