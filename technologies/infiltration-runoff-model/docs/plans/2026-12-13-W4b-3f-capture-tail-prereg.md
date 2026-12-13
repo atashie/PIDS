@@ -12,7 +12,7 @@ size compares with the host's own water-balance residual and with the volume it 
 `parflow/cases/w4b3e.py`: the stream reader, the flag residuals); W4b-3d (M47's books, `gaps`); W4b-2d (M47's tolerance 1e-7 m³);
 the host's ledger (`parflow_host.ledger_row`: resid = net_top_in + source_in − dS − dPond − overland_out, m³; resid_ss = resid − dS_ss).
 
-**Status:** DRAFT FOR REVIEW when committed. The order: this registration, a Codex prereg review, the amendments, Arik's call, the
+**Status:** DRAFT FOR REVIEW when committed (`9245bf2`). **Amended 2026-12-13** on Codex's prereg review (§10; "Amend before building"); where §10 and the text above differ, §10 governs. The order: this registration, a Codex prereg review, the amendments, Arik's call, the
 build (tests first), B, the reading (stage A), the record, Codex's landed review, Arik's call.
 
 ## 0. What I know before this registration
@@ -97,3 +97,69 @@ Any model run; any change of tolerance, budget or delivery; A2 and A4 (no flags)
 ## 9. Deviations
 
 None.
+
+## 10. Amendments before the build (Codex's prereg review, 2026-12-13)
+
+The review: `validation/sanity/W4b-3f_prereg_critical_review__2026-12-13.md` (untracked; sha256 d72909db5c36235e...; "Amend before
+building"; 2 P1, 5 P2). Where this section and §0–§9 differ, this section governs. The review computed no registered reading; its
+feasibility audit found every evaluation's M47 vectors and head residual finite and sized, and every evaluation joined to one row and
+pieces 0 and 1.
+
+### 10-1 The scale is descriptive (finding 1)
+
+H is renamed **"the sum of absolute domain balance residuals"** (Σ over the evaluation's two piece rows of |resid_ss|, m³); it is a
+whole-domain magnitude, not a bound on a segment's capture error. **The labels become neutral:** "E ≤ H", "H < E ≤ 10 H", "E > 10 H",
+"not read". **Added, as variation and scale only:** at the terminal-selected segment, the capture changes |R_i − R_{i−1}| over the window
+(under M47 A_{i+1} = T_i, so the gap itself is a capture change: they are not independent); the pond volume at its sump cells (W_start_m ×
+cell area, summed, per piece) at the last evaluation and E over it. **Reported apart:** the evaluation's KINSOL summary from its host
+record (`fnorm` is printed as an L2 norm, not the stopping norm); neither it nor the ×0.001 tolerance factor bounds a segment volume.
+P3 reads "E > 10 H" as a magnitude comparison only.
+
+### 10-2 The tail labels (finding 2)
+
+Evaluation i = `it` + 1. Over the window i = 17..32: the net rate ρ = (E_32 / E_17)^(1/15) and the late rate ρ_late = (E_32 / E_24)^(1/8),
+the early rate ρ_early = (E_24 / E_17)^(1/7); the steps ΔE_i = E_{i+1} − E_i (i = 17..31), those with |ΔE_i| ≤ 1e-12 m³ negligible; n_rev =
+the number of sign changes in the non-negligible steps. **The label, in this order:** "not read" (any E_i non-finite or zero in the
+window); "growing" (ρ ≥ 1); "oscillating" (n_rev ≥ 4); "flat" (ρ_late ≥ 0.99 and ρ_early ≥ 0.99); "late plateau" (ρ_late ≥ 0.99 and
+ρ_early < 0.99); "slow" (0.95 ≤ ρ_late < 0.99); "contracting" (ρ_late < 0.95). The bins are operational, frozen here; the continuous
+statistics are reported. **Also reported:** the terminal-selected segment's signed gap, capture and target series, the maximiser's
+switches; n* = ceil(ln(1e-7 / E_32) / ln ρ_late) only as an extrapolation assuming the late rate persists.
+
+### 10-3 The populations (finding 3)
+
+**F3:** every flag in the correction record's `flags["A3"]` (39). **F1:** the entries of `flags["A1"]` whose end limitation is "capture"
+(168); the head-limited first flag is reported apart. **C3, C1, from the sealed streams:** attempts with exactly one accept and one commit,
+unflagged, 9 to 31 evaluations, whose accepted evaluation has r ≤ 1 and E ≤ 1e-7 m³; discarded attempts and commits at evaluation 32
+excluded. Each population frozen as (arm, attempt id, k, attempt) before any feature, its count asserted (39, 168, 59, 179); no
+substitution after missing evidence.
+
+### 10-4 B runs the full network suite (finding 4)
+
+The coupler and the host match W4b-3e's B; `w4b3e.py` and the tests changed after it. **B runs the package tests, the full network suite
+and the cases suite on the frozen source.** The disk (about 15 GiB free) is Arik's call at the build: free space first, or the network
+suite in predeclared batches -- one batch per test file in sorted order, each with its own archive-local temporary directory removed after
+its record, the union of the batches' collected test nodes equal to the full suite's collection (asserted), and B failing if a batch
+fails, crashes or cannot run.
+
+### 10-5 The validity contract (finding 5)
+
+Every attempt's evaluations contiguous and unique (`it` 0..n−1); the maximiser's tie to the lowest index; segments by the stream header's
+sids. **The join:** each evaluation's host run key owns exactly one aggregate row and exactly two piece rows (pieces 0 and 1), from the
+booked and rejected inventories (W4b-3d's coverage contract); otherwise its H is "not read" -- a partial pair is never summed. A zero or
+non-finite H, R or pond volume makes its ratio "not read". No attempt is dropped.
+
+### 10-6 The controls' window (finding 6)
+
+For a control of n evaluations: m = min(8, n − 8) **transitions**, the ratios E_{i+1}/E_i for i = n − m .. n − 1; its eighth-evaluation
+limitation (head, capture, both), its depth and n. **A common summary for flags and controls:** ρ_8 = (E_n / E_8)^(1/(n − 8)). The
+controls are selected by their convergence; they are descriptive, not matched evidence for a mechanism.
+
+### 10-7 The scoring and what the predictions can show (finding 7)
+
+**The order:** the binding and the populations verified; each statistic's availability; the labels; per prediction, the counts of
+successes, contrary cases and "not read" against its fixed denominator (39 or 168); the miss threshold, then the hit threshold, otherwise
+unscored. One contrary attempt is not a miss. **P1:** success "slow"; contrary any other label but "not read"; hit at ≥ 30, miss at ≥ 10.
+**P2:** success "flat", "late plateau", "oscillating" or "growing"; contrary "slow" or "contracting"; hit at ≥ 84, miss at ≥ 85. **P3:**
+success "E > 10 H"; contrary "E ≤ H" or "H < E ≤ 10 H"; hit at ≥ 30, miss at ≥ 10. These are outcome-informed, conditional forecasts on
+an archive whose terminal values were seen (§0), not independent validation. An exposure log (what was printed before the reading) is
+kept in the build readings.
