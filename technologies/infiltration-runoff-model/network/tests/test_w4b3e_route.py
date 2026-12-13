@@ -23,6 +23,7 @@ def _setup(tmp_path, monkeypatch):
     out.mkdir()
     mf = m.build_manifest(m.z.hash_files([str(src)]))
     m._save(str(out), m._key("B"), dict(all_pass=True, manifest=mf, provenance=m.provenance()))
+    m._seal_file(str(out), "seal_B", [os.path.join(str(out), m._key("B") + ".json")])     # landed review finding 4: B sealed
     monkeypatch.setattr(m.d, "power_gate", lambda dev, log=None: dict(source="AC"))
     monkeypatch.setattr(m.d, "free_gb", lambda p: 500.0)
     return m, str(out)

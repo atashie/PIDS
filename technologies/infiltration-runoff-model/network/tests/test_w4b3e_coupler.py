@@ -168,3 +168,17 @@ def test_E6_a_refinement_after_thirty_two_equals_its_prescribed_halves(r_c):
     for k_ in cka:
         x, y = cka[k_], ckb[k_]
         assert all(_same(x[f], y[f]) for f in y if f not in ("refine_meta", "host")) and all(_same(x["host"][f], y["host"][f]) for f in HOST_SCI)
+
+
+def test_E4c_the_registered_regime_eight_against_thirty_two_under_refine(r_c):
+    """W4b-3e landed review finding 9: G3's budget (8) against G4's (32) under the refine policy, on a chunk whose attempts all converge
+    before 8 -- every committed series, record and chunk-start state equal."""
+    out = []
+    for mi in (8, 32):
+        c = _rc_build(r_c, dict(on_limit="refine", max_refine=2, max_iter=mi))
+        res, cks = _run(c, n_chunks=1)
+        out.append((c, res, cks))
+    (c8, r8, k8), (c32, r32, k32) = out
+    assert max(len(v) for v in _by_attempt(c8).values()) < 8 and not c8.refine_log
+    assert _series_equal(r8, r32) == [] and json.dumps(c8.fb_iterates, default=repr) == json.dumps(c32.fb_iterates, default=repr)
+    assert sorted(k8) == sorted(k32) and all(_same(k8[k_], k32[k_]) for k_ in k8)
