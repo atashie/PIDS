@@ -12,8 +12,12 @@ Each statement below is marked **[record]** (a file says it) or **[judgment]** (
 
 1. **[record]** After 11.7 weeks (the plan's floor was 6), no coupled validation rung has passed as registered.
    The four passes (G0, V1a, V1b, V7) are featureless or standalone. See `STATUS.md` §3.
-2. **[record]** The work since 2026-10-05 has not been on PIDS physics. Of 43 packages from W4b-1b to W4b-3f, about 23 diagnose
-   the coupling's numerics, 7 repair accounting and readers, 12 concern physics or transfer (Codex's classification, one class per package).
+2. **[record]** Since 2026-10-21 the work has been almost wholly on the coupling's numerics. Of the 22 packages from W4b-2v to
+   W4b-3f, 18 diagnose coupling numerics, 2 repair accounting (W4b-2l, W4b-2p), 1 completes a contract (W4b-2f) and 1 is a
+   transfer test (W4b-3). Over all 44 packages from W4b-1b to W4b-3f with W5-i: 23 coupling numerics, 13 physics or transfer,
+   7 accounting and readers, 1 process completion (Codex's one-class-per-package assignment, counted by the executing session
+   from `package-index.md`; W4b-2f, W4b-1i and W4b-2n are arguable and do not change the picture). Between 2026-10-05 and
+   2026-10-21 six packages did concern contact physics or transfer (W4b-2c, 2w, 2r, 2t, 2s; later W4b-3).
 3. **[judgment]** The foundations are real and reusable: the network module, the wall-exchange sub-model, the reference series,
    the ParFlow host know-how, and a long list of located defects. They are not a model of a site.
 4. **[judgment]** For the stated first deliverable, a design tool, the current line fails on cost before it fails on physics (§3).
