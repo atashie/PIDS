@@ -215,11 +215,17 @@ def suite_ok(cases, collected, allowed_skips=ALLOWED_SKIPS):
 
 
 # ---- the populations (§10-3) ------------------------------------------------------------------------------------------------------------
-def populations(src=SRC_E):
+def verify_sources(src=SRC_E):
+    """§13-2: W4b-3e's seals (A3's and A1's runs, the correction record), checked before the reading's trace starts: their file reads are
+    the seals' check, not the reading's inputs."""
+    return dict(A3=bool(e3.verify_run(src, "A3")["pass_"]), A1=bool(e3.verify_run(src, "A1")["pass_"]),
+                correction=bool(e3._verify(src, "seal_SA_correction")["pass_"]))
+
+
+def populations(src=SRC_E, seals=None):
     """F3, F1 (and A1's head-limited flag apart) from the sealed correction record; C3, C1 from the sealed streams; the seals verified
-    first; the counts asserted; the raw events unique."""
-    seals = dict(A3=e3.verify_run(src, "A3")["pass_"], A1=e3.verify_run(src, "A1")["pass_"],
-                 correction=e3._verify(src, "seal_SA_correction")["pass_"])
+    first (or their verdicts given, §13-2); the counts asserted; the raw events unique."""
+    seals = verify_sources(src) if seals is None else dict(seals)
     corr = e3._load(src, e3._key("SA_correction")) or {}
     fl = corr.get("flags") or {}
     pick = lambda f: dict(attempt_id=f["attempt_id"], k=f["k"], attempt=f["attempt"], depth=f.get("depth"))   # noqa: E731
@@ -283,9 +289,9 @@ def read_control(A, member, n_sids):
     return dict(member, read=True, report=control_report(E, len(ev)), at8=e3._limitation(ev[7]))
 
 
-def read_archive(src=SRC_E):
+def read_archive(src=SRC_E, seals=None):
     """Stage A's computation: the populations first (no feature when they fail), then every member's reading, the controls, P1-P3."""
-    P = populations(src)
+    P = populations(src, seals=seals)
     if not P["pass_"]:
         return dict(populations={k_: P[k_] for k_ in ("pass_", "seals", "counts", "unique")}, predictions=dict(P1="unscored", P2="unscored", P3="unscored"))
     out = dict(populations={k_: P[k_] for k_ in ("pass_", "seals", "counts", "unique")})
@@ -330,8 +336,8 @@ def _verify(out, name):
 
 
 def bound_files(src=SRC_E):
-    """The W4b-3e files this package reads, mandatory: A3's and A1's streams, archives, records and seals; the correction record and its
-    seal."""
+    """The files this package reads, mandatory: W4b-3e's A3 and A1 streams, archives, records and seals, the correction record and its
+    seal; the construction's reference series (§13-2)."""
     fs = []
     for a_ in ("A3", "A1"):
         fs += [os.path.join(src, a_, "iterates.jsonl"), os.path.join(src, a_, "coupled.npz"), os.path.join(src, e3._key(a_) + ".json"),
@@ -339,6 +345,7 @@ def bound_files(src=SRC_E):
         lr = os.path.join(src, e3._key(f"launch_{a_}") + ".json")
         fs.append(lr)
     fs += [os.path.join(src, e3._key(x) + ".json") for x in ("SA_correction", "seal_SA_correction")]
+    fs += [os.path.join(REPO, "validation", "sanity", "reference_series", "bp1_2s_open.npz")]   # §13-2: v8_open's construction reads it
     return [os.path.realpath(p_) for p_ in fs]
 
 
@@ -539,14 +546,17 @@ def stage_A(out, log=print):
         raise SystemExit("A exists (written once)")
     mv = require_B(out, "A")
     t0 = time.perf_counter()
+    seals = verify_sources(SRC_E)                                  # §13-2: before the trace
+    if not all(seals.values()):
+        raise SystemExit(f"A refuses before the reading: W4b-3e's seals {seals}")
     with b3.traced_inputs() as seen:
-        R_ = read_archive(SRC_E)
+        R_ = read_archive(SRC_E, seals=seals)
     dig = dg.digests_strict(seen)
     tr = e3.assert_traced(dig, (_load(out, _key("B")) or {}).get("manifest") or {}, out)
     v_ = manifest_verify((_load(out, _key("B")) or {}).get("manifest") or {})
     if not v_["pass_"]:
         raise SystemExit(f"A: the exit check failed, nothing saved: {v_['why'][:3]}")
-    _save(out, _key("A"), dict(prereg=PREREG, **R_, traced=tr, manifest_check=mv, manifest_end=v_, inputs=dig, provenance=provenance(),
+    _save(out, _key("A"), dict(prereg=PREREG, **R_, seals_before=seals, traced=tr, manifest_check=mv, manifest_end=v_, inputs=dig, provenance=provenance(),
                                wall_s=time.perf_counter() - t0))
     _seal_file(out, "seal_A", [os.path.join(out, _key("A") + ".json")])
     log(f"  A: populations {R_['populations']}; " + "; ".join(f"{k_} {x}" for k_, x in R_["predictions"].items()))
