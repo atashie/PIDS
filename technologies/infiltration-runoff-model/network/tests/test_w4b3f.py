@@ -138,9 +138,11 @@ def test_G8b_the_controls_window_and_rho8():
     E = {i: 1e-6 * 0.5 ** (i - 8) for i in range(1, 13)}
     R = m.control_report(E, n=12)
     assert len(R["ratios"]) == 4 and R["ratios"][0] == pytest.approx(0.5) and R["rho8"] == pytest.approx(0.5)
-    E0 = dict(E, **{12: 0.0})
+    E0 = dict(E)
+    E0[12] = 0.0
     assert m.control_report(E0, n=12)["rho8"] == 0.0
-    E8 = dict(E, **{8: 0.0})
+    E8 = dict(E)
+    E8[8] = 0.0
     assert m.control_report(E8, n=12)["rho8"] is None
 
 
