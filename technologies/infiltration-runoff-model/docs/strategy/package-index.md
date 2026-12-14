@@ -55,4 +55,4 @@ An Antigravity digest with one outcome line per package was requested three time
 | 2026-12-07 | W4b-3c | coupling numerics | `W4b-3c_late_flags__2026-12-10.md`<br>`W4b-3c_stageA__2026-12-07.md`<br>`W4b-3c_stageA__2026-12-10.md` | 3 | `docs/plans/2026-12-07-W4b-3c-late-flags-prereg.md` |
 | 2026-12-10 | W4b-3d | coupling numerics | `W4b-3d_capture_iteration__2026-12-12.md`<br>`W4b-3d_stageA__2026-12-12.md` | 3 | `docs/plans/2026-12-10-W4b-3d-capture-iteration-prereg.md` |
 | 2026-12-12 | W4b-3e | coupling numerics | `W4b-3e_capture_budget__2026-12-13.md` | 3 | `docs/plans/2026-12-12-W4b-3e-capture-budget-prereg.md` |
-| 2026-12-13 | W4b-3f | coupling numerics | none found by name | 2 | `docs/plans/2026-12-13-W4b-3f-capture-tail-prereg.md` |
+| 2026-12-13 | W4b-3f | coupling numerics | `W4b-3f_capture_tail__2026-12-14.md` | 2 | `docs/plans/2026-12-13-W4b-3f-capture-tail-prereg.md` |
