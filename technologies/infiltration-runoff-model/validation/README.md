@@ -4,8 +4,8 @@
 Establish that the model is trustworthy: that the forward model + representation + parameterization reproduce (a) the patent's quantitative claims under stated conditions, (b) physical-model experiments, and (c) field monitoring from installed PIDS. Validation is what lets the optimizer's output be believed — and is a primary path to moving claims C-001..C-006 from `unverified` to `adversarially-verified`.
 
 ## 2. Status
-- Maturity: concept
-- Last reviewed: 2026-06-01
+- Maturity: in-development. Model-against-model validation only so far (a represented network against resolved ParFlow references); no physical or field data yet. Rung-by-rung state: [`../STATUS.md`](../STATUS.md) §3.
+- Last reviewed: 2026-12-14
 
 ## 3. Scientific basis
 - Benchmarks against analytical Darcy solutions; controlled experiments; field data.

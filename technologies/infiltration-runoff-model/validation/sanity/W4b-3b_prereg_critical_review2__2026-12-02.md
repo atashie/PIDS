@@ -1,0 +1,60 @@
+Amend again before building — The amendments improve the design substantially, but restart semantics, identity projections and abort classification still leave build-blocking ambiguities.
+
+1. **partly** — The scientific rollback and copy-on-restore remedy are sound; preservation of discarded host records and work accounting remains incomplete.
+2. **partly** — Separate scheduling indices, forced siblings and child minima are specified, but checkpoint continuation and boundary legality remain underspecified.
+3. **partly** — N50 has the right comparison populations; its permitted mappings still exclude unavoidable differences, and its next-proposal check lacks a continuation horizon.
+4. **partly** — The eligibility predicate recognizes the archived terminal abort, but does not by itself exclude validation failures or unrelated exits.
+5. **partly** — The policy-setting exemptions are appropriate; the projection omits new scheduler checkpoint fields and potentially expanded M40 arrays.
+6. **resolved** — M51 is opt-in, reaches matched controls, and defines rung 4’s tolerance, baseline initial step, failure budget, retries and phase reset.
+7. **partly** — Committed/discarded selection is specified, but interrupted attempts and unsuccessful native attempts lack a complete persistent-record contract.
+8. **partly** — Most scoring cases are repaired; P2 and P6b still have overlapping or uncovered outcomes.
+9. **resolved** — Binding now explicitly includes reference dependencies, complete comparator inventories, consumption/exit checks and gate outputs.
+10. **resolved** — Deadlines, allowances, FO meters, discarded-work costs and continuation rules are specified; their recording still needs the repair below.
+11. **resolved** — The inherited missing-run precedence remains applicable; reference blocking follows successful screens, and only V4’s stage B is excluded.
+
+The remaining and newly exposed findings follow, most severe first.
+
+- **[P1] Checkpoints still lack a precise continuation protocol.**  
+  [Registration:178](/Users/arik/github/PIDS/technologies/infiltration-runoff-model/docs/plans/2026-12-02-W4b-3b-refine-on-flag-prereg.md:178) adds queue, cursor and depth, but does not define whether the queue includes the current interval, when it is consumed, or whether restarting the shared parent/first-child checkpoint re-executes the parent. These choices matter: the existing callback runs before interval selection, while scheduled restart validation expects a schedule covering the *remaining* duration. See [coupler.py:2207](/Users/arik/github/PIDS/technologies/infiltration-runoff-model/network/pids_network/sidecar/coupler.py:2207) and [coupler.py:2152](/Users/arik/github/PIDS/technologies/infiltration-runoff-model/network/pids_network/sidecar/coupler.py:2152). Persisting a nonzero cursor without defining full-schedule versus suffix semantics can skip work or fail validation.
+
+  **Amendment:** define the checkpoint boundary and queue-consumption order; serialize or reconstruct the current interval, parent/attempt identities and next identifiers; bind the schedule and its origin; distinguish fresh replay from continuation, including the consecutive-flag stopping state. That state currently lives outside checkpoints in [coupler.py:193](/Users/arik/github/PIDS/technologies/infiltration-runoff-model/network/pids_network/sidecar/coupler.py:193). Specify rejection of malformed/incompatible refinement metadata and define or refuse refinement with `chunk_controls=`.
+
+- **[P1] N50’s permitted projection cannot admit a correct implementation as written.**  
+  Every new iterate must acquire depth, parent and disposition fields, but [registration:196](/Users/arik/github/PIDS/technologies/infiltration-runoff-model/docs/plans/2026-12-02-W4b-3b-refine-on-flag-prereg.md:196) permits only chunk/attempt, run-name and rejection-counter mappings. B2 lacks those new fields. More concretely, native source filenames depend on the restore counter at [parflow_host.py:961](/Users/arik/github/PIDS/technologies/infiltration-runoff-model/network/pids_network/sidecar/parflow_host.py:961). B2’s first A1 deck references `src0015p0.pfb` ([archived deck:511](/Users/arik/parflow-runs/w4b3diag/B2_A1/c0015p0a0.pfidb:511)); after seven feedback restores and the refinement restore, the first child would reference `src0015r8p0.pfb`. The expressly allowed deck-key mappings cover only the deck name and initial-pressure filename.
+
+  **Amendment:** freeze a projection covering validated lineage metadata and every generated filename reference, including `Solver.EvapTrans.FileName`, host-row source references and checkpoint `ic`. Require a bijection preserving piece, ladder rung and dump-retry index. For these fixtures, assert the expected first-child restore offset of eight and the second child’s reset; do not allow arbitrary rejection-counter normalization. Add negative comparison tests for changed scientific fields, unexpected restores and missing/extra native files.
+
+  The discarded parent’s **scientific** eight-evaluation trajectory can equal B0: the starting checkpoint is identical, and all 16 native runs of each archived first flag completed without an abort. Its terminal retained/disposition metadata must be checked separately.
+
+- **[P1] A0a’s projection omits fields that §11 itself requires.**  
+  [Registration:231](/Users/arik/github/PIDS/technologies/infiltration-runoff-model/docs/plans/2026-12-02-W4b-3b-refine-on-flag-prereg.md:231) does not explicitly exempt the new forced queue and schedule cursor in checkpoints. The inherited checkpoint comparator requires identical dictionary keys and values: [w4b2i.py:152](/Users/arik/github/PIDS/technologies/infiltration-runoff-model/parflow/cases/w4b2i.py:152), [w4b2s.py:722](/Users/arik/github/PIDS/technologies/infiltration-runoff-model/parflow/cases/w4b2s.py:722). A scheduled no-trigger run still advances its cursor. Adding the `refine` M40 role through the existing role-derived arrays would also change `m40_names` and `m40_other`, which the series comparator checks exactly.
+
+  **Amendment:** enumerate the projection separately for headers, records/events, checkpoints and arrays. Independently verify empty queues, correct cursor/identifier progression and zero refinement-work counters before projecting them. Preserve exact comparison of the existing numerical fields, native inventories and dump retries.
+
+- **[P1] M51’s positive evidence test does not establish its stated exclusions.**  
+  Installed pftools validates, still executes, and combines execution failure and validation errors into the same `SystemExit(1)`: [core.py:493](/Users/arik/github/PIDS/technologies/infiltration-runoff-model/.venv/lib/python3.12/site-packages/parflow/tools/core.py:493), [core.py:521](/Users/arik/github/PIDS/technologies/infiltration-runoff-model/.venv/lib/python3.12/site-packages/parflow/tools/core.py:521). Consequently, failed KINSOL solves plus missing “Problem solved” cannot alone exclude a simultaneous validation failure.
+
+  The target `c0020r1p0a3d1` does satisfy the proposed positive predicate: 17 recorded KINSOL failures, ending with return code 3, and a three-line `.out.txt` without “Problem solved”. It has no endpoint pressure file. See [KINSOL log:2024](/Users/arik/parflow-runs/w4b3_a2/A1/c0020r1p0a3d1.out.kinsol.log:2024) and [output:1](/Users/arik/parflow-runs/w4b3_a2/A1/c0020r1p0a3d1.out.txt:1).
+
+  **Amendment:** require independently recorded zero validation errors, the expected nonzero exit code, existing deck-specific evidence files, and a defined terminal solver-failure predicate. Clarify that “missing output” means missing required *evidence*, not the endpoint dump expected to be absent after an eligible abort. Test simultaneous validation/solver failure, missing evidence, unrelated exits and failure in piece 1 after piece 0 succeeds.
+
+- **[P2] Two dispositions and successful piece rows cannot preserve all interrupted work.**  
+  [Registration:239](/Users/arik/github/PIDS/technologies/infiltration-runoff-model/docs/plans/2026-12-02-W4b-3b-refine-on-flag-prereg.md:239) supplies only “committed” and “discarded (refine)”. A killed or failed child is neither. Existing code deliberately distinguishes interface acceptance from actual commit at [coupler.py:2042](/Users/arik/github/PIDS/technologies/infiltration-runoff-model/network/pids_network/sidecar/coupler.py:2042). Likewise, unsuccessful native attempts never reach successful-row creation; complete `piece_rows` are installed only after all pieces succeed. Restore truncates attempts and dump near-misses at [parflow_host.py:889](/Users/arik/github/PIDS/technologies/infiltration-runoff-model/network/pids_network/sidecar/parflow_host.py:889).
+
+  **Amendment:** define provisional attempts and explicit commit/discard terminal events; absent terminal events remain `partial`. Persist native launches, aborts, dump retries and discarded M40 work independently of booked rows, before truncation or reset. Preserve cumulative costs and unique-name counters deliberately, with attempt lineage connecting already-rejected feedback evaluations to their subsequently discarded parent.
+
+- **[P2] Clock-edge legality and N50’s continuation query need explicit rules.**  
+  The child floor is consistent for the registered B2 lengths, but it does not validate parents. The adaptive boundary rule can return a parent below `dt_h_min`; that is existing behavior, not necessarily an error. It can also return one base unit, which M49 cannot divide into two pieces: [coupler.py:963](/Users/arik/github/PIDS/technologies/infiltration-runoff-model/network/pids_network/sidecar/coupler.py:963), [parflow_host.py:1103](/Users/arik/github/PIDS/technologies/infiltration-runoff-model/network/pids_network/sidecar/parflow_host.py:1103).
+
+  Separately, N50’s next proposal is horizon-dependent. Using the replay endpoint returns `1e-6` for all three B2 end states because `rnd()` never returns less than BASE. Using the original run horizons gives approximately `0.003122`, `0.003472`, `0.003472` days. See [parflow_host.py:73](/Users/arik/github/PIDS/technologies/infiltration-runoff-model/network/pids_network/sidecar/parflow_host.py:73).
+
+  **Amendment:** distinguish the refinement-child floor from legal boundary-shortened parents; reject impossible M49 parent intervals explicitly without crossing a switch/end. Specify the original horizon and switch schedule for N50’s continuation check.
+
+- **[P2] The scoring table remains non-exhaustive and overlapping.**  
+  In [registration:253](/Users/arik/github/PIDS/technologies/infiltration-runoff-model/docs/plans/2026-12-02-W4b-3b-refine-on-flag-prereg.md:253), P2 has no outcome for deadline/allowance censoring without a demonstrated failure. A failed chunk plus a later infrastructure failure satisfies both miss and unscored. P6b likewise permits both “any … otherwise” and “a criterion is not readable” at [registration:258](/Users/arik/github/PIDS/technologies/infiltration-runoff-model/docs/plans/2026-12-02-W4b-3b-refine-on-flag-prereg.md:258).
+
+  **Amendment:** prescribe ordered decisions. For P2: demonstrated failure → miss; all three pass → hit; otherwise unscored. For P6b, explicitly choose precedence between demonstrated contradictory outcomes and unread criteria, then make the rows disjoint.
+
+Read-only verification covered the code, inherited contracts, installed pftools and archives. All three B0 record/native/state identities passed; B2 counts and residuals, B1/B4 outcomes and C0/C1 evidence reproduced. G2 has 80 unflagged chunks, 639 completed decks and 21 dump retries. The 1,640-key comparison constants reproduced. All ten reference baselines and eight completed tightened readings matched; both wet-clay chains remain incomplete. All 12,431 diagnostic comparator digests matched. The alias defect and copy-on-restore remedy were reproduced in memory; the traced archived numerical reads occur after overwrite. No files were edited and no native simulations were launched.
+
+Verification performed

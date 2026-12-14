@@ -4,8 +4,9 @@
 A high-resolution 3D infiltration-runoff model that **represents PIDS directly** and **solves for the optimal PIDS configuration** at a site, given its topography (from aerial mapping) and sediment characteristics (grain size and sorting). Rather than build from scratch, we extend a **pre-existing, validated** hydrologic model and add PIDS features (channels, tunnels, barriers) plus an optimization layer. This is the "Solve" stage that turns sensed data into a build specification.
 
 ## 2. Status
-- Maturity: in-development (forward-model engine **decided** 2026-06-04 — build on DOLFINx/FEniCSx; see [`DECISION-model-selection.md`](DECISION-model-selection.md))
-- Last reviewed: 2026-06-04
+- **Current state: see [`STATUS.md`](STATUS.md)** (ladder, costs, open decisions) and [`docs/strategy/`](docs/strategy/).
+- Maturity: in-development. The engine history: DOLFINx in-house build decided 2026-06-04 ([`DECISION-model-selection.md`](DECISION-model-selection.md)); retired as the path to scale on 2026-09-23 in favour of a represented network on a ParFlow host (change log below); that line is under strategic review since 2026-12-14.
+- Last reviewed: 2026-12-14
 
 ## 3. Scientific basis
 - Variably-saturated subsurface flow (Richards equation) coupled to overland/surface routing.

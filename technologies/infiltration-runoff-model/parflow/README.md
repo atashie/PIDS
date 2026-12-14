@@ -1,5 +1,7 @@
 # ParFlow — Off-the-Shelf Benchmark for the In-House Forward Model (Pillar 2)
 
+> **Current state (2026-12-14): see [`../STATUS.md`](../STATUS.md).** The banners below are history, newest last; §1 to §3 describe the June 2026 role and are superseded.
+
 > **Siloed track.** Everything about downloading, learning, and documenting ParFlow
 > lives in this folder by request — nothing here leaks into `docs/plans/`, the
 > in-house model's folders, or the global memory index. Running notes for this
