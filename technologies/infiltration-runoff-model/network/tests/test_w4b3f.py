@@ -175,3 +175,16 @@ def test_G11_the_populations_reproduce_the_registered_counts():
             pytest.skip(f"archive absent: {p_}")
     P = m.populations(SRCE)
     assert (len(P["F3"]), len(P["F1"]), len(P["C3"]), len(P["C1"])) == (39, 168, 59, 179) and len(P["A1_head"]) == 1 and P["pass_"] is True
+
+
+# ==== G12: the collected-node count in both of pytest's formats (W4b-3f §13-1) ===================================================================
+def test_G12_the_collected_count_reads_node_ids_and_per_file_counts():
+    m = _m()
+    assert m.collected_count("tests/test_a.py::t1\ntests/test_a.py::t2[x]\n\n2 tests collected in 0.1s\n") == 2
+    assert m.collected_count("tests/test_a.py: 30\ntests/test_b.py: 2\n\n32 tests collected in 0.4s\n") == 32
+    assert m.collected_count("no tests ran\n") == 0
+
+
+def test_G10b_U11_is_a_frozen_skip_after_the_cleanup():
+    m = _m()
+    assert "test_U11_the_resolved_budget_reader_given_r3_reproduces_w4b2a_s_r3_budget" in m.ALLOWED_SKIPS and len(m.ALLOWED_SKIPS) == 3

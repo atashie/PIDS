@@ -554,6 +554,9 @@ def test_U11_the_resolved_budget_reader_given_r3_reproduces_w4b2a_s_r3_budget():
     E = json.load(open(os.path.join(W4B2R, "W4b2r_E.json")))
     RV = json.load(open(os.path.join(W4B2R, "W4b2r_review.json")))
     g = Rj["runs"]["R3"]
+    gone = os.path.join(W4B2R, "DELETED_pfb_manifest__2026-12-13.json")
+    if os.path.exists(gone) and not any(f.endswith(".pfb") and ".overlandsum." in f for f in os.listdir(g["run_dir"])):
+        pytest.skip("R3's overlandsum files were deleted by the 2026-12-13 cleanup (DELETED_pfb_manifest__2026-12-13.json; W4b-3f §13-1)")
     got = r._js(r.res_budget(g["run_dir"], g["tag"], E["resolved"]["R3"]))
     assert got == RV["budget"]["resolved"]["R3"]
 
