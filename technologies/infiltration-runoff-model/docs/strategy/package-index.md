@@ -24,7 +24,7 @@ An Antigravity digest with one outcome line per package was requested three time
 | 2026-10-04 | 2026-10-04-scoped-baseline-M23-M26.md |  |  |  | `docs/plans/2026-10-04-scoped-baseline-M23-M26.md` |
 | 2026-10-05 | W4b-1j | coupling numerics | `W4b-1j_top_layer_resolution__2026-10-05.md` | 0 | `docs/plans/2026-10-05-W4b-1j-top-layer-resolution-then-M27-prereg.md` |
 | 2026-10-05 | W4b-2 | physics or transfer | `W4b-2_transfer_V8_N_V4__2026-10-05.md` | 1 | `docs/plans/2026-10-05-W4b-2-transfer-V8-V4-N-prereg.md` |
-| 2026-10-05 | W5-i |  | `W5-i_dense_vs_sparse__2026-10-05.md` | 0 | `docs/plans/2026-10-05-W5-i-dense-vs-sparse-prereg.md` |
+| 2026-10-05 | W5-i | physics or transfer (assigned 2026-12-14 on the executing session's check; reviewed in `W4b-2_W5-i_critical_review__2026-10-06.md`) | `W5-i_dense_vs_sparse__2026-10-05.md` | 0 | `docs/plans/2026-10-05-W5-i-dense-vs-sparse-prereg.md` |
 | 2026-10-09 | W4b-2n | accounting, meters, readers | `W4b-2n_numerical_probes__2026-10-09.md` | 2 | `docs/plans/2026-10-09-W4b-2n-numerical-probes-prereg.md` |
 | 2026-10-11 | W4b-2e | coupling numerics | `W4b-2e_empty_transition__2026-10-12.md` | 1 | `docs/plans/2026-10-11-W4b-2e-empty-transition-prereg.md` |
 | 2026-10-13 | W4b-2c | physics or transfer | `W4b-2c_continuation__2026-10-13.md` | 0 | `docs/plans/2026-10-13-W4b-2c-continuation-prereg.md` |
