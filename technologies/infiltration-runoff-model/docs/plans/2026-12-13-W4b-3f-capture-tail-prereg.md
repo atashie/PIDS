@@ -251,3 +251,31 @@ The build ran on Arik's "Build now" (2026-12-13), tests first.
 (2) U11 skips only when its R3 `overlandsum` files are absent and the deletion manifest exists, and it joins W4b-3f's frozen allowed skips;
 U11's coverage (W4b-2q's resolved-budget reader on R3) is lost, and the record states it. (3) Attempt 2 in a fresh archive
 `~/parflow-runs/w4b3f_a2/`. Nothing registered about the readings, the populations or the scoring changes.
+
+### 13-2 Stage A refused on my trace scope; the seals checked before the trace; the construction's input bound; a fresh B (2026-12-14, Arik's call)
+
+**What happened.** Attempt 2 (`~/parflow-runs/w4b3f_a2/`): B passed on AC (3.08 h; the package tests 35 of 35, the cases suite 207 of 207,
+the network suite 2,020 passed and the three frozen skips of 2,023 collected, unbatched with 200 GB free; the source frozen; the manifest
+passed). Stage A then refused before it saved anything: "refused: 1860739 untracked inputs (first .../validation/sanity/reference_series/
+bp1_2s_open.npz)". **The cause, two defects of mine in the binding, not in the reading:**
+- **The trace's scope.** `stage_A` traced every file opened inside `read_archive`, and `populations()` verifies W4b-3e's seals there.
+  The A3 and A1 seals cover their whole run directories (`A3`, `A3_ctl`: 390,840 files; `A1`, `A1_ctl`: 1,469,904), so their
+  verification read every file under them, and the trace counted those reads as the reading's inputs. B's manifest binds the seal files
+  (their digests), not every file a seal covers, so `assert_traced` refused them.
+- **An unbound input.** The case construction (`d3.construction` → `w.chain`) reads one tracked repo file,
+  `validation/sanity/reference_series/bp1_2s_open.npz`; it is neither in the source closure (Python modules and tests) nor in the bound
+  files.
+- **Why the build did not find it:** no test ran stage A's trace check on the archive, and §12's crash-only run did not run the check.
+
+**The diagnosis (read only; the exposure log).** A diagnostic run of `read_archive` under the trace printed only the traced paths grouped
+by location and its time (1,612 s; 1,860,749 paths, 10 of them bound files, the rest under the sealed run directories and the one repo
+file); a trace of the construction alone printed the one path. No label, rate, ratio, H, pond scale, KINSOL value or prediction was printed
+or read.
+
+**Arik's call (2026-12-14): "Repair + fresh full B".** (1) Stage A verifies W4b-3e's seals **before** the trace starts, with the same
+checks (`verify_run` for A3 and A1, the correction record's seal), and refuses unless all pass; the trace then wraps the reading alone,
+which takes the verified verdicts and does not verify again. The registered requirement (§2: sealed and verified before reading) is
+unchanged. (2) `bp1_2s_open.npz` joins the bound files (a mandatory comparator, its digest frozen in B's manifest). (3) Tests first: the
+order (the seals, then the trace, then the reading; a failed seal refuses before the trace) and the construction's traced reads within
+the bound files and the source closure. (4) A fresh full B, then stage A, in a fresh archive `~/parflow-runs/w4b3f_a3/`. Attempt 2's
+archive keeps its passed B and the refusal's log. Nothing registered about the readings, the populations or the scoring changes.
