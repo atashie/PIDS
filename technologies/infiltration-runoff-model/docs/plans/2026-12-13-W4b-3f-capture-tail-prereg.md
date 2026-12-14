@@ -233,3 +233,21 @@ The build ran on Arik's "Build now" (2026-12-13), tests first.
   package reads (manifests in each archive; summary `~/parflow-runs/DELETED_pfb_summary__2026-12-13.json`); W4b-3e's archive was not
   touched. With more than 100 GiB free, B runs the network suite unbatched (§11-6).
 - **Static audit:** ruff finds no undefined name in `w4b3f.py`.
+
+## 13. Deviations after the build
+
+### 13-1 B failed on two errors of mine; U11 skipped while its deleted inputs are absent; a fresh B (2026-12-14, Arik's call)
+
+**What happened.** Attempt 1 (`~/parflow-runs/w4b3f/`): B ran on AC (2.99 h). The cases suite passed (207 of 207). Two failures:
+- **My driver defect:** `_collected` counted the collected test nodes by node-id lines, but this pytest prints per-file counts under
+  `--collect-only -q`; it found 0 nodes for the package and network suites, so their outcome check failed (32 and 2,023 outcomes).
+- **My cleanup's scope error:** `test_w4b2q::test_U11_the_resolved_budget_reader_given_r3_reproduces_w4b2a_s_r3_budget` failed: it reads
+  the `overlandsum` `.pfb` files of W4b-2r's R3 run (`~/parflow-runs/w4b2r/R3/runs/...`), which the 2026-12-13 cleanup deleted (its
+  manifest `~/parflow-runs/w4b2r/DELETED_pfb_manifest__2026-12-13.json`). I had classified archives as unbound by the comparator inventory
+  alone, not by what the test suite reads. The suite reads six more of the cleaned archives (w4b2y, w4b2a, w4b3b_a2, w4b2m, w4b2h, w4b2e);
+  those tests passed (they read records, streams and `coupled.npz`, which the cleanup kept).
+
+**Arik's call (2026-12-14): "Skip U11, fix, fresh B".** (1) `_collected` counts both formats (node ids, or per-file counts), tests first.
+(2) U11 skips only when its R3 `overlandsum` files are absent and the deletion manifest exists, and it joins W4b-3f's frozen allowed skips;
+U11's coverage (W4b-2q's resolved-budget reader on R3) is lost, and the record states it. (3) Attempt 2 in a fresh archive
+`~/parflow-runs/w4b3f_a2/`. Nothing registered about the readings, the populations or the scoring changes.
