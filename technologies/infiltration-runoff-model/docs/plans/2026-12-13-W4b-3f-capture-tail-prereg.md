@@ -218,3 +218,18 @@ frozen:** `test_v1c_a2_weakest_rung_registered_failure` and `test_band_mapping_p
 or a collected node without an execution outcome fails B. With the disk freed (170 GiB free after Arik's cleanup of the unbound archives'
 ParFlow outputs, 2026-12-13), B runs the suite unbatched when at least 100 GiB are free at its start, otherwise in the §10-4 batches with
 the node assertion. §7's "any model run" refers to this package's readings, not to B's regression toys.
+
+## 12. Build readings (2026-12-13, before B)
+
+The build ran on Arik's "Build now" (2026-12-13), tests first.
+
+- **The driver** `parflow/cases/w4b3f.py`: tests `12a28c9`, code `d62e55c`. **One test correction after the code:** G8b built its modified
+  series with `dict(E, **{12: 0.0})`, which Python refuses for integer keys; it now copies and assigns. G11 (on the archive) reproduces the
+  populations' counts 39, 168, 59, 179 with the seals verified and the raw events unique.
+- **A crash-only run of stage A's computation** on W4b-3e's archive, before B: it runs and serializes; I printed only its key names, the
+  population gate (pass; 39, 168, 59, 179) and how many members of each population were read (all). **The exposure log:** no label, rate,
+  ratio, H, pond scale, KINSOL value or prediction was printed or read.
+- **The disk:** Arik's cleanup (2026-12-13) deleted 122.9 GiB of ParFlow binary outputs from the 41 archives that no current inventory or
+  package reads (manifests in each archive; summary `~/parflow-runs/DELETED_pfb_summary__2026-12-13.json`); W4b-3e's archive was not
+  touched. With more than 100 GiB free, B runs the network suite unbatched (§11-6).
+- **Static audit:** ruff finds no undefined name in `w4b3f.py`.
