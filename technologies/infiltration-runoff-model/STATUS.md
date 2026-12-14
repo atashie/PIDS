@@ -40,7 +40,8 @@ Passed outright: G0, V1a, V1b, V7. All four are standalone or featureless. **No 
 ## 4. Measured cost of the current line
 
 - Coupled wall time on the 3 m x 4 m validation box (host 0.25 m): 21 to 26 s per chunk (`W4b-3_transfer_rungs__2026-12-01.md` §3).
-  The G4 dry-clay run used 11,712 s to reach 0.437 d, and then stopped (`W4b-3e_capture_budget__2026-12-13.md` §1).
+  Those figures are G2r's. At G4 the dry-clay run took about 60 s per committed chunk: 11,280 s of run wall time (`W4b3e_A3.json` `wall_s`; 11,712 s
+  with the launch, `W4b-3e_capture_budget__2026-12-13.md` §1) for 190 chunks to 0.437 d, where it stopped.
 - Featureless host at a quarter acre, 0.25 m: 0.8 to 7.1 h per event on 4 ranks (G0 record §7). Coupled cost at that scale is not measured.
 - Archive volume: 67 GiB for one package (W4b-3e); 123 GiB of older run files were deleted on 2026-12-13 to free the disk.
 

@@ -51,7 +51,7 @@ makes every extra evaluation cost a full host chunk.
 | Variable horizontal resolution | No. ParFlow's horizontal grid is uniform. At patent spacing the host needs cells of about the trench width everywhere | **[record]** plan §3.1 |
 | Variable vertical and time resolution | Yes (graded layers, adaptive chunks, sub-cycling) | **[record]** |
 | Robust across soils and antecedent states | No. Dry clay and two-storm runs do not complete | **[record]** W4b-3e §0 |
-| Run time for design sweeps | No. 21 to 26 s per chunk on a 12 m² box; 3.3 h to reach 0.44 d of one event. The featureless host alone takes 0.8 to 7.1 h per event at a quarter acre | **[record]** W4b-3 §3, W4b-3e §1, G0 §7 |
+| Run time for design sweeps | No. 21 to 26 s per chunk on a 12 m² box at G2r, about 60 s at G4; 3.1 h of run time (3.25 h with the launch) to reach 0.44 d of one event. The featureless host alone takes 0.8 to 7.1 h per event at a quarter acre | **[record]** W4b-3 §3, W4b-3e §1, G0 §7 |
 | Sparse mode (1 m host) as the fast path | Unproven. The one comparison was not readable; 97.5 % of sparse sump cells were pits | **[record]** W5-i |
 
 **[judgment]** A design sweep needs tens to hundreds of events. At the measured cost the current line cannot supply them even
@@ -63,7 +63,7 @@ if every flag were removed.
 found real defects. The cost has grown out of proportion:
 
 - W4b-3d: about 10,000 s of build gates before 466 s of diagnostic replays.
-- W4b-3f: an archive reading of minutes behind a 3 h gate; attempt 1 failed on a test-count parser, attempt 2 on the trace
+- W4b-3f: an archive reading (1,612 s as first built, almost all of it a seal check of 1.86 M files) behind a 3 h gate; attempt 1 failed on a test-count parser, attempt 2 on the trace
   scope, attempt 3 is running a third full gate (`fb889e7`).
 - At least 10 registered readings since October were 'incomplete' or 'not read' because of a registration, reader or driver
   error by the executing session, not because of a physical result (the memory index lists them as 'my error').
