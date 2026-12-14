@@ -63,7 +63,7 @@ if every flag were removed.
 found real defects. The cost has grown out of proportion:
 
 - W4b-3d: about 10,000 s of build gates before 466 s of diagnostic replays.
-- W4b-3f: an archive reading (1,612 s as first built, almost all of it a seal check of 1.86 M files) behind a 3 h gate; attempt 1 failed on a test-count parser, attempt 2 on the trace
+- W4b-3f: an archive reading (1,612 s as first built: about 1,140 s for the reading itself and about 470 s for seal checks, prereg §13-2, `bc585d3`) behind a 3 h gate; attempt 1 failed on a test-count parser, attempt 2 on the trace
   scope, attempt 3 is running a third full gate (`fb889e7`).
 - At least 10 registered readings since October were 'incomplete' or 'not read' because of a registration, reader or driver
   error by the executing session, not because of a physical result (the memory index lists them as 'my error').
