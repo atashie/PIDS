@@ -188,3 +188,10 @@ def test_G12_the_collected_count_reads_node_ids_and_per_file_counts():
 def test_G10b_U11_is_a_frozen_skip_after_the_cleanup():
     m = _m()
     assert "test_U11_the_resolved_budget_reader_given_r3_reproduces_w4b2a_s_r3_budget" in m.ALLOWED_SKIPS and len(m.ALLOWED_SKIPS) == 3
+
+
+def test_G12b_the_batch_files_read_from_either_format():
+    m = _m()
+    assert m.collected_files("tests/test_b.py::t1\ntests/test_a.py::t2[x]\ntests/test_a.py::t3\n\n3 tests collected\n") == ["tests/test_a.py", "tests/test_b.py"]
+    assert m.collected_files("tests/test_b.py: 30\ntests/test_a.py: 2\n\n32 tests collected in 0.4s\n") == ["tests/test_a.py", "tests/test_b.py"]
+    assert m.collected_files("no tests ran\n") == []
