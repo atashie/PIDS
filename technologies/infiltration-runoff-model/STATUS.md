@@ -1,0 +1,66 @@
+# Infiltration-runoff model: status
+
+**Written:** 2026-12-14 by the reviewer session (Claude), at commit `da92121`.
+**Sources:** the plan's execution log (`docs/plans/2026-09-23-represented-network-plan.md` §12), the records in
+`validation/sanity/`, and an independent Codex audit of 2026-12-14 (`reviews/strategic/2026-12-14_codex_strategic_review.md`).
+No simulation was rerun for this page. Update it when a rung changes state; do not append history here.
+
+## 1. The goal
+
+A physics-based model of surface and subsurface flow (saturated and unsaturated) with variable resolution in space and time.
+It must compute catchment processes (ponding, infiltration, percolation, water-table change, surface and subsurface drainage)
+together with PIDS features that pass water at rates orders of magnitude above or below the soil.
+First deliverable (Arik, 2026-12-14): **a design tool**, fast and robust enough for design sweeps across soils and storms.
+
+## 2. The current line
+
+A 1-D feature network (`network/pids_network`) coupled through an iterated, chunked-restart sidecar to a coarse ParFlow host
+(`parflow/cases`). Plan: `docs/plans/2026-09-23-represented-network-plan.md` (rev. 3, with later amendments).
+Current experimental configuration: **G4** (`parflow/cases/w4b3e.py`), built on G2r and G3. No configuration is validated for production.
+
+## 3. Validation ladder (plan §5)
+
+| Rung | What it tests | State | Record | Caveat |
+|---|---|---|---|---|
+| G0 | Host surface partition, no features, 1 m and 0.25 m | passed (amended scope) | `validation/sanity/G0_host_skin_gate__2026-09-23.md` | Says nothing about feature coupling |
+| V1a | Network alone, flat open channel | passed (+6 %) | `validation/sanity/W1_network_module__2026-09-23.md` §6 | Intake prescribed from the reference |
+| V1b | Network alone, blocked outlet | passed (ratio) | same | Absolute blocked delivery about 4x the reference |
+| V1c | Network alone, conductivity ladder | **failed** (weakest rung -21 %) | same; `network/tests/test_v1_rungs.py` (strict xfail) | Three of four rungs pass |
+| V7 | Wall-exchange sub-model alone, dry clay | passed | `validation/sanity/W2_wall_exchange_V7__2026-09-23.md` | Standalone only |
+| V2 | Coupled, clay trench, storage identity | **failed** | `validation/sanity/W4b_coupled_ladder__2026-09-28.md` §4 | No later sign-off |
+| V2b | Coupled, loam trench, arrest | original failed; a scoped replacement passed | `docs/plans/2026-10-04-scoped-baseline-M23-M26.md` | End-of-event total only; exchange pathways and transients are wrong |
+| V3 | Coupled, toe drop, clay | delivery passed; plateau **failed** (0.006 against 0.74) | `validation/sanity/W4b_coupled_ladder__2026-09-28.md` §6 | The reference plateau is capillary retention, which the vessel does not hold |
+| V4 | Coupled, drywell, clay and loam, dry and wet | **not scored** (screen fails) | `validation/sanity/W4b-3e_capture_budget__2026-12-13.md` §0 | Dry-clay run stops on flags at 0.437 d of 0.9 d |
+| V5 | Coupled, natural daylight return | not run | `docs/plans/2026-10-05-W4b-2-transfer-V8-V4-N-prereg.md` §6 | Return path not built |
+| V8 | Coupled, two storms | **failed** (October); **not scored** (December screen fails) | `validation/sanity/W4b-2_transfer_V8_N_V4__2026-10-05.md` §0; `W4b-3e` §0 | 169 flags, stopped at 0.685 d of 1.1 d |
+| W5 | Dense against sparse; acre demonstration | comparison not readable; demonstration not run | `validation/sanity/W5-i_dense_vs_sparse__2026-10-05.md` | |
+
+Passed outright: G0, V1a, V1b, V7. All four are standalone or featureless. **No coupled rung has passed as registered.**
+
+## 4. Measured cost of the current line
+
+- Coupled wall time on the 3 m x 4 m validation box (host 0.25 m): 21 to 26 s per chunk (`W4b-3_transfer_rungs__2026-12-01.md` §3).
+  Those figures are G2r's. At G4 the dry-clay run took about 60 s per committed chunk: 11,280 s of run wall time (`W4b3e_A3.json` `wall_s`; 11,712 s
+  with the launch, `W4b-3e_capture_budget__2026-12-13.md` §1) for 190 chunks to 0.437 d, where it stopped.
+- Featureless host at a quarter acre, 0.25 m: 0.8 to 7.1 h per event on 4 ranks (G0 record §7). Coupled cost at that scale is not measured.
+- Archive volume: 67 GiB for one package (W4b-3e); 123 GiB of older run files were deleted on 2026-12-13 to free the disk.
+
+## 5. Open decisions
+
+1. Whether to continue the restart-sidecar line, and under what stop rules. See `docs/strategy/2026-12-14-strategic-review.md`.
+2. A bounded comparison of coupling architectures and hosts on three discriminating cases (same document, §5).
+3. The full repository restructure (same document, §7); only non-breaking changes were made on 2026-12-14.
+
+## 6. Where things are
+
+| Path | Content |
+|---|---|
+| `docs/plans/` | Plans and pre-registrations, one file per package, dated |
+| `docs/strategy/` | Strategic reviews and the package index |
+| `validation/sanity/` | Records (results) and, for now, the per-package review files |
+| `validation/sanity/reference_series/` | Reference time series from the resolved runs (the validation set) |
+| `network/` | The feature network, wall exchange, coupler (Python package `pids_network`, with tests) |
+| `parflow/cases/` | ParFlow decks, per-package drivers (`w4b*.py`), their tests. Later drivers import earlier ones: none is dead code |
+| `forward-model/` | The retired in-house DOLFINx engine (June 2026). Its closures were ported to `network/` |
+| `benchmarks/` | June 2026 comparisons of the in-house engine against ParFlow |
+| `~/parflow-runs/` (outside the repository) | Run archives. Drivers bind to these by absolute path and content hash |
