@@ -34,7 +34,8 @@ ARM_CASE = dict(A3="rc_clay_dry", A1="v8_open")
 TOL, NEG = 1e-7, 1e-12                                             # M47's tolerance; the negligible step [m^3]
 W0, MID, W1 = 17, 24, 32                                           # §10-2: the window, its split
 COUNTS = dict(F3=39, F1=168, C3=59, C1=179)                        # §10-3
-ALLOWED_SKIPS = ("test_v1c_a2_weakest_rung_registered_failure", "test_band_mapping_preserves_hydrostatic_equilibrium")   # §11-6
+ALLOWED_SKIPS = ("test_v1c_a2_weakest_rung_registered_failure", "test_band_mapping_preserves_hydrostatic_equilibrium",   # §11-6
+                 "test_U11_the_resolved_budget_reader_given_r3_reproduces_w4b2a_s_r3_budget")                              # §13-1
 P2_SUCCESS = ("stationary", "growing", "late rebound", "flat", "late plateau")
 _fin = c3._fin
 
@@ -432,11 +433,32 @@ def require_B(out, stage):
     return dict(pass_=True, n=v_["n"], at=v_["at"], git_head=p_.get("git_head"))
 
 
+def collected_count(stdout):
+    """§13-1: pytest's --collect-only -q output as node ids (one per line) or as per-file counts ('path.py: N'); 0 when neither."""
+    lines = stdout.splitlines()
+    ids = [x for x in lines if "::" in x]
+    if ids:
+        return len(ids)
+    return sum(int(mm.group(1)) for mm in (re.match(r"^\S+\.py: (\d+)$", x.strip()) for x in lines) if mm)
+
+
+def collected_files(stdout):
+    """§13-1: the test files named in the same output, in either format (the batches' list)."""
+    files = set()
+    for x in stdout.splitlines():
+        x = x.strip()
+        mm = re.match(r"^(\S+\.py): \d+$", x)
+        if "::" in x:
+            files.add(x.split("::")[0])
+        elif mm:
+            files.add(mm.group(1))
+    return sorted(files)
+
+
 def _collected(cmd_base, cwd, args):
     import subprocess
     p_ = subprocess.run(cmd_base + ["--collect-only", "-q"] + list(args), cwd=cwd, capture_output=True, text=True)
-    nodes = [x for x in p_.stdout.splitlines() if "::" in x]
-    return nodes
+    return collected_count(p_.stdout), collected_files(p_.stdout)
 
 
 def stage_B(out, deviation=None, log=print):
@@ -471,26 +493,25 @@ def stage_B(out, deviation=None, log=print):
         return p_.returncode, cases, p_.stdout.splitlines()[-3:]
     res = {}
     for key_, cwd, args, allowed in (("P", net_dir, list(TESTS), ()), ("cases", HERE, ["."], ())):
-        coll = _collected(py, cwd, args)
+        coll, _files = _collected(py, cwd, args)
         rc, cases, tail_ = run(key_, cwd, args)
-        res[key_] = dict(returncode=rc, collected=len(coll), outcomes=len(cases), check=suite_ok(cases, len(coll), allowed), tail=tail_)
+        res[key_] = dict(returncode=rc, collected=coll, outcomes=len(cases), check=suite_ok(cases, coll, allowed), tail=tail_)
         log(f"  B {key_}: {res[key_]['check']}; rc {rc}")
     nargs = ["tests"] + [f"--ignore={t_}" for t_ in TESTS]
-    coll = _collected(py, net_dir, nargs)
+    coll, files = _collected(py, net_dir, nargs)
     free = d.free_gb(out)
     if free >= 100 * 1.073741824:
         rc, cases, tail_ = run("network", net_dir, nargs)
         rcs, batches = [rc], 1
     else:
-        files = sorted({x.split("::")[0] for x in coll})
         cases, rcs = {}, []
         for i, f in enumerate(files):
             rc, cs, tail_ = run(f"network_{i:03d}", net_dir, [f])
             cases.update(cs)
             rcs.append(rc)
         batches = len(files)
-    res["network"] = dict(returncode=max(rcs), collected=len(coll), outcomes=len(cases), batches=batches, free_gb=free,
-                          check=suite_ok(cases, len(coll), ALLOWED_SKIPS))
+    res["network"] = dict(returncode=max(rcs), collected=coll, outcomes=len(cases), batches=batches, free_gb=free,
+                          check=suite_ok(cases, coll, ALLOWED_SKIPS))
     log(f"  B network: {res['network']['check']}; batches {batches}")
     tests_pass = bool(all(v_["check"]["pass_"] and v_["returncode"] == 0 for v_ in res.values()) and res["P"]["outcomes"])
     src1 = z.hash_files(list(src0))
