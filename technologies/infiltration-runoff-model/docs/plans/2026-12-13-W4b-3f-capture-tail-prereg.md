@@ -279,3 +279,10 @@ unchanged. (2) `bp1_2s_open.npz` joins the bound files (a mandatory comparator, 
 order (the seals, then the trace, then the reading; a failed seal refuses before the trace) and the construction's traced reads within
 the bound files and the source closure. (4) A fresh full B, then stage A, in a fresh archive `~/parflow-runs/w4b3f_a3/`. Attempt 2's
 archive keeps its passed B and the refusal's log. Nothing registered about the readings, the populations or the scoring changes.
+
+**§13-2's build readings (2026-12-14, before attempt 3's B).** Tests `97c655d` (G13, G14, G14b; all three failed before the fix, G13 on
+the unbound npz), fix `fbcc7fa`; `test_w4b3f` exit 0. **A timing run** of the reading with the seal checks replaced by passes (the code
+before the fix; read only) printed its time and its traced paths only: 1,141 s; 6 paths, the 5 W4b-3e files it reads (both streams,
+both `coupled.npz`, the correction record; all bound) and `bp1_2s_open.npz` (bound by the fix). So the seal checks took about 470 s of
+§13-2's 1,612 s and the reading itself the rest; a test of the trace on the whole archive (about 19 min) is not added to the package
+tests. The exposure log: no reading value printed or read.
