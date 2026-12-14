@@ -195,3 +195,60 @@ def test_G12b_the_batch_files_read_from_either_format():
     assert m.collected_files("tests/test_b.py::t1\ntests/test_a.py::t2[x]\ntests/test_a.py::t3\n\n3 tests collected\n") == ["tests/test_a.py", "tests/test_b.py"]
     assert m.collected_files("tests/test_b.py: 30\ntests/test_a.py: 2\n\n32 tests collected in 0.4s\n") == ["tests/test_a.py", "tests/test_b.py"]
     assert m.collected_files("no tests ran\n") == []
+
+
+# ==== G13, G14: the trace's scope (W4b-3f §13-2) =================================================================================================
+def test_G13_the_constructions_reads_are_bound():
+    m = _m()
+    src = {os.path.realpath(p_) for p_ in m.source_files()}
+    bf = set(m.bound_files())
+    with m.b3.traced_inputs() as seen:
+        for case in sorted(m.ARM_CASE.values()):
+            m.d3.construction(case)
+    assert any(p_.endswith(os.path.join("reference_series", "bp1_2s_open.npz")) for p_ in seen)   # v8_open's S_eff reads its s_drain
+    assert seen <= (bf | src), sorted(seen - bf - src)[:3]
+
+
+def test_G14_the_seals_are_checked_before_the_trace_and_the_reading_takes_their_verdicts(tmp_path, monkeypatch):
+    m = _m()
+    order = []
+    ok = dict(A3=True, A1=True, correction=True)
+    monkeypatch.setattr(m, "require_B", lambda out, stage: dict(pass_=True))
+
+    class _T:
+        def __enter__(self):
+            order.append("trace")
+            return set()
+
+        def __exit__(self, *exc):
+            return False
+    monkeypatch.setattr(m.b3, "traced_inputs", lambda: _T())
+    monkeypatch.setattr(m, "verify_sources", lambda src=None: order.append("seals") or dict(ok))
+
+    def ra(src=None, seals=None):
+        order.append(("read", seals))
+        raise SystemExit("stop after the reading's call")
+    monkeypatch.setattr(m, "read_archive", ra)
+    with pytest.raises(SystemExit, match="stop after"):
+        m.stage_A(str(tmp_path))
+    assert order == ["seals", "trace", ("read", ok)]
+    order.clear()
+    monkeypatch.setattr(m, "verify_sources", lambda src=None: order.append("seals") or dict(ok, A1=False))
+    with pytest.raises(SystemExit, match="seal"):
+        m.stage_A(str(tmp_path))
+    assert order == ["seals"]                                                              # refused before the trace
+
+
+def test_G14b_the_populations_take_the_given_verdicts_without_checking_again(monkeypatch):
+    m = _m()
+    for p_ in ("A3/iterates.jsonl", "A1/iterates.jsonl", "W4b3e_SA_correction.json"):
+        if not os.path.exists(os.path.join(SRCE, p_)):
+            pytest.skip(f"archive absent: {p_}")
+
+    def boom(*a, **k):
+        raise AssertionError("a seal checked inside the reading")
+    monkeypatch.setattr(m.e3, "verify_run", boom)
+    monkeypatch.setattr(m.e3, "_verify", boom)
+    P = m.populations(SRCE, seals=dict(A3=True, A1=True, correction=True))
+    assert P["pass_"] is True and P["counts"] == dict(F3=39, F1=168, C3=59, C1=179)
+    assert m.populations(SRCE, seals=dict(A3=True, A1=False, correction=True))["pass_"] is False
