@@ -102,6 +102,45 @@ def control_series(path):
     return dict(t=t, rain=cum["net_top_in"], lane_all=la[1], dS=cum["dS"], resid=cum["resid"], resid_ss=cum["resid_ss"])
 
 
+def interp_cross_check(new, ref):
+    """The new control's cumulative lane_all and dS interpolated linearly to every archived time of `ref` (t > 0); the
+    difference as % of `ref`'s cumulative rain. Includes the interpolation error over one chunk."""
+    tr = ref["t"][1:]
+    out = dict(n=int(tr.size))
+    for k, key in (("lane_all", "lane"), ("dS", "dS")):
+        d = 100.0 * (np.interp(tr, new["t"], new[k]) - ref[k][1:]) / ref["rain"][1:]
+        i = int(np.argmax(np.abs(d)))
+        out[f"worst_{key}_pct"], out[f"worst_{key}_t"], out[f"{key}_at_end_pct"] = float(d[i]), float(tr[i]), float(d[-1])
+    return out
+
+
+def books_split(rows):
+    """The first chunks' books: ParFlow's ledger residual (`resid`, specific storage left out) and with it (`resid_ss`)."""
+    r, rss, rain = (float(sum(x[k] for x in rows)) for k in ("resid", "dS_ss", "net_top_in"))
+    return dict(resid_pct=100.0 * r / rain, resid_ss_pct=100.0 * (r - rss) / rain, dS_ss_m3=rss, rain_m3=rain)
+
+
+def xcheck(out):
+    """Addendum to the report: the interpolated cross-check against A3_ctl over 0-0.437 d and the first chunk's books split."""
+    dst = os.path.join(out, "clay_ctl_09_xcheck.json")
+    check_fresh(dst)
+    if sha256(A3_CTL) != A3_CTL_SHA:
+        raise RuntimeError("A3_ctl/control.npz does not match its registered sha256")
+    npz = os.path.join(out, "ctl", "control.npz")
+    s, a3 = control_series(npz), control_series(A3_CTL)
+    z = np.load(npz, allow_pickle=True)
+    rows = json.loads(str(z["rows"]))
+    m = s["rain"] > 0
+    b = 100.0 * s["resid"][m] / s["rain"][m]
+    tm = s["t"][m]
+    rep = dict(npz=npz, sha256=sha256(npz), interp_vs_a3=interp_cross_check(s, a3), first_chunk=books_split(rows[:1]),
+               resid_over_0p1_pct_times=[float(x) for x in tm[np.abs(b) > 0.1]],
+               resid_max_after_first_chunk_pct=float(np.max(np.abs(b[1:]))), resid_max_after_rain_pct=float(np.max(np.abs(b[tm >= T_SWITCH - 1e-9]))))
+    with open(dst, "w") as f:
+        json.dump(rep, f, indent=1)
+    print(json.dumps(rep, indent=1))
+
+
 def report(out):
     npz = os.path.join(out, "ctl", "control.npz")
     dst = os.path.join(out, "clay_ctl_09_report.json")
@@ -141,11 +180,11 @@ def report(out):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("mode", choices=("run", "report"))
+    ap.add_argument("mode", choices=("run", "report", "xcheck"))
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
     out = os.path.expanduser(a.out)
-    run(out) if a.mode == "run" else report(out)
+    dict(run=run, report=report, xcheck=xcheck)[a.mode](out)
 
 
 if __name__ == "__main__":

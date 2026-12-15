@@ -70,3 +70,26 @@ def test_control_series_rejects_mismatched_lane_times(tmp_path):
     np.savez(p, rows=json.dumps(rows), lane_all=np.array([[0.0, 0.2], [0.0, 0.5]]))
     with pytest.raises(ValueError):
         cc.control_series(str(p))
+
+
+def _series(t, rain, lane, dS):
+    t = np.asarray(t, float)
+    return dict(t=t, rain=np.asarray(rain, float), lane_all=np.asarray(lane, float), dS=np.asarray(dS, float),
+                resid=np.zeros_like(t), resid_ss=np.zeros_like(t))
+
+
+def test_interp_cross_check_identity_and_offset():
+    t = np.linspace(0.0, 0.4, 41)
+    ref = _series(t, 2.0 * t, 0.5 * t, 1.0 * t)
+    new = _series(np.linspace(0.0, 0.4, 17), 2.0 * np.linspace(0.0, 0.4, 17), 0.5 * np.linspace(0.0, 0.4, 17), np.linspace(0.0, 0.4, 17))
+    x = cc.interp_cross_check(new, ref)
+    assert x["n"] == 40 and abs(x["worst_lane_pct"]) < 1e-12 and abs(x["worst_dS_pct"]) < 1e-12
+    new2 = dict(new, lane_all=new["lane_all"] + 0.01 * new["rain"])        # +1 % of rain everywhere
+    assert abs(cc.interp_cross_check(new2, ref)["worst_lane_pct"] - 1.0) < 1e-9
+
+
+def test_first_chunk_books_split():
+    rows = [dict(resid=2.742e-05, dS_ss=2.799e-05, net_top_in=0.0208)]
+    b = cc.books_split(rows)
+    assert abs(b["resid_pct"] - 100 * 2.742e-05 / 0.0208) < 1e-12
+    assert abs(b["resid_ss_pct"] - 100 * (2.742e-05 - 2.799e-05) / 0.0208) < 1e-12
