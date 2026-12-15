@@ -189,7 +189,7 @@ tooling failure.
   on and is not counted as an escalation. The step rule for coupled runs is stated separately before C1.
 - **Kept until the final record:** `~/parflow-runs/w4b2`, `w4b1h`, `w4b3e`, `w4b3f_a3`. Nothing in them is deleted.
 
-### 6.2 Amendment, 2026-12-15: one relaxed-tolerance rung (made after a stall)
+### 6.2 Amendment, 2026-12-15: one redo rung with a max-norm line search (made after a stall)
 
 **What happened.** On the registered ladder the featureless clay host (D5c, not a day-5 gate) stalled at 0.600481 d, just
 after rain ends, at both step caps. The two gates D5a and D5b passed (executing session's figures; the reviewer checks them
@@ -200,23 +200,29 @@ chunk 173 (from 0.6 d) failed twice and completed on the host ladder's rung "tol
 2,073 Newton iterations and 12 failures; the second half at 1e-9 took 33 iterations (reviewer's reading of `piece_rows`).
 The registered ladder held arm B's host to a tolerance arm A's host is not held to.
 
-**Decision.** Arik, 2026-12-15, in the executing session, as that session reports it: "Add a ×10 tolerance rung".
+**Decision.** Arik, 2026-12-15, in the executing session, as that session reports it: first "Add a ×10 tolerance rung";
+then, after the norm test below, "Max-norm search at 1e-9". The second replaces the first.
+
+**The norm test (executing session's diagnostics from `clay_ctl_09`'s state at 0.6 d; not gated runs).** As registered
+(2-norm line search, 1e-9): stall. Max-norm Armijo line search at 1e-9: passes the rain-off interval with 904 steps,
+10,554 Newton iterations, 329 failures. 2-norm at 1e-8: passes with 374 steps, 2,095 iterations, 128 failures. So the stall
+on the registered ladder was partly the prototype solver's (a 2-norm line search against a max-norm stop), not the
+discretization alone. The discretization is hard there for both codes.
 
 **The rung, and its conditions (fixed before any coupled run):**
 
-1. An interval that stalls is redone from its start at Newton tolerance 1e-8 m³. One rung only. The looser tolerance is not
-   carried into the next interval. A stall at 1e-8 is a stall.
+1. An interval that stalls is redone from its start with a max-norm Armijo line search, at the registered tolerance
+   1e-9 m³. One rung only. The setting is not carried into the next interval. A stall on the redo is a stall. The
+   tolerance is not relaxed anywhere.
 2. Each use is logged with its interval, steps, Newton iterations and failures, and its contribution to the books.
 3. In the C1 decision rule (§7): a use inside arm A's flagged windows (0.30 to 0.437 d) counts as not clean there. A use at
    rain-off is reported and does not count against clean.
 4. D5c is rerun with the rung and must meet the 0.5 % bar at every time before C1.
 5. D5a and D5b stand only if the rung is never used in them; a test shows the march is unchanged when no stall occurs.
-6. **Open before the rung is built:** the prototype's line search reduces the 2-norm of the residual while convergence is
-   read on the max norm. The executing session tests whether a max-norm line search passes rain-off at 1e-9. If it does,
-   that change replaces this rung, keeps 1e-9, and is recorded here as a change made after the stall. Until that test is
-   reported, the record does not call the stall a property of the discretization alone.
+6. Before the first coupled run, the coupled step rule states the stop norm, the line-search norm and the scaling of
+   the blocks (host cells, network stores, wall sub-model nodes).
 
-**Not adopted:** smoothing the pond kink or the retention curve. It changes the discretization against ParFlow and would
+**Not adopted:** the ×10 tolerance rung (it relaxes accuracy where a solver change does not); smoothing the pond kink or the retention curve. It changes the discretization against ParFlow and would
 void D5a and D5b.
 
 **Steps below the floor.** An accepted step below 1e-7 d that only lands on an archived time is not a step "below the floor"
