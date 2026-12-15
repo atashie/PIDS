@@ -1,7 +1,7 @@
 # Registration: architecture comparison (2026-12-14 to 2026-12-28)
 
-**Status:** DRAFT by the reviewer session. It becomes binding when the executing session has filled the items marked **[E]**
-and the reviewer has accepted them. **Decision behind it:** Arik, 2026-12-14, option A of
+**Status:** revision 2, 2026-12-14. The executing session filled the items marked **[E]** (`1ea412b`); the reviewer revised §4 to §7
+on its objections. Binding for arm B once Arik confirms who builds it. **Decision behind it:** Arik, 2026-12-14, option A of
 `docs/strategy/2026-12-14-strategic-review.md` §5: freeze the restart-sidecar line and compare approaches for two weeks.
 
 ## 1. Question
@@ -68,12 +68,41 @@ Tolerances and observables are those above. They are not changed after a result.
 
 | Arm | Work | Who | Budget |
 |---|---|---|---|
-| A | Current sidecar at G4. No new runs; numbers taken from the W4b-3e and W4b-3f records | reviewer | 0 |
-| B | Monolithic prototype: network storage and exchange unknowns in one Newton system with a finite-volume Richards host and a surface-ponding unknown. Sparse matrices, Python, reusing the `pids_network` closures. New directory `prototype/monolithic/`; nothing existing is edited | executing session | 10 working days |
+| A | Current sidecar. No new runs. See §4.1 for what it has on each case | reviewer | 0 |
+| B | Monolithic prototype: network storage, the radial wall sub-models and the exchange in one Newton system with a finite-volume Richards host (ParFlow's discretization and overland scheme) and a surface-ponding unknown. Sparse matrices, analytic Jacobians, Python, reusing the `pids_network` closures. New directory `prototype/monolithic/`; nothing existing is edited | executing session | 10 working days, fixed |
 | C | ATS: capability check from its documentation only (unstructured mesh, local refinement, one surface-subsurface solve, internal sources or embedded features). An install is a separate decision after the check | reviewer | 2 days |
 | D | Upscaled dense network, paper study: what a unit-cell solution would have to supply, and which existing reference runs could test it | reviewer, with a Codex read | 3 days |
 
 Who does what is the reviewer's default and Arik may change it.
+
+### 4.1 What arm A has (verified against `W4b3e_A1.json` and `W4b3e_A3.json`)
+
+| Case | Arm A run | Result |
+|---|---|---|
+| C1 | W4b-3e A3, G4 | Stopped on flags at 0.437 d of 0.9 d, 39 flags, 11,280 s. No R |
+| C2 | W4b-3e A1, G4 | Stopped by the disk guard at 0.685 d of 1.1 d, with 169 flagged chunks, 13,816 s. Not a flag stop. No CQ ratio |
+| C3 | W4b-1h, the scoped baseline: an older coupler from before G2. No G4 run exists | 149.744 / 149.790 / 149.904 L at L1 / L2 / L4, inside T′ |
+
+So arm A has no observable on C1 or C2. On those cases the comparison with arm A is completion and solver behaviour;
+arm B's error is read against the references.
+
+### 4.2 What arm B must keep, and the list of differences
+
+"The coupling was the cause" can be concluded only if arm B keeps arm A's closures and host discretization.
+
+- **Kept as they are:** `geometry.Segment` (`h_of_V_ext`, wetted area), `graph.Network` link flows with the junction rule "cap",
+  the outlets, `exchange.vg.VanGenuchten`, the residual and Jacobian of `exchange.radial.RadialRichards` as blocks of the global
+  system, M26's S_eff, the kernel's averaging and distribution weights (`sidecar/kernel.py`, `_far_psi`), and the overlap of the
+  radial annulus with the host cells.
+- **Not ported:** the coupling-only machinery (M47, M49, M50, M51, the feedback iteration, M25 chunking, the capture tolerance).
+- **Necessarily changed, each to be fixed in writing before the first coupled run:** (1) the full/empty and dry limits of the
+  network store, as complementarity conditions (semi-smooth Newton or an active set), not a penalty; (2) the wall condition's
+  switches (head, seepage, no-flow; the wet fraction at V = 0), with any smoothing width stated; (3) the sump capture, which
+  becomes an instantaneous law between the pond and the segment; (4) the far field and kernel, now implicit.
+- The executing session writes these in `prototype/monolithic/DIFFERENCES.md` and commits it before the first coupled run.
+  The reviewer reads it at the day-5 review. A difference found later that is not on the list voids the attribution for the
+  runs it touched.
+- The radial sub-models are not replaced by a cheaper exchange law.
 
 ## 5. Measures (frozen now)
 
@@ -83,7 +112,16 @@ For each arm that runs, on each case:
 2. Error on the registered observable against the reference.
 3. Wall time for the event, and the machine and core count.
 4. The same observable with the time step (or its upper limit) halved: the change is reported.
-5. For arm B at the intervals where arm A flagged: Newton iterations per step.
+5. For arm B: Newton iterations and linear solves per simulated day, and Newton iterations per accepted step inside the time
+   windows of arm A's flagged chunks (A3's 39, A1's 169).
+6. For arm B, where a switch is smoothed: the same observable with the smoothing width halved.
+
+Arm B is single-process Python; arm A is ParFlow with a Python coupler. Wall time therefore compares languages as much as
+formulations. Arm B's wall time is not the design tool's cost.
+
+**Solver ladder for arm B, fixed now:** Newton with a line search; on failure the step is halved, down to a floor of 1e-7 d;
+at the floor, a direct linear solve. **A stall** is a step that fails with the ladder exhausted. A stall is a result, not a
+tooling failure.
 
 ## 6. Checkpoints and stop rules for arm B
 
@@ -109,8 +147,13 @@ For each arm that runs, on each case:
     same grid and the same soil laws, so a difference can only come from the new host's own numerics. Of the two box types,
     the dry-clay RC box is the hard case. The pad boxes shed water by saturation excess from a shallow water table, and
     there B0b found the partition insensitive to the grid (+0.07 %; W4b record §3).
-- **Day 10 (2026-12-28):** C3, then C1, then C2. Whatever has run by then is reported; the time box is not extended
-  without Arik's decision.
+  - A miss of the 0.5 % bar is reported with the step-halving measure. The bar is not relaxed.
+- **Day 10 (2026-12-28):** C1, then C3, then C2. C1 comes first because it needs no terrain-following grid and is where arm A
+  stops on flags. Whatever has run by then is reported; the time box is not extended without Arik's decision.
+- **Expected reach.** The executing session's estimate for all three cases is 14 to 15 working days. In 10 it expects the day-5
+  check and C1, and C3 only if the terrain-following grid goes fast. C2 is not expected.
+- **Cut first, in this order:** C2; the represented FO run for C1's sign clause (then R_RC is read against 2.7702 m³ only and
+  R_RC > R_FO is "not read"); the halving measures on cases other than C1.
 - A failure of the prototype's own code is a tooling failure: fix, one log line, rerun. It is not a result.
 - No mechanism is added to make a case pass. If a closure from `pids_network` is changed, the change is listed with its reason.
 
@@ -118,11 +161,21 @@ For each arm that runs, on each case:
 
 The reviewer writes one record with the table of measures and a recommendation; Arik chooses the route.
 
-- B completes C1 and C2 with no accepted unconverged step and Newton counts do not grow at arm A's flagged intervals:
-  the partitioned coupling was the cause. Recommend the monolithic route, with the host question (own solver or ATS) settled by C.
-- B stalls at the same intervals: the cause is in the physics closures or the switching, not the coupling. Recommend work on the
-  closures before any change of host.
-- B does not reach the day-5 checkpoint: no evidence either way; recommend C or D on their own merits.
+The rule reads on C1. C3 and C2 add to it if they run.
+
+"Clean" below means: the event completes with no stall and no accepted unconverged step; no step goes below the floor; and inside
+the windows of arm A's flagged chunks the median Newton count per accepted step is at most twice the run's median.
+
+| Outcome on C1 | Reading | Recommendation |
+|---|---|---|
+| Clean, and R within 20 % of 2.7702 m³ (the plan's magnitude tolerance for coupled rungs of this kind, used here as a reporting mark, not a V4 pass) | The partitioned coupling was the cause | The monolithic route; the host question (own solver or ATS) is settled separately |
+| Clean, but R outside that mark | B is robust, but the robustness may come from its changed closures (§4.2). No attribution to the coupling | Read the differences one at a time before choosing |
+| Stalls inside arm A's flagged windows | The cause is in the closures or their switching, not the coupling | Work on the closures before any change of host |
+| Stalls elsewhere | A new difficulty of the prototype | Reported; no conclusion on the coupling |
+| Day-5 check not reached or failed | No evidence either way | ATS or a meshed feature on their own merits |
+
+If C3 runs, its arrest against T′ is the accuracy anchor: a clean C1 with C3 outside T′ is read as the second row.
+If C1 and C2 both run and disagree, each is reported in its own row and the recommendation follows the worse one.
 
 A run-time budget per storm and site for the design tool is still open (Arik). Until it is set, wall times are reported without a pass mark.
 

@@ -32,7 +32,7 @@ Current experimental configuration: **G4** (`parflow/cases/w4b3e.py`), built on 
 | V3 | Coupled, toe drop, clay | delivery passed; plateau **failed** (0.006 against 0.74) | `validation/sanity/W4b_coupled_ladder__2026-09-28.md` §6 | The reference plateau is capillary retention, which the vessel does not hold |
 | V4 | Coupled, drywell, clay and loam, dry and wet | **not scored** (screen fails) | `validation/sanity/W4b-3e_capture_budget__2026-12-13.md` §0 | Dry-clay run stops on flags at 0.437 d of 0.9 d |
 | V5 | Coupled, natural daylight return | not run | `docs/plans/2026-10-05-W4b-2-transfer-V8-V4-N-prereg.md` §6 | Return path not built |
-| V8 | Coupled, two storms | **failed** (October); **not scored** (December screen fails) | `validation/sanity/W4b-2_transfer_V8_N_V4__2026-10-05.md` §0; `W4b-3e` §0 | 169 flags, stopped at 0.685 d of 1.1 d |
+| V8 | Coupled, two storms | **failed** (October); **not scored** (December screen fails) | `validation/sanity/W4b-2_transfer_V8_N_V4__2026-10-05.md` §0; `W4b-3e` §0 | Stopped by the disk guard at 0.685 d of 1.1 d, with 169 flagged chunks |
 | W5 | Dense against sparse; acre demonstration | comparison not readable; demonstration not run | `validation/sanity/W5-i_dense_vs_sparse__2026-10-05.md` | |
 
 Passed outright: G0, V1a, V1b, V7. All four are standalone or featureless. **No coupled rung has passed as registered.**
