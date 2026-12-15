@@ -77,6 +77,7 @@ class Host:
     # ---- meters -------------------------------------------------------------------------------------------------
     def soil_water(self, p):
         """Sum of phi S V [m^3] (parflow_host.storage_of)."""
+        p = np.asarray(p, float).reshape(self.shape)
         return float((self.box.porosity * self.box.soil.sat(p)[0] * self.V).sum())
 
     def ss_water(self, p):

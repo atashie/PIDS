@@ -147,3 +147,32 @@ def test_a_stall_in_the_redo_is_a_stall():
     with pytest.raises(Stall):
         it.advance_to(0.002, cap=1e-4)
     assert len(it.rung_log) == 1 and it.rung_log[0]["rung_pass"]["stalled"] and it._norm == "l2"
+
+
+# ---- coupled-run options (off by default: the D5 path is unchanged) ----
+def test_stretch_removes_slivers_below_the_floor():
+    h = column()
+    a = Integrator(h, np.full(h.shape, -1.0), rain=lambda t: 0.5, rule=StepRule())
+    b = Integrator(h, np.full(h.shape, -1.0), rain=lambda t: 0.5, rule=StepRule(stretch=True))
+    times = np.array([0.0, 0.0011, 0.00234, 0.0041])
+    for t0, t1 in zip(times[:-1], times[1:]):
+        a.advance_to(t1, cap=(t1 - t0) / 7)
+        b.advance_to(t1, cap=(t1 - t0) / 7)
+    assert min(b.step_log) >= 1e-7
+    assert max(b.step_log) <= max((t1 - t0) / 7 for t0, t1 in zip(times[:-1], times[1:])) + 1e-7
+    assert b.t == a.t == 0.0041
+
+
+def test_stretch_off_is_the_registered_rule():
+    a, _ = _march(StepRule())
+    b, _ = _march(StepRule(stretch=False))
+    assert a.step_log == b.step_log and np.array_equal(a.p, b.p)
+
+
+def test_on_accept_sees_every_accepted_step():
+    h = column()
+    it = Integrator(h, np.full(h.shape, -1.0), rain=lambda t: 0.5, rule=StepRule())
+    seen = []
+    it.on_accept = lambda x, t0, hs: seen.append((t0, hs))
+    it.advance_to(0.002, cap=1e-4)
+    assert [s[1] for s in seen] == it.step_log and [s[0] for s in seen] == it.t_log

@@ -5,9 +5,10 @@ the §6.1 addendum; binding from 2026-12-15). The goal: one Newton system for th
 the network storage, the radial wall sub-models and the exchange. The prototype reads the existing code (`pids_network`,
 `parflow/cases`) and edits none of it. Everything new is in this directory.
 
-**State on 2026-12-15:** the host only (featureless). The network, the wall sub-models and the exchange come after the
-day-5 check. `DIFFERENCES.md` lists every difference from arm A's host and closures. Its network part is written and
-committed before the first coupled run (registration §4.2).
+**State on 2026-12-15:** the host passed the day-5 check (D5a, D5b; record
+`validation/sanity/armB_D5__2026-12-15.md`). The C1 system (host, network, wall columns, sump capture in one Newton system) is
+`pmono/c1.py` with its driver `c1run.py`. `DIFFERENCES.md` lists every difference from arm A: part A the host, part B the network,
+the wall columns and the exchange (committed before the first coupled run, registration §4.2).
 
 ## Layout
 
@@ -18,7 +19,11 @@ committed before the first coupled run (registration §4.2).
 | `pmono/host.py` | The host residual and its analytic Jacobian (ParFlow's discretization, terrain-following grid off) |
 | `pmono/stepper.py` | Backward Euler, Newton with a line search, the step rule, the stall |
 | `pmono/control.py` | Reads a featureless ParFlow control archive for D5 |
+| `pmono/contacts.py` | Arm A's lumped channel contact and the drywell slice walls, as functions of the state |
+| `pmono/radial_block.py` | One radial wall column as a block: `RadialRichards._residual_jac` unchanged, plus the coupling derivatives |
+| `pmono/c1.py` | The C1 system: construction from arm A's code, the residual and Jacobian, the meters |
 | `d5.py` | The day-5 check (registration §6, §6.1) |
+| `c1run.py` | The C1 run (registration §3, §5, §7) |
 | `clay_control.py` | The 0.9 d tight-tolerance clay control (ParFlow; registration §6.1) |
 | `tests/` | The prototype's tests |
 
@@ -48,7 +53,24 @@ Tests: `../../.venv/bin/python -m pytest -q -p no:cacheprovider tests/` (from th
 - After an accepted step, the next step is 1.3 × the step as intended. A step shortened to land on an interval end does
   not shorten the next step. The first step of the run is 1e-5 d (the first native step of A3_ctl).
 - The halving measure (registration §5 item 4) is the same run with interval / 64.
-- Coupled runs have no control chunks. Their step rule is written here before the first C1 run.
+- Coupled runs have no control chunks. Their step rule follows.
+
+## The coupled step rule and the norms (fixed 2026-12-15, before the first C1 run)
+
+- **Intervals:** `clay_control.nominal_times()`: DT_STORM = 0.003472 d from 0 to the 0.6 d rain switch (a short interval onto it),
+  then DT_REC = 0.020833 d to 0.9 d. These are clay_ctl_09's chunk times.
+- **Step:** at most interval/32 (1.085e-4 d while it rains, as A3_ctl's cap, so the counts per step compare with D5a's); growth
+  1.3; the first step 1e-5 d; halving on a failed Newton attempt down to 1e-7 d; the §6.2 redo (max-norm Armijo) once per stalled
+  interval. **A step whose remainder to the interval end would fall below 1e-7 d is stretched to land** (`StepRule.stretch`;
+  registration §6.2), so no sliver below the floor occurs.
+- **Measures:** the halving measure is cap = interval/64; measure 6 (the smoothing width) is the drywell ramp at 0.03125 m.
+- **Norms and scaling (§6.2 item 6):** every residual row is in m³ over the step. Host and segment rows are natural volumes. The
+  radial rows (per unit axial length) are multiplied by a constant length: L = 0.2 m for the channel columns, t f_wall for a drywell
+  slice. The complementarity rows are in m³ as written. The stop is max |F| ≤ 1e-9 m³ over all rows. The line search is Armijo on
+  the 2-norm of the scaled rows; the §6.2 redo uses the max norm.
+- **Records (§7 as amended):** every accepted step (time, length, Newton iterations of the accepted attempt); every failed attempt
+  (time, reason, iterations); each redo; at every interval end the stores, the exchange, capture, spill, overflow, the edge outflow,
+  the books and R; Newton counts inside arm A's 39 flagged windows (`W4b3e_A3.json` decisive.flags, sha256 `88d03278…842c60`).
 
 ## The D5 reading (registration §6, §6.1; fixed before the first D5 run)
 
@@ -79,3 +101,7 @@ At every archived time t > 0, with R(t) the cumulative rain:
 
 - 2026-12-15 10:05. Tooling: the first D5 batch (`c4590eb`) wrote no record for D5c's stall, and it logged failures without their times. Fix in the next commit: the stepper logs each failed attempt (time, step, reason, last max |F|), and `d5.py` writes the record of a stalled run (the series to the last time reached, the failure log). The march is unchanged. The six runs are repeated with it.
 - 2026-12-15 14:30. Deviation after a result: D5c stalled at 0.600481 d on the registered ladder (r2 record). The cause is partly the solver: a line search on ‖F‖₂ against a max-norm stop (DIFFERENCES A10). A max-norm Armijo passed the rain-off chunk at 1e-9 in a diagnostic. Arik chose that as the redo rung (registration §6.2). D5c is rerun with it.
+- 2026-12-15 16:20. Before part B of DIFFERENCES.md was committed, the coupled code was exercised as a code check in the scratchpad:
+  two smoke marches of the C1 system to 0.0104 d and 0.004 d, and the unit tests. No observable was read. The first smoke exposed a
+  fault (the drywell's valve cut shared by wetted wall drove a slice's soil column dry without limit); the cut is now shared by head
+  flux, as arm A's drywell correction does. The next coupled run is the C1 run after this commit.

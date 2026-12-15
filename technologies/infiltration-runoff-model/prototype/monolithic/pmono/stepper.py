@@ -25,6 +25,8 @@ class StepRule:
     ls_max: int = 10             # line-search halvings before the Newton attempt fails
     armijo: float = 1e-4
     norm: str = "l2"             # the line search's Armijo norm: "l2" (registered) | "max"
+    stretch: bool = False        # registration §6.2 (coupled runs): a step whose remainder to the interval end would fall below
+                                 # the floor is stretched to land; off = the D5 rule (landing slivers allowed)
     rung: str = None             # registration §6.2: None | "max" -- a stalled interval is redone once with this norm (same tol)
 
 
@@ -51,6 +53,7 @@ class Integrator:
         self.last_fail = None
         self._norm = rule.norm
         self.rung_log = []                   # registration §6.2: one entry per redone interval
+        self.on_accept = None                # an optional callback (x, t0, h) after each accepted step (a coupled run's meters)
         self.wall = 0.0
 
     def record(self):
@@ -147,13 +150,12 @@ class Integrator:
     def _march(self, T, cap):
         w0 = time.perf_counter()
         host, R = self.host, self.rule
-        area = host.box.area
         h = min(self.h, cap)
         while True:
             remaining = T - self.t
-            last = h >= remaining - 1e-13
+            last = h >= remaining - 1e-13 or (R.stretch and remaining - h < R.floor)
             hs = remaining if last else h
-            old = OldState.of(host, self.p)
+            old = host.old_of(self.p) if hasattr(host, "old_of") else OldState.of(host, self.p)
             r = self.rain(self.t)
             res = self.newton(self.p, old, hs, r)
             if res is None:
@@ -168,9 +170,14 @@ class Integrator:
                 continue
             p_new, its, solves = res
             self.p = p_new
+            if self.on_accept is not None:
+                self.on_accept(p_new, self.t, hs)
             for k, v in host.edge_out(p_new).items():
                 self.out[k] += hs * v
-            self.rain_vol += hs * area * float(np.sum(np.broadcast_to(np.asarray(r, float), host.shape[1:])))
+            if hasattr(host, "rain_volume"):                      # a coupled system: its own host's top
+                self.rain_vol += host.rain_volume(r, hs)
+            else:
+                self.rain_vol += hs * host.box.area * float(np.sum(np.broadcast_to(np.asarray(r, float), host.shape[1:])))
             self.steps += 1
             self.newton_its += its
             self.solves += solves

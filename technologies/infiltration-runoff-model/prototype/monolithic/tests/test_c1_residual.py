@@ -1,0 +1,125 @@
+"""pmono.c1: the coupled residual and Jacobian -- conservation, the complementarity rows, and the Jacobian by differences."""
+import numpy as np
+import pytest
+
+from pmono.c1 import C1
+
+
+@pytest.fixture(scope="module")
+def sys_():
+    return C1()
+
+
+def wetted_state(s, seed=3):
+    """A state away from kinks: some water in the stores, wetter host near the top, columns between the wall and far values."""
+    rng = np.random.default_rng(seed)
+    x = s.initial()
+    L = s.layout
+    p = x[L["p"]].reshape(s.host.shape)
+    p[-8:] = -rng.uniform(0.3, 3.0, p[-8:].shape)
+    p[-1] = rng.uniform(-0.02, -0.005, p[-1].shape)
+    for (j, i) in s.sumps:
+        p[-1, j, i] = -0.003
+    x[L["V"]] = s.Vmax * rng.uniform(0.2, 0.7, s.Vmax.size)
+    for b in ("wet", "dry", "dw"):
+        n = x[L[b]].size // 96
+        r = np.linspace(0, 1, 96)[None, :]
+        x[L[b]] = (-0.5 - 100.0 * r ** 0.5 * rng.uniform(0.8, 1.2, (n, 1))).ravel()
+    x[L["r"]] = 0.0
+    return x
+
+
+def test_water_books_close_exactly(sys_):
+    """The residual's water rows sum to: host storage change + pond change + network storage change + edge outflow - rain, all
+    over the step; the wall exchange moves water between stores and cancels; the columns are a closure and are not in the books."""
+    s = sys_
+    x0 = wetted_state(s)
+    old = s.old_of(x0)
+    x = x0.copy()
+    L = s.layout
+    rng = np.random.default_rng(5)
+    x[L["p"]] += rng.uniform(-1e-3, 1e-3, s.host.N)
+    x[L["V"]] += s.Vmax * 0.01
+    x[L["c"]] = rng.uniform(0, 0.05, x[L["c"]].size)
+    x[L["s"]] = rng.uniform(0, 0.01, x[L["s"]].size)
+    x[L["O"]] = rng.uniform(0, 0.01, x[L["O"]].size)
+    x[L["r"]] = 0.0
+    dt, rain = 1e-4, 0.5
+    F = s.residual(x, old, dt, rain) / s.row_scale
+    water = F[L["p"]].sum() + F[L["V"]].sum()
+    h = s.host
+    p, p0 = x[L["p"]], x0[L["p"]]
+    store = (h.soil_water(p) + h.ss_water(p) + h.pond_volume(p)) - (h.soil_water(p0) + h.ss_water(p0) + h.pond_volume(p0))
+    net = (x[L["V"]] - x0[L["V"]]).sum()
+    out = dt * sum(v.sum() for v in h.edge_out(p).values())
+    rain_v = dt * rain * h.box.area * h.box.nx * h.box.ny
+    assert abs(water - (store + net + out - rain_v)) < 1e-12
+
+
+def test_jacobian_by_differences_on_the_coupling_columns(sys_):
+    s = sys_
+    x = wetted_state(s)
+    old = s.old_of(x)
+    dt, rain = 1e-4, 0.5
+    F, J = s.residual(x, old, dt, rain, jacobian=True)
+    J = J.tocsc()
+    L = s.layout
+    cols = list(range(L["V"].start, L["V"].stop)) + [L["wet"].start, L["wet"].start + 95, L["dry"].start, L["dw"].start, L["dw"].start + 20 * 96]
+    cols += [L["c"].start, L["s"].start, L["O"].start, L["r"].start]
+    p = x[L["p"]].reshape(s.host.shape)
+    for (k, j, i) in ((43, 3, 4), (45, 3, 8), (10, 19, 4), (46, 5, 6), (47, 2, 6), (47, 19, 6)):
+        cols.append(int(np.ravel_multi_index((k, j, i), s.host.shape)))
+    for c in cols:
+        e = 1e-7 * max(abs(x[c]), 1e-3)
+        xp, xm = x.copy(), x.copy()
+        xp[c] += e; xm[c] -= e
+        fd = (s.residual(xp, old, dt, rain) - s.residual(xm, old, dt, rain)) / (2 * e)
+        col = J[:, c].toarray().ravel()
+        scale = max(np.abs(col).max(), np.abs(fd).max(), 1e-30)
+        # 3e-3 per entry: RadialRichards' own Jacobian (kept as is) takes K(psi) for the slope of its TABULATED phi, a 0.1 % mismatch
+        # (radial.py:225-246); the coupling entries keep that convention. Sign, term and factor errors still fail.
+        bad = np.flatnonzero(np.abs(col - fd) > 3e-3 * np.abs(fd) + 1e-5 * scale + 1e-12)
+        assert bad.size == 0, (c, bad[:5], col[bad[:5]], fd[bad[:5]])
+
+
+def test_complementarity_rows(sys_):
+    s = sys_
+    x = wetted_state(s)
+    old = s.old_of(x)
+    L = s.layout
+    F = s.residual(x, old, 1e-4, 0.5)
+    V = x[L["V"]]
+    assert np.allclose(F[L["r"]], np.minimum(V, 0.0))                    # r = 0, V > 0 -> min(V, 0) = 0
+    x2 = x.copy()
+    x2[L["V"]][0] = 0.0
+    x2[L["r"]][0] = 0.3
+    F2 = s.residual(x2, old, 1e-4, 0.5)
+    assert F2[L["r"]][0] == 0.0
+    # sump: min((c + s) dt, -p_top area); a sump top cell at -0.003 m and c = s = 0 -> 0
+    assert np.allclose(F[L["c"]], 0.0)
+    # spill: min(s dt, Vmax - V) with s = 0 -> 0 ; overflow likewise
+    assert np.allclose(F[L["s"]], 0.0) and np.allclose(F[L["O"]], 0.0)
+
+
+def test_jacobian_with_a_valve_cut_on_an_empty_drywell_and_channel(sys_):
+    s = sys_
+    x = wetted_state(s, seed=7)
+    L = s.layout
+    x[L["V"]][0] = 0.0
+    x[L["V"]][s.k_dw] = 0.0
+    x[L["r"]][0] = 0.2
+    x[L["r"]][s.k_dw] = 0.3
+    old = s.old_of(x)
+    dt, rain = 1e-4, 0.5
+    F, J = s.residual(x, old, dt, rain, jacobian=True)
+    J = J.tocsc()
+    cols = [L["r"].start, L["r"].start + s.k_dw, L["wet"].start] + [L["dw"].start + i * 96 for i in (0, 1, 2, 5)]
+    for c in cols:
+        e = 1e-7 * max(abs(x[c]), 1e-3)
+        xp, xm = x.copy(), x.copy()
+        xp[c] += e; xm[c] -= e
+        fd = (s.residual(xp, old, dt, rain) - s.residual(xm, old, dt, rain)) / (2 * e)
+        col = J[:, c].toarray().ravel()
+        scale = max(np.abs(col).max(), np.abs(fd).max(), 1e-30)
+        bad = np.flatnonzero(np.abs(col - fd) > 3e-3 * np.abs(fd) + 1e-5 * scale + 1e-12)
+        assert bad.size == 0, (c, bad[:5], col[bad[:5]], fd[bad[:5]])
