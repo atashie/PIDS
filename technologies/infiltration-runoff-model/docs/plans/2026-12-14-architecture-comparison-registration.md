@@ -229,6 +229,37 @@ void D5a and D5b.
 in §7's sense; the D5 record shows from the step log that every such step is a landing. For coupled runs the step before
 is stretched to land instead, stated in the coupled step rule before C1.
 
+### 6.3 C1, first runs, 2026-12-15: a stall, and what was fixed before any observable was read
+
+**Order kept.** A Codex read of `DIFFERENCES.md` part B (reviewer, read-only) found differences from arm A that the list
+did not declare as they are, and one meter bug. The executing session corrected the list and the README in `a0e9261`,
+after the three C1 runs had ended and before any C1 observable was opened (its statement; watchers showing R were stopped).
+
+**Result.** The C1 gate run stalled at 0.241177 d; the half-step run at 0.241170 d; the run with the ramp halved at
+0.241201 d. The §6.2 redo stalled at the same point. This is before arm A's flagged windows, so by §7 it reads "stalls
+elsewhere: no conclusion on the coupling". It stays a result. No R at t_end exists from these runs.
+
+**Cause, as the executing session diagnosed it from the logs and one traced replay (not checked by the reviewer yet).**
+All failures are line-search failures; none is a singular factor. At the stall the drywell has just filled. Arm A's law
+for a full drywell (deviation 2, `coupler.py` 641 to 645) sets its head to max(h_19, top). Here that is a jump of 13 cm
+at the instant V_20 reaches V_max, so the drywell's balance row is discontinuous and has no root. Part B listed this
+item (B9) as "kept", with the jump noted. Registration §4.2 (2) required every wall-condition switch to be treated at
+the new state with a stated smoothing width; this one was missed.
+
+**Fixed now, before any C1 observable is read:**
+
+1. **Sensitivities bound the attribution.** If either sensitivity run (drywell ramp halved; arm A's capped sharing of
+   the drywell's shortfall) moves R by more than 0.067 m³ against the gate run, C1 is read in §7's second row at best.
+2. **B9 is smoothed with the one stated width.** A full drywell's extra head, max(h_19 - top, 0), is blended in linearly
+   over the last 0.0625 m of the drywell's depth (the top slice; the same width as the slice ramp, B8). Arm A's law is
+   the limit of zero width. Measure 6 halves both together (0.03125 m). This is a change made after a stall; the stall
+   above stays in the record beside it.
+3. **Not adopted for the comparison:** a confined-store law (the full drywell's head as an unknown set by inflow equal
+   to wall outflow). It is the more physical closure and is noted for whatever route follows, but it is not arm A's
+   closure and would remove the attribution.
+4. A stall of the rerun is a stall. No further closure change is made on C1 inside this comparison without a new entry
+   here first.
+
 ## 7. Decision rule
 
 The reviewer writes one record with the table of measures and a recommendation; Arik chooses the route.
