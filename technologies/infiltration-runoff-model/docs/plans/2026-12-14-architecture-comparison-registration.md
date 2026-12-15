@@ -235,8 +235,29 @@ The reviewer writes one record with the table of measures and a recommendation; 
 
 The rule reads on C1. C3 and C2 add to it if they run.
 
-"Clean" means: the event completes with no stall and no accepted unconverged step; no step goes below the floor; and inside
-the windows of arm A's flagged chunks the median Newton count per accepted step is at most twice the run's median.
+"Clean" means: the event completes with no stall and no accepted unconverged step; no step goes below the floor (§6.2 on
+landing steps); and the solver-effort test below is met inside the windows of arm A's flagged chunks.
+
+**Solver-effort test (amended 2026-12-15, before any coupled run).** The first wording compared the flagged windows with
+the run's own median. That assumed the featureless host is easy there. It is not after 0.42 d: ParFlow's featureless clay
+controls have no failed native step before 0.42 d and 3 (`A3_ctl`) or 10 (`clay_ctl_09`) in 0.42 to 0.44 d (reviewer's
+reading of `piece_rows`), and the featureless prototype has 12 failed attempts at 0.4232 to 0.4325 d. The executing session
+traces this to the second soil layer saturating under the pond from about 0.385 d (its reading of `A3_ctl`'s pressure
+files; in the D5 record). So the test is read against the featureless prototype in the same window (D5a, cap/32,
+`~/parflow-runs/armB/r2/d5a/D5A.npz`, executing session's counts; the reviewer checks them with the D5 record):
+
+| Window | Featureless: accepted steps | median Newton per accepted step | failed attempts |
+|---|---|---|---|
+| 0.30 to 0.42 d | 2,774 | 1 | 0 |
+| 0.42 to 0.437 d | 495 | 1 | 12 (2.4 % of accepted steps) |
+
+C1 meets the test if, in each window: the median Newton count per accepted step is at most 2; failed attempts are at
+most 2 % of accepted steps in the first window and at most 4.8 % (twice the featureless rate) in the second; and the
+redo rung of §6.2 is not used. The two percentages are the reviewer's choice, fixed here in advance; they have no other
+basis. The counts themselves are reported whatever the outcome.
+
+**Caution fixed with it:** the host difficulty after 0.42 d is not evidence about arm A's flags. They begin at 0.30 d,
+before any second-layer cell saturates.
 
 **Accuracy mark on C1:** |R_B − 2.7702| ≤ 0.067 m³ + |R_B − R_B(dt/2)|. The 0.067 m³ is the October coupler's own error on this
 case (§4.1). The question it asks: is arm B at least as accurate as the sidecar where the sidecar finished? It is a reporting
