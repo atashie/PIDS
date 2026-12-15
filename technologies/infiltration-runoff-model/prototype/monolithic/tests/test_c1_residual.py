@@ -144,3 +144,57 @@ def test_jacobian_with_arm_a_s_cap_sharing_on_an_empty_drywell():
         scale = max(np.abs(col).max(), np.abs(fd).max(), 1e-30)
         bad = np.flatnonzero(np.abs(col - fd) > 3e-3 * np.abs(fd) + 1e-5 * scale + 1e-12)
         assert bad.size == 0, (c, bad[:5], col[bad[:5]], fd[bad[:5]])
+
+
+# ---- §6.3: the full drywell's head, blended in over the last ramp width of the drywell's depth ----
+def test_full_drywell_head_blend(sys_):
+    s = sys_
+    seg, k, k19 = s.net.segments[s.k_dw], s.k_dw, s.dw["sink"]
+    top, w = seg.z_bed + seg.D, s.ramp_width
+    V = s.Vmax * 0.5
+    V[k19] = 0.4 * s.Vmax[k19]
+    h19 = s.net.segments[k19].h_of_V(V[k19])
+    assert h19 > top
+    V[k] = 0.5 * s.Vmax[k]                                            # far below the ramp: the drywell's own level
+    hd, _ = s.drywell_head(V)
+    assert hd == seg.h_of_V(V[k])
+    V[k] = s.Vmax[k]                                                  # full: arm A's max(h_19, top)
+    hd, _ = s.drywell_head(V)
+    assert hd == pytest.approx(max(h19, top))
+    V[k] = s.Vmax[k] * (1 - 1e-12)                                    # continuous through "full"
+    assert s.drywell_head(V)[0] == pytest.approx(max(h19, top), abs=1e-9)
+    V[k] = (top - 0.5 * w - seg.z_bed) / seg.dh_dV                     # mid-ramp: half the extra head
+    assert s.drywell_head(V)[0] == pytest.approx(top - 0.5 * w + 0.5 * (h19 - top))
+    V[k] = (top - w - seg.z_bed) / seg.dh_dV * (1 - 1e-9)             # just below the ramp
+    assert s.drywell_head(V)[0] == pytest.approx(seg.h_of_V(V[k]), abs=1e-9)
+
+
+def test_jacobian_inside_the_blend(sys_):
+    s = sys_
+    x = wetted_state(s, seed=11)
+    L = s.layout
+    seg = s.net.segments[s.k_dw]
+    x[L["V"]][s.k_dw] = (seg.D - 0.4 * s.ramp_width) / seg.dh_dV       # inside the ramp
+    x[L["V"]][s.dw["sink"]] = 0.45 * s.Vmax[s.dw["sink"]]
+    old = s.old_of(x)
+    dt, rain = 1e-4, 0.5
+    F, J = s.residual(x, old, dt, rain, jacobian=True)
+    J = J.tocsc()
+    for c in (L["V"].start + s.k_dw, L["V"].start + s.dw["sink"]):
+        e = 1e-7 * max(abs(x[c]), 1e-3)
+        xp, xm = x.copy(), x.copy()
+        xp[c] += e; xm[c] -= e
+        fd = (s.residual(xp, old, dt, rain) - s.residual(xm, old, dt, rain)) / (2 * e)
+        col = J[:, c].toarray().ravel()
+        scale = max(np.abs(col).max(), np.abs(fd).max(), 1e-30)
+        bad = np.flatnonzero(np.abs(col - fd) > 3e-3 * np.abs(fd) + 1e-5 * scale + 1e-12)
+        assert bad.size == 0, (c, bad[:5], col[bad[:5]], fd[bad[:5]])
+
+
+def test_failed_attempts_log_the_block_of_the_largest_residual(sys_):
+    from pmono.stepper import Integrator, StepRule, Stall
+    s = sys_
+    it = Integrator(s, s.initial(), rain=lambda t: 0.5, rule=StepRule(max_newton=0))
+    with pytest.raises(Stall):
+        it.advance_to(1e-3, cap=1e-4)
+    assert len(it.fail_block) == len(it.fail_log) > 0 and all(isinstance(b, str) and b for b in it.fail_block)

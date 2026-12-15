@@ -110,6 +110,37 @@ class C1:
     def rain_volume(self, rain, h):
         return h * self.host.box.area * self.host.box.nx * self.host.box.ny * float(rain)
 
+    def drywell_head(self, V):
+        """(h, {segment: dh/dV}) of the drywell's wall head. Registration §6.3 (Arik, 2026-12-15, after C1's stall at 0.241 d):
+        arm A's full drywell takes h = max(h_sink, top) (coupler.py:641-645), a jump at "full"; here the extra head
+        max(h_sink - top, 0) is blended in linearly over the last `ramp_width` of the drywell's depth, beta = clip((h(V) - (top -
+        w))/w, 0, 1), h = h(V) + beta max(h_sink - top, 0). Arm A's law is the zero-width limit; at V_max it is reached exactly."""
+        segs = self.net.segments
+        k, sk = self.k_dw, self.dw["sink"]
+        seg, sink = segs[k], segs[sk]
+        top, w = seg.z_bed + seg.D, self.ramp_width
+        h = seg.h_of_V(min(max(V[k], 0.0), self.Vmax[k]))
+        dh_k = seg.dh_dV if 0.0 < V[k] < self.Vmax[k] else 0.0
+        x = (h - (top - w)) / w
+        beta = min(max(x, 0.0), 1.0)
+        dbeta = 1.0 / w if 0.0 < x < 1.0 else 0.0
+        h_s = sink.h_of_V(min(max(V[sk], 0.0), self.Vmax[sk]))
+        ex = max(h_s - top, 0.0)
+        dex = sink.dh_dV if (h_s > top and 0.0 < V[sk] < self.Vmax[sk]) else 0.0
+        return h + beta * ex, {k: dh_k * (1.0 + dbeta * ex), sk: beta * dex}
+
+    def row_block(self, i):
+        """The block a row belongs to (failure logs): p:sump-top | p:top | p:soil | V | r | wet | dry | dw | c | s | O."""
+        for name, sl in self.layout.items():
+            if sl.start <= i < sl.stop:
+                if name != "p":
+                    return name
+                kk, j, ii = np.unravel_index(i - sl.start, self.host.shape)
+                if kk == self.host.shape[0] - 1:
+                    return "p:sump-top" if (j, ii) in self.sumps else "p:top"
+                return "p:soil"
+        return "?"
+
     # ---- the residual ------------------------------------------------------------------------------------------------------
     def residual(self, x, old, dt, rain, src=None, jacobian=False, info=None):
         """F(x) [m^3, rows scaled by `row_scale`] for one backward-Euler step from `old`; with jacobian=True also dF/dx (CSC).
@@ -219,20 +250,8 @@ class C1:
         k = self.k_dw
         seg = segs[k]
         dw = self.dw
-        Vd = min(max(V[k], 0.0), self.Vmax[k])
-        full = V[k] >= self.Vmax[k] * (1.0 - 1e-12)
-        dh = {}
-        if full:
-            sk = dw["sink"]
-            h19 = segs[sk].h_of_V(min(max(V[sk], 0.0), self.Vmax[sk]))
-            top = seg.z_bed + seg.D
-            hd = max(h19, top)
-            if h19 > top and 0.0 < V[sk] < self.Vmax[sk]:
-                dh[iV(sk)] = segs[sk].dh_dV
-        else:
-            hd = seg.h_of_V(Vd)
-            if 0.0 < V[k] < self.Vmax[k]:
-                dh[iV(k)] = seg.dh_dV
+        hd, dh_seg = self.drywell_head(V)                              # registration §6.3: the blended full-drywell head
+        dh = {iV(kk): v for kk, v in dh_seg.items() if v != 0.0}
         f, df = slice_wet(hd, dw["z"], self.ramp_width, self.h_ae)
         sc = dw["t"] * dw["f_wall"]                                # m: E_i = Q0_i sc_i (Q0 per unit wall length)
         A_d, dd_w = self.blk_dw.rr.A_wall, self.blk_dw.rr.d_w

@@ -86,7 +86,8 @@ def run_series(s, times, cap_div=32, rule=None, log=None):
     V0 = 0.0
     books = [r["rain"] - r["soil"] - r["ss"] - r["pond"] - (r["V"].sum() - V0) - r["out"] for r in recs]
     return dict(recs=recs, books=np.array(books), stall=stall, step_log=np.array(it.step_log), t_log=np.array(it.t_log),
-                its_log=np.array(it.its_log, int), fail_log=list(it.fail_log), rung_log=list(it.rung_log), x=it.p.copy())
+                its_log=np.array(it.its_log, int), fail_log=list(it.fail_log), fail_block=list(it.fail_block), rung_log=list(it.rung_log),
+                x=it.p.copy())
 
 
 def flag_windows():
@@ -159,6 +160,7 @@ def run(out, cap_div=32, ramp=0.0625, share="headflux"):
     out_json = dict(tag=tag, cap_div=cap_div, ramp=ramp, dw_share=share, rule=StepRule(rung="max", stretch=True).__dict__, git=g, wall_s=wall, power_end=d5.power(),
                     unknowns=s.n, stall=res["stall"], rung_log=res["rung_log"], reading=rd,
                     failures_log=[[float(a), float(b), str(c), float(d), int(k)] for a, b, c, d, k in res["fail_log"]],
+                    failures_block=list(res["fail_block"]),
                     end=dict(t=float(recs[-1]["t"]), R=float(recs[-1]["R"]), V=[float(v) for v in recs[-1]["V"]],
                              E=[float(v) for v in recs[-1]["E"]], capture=float(recs[-1]["c"].sum()), spill=float(recs[-1]["s"].sum()),
                              overflow=[float(v) for v in recs[-1]["O"]], cut=[float(v) for v in recs[-1]["r"]], out=recs[-1]["out"],

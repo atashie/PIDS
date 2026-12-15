@@ -51,6 +51,8 @@ class Integrator:
         self.fail_log = []                   # (t, h, reason, max |F| at the last iterate, Newton iterations) per failed attempt;
                                              # the reason of a failure inside a redo starts with "rung:"
         self.last_fail = None
+        self.fail_block = []                 # per failed attempt: the block of the largest residual (host.row_block, else "p")
+        self._last_argmax = -1
         self._norm = rule.norm
         self.rung_log = []                   # registration §6.2: one entry per redone interval
         self.on_accept = None                # an optional callback (x, t0, h) after each accepted step (a coupled run's meters)
@@ -75,6 +77,7 @@ class Integrator:
                 self.last_fail = ("nonfinite", float("nan"), its)
                 return None
             fmax = float(np.max(np.abs(F)))
+            self._last_argmax = int(np.argmax(np.abs(F)))
             if fmax <= R.tol:
                 return p.reshape(host.shape), its, solves
             if its >= R.max_newton:
@@ -167,6 +170,7 @@ class Integrator:
                 self.failures += 1
                 reason, fmax, its_f = self.last_fail if self.last_fail is not None else ("unknown", float("nan"), -1)
                 self.fail_log.append((self.t, hs, reason if self._norm == self.rule.norm else "rung:" + reason, fmax, its_f))
+                self.fail_block.append(host.row_block(self._last_argmax) if hasattr(host, "row_block") else "p")
                 self.last_fail = None
                 h = 0.5 * hs
                 if h < R.floor:
