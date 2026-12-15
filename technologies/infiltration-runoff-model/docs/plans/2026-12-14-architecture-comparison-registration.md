@@ -1,6 +1,6 @@
 # Registration: architecture comparison (2026-12-14 to 2026-12-28)
 
-**Status:** revision 2, 2026-12-14. The executing session filled the items marked **[E]** (`1ea412b`); the reviewer revised §4 to §7
+**Status:** revision 3, 2026-12-14. The executing session filled the items marked **[E]** (`1ea412b`); the reviewer revised §4 to §7
 on its objections. Binding for arm B once Arik confirms who builds it. **Decision behind it:** Arik, 2026-12-14, option A of
 `docs/strategy/2026-12-14-strategic-review.md` §5: freeze the restart-sidecar line and compare approaches for two weeks.
 
@@ -75,16 +75,21 @@ Tolerances and observables are those above. They are not changed after a result.
 
 Who does what is the reviewer's default and Arik may change it.
 
-### 4.1 What arm A has (verified against `W4b3e_A1.json` and `W4b3e_A3.json`)
+### 4.1 What arm A has
 
-| Case | Arm A run | Result |
+Arm A is two configurations of the same sidecar. The October coupler (W4b-2, before G2) accepted flagged chunks and went on.
+G4 stops on flags. Verified against `W4b3e_A1.json`, `W4b3e_A3.json` and
+`validation/sanity/W4b-2_transfer_V8_N_V4__2026-10-05.md` (§1.1 lines 83 to 87; §3.1 line 196; §0 item 4).
+
+| Case | October coupler (flagged chunks accepted) | G4 (stops on flags) |
 |---|---|---|
-| C1 | W4b-3e A3, G4 | Stopped on flags at 0.437 d of 0.9 d, 39 flags, 11,280 s. No R |
-| C2 | W4b-3e A1, G4 | Stopped by the disk guard at 0.685 d of 1.1 d, with 169 flagged chunks, 13,816 s. Not a flag stop. No CQ ratio |
-| C3 | W4b-1h, the scoped baseline: an older coupler from before G2. No G4 run exists | 149.744 / 149.790 / 149.904 L at L1 / L2 / L4, inside T′ |
+| C1 | Completed, 4 flagged chunks accepted. R 2.8369 m³ against 2.7702 (+2.4 %), 3,657 s. Failed its run gate: host books −0.19 % of rain (the featureless control −0.63 %), and a closure meter later found degenerate | W4b-3e A3: stopped on flags at 0.437 d of 0.9 d, 39 flagged chunks, 11,280 s. No R |
+| C2 | Completed at L1 and L2, 4 and 2 flagged chunks accepted, run gate passed. Ratio 1.2728 / 1.2692, inside [1.07, 1.37]. S_eq(0.50) 0.9564 / 0.9563, **misses** ≥ 0.98. 756 / 926 s | W4b-3e A1: stopped by the disk guard at 0.685 d of 1.1 d, with 169 flagged chunks (168 of them capture-limited), 13,816 s. No ratio |
+| C3 | W4b-1h, the scoped baseline: 149.744 / 149.790 / 149.904 L at L1 / L2 / L4, inside T′ | No run |
 
-So arm A has no observable on C1 or C2. On those cases the comparison with arm A is completion and solver behaviour;
-arm B's error is read against the references.
+So where the sidecar accepted unconverged chunks it finished and came close on C1's recharge. What arm B can show on C1 is
+**robustness at no loss of accuracy**: the same answer with no accepted unconverged step. It cannot show an accuracy gain there.
+On C2 the October miss of S_eq is attributed, as a hypothesis, to the network's storage law on a sloping chain, which arm B keeps.
 
 ### 4.2 What arm B must keep, and the list of differences
 
@@ -163,19 +168,30 @@ The reviewer writes one record with the table of measures and a recommendation; 
 
 The rule reads on C1. C3 and C2 add to it if they run.
 
-"Clean" below means: the event completes with no stall and no accepted unconverged step; no step goes below the floor; and inside
+"Clean" means: the event completes with no stall and no accepted unconverged step; no step goes below the floor; and inside
 the windows of arm A's flagged chunks the median Newton count per accepted step is at most twice the run's median.
+
+**Accuracy mark on C1:** |R_B − 2.7702| ≤ 0.067 m³ + |R_B − R_B(dt/2)|. The 0.067 m³ is the October coupler's own error on this
+case (§4.1). The question it asks: is arm B at least as accurate as the sidecar where the sidecar finished? It is a reporting
+mark, not a V4 pass. (Revision 2 used 20 %, from plan line 412. That was too loose: 20 % of R is 62 % of the reference's
+RC − FO contrast of 0.897 m³.)
 
 | Outcome on C1 | Reading | Recommendation |
 |---|---|---|
-| Clean, and R within 20 % of 2.7702 m³ (the plan's magnitude tolerance for coupled rungs of this kind, used here as a reporting mark, not a V4 pass) | The partitioned coupling was the cause | The monolithic route; the host question (own solver or ATS) is settled separately |
-| Clean, but R outside that mark | B is robust, but the robustness may come from its changed closures (§4.2). No attribution to the coupling | Read the differences one at a time before choosing |
+| Clean, and R inside the mark | One implicit system gives the sidecar's answer without accepting unconverged steps. The slow convergence belonged to the partitioned coupling | The monolithic route; the host question (own solver or ATS) is settled separately |
+| Clean, but R outside the mark | B is robust, but less accurate than the sidecar. The robustness may come from its changed closures (§4.2) | Read the differences one at a time before choosing |
 | Stalls inside arm A's flagged windows | The cause is in the closures or their switching, not the coupling | Work on the closures before any change of host |
 | Stalls elsewhere | A new difficulty of the prototype | Reported; no conclusion on the coupling |
 | Day-5 check not reached or failed | No evidence either way | ATS or a meshed feature on their own merits |
 
 If C3 runs, its arrest against T′ is the accuracy anchor: a clean C1 with C3 outside T′ is read as the second row.
-If C1 and C2 both run and disagree, each is reported in its own row and the recommendation follows the worse one.
+If C2 runs, S_eq(0.50) is read against 0.98 and against the October 0.956. A clean run that lands near 0.956 repeats a
+closure result: "closure, not coupling". It does not count against the monolithic route.
+If C1 and C2 both run and disagree on "clean", each is reported in its own row and the recommendation follows the worse one.
+
+**A question this comparison does not settle:** whether the October coupler's accepted flagged chunks were harmless. Its C1
+answer was within 2.4 % with four of them. The G4 stop-on-flags rule was adopted later; the stop rules of the strategic review §5
+are read with this in mind.
 
 A run-time budget per storm and site for the design tool is still open (Arik). Until it is set, wall times are reported without a pass mark.
 
