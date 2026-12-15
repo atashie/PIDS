@@ -189,6 +189,40 @@ tooling failure.
   on and is not counted as an escalation. The step rule for coupled runs is stated separately before C1.
 - **Kept until the final record:** `~/parflow-runs/w4b2`, `w4b1h`, `w4b3e`, `w4b3f_a3`. Nothing in them is deleted.
 
+### 6.2 Amendment, 2026-12-15: one relaxed-tolerance rung (made after a stall)
+
+**What happened.** On the registered ladder the featureless clay host (D5c, not a day-5 gate) stalled at 0.600481 d, just
+after rain ends, at both step caps. The two gates D5a and D5b passed (executing session's figures; the reviewer checks them
+from the D5 record). The stall on the registered ladder stays a result and is shown in the final record.
+
+**Why the ladder is changed.** Arm A's host does not pass this moment at 1e-9 either. In `clay_ctl_09` the first half of
+chunk 173 (from 0.6 d) failed twice and completed on the host ladder's rung "tol 1e-5", that is 1e-8, with 63 steps,
+2,073 Newton iterations and 12 failures; the second half at 1e-9 took 33 iterations (reviewer's reading of `piece_rows`).
+The registered ladder held arm B's host to a tolerance arm A's host is not held to.
+
+**Decision.** Arik, 2026-12-15, in the executing session, as that session reports it: "Add a ×10 tolerance rung".
+
+**The rung, and its conditions (fixed before any coupled run):**
+
+1. An interval that stalls is redone from its start at Newton tolerance 1e-8 m³. One rung only. The looser tolerance is not
+   carried into the next interval. A stall at 1e-8 is a stall.
+2. Each use is logged with its interval, steps, Newton iterations and failures, and its contribution to the books.
+3. In the C1 decision rule (§7): a use inside arm A's flagged windows (0.30 to 0.437 d) counts as not clean there. A use at
+   rain-off is reported and does not count against clean.
+4. D5c is rerun with the rung and must meet the 0.5 % bar at every time before C1.
+5. D5a and D5b stand only if the rung is never used in them; a test shows the march is unchanged when no stall occurs.
+6. **Open before the rung is built:** the prototype's line search reduces the 2-norm of the residual while convergence is
+   read on the max norm. The executing session tests whether a max-norm line search passes rain-off at 1e-9. If it does,
+   that change replaces this rung, keeps 1e-9, and is recorded here as a change made after the stall. Until that test is
+   reported, the record does not call the stall a property of the discretization alone.
+
+**Not adopted:** smoothing the pond kink or the retention curve. It changes the discretization against ParFlow and would
+void D5a and D5b.
+
+**Steps below the floor.** An accepted step below 1e-7 d that only lands on an archived time is not a step "below the floor"
+in §7's sense; the D5 record shows from the step log that every such step is a landing. For coupled runs the step before
+is stretched to land instead, stated in the coupled step rule before C1.
+
 ## 7. Decision rule
 
 The reviewer writes one record with the table of measures and a recommendation; Arik chooses the route.
