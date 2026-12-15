@@ -89,7 +89,7 @@ def run_series(host, p0, times, rain, cap_div=32, switches=(), log=None, rule=St
                 soil0=float(r0["soil"]), ss0=float(r0["ss"]), stall=stall,
                 fail_t=np.array([x[0] for x in it.fail_log], float), fail_h=np.array([x[1] for x in it.fail_log], float),
                 fail_reason=np.array([x[2] for x in it.fail_log], str), fail_fmax=np.array([x[3] for x in it.fail_log], float),
-                fail_its=np.array([x[4] for x in it.fail_log], int))
+                fail_its=np.array([x[4] for x in it.fail_log], int), rung_log=list(it.rung_log), trajectory_steps=len(it.step_log))
 
 
 def compare(p, c, bar=BAR_PCT):
@@ -146,14 +146,15 @@ def run(case, out, cap_div):
     tag = case.upper() + ("" if cap_div == 32 else f"_cap{cap_div}")
     log(f"{tag}: {c['control']} ({len(cs['t'])} times to {cs['t'][-1]:.6f} d); cap = interval / {cap_div}; git {g['head'][:7]}; {power()}")
     w0 = time.perf_counter()
-    p = run_series(host, np.full(host.shape, c["psi"]), cs["t"], rain_of, cap_div=cap_div, switches=(RAIN_SWITCH,), log=log)
+    rule = StepRule(rung="max")                                   # registration §6.2 (Arik, 2026-12-15): the max-norm redo of a stalled interval
+    p = run_series(host, np.full(host.shape, c["psi"]), cs["t"], rain_of, cap_div=cap_div, switches=(RAIN_SWITCH,), log=log, rule=rule)
     wall = time.perf_counter() - w0
     n = p["t"].size
     cpre = {k: cs[k][:n] for k in ("t", "rain", "lane", "store", "soil")}
     r = compare(p, cpre) if n > 1 else None
     dp = p["p"] - cs["press"] if p["stall"] is None else None              # the control's end state is not the stall's time
     res = dict(case=case, tag=tag, control=c["control"], control_sha256=c["sha256"], gate=c["gate"], soil=c["soil"], psi_i=c["psi"],
-               cap_div=cap_div, rule=StepRule().__dict__, git=g, wall_s=wall, power_end=power(), completed=p["stall"] is None,
+               cap_div=cap_div, rule=rule.__dict__, rung_log=p["rung_log"], trajectory_steps=p["trajectory_steps"], git=g, wall_s=wall, power_end=power(), completed=p["stall"] is None,
                stall=p["stall"], median_newton_per_step=float(np.median(p["its_log"])) if p["its_log"].size else None,
                failures_log=[[float(ft), float(fh), str(fr), float(ff), int(fi)] for ft, fh, fr, ff, fi in
                              zip(p["fail_t"], p["fail_h"], p["fail_reason"], p["fail_fmax"], p["fail_its"])],

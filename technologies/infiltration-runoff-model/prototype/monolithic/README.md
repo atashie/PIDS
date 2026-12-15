@@ -34,6 +34,11 @@ Tests: `../../.venv/bin/python -m pytest -q -p no:cacheprovider tests/` (from th
 - Every linear solve is a direct sparse LU (SciPy SuperLU, MMD_AT_PLUS_A ordering). So the ladder's last rung (a direct
   solve) is always on. It is not counted as an escalation (the reviewer, 2026-12-15).
 - On a Newton failure the step is halved. Below 1e-7 d the step stalls (`Stall`). A stall is a result.
+- **The redo rung (registration §6.2, added 2026-12-15 after D5c's stall; Arik's decision):** an interval that stalls is redone
+  once from its start with an Armijo line search on max |F| instead of ‖F‖₂, at the same tolerance 1e-9 m³. There is no carry
+  into the next interval. A stall in the redo is a stall. Each use is logged (`rung_log`: the interval, the stalled pass's work,
+  the redo's steps, Newton iterations, failures and books). When no interval stalls, the path is bit-identical to the rung-less
+  ladder (`test_rung_leaves_the_path_bit_identical_when_no_interval_stalls`), so D5a and D5b stand as run.
 
 ## The D5 step rule (fixed 2026-12-15, before the first D5 run)
 
@@ -73,3 +78,4 @@ At every archived time t > 0, with R(t) the cumulative rain:
 ## Log (tooling failures and deviations, one line each)
 
 - 2026-12-15 10:05. Tooling: the first D5 batch (`c4590eb`) wrote no record for D5c's stall, and it logged failures without their times. Fix in the next commit: the stepper logs each failed attempt (time, step, reason, last max |F|), and `d5.py` writes the record of a stalled run (the series to the last time reached, the failure log). The march is unchanged. The six runs are repeated with it.
+- 2026-12-15 14:30. Deviation after a result: D5c stalled at 0.600481 d on the registered ladder (r2 record). The cause is partly the solver: a line search on ‖F‖₂ against a max-norm stop (DIFFERENCES A10). A max-norm Armijo passed the rain-off chunk at 1e-9 in a diagnostic. Arik chose that as the redo rung (registration §6.2). D5c is rerun with it.

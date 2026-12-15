@@ -24,6 +24,8 @@ class StepRule:
     max_newton: int = 25
     ls_max: int = 10             # line-search halvings before the Newton attempt fails
     armijo: float = 1e-4
+    norm: str = "l2"             # the line search's Armijo norm: "l2" (registered) | "max"
+    rung: str = None             # registration §6.2: None | "max" -- a stalled interval is redone once with this norm (same tol)
 
 
 class Stall(RuntimeError):
@@ -44,8 +46,11 @@ class Integrator:
         self.rain_vol = 0.0
         self.out = {k: np.zeros_like(v) for k, v in host.edge_out(self.p).items()}
         self.step_log, self.t_log, self.its_log = [], [], []
-        self.fail_log = []                   # (t, h, reason, max |F| at the last iterate, Newton iterations) per failed attempt
+        self.fail_log = []                   # (t, h, reason, max |F| at the last iterate, Newton iterations) per failed attempt;
+                                             # the reason of a failure inside a redo starts with "rung:"
         self.last_fail = None
+        self._norm = rule.norm
+        self.rung_log = []                   # registration §6.2: one entry per redone interval
         self.wall = 0.0
 
     def record(self):
@@ -77,11 +82,12 @@ class Integrator:
                 return None
             solves += 1
             its += 1
-            f0, lam = np.linalg.norm(F), 1.0
+            nrm = (lambda v: np.max(np.abs(v))) if self._norm == "max" else np.linalg.norm
+            f0, lam = nrm(F), 1.0
             for _ in range(R.ls_max + 1):
                 pt = p + lam * d
                 Ft = host.residual(pt, old, dt, rain)
-                if np.all(np.isfinite(Ft)) and np.linalg.norm(Ft) <= (1.0 - R.armijo * lam) * f0:
+                if np.all(np.isfinite(Ft)) and nrm(Ft) <= (1.0 - R.armijo * lam) * f0:
                     break
                 lam *= 0.5
                 self.backtracks += 1
@@ -90,13 +96,55 @@ class Integrator:
                 return None
             p = pt
 
+    def _snapshot(self):
+        return dict(p=self.p.copy(), t=self.t, h=self.h, out={k: v.copy() for k, v in self.out.items()}, rain_vol=self.rain_vol,
+                    max_step=self.max_step, min_step=self.min_step, n_steps=len(self.step_log), steps=self.steps,
+                    newton=self.newton_its, failures=self.failures, backtracks=self.backtracks)
+
+    def _restore(self, s):
+        """Back to the interval's start; the work counters keep the discarded pass (work spent counts)."""
+        self.p, self.t, self.h = s["p"].copy(), s["t"], s["h"]
+        self.out = {k: v.copy() for k, v in s["out"].items()}
+        self.rain_vol, self.max_step, self.min_step = s["rain_vol"], s["max_step"], s["min_step"]
+        del self.step_log[s["n_steps"]:], self.t_log[s["n_steps"]:], self.its_log[s["n_steps"]:]
+
     def advance_to(self, T, cap):
-        """Step from self.t to T with steps <= cap; returns `record()` at T."""
+        """Step from self.t to T with steps <= cap; returns `record()` at T. With `rule.rung`, an interval that stalls is redone
+        once from its start with the rung's line-search norm (registration §6.2); a stall in the redo is a stall."""
         T, cap = float(T), float(cap)
         if T <= self.t:
             raise ValueError(f"T = {T} is not after t = {self.t}")
         if any(self.t + 1e-12 < s < T - 1e-12 for s in self.switches):
             raise ValueError(f"a forcing switch lies inside ({self.t}, {T})")
+        if self.rule.rung is None:
+            return self._march(T, cap)
+        snap = self._snapshot()
+        try:
+            return self._march(T, cap)
+        except Stall as e:
+            t_stall = e.t
+        stalled = dict(t_stall=t_stall, steps=len(self.step_log) - snap["n_steps"], work_steps=self.steps - snap["steps"],
+                       newton=self.newton_its - snap["newton"], failures=self.failures - snap["failures"])
+        self._restore(snap)
+        rec0, mid = self.record(), self._snapshot()
+        entry = dict(t0=snap["t"], T=T, norm=self.rule.rung, stalled_pass=stalled, rung_pass=None)
+        self.rung_log.append(entry)
+        self._norm = self.rule.rung
+        try:
+            rec = self._march(T, cap)
+        except Stall as e:
+            entry["rung_pass"] = dict(stalled=True, t_stall=e.t, steps=len(self.step_log) - mid["n_steps"], newton=self.newton_its - mid["newton"],
+                                      failures=self.failures - mid["failures"])
+            raise
+        finally:
+            self._norm = self.rule.norm
+        books = (rec["rain"] - rec0["rain"]) - (rec["soil"] - rec0["soil"]) - (rec["ss"] - rec0["ss"]) - (rec["pond"] - rec0["pond"]) \
+            - sum(np.sum(rec["out"][k]) - np.sum(rec0["out"][k]) for k in rec["out"])
+        entry["rung_pass"] = dict(stalled=False, steps=len(self.step_log) - mid["n_steps"], newton=self.newton_its - mid["newton"],
+                                  failures=self.failures - mid["failures"], backtracks=self.backtracks - mid["backtracks"], books_m3=float(books))
+        return rec
+
+    def _march(self, T, cap):
         w0 = time.perf_counter()
         host, R = self.host, self.rule
         area = host.box.area
@@ -111,7 +159,7 @@ class Integrator:
             if res is None:
                 self.failures += 1
                 reason, fmax, its_f = self.last_fail if self.last_fail is not None else ("unknown", float("nan"), -1)
-                self.fail_log.append((self.t, hs, reason, fmax, its_f))
+                self.fail_log.append((self.t, hs, reason if self._norm == self.rule.norm else "rung:" + reason, fmax, its_f))
                 self.last_fail = None
                 h = 0.5 * hs
                 if h < R.floor:

@@ -93,3 +93,57 @@ def test_failures_are_logged_with_time_and_reason():
     assert len(log) == it.failures and all(x[2] == "max_newton" and x[0] == 0.0 for x in log)
     assert [x[1] for x in log[:3]] == pytest.approx([1e-5, 5e-6, 2.5e-6])
     assert e.value.fail_log == log[-30:]
+
+
+# ---- the interval rung (registration §6.2: one redo of a stalled interval with a max-norm Armijo line search at the same tol) ----
+def _march(rule, times=(0.0, 0.002, 0.005, 0.01)):
+    h = column()
+    it = Integrator(h, np.full(h.shape, -1.0), rain=lambda t: 0.5, rule=rule)
+    recs = [it.advance_to(t1, cap=(t1 - t0) / 32) for t0, t1 in zip(times[:-1], times[1:])]
+    return it, recs
+
+
+def test_rung_leaves_the_path_bit_identical_when_no_interval_stalls():
+    a, ra = _march(StepRule())
+    b, rb = _march(StepRule(rung="max"))
+    assert np.array_equal(a.p, b.p)
+    assert a.step_log == b.step_log and a.its_log == b.its_log and a.fail_log == b.fail_log
+    assert [r["newton"] for r in ra] == [r["newton"] for r in rb] and b.rung_log == []
+
+
+def test_max_norm_line_search_converges():
+    a, _ = _march(StepRule(norm="max"))
+    assert a.t == 0.01 and a.failures == 0
+
+
+def test_a_stalled_interval_is_redone_once_with_the_max_norm():
+    h = column()
+    it = Integrator(h, np.full(h.shape, -1.0), rain=lambda t: 0.5, rule=StepRule(rung="max"))
+    real = it.newton
+
+    def fails_on_l2_in_the_second_interval(p, old, dt, rain):
+        if it._norm == "l2" and it.t >= 0.002 - 1e-12:
+            it.last_fail = ("line_search", 1.0, 1)
+            return None
+        return real(p, old, dt, rain)
+    it.newton = fails_on_l2_in_the_second_interval
+    it.advance_to(0.002, cap=0.002 / 32)
+    n_traj = len(it.step_log)
+    rec = it.advance_to(0.005, cap=0.003 / 32)
+    assert rec["t"] == 0.005 and it._norm == "l2"                                 # no carry
+    assert len(it.rung_log) == 1
+    u = it.rung_log[0]
+    assert (u["t0"], u["T"], u["norm"]) == (0.002, 0.005, "max")
+    assert u["stalled_pass"]["steps"] == 0 and u["stalled_pass"]["failures"] >= 1
+    assert u["rung_pass"]["steps"] == len(it.step_log) - n_traj > 0
+    assert all(x[2].startswith("rung:") for x in it.fail_log if x[0] >= 0.002 and it.fail_log.index(x) >= u["stalled_pass"]["failures"])
+    it.advance_to(0.01, cap=0.005 / 32)                                          # the next interval starts on l2 again, and stalls again
+    assert len(it.rung_log) == 2
+
+
+def test_a_stall_in_the_redo_is_a_stall():
+    h = column()
+    it = Integrator(h, np.full(h.shape, -1.0), rain=lambda t: 0.5, rule=StepRule(rung="max", max_newton=0))
+    with pytest.raises(Stall):
+        it.advance_to(0.002, cap=1e-4)
+    assert len(it.rung_log) == 1 and it.rung_log[0]["rung_pass"]["stalled"] and it._norm == "l2"
