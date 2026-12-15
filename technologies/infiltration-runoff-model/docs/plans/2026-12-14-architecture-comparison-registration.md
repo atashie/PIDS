@@ -1,7 +1,8 @@
 # Registration: architecture comparison (2026-12-14 to 2026-12-28)
 
 **Status:** revision 3, 2026-12-14. The executing session filled the items marked **[E]** (`1ea412b`); the reviewer revised §4 to §7
-on its objections. Binding for arm B once Arik confirms who builds it. **Decision behind it:** Arik, 2026-12-14, option A of
+on its objections. **Binding for arm B from 2026-12-15:** the executing session (`pids-03`) reports that Arik told it that day
+"you build Arm B" (said in that session; the reviewer did not see it first-hand). Day 1 = 2026-12-15, day 5 = 2026-12-19. **Decision behind it:** Arik, 2026-12-14, option A of
 `docs/strategy/2026-12-14-strategic-review.md` §5: freeze the restart-sidecar line and compare approaches for two weeks.
 
 ## 1. Question
