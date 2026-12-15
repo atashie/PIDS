@@ -47,8 +47,9 @@ Passed outright: G0, V1a, V1b, V7. All four are standalone or featureless. **No 
 
 ## 5. Open decisions
 
-1. Whether to continue the restart-sidecar line, and under what stop rules. See `docs/strategy/2026-12-14-strategic-review.md`.
-2. A bounded comparison of coupling architectures and hosts on three discriminating cases (same document, §5).
+1. **Decided (Arik, 2026-12-14):** the restart-sidecar line is frozen and four approaches are compared for two weeks, to 2026-12-28.
+   Registration: `docs/plans/2026-12-14-architecture-comparison-registration.md`. The stop rules of the strategic review §5 apply at the end.
+2. A run-time budget per storm and site for the design tool (Arik). Until it is set, wall times carry no pass mark.
 3. The full repository restructure (same document, §7); only non-breaking changes were made on 2026-12-14.
 
 ## 6. Where things are
