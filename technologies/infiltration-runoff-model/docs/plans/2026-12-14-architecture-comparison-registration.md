@@ -163,6 +163,22 @@ tooling failure.
 - A failure of the prototype's own code is a tooling failure: fix, one log line, rerun. It is not a result.
 - No mechanism is added to make a case pass. If a closure from `pids_network` is changed, the change is listed with its reason.
 
+### 6.1 Addendum, 2026-12-15 (reviewer; fixed before any arm B run)
+
+- **D5a's reach.** The clay control `w4b3e/A3_ctl` ends at 0.437 d because a control runs over its coupled run's chunk
+  times and that run stopped there (executing session's reading of `w4b_ladder.pair`). So day 5 tests the clay host only
+  during rain. D5a stays the gate as registered.
+- **Informative row, not a gate:** the October clay control `w4b2/V4_rc_clay_dry_L1_ctl` reaches 0.9 d, but at host
+  tolerance 1e-6 its own books miss by -0.63 % of rain (executing session's reading), more than the 0.5 % bar. The D5
+  record shows the prototype against it with that miss beside each number.
+- **Before C1 is read:** the clay host must also be checked after rain ends (0.6 to 0.9 d), either against a
+  tight-tolerance featureless ParFlow control to 0.9 d at the same 0.5 % bar, or by a stated argument the reviewer accepts.
+  A new control is a ParFlow run and needs the reviewer's accept with its estimated wall time.
+- **Step rule for D5:** per control chunk, step limit chunk/32, growth x1.3, halving on failure to the 1e-7 d floor;
+  the halving measure uses chunk/64. Linear solves are direct on every Newton step, so the ladder's third rung is always
+  on and is not counted as an escalation. The step rule for coupled runs is stated separately before C1.
+- **Kept until the final record:** `~/parflow-runs/w4b2`, `w4b1h`, `w4b3e`, `w4b3f_a3`. Nothing in them is deleted.
+
 ## 7. Decision rule
 
 The reviewer writes one record with the table of measures and a recommendation; Arik chooses the route.
