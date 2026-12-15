@@ -256,6 +256,20 @@ most 2 % of accepted steps in the first window and at most 4.8 % (twice the feat
 redo rung of §6.2 is not used. The two percentages are the reviewer's choice, fixed here in advance; they have no other
 basis. The counts themselves are reported whatever the outcome.
 
+**Correction, 2026-12-15, after C1 was launched and before any C1 result existed or was read.** The table above is the
+wrong reference for C1. D5a runs on `A3_ctl`'s chunk times, which the coupled run had shortened; C1 runs on
+`clay_ctl_09`'s uniform chunks, as D5c does. In the same windows D5c (`r3/d5c/D5C.npz`, with the redo rung, which was not
+used before 0.6 d) has, by the reviewer's own count from the step and failure logs:
+
+| Window | Featureless D5c: accepted steps | median Newton per accepted step | failed attempts |
+|---|---|---|---|
+| 0.30 to 0.42 d | 1,106 | 1 | 0 |
+| 0.42 to 0.437 d | 172 | 1 | 8 (4.7 % of accepted steps) |
+
+The rule is unchanged ("twice the featureless rate at the same step lengths"), so the second window's limit is 9.3 %,
+not 4.8 %. The first window's 2 % and the median limit of 2 stand. The reviewer confirmed D5a's counts as well (2,774
+and 495 steps, 0 and 12 failures).
+
 **Caution fixed with it:** the host difficulty after 0.42 d is not evidence about arm A's flags. They begin at 0.30 d,
 before any second-layer cell saturates.
 
