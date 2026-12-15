@@ -4,7 +4,7 @@ records the decision rule reads: every accepted step (time, length, Newton itera
 (time, reason, iterations), the redo rung's uses, and at every archived time the stores, the exchange, capture, spill, overflow, the
 edge outflow, the books and R (w4b2.recharge with v4_soil_mask).
 
-    caffeinate -s -i ../../.venv/bin/python c1run.py --out ~/parflow-runs/armB/c1 [--cap-div 64] [--ramp 0.03125]
+    caffeinate -s -i ../../.venv/bin/python c1run.py --out ~/parflow-runs/armB/c1 [--cap-div 64] [--ramp 0.03125] [--share cap]
 """
 import argparse
 import json
@@ -57,6 +57,8 @@ def run_series(s, times, cap_div=32, rule=None, log=None):
         for k in ("r", "c", "s", "O"):
             acc[k] += hs * x[L[k]]
     it.on_accept = on_accept
+    it.on_snapshot = lambda: {k: v.copy() for k, v in acc.items()}      # a §6.2 redo rolls the meters back with its state
+    it.on_restore = lambda tok: acc.update({k: v.copy() for k, v in tok.items()})
     host0 = dict(soil=s.soil_water(it.p), ss=s.ss_water(it.p), pond=s.pond_volume(it.p))
 
     def snap(rec):
@@ -128,7 +130,7 @@ def reading(res):
                 windows=win, rung_uses=len(res["rung_log"]), books_worst=float(np.max(np.abs(res["books"]))), failures=len(res["fail_log"]))
 
 
-def run(out, cap_div=32, ramp=0.0625):
+def run(out, cap_div=32, ramp=0.0625, share="headflux"):
     import clay_control as cc
     d5.check_fresh(out)
     if "AC Power" not in d5.power():
@@ -146,15 +148,15 @@ def run(out, cap_div=32, ramp=0.0625):
         logf.flush()
 
     times = cc.nominal_times()
-    s = C1(ramp_width=ramp)
-    tag = "C1" + ("" if cap_div == 32 else f"_cap{cap_div}") + ("" if ramp == 0.0625 else f"_ramp{ramp:g}")
+    s = C1(ramp_width=ramp, dw_share=share)
+    tag = "C1" + ("" if cap_div == 32 else f"_cap{cap_div}") + ("" if ramp == 0.0625 else f"_ramp{ramp:g}") + ("" if share == "headflux" else "_capshare")
     log(f"{tag}: {len(times)} times to {times[-1]:.6f} d; cap = interval / {cap_div}; ramp {ramp} m; {s.n} unknowns; git {g['head'][:7]}; {d5.power()}")
     w0 = time.perf_counter()
     res = run_series(s, times, cap_div=cap_div, log=log)
     wall = time.perf_counter() - w0
     rd = reading(res)
     recs = res["recs"]
-    out_json = dict(tag=tag, cap_div=cap_div, ramp=ramp, rule=StepRule(rung="max", stretch=True).__dict__, git=g, wall_s=wall, power_end=d5.power(),
+    out_json = dict(tag=tag, cap_div=cap_div, ramp=ramp, dw_share=share, rule=StepRule(rung="max", stretch=True).__dict__, git=g, wall_s=wall, power_end=d5.power(),
                     unknowns=s.n, stall=res["stall"], rung_log=res["rung_log"], reading=rd,
                     failures_log=[[float(a), float(b), str(c), float(d), int(k)] for a, b, c, d, k in res["fail_log"]],
                     end=dict(t=float(recs[-1]["t"]), R=float(recs[-1]["R"]), V=[float(v) for v in recs[-1]["V"]],
@@ -176,8 +178,9 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--cap-div", type=int, default=32)
     ap.add_argument("--ramp", type=float, default=0.0625)
+    ap.add_argument("--share", choices=("headflux", "cap"), default="headflux")
     a = ap.parse_args()
-    run(os.path.expanduser(a.out), a.cap_div, a.ramp)
+    run(os.path.expanduser(a.out), a.cap_div, a.ramp, a.share)
 
 
 if __name__ == "__main__":

@@ -123,3 +123,24 @@ def test_jacobian_with_a_valve_cut_on_an_empty_drywell_and_channel(sys_):
         scale = max(np.abs(col).max(), np.abs(fd).max(), 1e-30)
         bad = np.flatnonzero(np.abs(col - fd) > 3e-3 * np.abs(fd) + 1e-5 * scale + 1e-12)
         assert bad.size == 0, (c, bad[:5], col[bad[:5]], fd[bad[:5]])
+
+
+def test_jacobian_with_arm_a_s_cap_sharing_on_an_empty_drywell():
+    s = C1(dw_share="cap")
+    x = wetted_state(s, seed=7)
+    L = s.layout
+    x[L["V"]][s.k_dw] = 0.0
+    x[L["r"]][s.k_dw] = 0.2                     # below the slices' positive head demand (0.27 here): a feasible cut
+    old = s.old_of(x)
+    dt, rain = 1e-4, 0.5
+    F, J = s.residual(x, old, dt, rain, jacobian=True)
+    J = J.tocsc()
+    for c in [L["r"].start + s.k_dw] + [L["dw"].start + i * 96 for i in (0, 1, 2, 5)]:
+        e = 1e-7 * max(abs(x[c]), 1e-3)
+        xp, xm = x.copy(), x.copy()
+        xp[c] += e; xm[c] -= e
+        fd = (s.residual(xp, old, dt, rain) - s.residual(xm, old, dt, rain)) / (2 * e)
+        col = J[:, c].toarray().ravel()
+        scale = max(np.abs(col).max(), np.abs(fd).max(), 1e-30)
+        bad = np.flatnonzero(np.abs(col - fd) > 3e-3 * np.abs(fd) + 1e-5 * scale + 1e-12)
+        assert bad.size == 0, (c, bad[:5], col[bad[:5]], fd[bad[:5]])

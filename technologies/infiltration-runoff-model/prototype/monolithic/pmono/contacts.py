@@ -82,3 +82,66 @@ def slice_wet(h, z_c, width, h_ae=H_AE_SAND):
     f = np.clip(x, 0.0, 1.0)
     df = np.where((x > 0.0) & (x < 1.0), 1.0 / float(width), 0.0)
     return f, df
+
+
+def dw_cut(mode, r, qh, a):
+    """An empty drywell's valve cut r [m^3/d] shared among its slices: (cut_i, d cut/d r, d cut_i/d qh_j, d cut_i/d a_j), with qh the
+    head flux per unit wall length of each slice's column and a = f t f_wall its wetted wall [m] (the head part of E_i is a_i qh_i).
+    "headflux": in proportion to max(a qh, 0). "cap": arm A's capped replay on C1 (coupler.py:63-94, 1538-1575): one common cap c >= 0
+    on the positive head fluxes, cut_i = a_i max(qh_i - c, 0), gains (qh <= 0) kept. With no positive head flux both share by wetted
+    wall a (the coupler's fallback shares by the signed proposals; DIFFERENCES B7)."""
+    qh, a = np.asarray(qh, float), np.asarray(a, float)
+    n = qh.size
+    d_q, d_a = np.zeros((n, n)), np.zeros((n, n))
+    pos = qh > 0.0
+    P = float((a * np.where(pos, qh, 0.0)).sum())
+    if not P > 1e-300:                                          # no head flux anywhere: by wetted wall
+        Wa = float(a.sum())
+        cut = r * a / Wa
+        d_a = r * (np.eye(n) * Wa - a[:, None]) / Wa ** 2
+        return cut, a / Wa, d_q, d_a
+    if mode == "headflux":
+        w = np.where(pos, a * qh, 0.0)
+        W = float(w.sum())
+        dw_dq, dw_da = np.where(pos, a, 0.0), np.where(pos, qh, 0.0)
+        cut = r * w / W
+        base = r * (np.eye(n) * W - w[:, None]) / W ** 2          # d cut_i / d w_j
+        return cut, w / W, base * dw_dq[None, :], base * dw_da[None, :]
+    if mode != "cap":
+        raise ValueError(f"unknown sharing mode {mode!r}")
+    T = min(max(float(r), 0.0), P)
+    order = np.argsort(-np.where(pos, qh, -np.inf), kind="stable")
+    qs, as_ = qh[order], a[order]
+    m_pos = int(pos.sum())
+    c, m = 0.0, m_pos
+    if T <= 0.0:
+        c, m = float(qs[0]), 1                                  # no cut: the cap sits on the largest flux
+    else:
+        SA = SQ = 0.0
+        for m_ in range(1, m_pos + 1):
+            SA += as_[m_ - 1]
+            SQ += as_[m_ - 1] * qs[m_ - 1]
+            c_ = (SQ - T) / SA
+            nxt = float(qs[m_]) if m_ < m_pos else 0.0
+            if c_ >= nxt - 1e-15:
+                c, m = max(c_, 0.0), m_
+                break
+    act = np.zeros(n, bool)
+    act[order[:m]] = True
+    WA = float(a[act].sum())
+    cut = np.where(act, a * np.maximum(qh - c, 0.0), 0.0)
+    if T <= 0.0:
+        cut = np.zeros(n)
+    d_r = np.where(act, a / WA, 0.0)
+    if T >= P:                                                  # the cap at 0: c no longer moves with qh or a
+        d_q[act, act] = a[act]
+        d_a[act, act] = qh[act]
+        return cut, d_r, d_q, d_a
+    if T <= 0.0:
+        return cut, d_r, d_q, d_a
+    ia = np.flatnonzero(act)
+    for i in ia:
+        for j in ia:
+            d_q[i, j] = a[i] * ((1.0 if i == j else 0.0) - a[j] / WA)
+            d_a[i, j] = ((qh[i] - c) if i == j else 0.0) - a[i] * (qh[j] - c) / WA
+    return cut, d_r, d_q, d_a

@@ -54,6 +54,8 @@ class Integrator:
         self._norm = rule.norm
         self.rung_log = []                   # registration §6.2: one entry per redone interval
         self.on_accept = None                # an optional callback (x, t0, h) after each accepted step (a coupled run's meters)
+        self.on_snapshot = None              # optional: () -> token, taken with the interval's snapshot
+        self.on_restore = None               # optional: (token) -> None, so meters roll back with a discarded pass
         self.wall = 0.0
 
     def record(self):
@@ -102,7 +104,8 @@ class Integrator:
     def _snapshot(self):
         return dict(p=self.p.copy(), t=self.t, h=self.h, out={k: v.copy() for k, v in self.out.items()}, rain_vol=self.rain_vol,
                     max_step=self.max_step, min_step=self.min_step, n_steps=len(self.step_log), steps=self.steps,
-                    newton=self.newton_its, failures=self.failures, backtracks=self.backtracks)
+                    newton=self.newton_its, failures=self.failures, backtracks=self.backtracks,
+                    hook=(self.on_snapshot() if self.on_snapshot is not None else None))
 
     def _restore(self, s):
         """Back to the interval's start; the work counters keep the discarded pass (work spent counts)."""
@@ -110,6 +113,8 @@ class Integrator:
         self.out = {k: v.copy() for k, v in s["out"].items()}
         self.rain_vol, self.max_step, self.min_step = s["rain_vol"], s["max_step"], s["min_step"]
         del self.step_log[s["n_steps"]:], self.t_log[s["n_steps"]:], self.its_log[s["n_steps"]:]
+        if self.on_restore is not None and s["hook"] is not None:
+            self.on_restore(s["hook"])
 
     def advance_to(self, T, cap):
         """Step from self.t to T with steps <= cap; returns `record()` at T. With `rule.rung`, an interval that stalls is redone

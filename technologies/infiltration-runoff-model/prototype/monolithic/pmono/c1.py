@@ -20,7 +20,7 @@ R_OUT = 0.5                                                       # w4b_ladder.R
 
 
 class C1:
-    def __init__(self, soil="clay", ic="dry", ramp_width=0.0625):
+    def __init__(self, soil="clay", ic="dry", ramp_width=0.0625, dw_share="headflux"):
         import w4b2
         import w4b_ladder as w
         psi_i, cfg, S_eff, kw = w4b2.v4_kw(soil, ic, "rc", "L1")
@@ -30,6 +30,9 @@ class C1:
         self.vg = ph.vg_of(cfg)                                   # coupler_for: submodel soil = the host's van Genuchten (h_s 0)
         self.h_ae = H_AE_SAND
         self.ramp_width = float(ramp_width)
+        if dw_share not in ("headflux", "cap"):
+            raise ValueError("dw_share must be headflux|cap")
+        self.dw_share = dw_share
         self.band = np.asarray(cfg.band_layers(), int)            # k ascending (parflow_host.band_layers)
         self.c_band = np.asarray(cfg.centre_depth_k(), float)[self.band]
         self.t_band = np.asarray(cfg.thick_k(), float)[self.band]
@@ -111,7 +114,7 @@ class C1:
     def residual(self, x, old, dt, rain, src=None, jacobian=False, info=None):
         """F(x) [m^3, rows scaled by `row_scale`] for one backward-Euler step from `old`; with jacobian=True also dF/dx (CSC).
         `info` (a dict) receives the exchange per segment E [m^3/d, + = fill -> soil] and the network's link rates."""
-        from pmono.contacts import channel_contact, slice_wet
+        from pmono.contacts import channel_contact, dw_cut, slice_wet
         import scipy.sparse as sp
         x = np.asarray(x, float)
         L, host, net, segs = self.layout, self.host, self.net, self.net.segments
@@ -244,23 +247,12 @@ class C1:
         act = psi0 > self.h_ae
         qs = np.where(act, -A_d * (phi0 - phi_ae) / dd_w, 0.0)
         dqs_d0 = np.where(act, -A_d * K0 / dd_w, 0.0)
-        # the valve's cut, shared by the head slices in proportion to their own head flux (arm A's drywell correction:
-        # coupler.py:676-681, "in proportion to their proposals"); no head flux anywhere -> by wetted wall (its fallback)
-        Eh = f * qh * sc
-        pos = Eh > 0
-        w = np.where(pos, Eh, 0.0)
-        Wsum = float(w.sum())
-        fallback = not Wsum > 1e-300
-        if fallback:
-            w = f * sc
-            Wsum = float(w.sum())
-        cut = r[k] * w / Wsum                                      # m^3/d per slice
-        # d w_i / d(psi0_i) and d(h)
-        dEh_d0 = f * dqh_d0 * sc
-        dEh_dh = (df * qh + f * dqh_dp) * sc
-        dw_d0 = np.zeros(n_sl) if fallback else np.where(pos, dEh_d0, 0.0)
-        dw_dh = df * sc if fallback else np.where(pos, dEh_dh, 0.0)
-        dWsum_dh = float(dw_dh.sum())
+        # the valve's cut, shared among the slices (DIFFERENCES B7): "headflux" in proportion to each slice's positive head flux,
+        # "cap" as arm A's capped replay on C1 (one common cap on the head fluxes, gains kept); pmono.contacts.dw_cut
+        a_w = f * sc
+        cut, dcut_dr, dcut_dq, dcut_da = dw_cut(self.dw_share, r[k], qh, a_w)
+        dcut_dpsi0_all = dcut_dq * dqh_d0[None, :]                                    # (i, j): d cut_i / d psi0_j
+        dcut_dh_all = dcut_dq @ dqh_dp + dcut_da @ (df * sc)                          # d cut_i / d h
         Q0 = f * qh + (1.0 - f) * qs - cut / sc
         dQ0_d0_own = f * dqh_d0 + (1.0 - f) * dqs_d0                # before the cut's dependence
         dQ0_dh_nocut = df * (qh - qs) + f * dqh_dp
@@ -275,24 +267,20 @@ class C1:
             F[o_s:o_s + N_RAD] = Fs
             Js = Js.tocoo()
             put(o_s + Js.row, o_s + Js.col, Js.data)
-            # d cut_i / d psi0_j = r (dw_j delta_ij Wsum - w_i dw_j) / Wsum^2 ; per unit length: / sc_i
-            dcut_d0 = -r[k] * w[i_s] * dw_d0 / Wsum ** 2
-            dcut_d0[i_s] += r[k] * dw_d0[i_s] / Wsum
-            dcut_dh = r[k] * (dw_dh[i_s] * Wsum - w[i_s] * dWsum_dh) / Wsum ** 2
-            dQ0_dpsi0 = -dcut_d0 / sc[i_s]
+            dQ0_dpsi0 = -dcut_dpsi0_all[i_s] / sc[i_s]
             dQ0_dpsi0[i_s] += dQ0_d0_own[i_s]
-            dQ0_dh = dQ0_dh_nocut[i_s] - dcut_dh / sc[i_s]
+            dQ0_dh = dQ0_dh_nocut[i_s] - dcut_dh_all[i_s] / sc[i_s]
             nzj = np.flatnonzero(dQ0_dpsi0)
             if nzj.size:
                 put([o_s] * nzj.size, L["dw"].start + nzj * N_RAD, -dt * dQ0_dpsi0[nzj])
             for u_, v_ in dh.items():
                 put(o_s, u_, -dt * dQ0_dh * v_)
-            put(o_s, ir(k), dt * (w[i_s] / Wsum) / sc[i_s])
+            put(o_s, ir(k), dt * dcut_dr[i_s] / sc[i_s])
             dFn = self.blk_dw.dFn_dfar(far_s, dt)
             put([o_s + N_RAD - 1] * len(ring_s), ring_s, [dFn / len(ring_s)] * len(ring_s))
             Ei = Q0[i_s] * sc[i_s]
             E[k] += Ei
-            dEi = [(L["dw"].start + jn * N_RAD, dQ0_dpsi0[jn] * sc[i_s]) for jn in nzj] + [(ir(k), -w[i_s] / Wsum)] \
+            dEi = [(L["dw"].start + jn * N_RAD, dQ0_dpsi0[jn] * sc[i_s]) for jn in nzj] + [(ir(k), -dcut_dr[i_s])] \
                 + [(u_, dQ0_dh * v_ * sc[i_s]) for u_, v_ in dh.items()]
             dE += [(k, u_, v_) for u_, v_ in dEi]
             for (jj, ii), wg in zip(dw["kernel"], dw["weights"]):

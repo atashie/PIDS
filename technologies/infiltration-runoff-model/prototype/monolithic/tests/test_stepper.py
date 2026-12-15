@@ -176,3 +176,25 @@ def test_on_accept_sees_every_accepted_step():
     it.on_accept = lambda x, t0, hs: seen.append((t0, hs))
     it.advance_to(0.002, cap=1e-4)
     assert [s[1] for s in seen] == it.step_log and [s[0] for s in seen] == it.t_log
+
+
+def test_snapshot_hooks_roll_meters_back_with_a_discarded_pass():
+    """A redo discards the stalled pass: a meter kept through on_accept must roll back with it (Codex's finding on c1run)."""
+    h = column()
+    it = Integrator(h, np.full(h.shape, -1.0), rain=lambda t: 0.5, rule=StepRule(rung="max"))
+    acc = {"v": 0.0}
+    it.on_accept = lambda x, t0, hs: acc.__setitem__("v", acc["v"] + hs)
+    it.on_snapshot = lambda: dict(acc)
+    it.on_restore = lambda tok: acc.update(tok)
+    real = it.newton
+
+    def fails_on_l2_late(p, old, dt, rain):
+        if it._norm == "l2" and it.t >= 0.0015:
+            it.last_fail = ("line_search", 1.0, 1)
+            return None
+        return real(p, old, dt, rain)
+    it.newton = fails_on_l2_late
+    it.advance_to(0.001, cap=1e-4)
+    it.advance_to(0.002, cap=1e-4)
+    assert len(it.rung_log) == 1 and it.rung_log[0]["stalled_pass"]["steps"] > 0
+    assert acc["v"] == pytest.approx(sum(it.step_log)) and acc["v"] == pytest.approx(0.002)

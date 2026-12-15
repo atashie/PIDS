@@ -59,11 +59,11 @@ Tests: `../../.venv/bin/python -m pytest -q -p no:cacheprovider tests/` (from th
 
 - **Intervals:** `clay_control.nominal_times()`: DT_STORM = 0.003472 d from 0 to the 0.6 d rain switch (a short interval onto it),
   then DT_REC = 0.020833 d to 0.9 d. These are clay_ctl_09's chunk times.
-- **Step:** at most interval/32 (1.085e-4 d while it rains, as A3_ctl's cap, so the counts per step compare with D5a's); growth
+- **Step:** at most interval/32 (1.085e-4 d while it rains). The featureless reference for C1's counts per step is **D5c** (r3, on the same uniform chunks), not D5a, whose chunks the coupled A3 run had shortened (registration §7 as amended): 1,106 and 172 steps in [0.30, 0.42) and [0.42, 0.437] d, 0 and 8 failures, so the second window's limit is 9.3 %; growth
   1.3; the first step 1e-5 d; halving on a failed Newton attempt down to 1e-7 d; the §6.2 redo (max-norm Armijo) once per stalled
   interval. **A step whose remainder to the interval end would fall below 1e-7 d is stretched to land** (`StepRule.stretch`;
   registration §6.2), so no sliver below the floor occurs.
-- **Measures:** the halving measure is cap = interval/64; measure 6 (the smoothing width) is the drywell ramp at 0.03125 m.
+- **Measures:** the halving measure is cap = interval/64; measure 6 (the smoothing width) is the drywell ramp at 0.03125 m, which is also the sensitivity for the empty-drywell difference (DIFFERENCES B8). **The sharing sensitivity** (DIFFERENCES B7) is C1 with `--share cap`, arm A's capped replay; it is read as |R(cap sharing) - R(gate run)| against 0.067 m³. If either sensitivity (ramp halved, cap sharing) moves R by more than 0.067 m³, C1 is read in §7's second row at best, whatever the gate run shows (the reviewer, 2026-12-15, fixed before any R was read).
 - **Norms and scaling (§6.2 item 6):** every residual row is in m³ over the step. Host and segment rows are natural volumes. The
   radial rows (per unit axial length) are multiplied by a constant length: L = 0.2 m for the channel columns, t f_wall for a drywell
   slice. The complementarity rows are in m³ as written. The stop is max |F| ≤ 1e-9 m³ over all rows. The line search is Armijo on
@@ -105,3 +105,4 @@ At every archived time t > 0, with R(t) the cumulative rain:
   two smoke marches of the C1 system to 0.0104 d and 0.004 d, and the unit tests. No observable was read. The first smoke exposed a
   fault (the drywell's valve cut shared by wetted wall drove a slice's soil column dry without limit); the cut is now shared by head
   flux, as arm A's drywell correction does. The next coupled run is the C1 run after this commit.
+- 2026-12-15 (after the three C1 runs, before any C1 observable was read). Tooling: c1run's transfer meters (E, capture, spill, overflow, cut) were not rolled back when a §6.2 redo discarded a pass (Codex). Fixed with snapshot and restore hooks in the stepper and a test that injects a redo. R and the books are state-based and unaffected; the first runs' transfer totals after a redo are not reported; the corrected totals come from the lone C1 rerun. The reviewer's registration commits during the runs touched no file a run imports; the runs' headers captured git b381e8e at launch.
