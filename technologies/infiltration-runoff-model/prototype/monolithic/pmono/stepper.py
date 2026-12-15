@@ -1,0 +1,130 @@
+"""Time stepping for the prototype (registration §5, solver ladder): backward Euler; Newton with a backtracking line
+search; on a Newton failure the step is halved, down to a floor of 1e-7 d; every linear solve is direct (SuperLU), so the
+ladder's last rung is always on. A failure at the floor is a stall (`Stall`), a result.
+
+The step rule (registration §6.1 for D5): inside each interval the step is at most `cap`; after an accepted step the next
+is 1.3 times the step as intended (a step shortened to land on the interval's end does not shorten the next); the first
+step of the run is `StepRule.first`. Steps never cross an interval end, and no interval may contain a forcing switch.
+"""
+from dataclasses import dataclass
+import time
+
+import numpy as np
+import scipy.sparse.linalg as spla
+
+from pmono.host import OldState
+
+
+@dataclass(frozen=True)
+class StepRule:
+    first: float = 1e-5          # d: the first step of a run (ParFlow's first native step in W4b-3e A3_ctl)
+    growth: float = 1.3          # ParFlow's TimeStep.GrowthFactor in the controls' decks
+    floor: float = 1e-7          # d: registration §5
+    tol: float = 1e-9            # m^3: max |F|, ParFlow's ResidualTol in the controls (1e-6 x factor 1e-3)
+    max_newton: int = 25
+    ls_max: int = 10             # line-search halvings before the Newton attempt fails
+    armijo: float = 1e-4
+
+
+class Stall(RuntimeError):
+    def __init__(self, t, h, msg):
+        super().__init__(msg)
+        self.t, self.h = t, h
+
+
+class Integrator:
+    def __init__(self, host, p0, rain, rule=StepRule(), switches=()):
+        """rain: t -> rain rate [m/d] (scalar or (ny, nx)), read at the start of each step."""
+        self.host, self.rain, self.rule = host, rain, rule
+        self.p = np.array(p0, float).reshape(host.shape)
+        self.switches = tuple(sorted(float(s) for s in switches))
+        self.t, self.h = 0.0, rule.first
+        self.steps = self.newton_its = self.solves = self.failures = self.backtracks = 0
+        self.max_step, self.min_step = 0.0, np.inf
+        self.rain_vol = 0.0
+        self.out = {k: np.zeros_like(v) for k, v in host.edge_out(self.p).items()}
+        self.step_log, self.t_log, self.its_log = [], [], []
+        self.wall = 0.0
+
+    def record(self):
+        h = self.host
+        return dict(t=self.t, rain=self.rain_vol, out={k: v.copy() for k, v in self.out.items()}, soil=h.soil_water(self.p),
+                    ss=h.ss_water(self.p), pond=h.pond_volume(self.p), steps=self.steps, newton=self.newton_its, solves=self.solves,
+                    failures=self.failures, backtracks=self.backtracks, max_step=self.max_step, min_step=self.min_step, wall=self.wall)
+
+    def newton(self, p0, old, dt, rain):
+        """(p, iterations, solves) or None on failure."""
+        host, R = self.host, self.rule
+        p = p0.ravel().copy()
+        its = solves = 0
+        while True:
+            F, J = host.residual(p, old, dt, rain, jacobian=True)
+            if not np.all(np.isfinite(F)):
+                return None
+            if np.max(np.abs(F)) <= R.tol:
+                return p.reshape(host.shape), its, solves
+            if its >= R.max_newton:
+                return None
+            try:
+                d = spla.splu(J, permc_spec="MMD_AT_PLUS_A").solve(-F)
+            except RuntimeError:                                    # singular factor
+                return None
+            solves += 1
+            its += 1
+            f0, lam = np.linalg.norm(F), 1.0
+            for _ in range(R.ls_max + 1):
+                pt = p + lam * d
+                Ft = host.residual(pt, old, dt, rain)
+                if np.all(np.isfinite(Ft)) and np.linalg.norm(Ft) <= (1.0 - R.armijo * lam) * f0:
+                    break
+                lam *= 0.5
+                self.backtracks += 1
+            else:
+                return None
+            p = pt
+
+    def advance_to(self, T, cap):
+        """Step from self.t to T with steps <= cap; returns `record()` at T."""
+        T, cap = float(T), float(cap)
+        if T <= self.t:
+            raise ValueError(f"T = {T} is not after t = {self.t}")
+        if any(self.t + 1e-12 < s < T - 1e-12 for s in self.switches):
+            raise ValueError(f"a forcing switch lies inside ({self.t}, {T})")
+        w0 = time.perf_counter()
+        host, R = self.host, self.rule
+        area = host.box.area
+        h = min(self.h, cap)
+        while True:
+            remaining = T - self.t
+            last = h >= remaining - 1e-13
+            hs = remaining if last else h
+            old = OldState.of(host, self.p)
+            r = self.rain(self.t)
+            res = self.newton(self.p, old, hs, r)
+            if res is None:
+                self.failures += 1
+                h = 0.5 * hs
+                if h < R.floor:
+                    self.wall += time.perf_counter() - w0
+                    raise Stall(self.t, h, f"stall at t = {self.t:.9f} d: the step fell below the floor {R.floor} d")
+                continue
+            p_new, its, solves = res
+            self.p = p_new
+            for k, v in host.edge_out(p_new).items():
+                self.out[k] += hs * v
+            self.rain_vol += hs * area * float(np.sum(np.broadcast_to(np.asarray(r, float), host.shape[1:])))
+            self.steps += 1
+            self.newton_its += its
+            self.solves += solves
+            self.max_step, self.min_step = max(self.max_step, hs), min(self.min_step, hs)
+            self.step_log.append(hs)
+            self.t_log.append(self.t)
+            self.its_log.append(its)
+            h = min(h * R.growth, cap)
+            if last:
+                self.t = T
+                break
+            self.t += hs
+        self.h = h
+        self.wall += time.perf_counter() - w0
+        return self.record()
