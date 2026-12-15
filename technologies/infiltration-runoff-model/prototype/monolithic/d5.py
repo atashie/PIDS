@@ -24,7 +24,7 @@ for _p in (HERE, os.path.join(ROOT, "network"), os.path.join(ROOT, "parflow", "c
 from pmono import control as ctl                                  # noqa: E402
 from pmono.box import Box                                         # noqa: E402
 from pmono.host import Host                                       # noqa: E402
-from pmono.stepper import Integrator, StepRule                    # noqa: E402
+from pmono.stepper import Integrator, Stall, StepRule             # noqa: E402
 
 RUNS = os.path.expanduser("~/parflow-runs")
 BAR_PCT = 0.5
@@ -62,12 +62,19 @@ def run_series(host, p0, times, rain, cap_div=32, switches=(), log=None, rule=St
     it = Integrator(host, p0, rain, rule, switches)
     recs = [it.record()]
     last_log = time.perf_counter()
-    for t0, t1 in zip(times[:-1], times[1:]):
-        recs.append(it.advance_to(t1, cap=(t1 - t0) / cap_div))
-        if log is not None and time.perf_counter() - last_log > 300:
-            r = recs[-1]
-            log(f"t {r['t']:.5f} d, steps {r['steps']}, newton {r['newton']}, failures {r['failures']}, wall {r['wall']:.0f} s; {power()}")
-            last_log = time.perf_counter()
+    stall = None
+    try:
+        for t0, t1 in zip(times[:-1], times[1:]):
+            recs.append(it.advance_to(t1, cap=(t1 - t0) / cap_div))
+            if log is not None and time.perf_counter() - last_log > 300:
+                r = recs[-1]
+                log(f"t {r['t']:.5f} d, steps {r['steps']}, newton {r['newton']}, failures {r['failures']}, wall {r['wall']:.0f} s; {power()}")
+                last_log = time.perf_counter()
+    except Stall as e:                                            # a result (registration §5): the series up to the last time reached
+        stall = dict(t=float(e.t), h=float(e.h), message=str(e), last_time_reached=float(recs[-1]["t"]),
+                     fail_log=[[float(a), float(b), str(c), float(d), int(k)] for a, b, c, d, k in e.fail_log])
+        if log is not None:
+            log(f"STALL: {e}")
     r0 = recs[0]
     a = lambda k: np.array([r[k] for r in recs], float)
     north = np.array([np.sum(r["out"]["north"]) for r in recs])
@@ -79,7 +86,10 @@ def run_series(host, p0, times, rain, cap_div=32, switches=(), log=None, rule=St
                 steps=a("steps"), newton=a("newton"), solves=a("solves"), failures=a("failures"), backtracks=a("backtracks"),
                 wall=a("wall"), max_step=float(recs[-1]["max_step"]), min_step=float(recs[-1]["min_step"]),
                 step_log=np.array(it.step_log), t_log=np.array(it.t_log), its_log=np.array(it.its_log, int), p=it.p.copy(),
-                soil0=float(r0["soil"]), ss0=float(r0["ss"]))
+                soil0=float(r0["soil"]), ss0=float(r0["ss"]), stall=stall,
+                fail_t=np.array([x[0] for x in it.fail_log], float), fail_h=np.array([x[1] for x in it.fail_log], float),
+                fail_reason=np.array([x[2] for x in it.fail_log], str), fail_fmax=np.array([x[3] for x in it.fail_log], float),
+                fail_its=np.array([x[4] for x in it.fail_log], int))
 
 
 def compare(p, c, bar=BAR_PCT):
@@ -138,24 +148,34 @@ def run(case, out, cap_div):
     w0 = time.perf_counter()
     p = run_series(host, np.full(host.shape, c["psi"]), cs["t"], rain_of, cap_div=cap_div, switches=(RAIN_SWITCH,), log=log)
     wall = time.perf_counter() - w0
-    r = compare(p, cs)
-    dp = p["p"] - cs["press"]
+    n = p["t"].size
+    cpre = {k: cs[k][:n] for k in ("t", "rain", "lane", "store", "soil")}
+    r = compare(p, cpre) if n > 1 else None
+    dp = p["p"] - cs["press"] if p["stall"] is None else None              # the control's end state is not the stall's time
     res = dict(case=case, tag=tag, control=c["control"], control_sha256=c["sha256"], gate=c["gate"], soil=c["soil"], psi_i=c["psi"],
-               cap_div=cap_div, rule=StepRule().__dict__, git=g, wall_s=wall, power_end=power(), steps=int(p["steps"][-1]),
+               cap_div=cap_div, rule=StepRule().__dict__, git=g, wall_s=wall, power_end=power(), completed=p["stall"] is None,
+               stall=p["stall"], median_newton_per_step=float(np.median(p["its_log"])) if p["its_log"].size else None,
+               failures_log=[[float(ft), float(fh), str(fr), float(ff), int(fi)] for ft, fh, fr, ff, fi in
+                             zip(p["fail_t"], p["fail_h"], p["fail_reason"], p["fail_fmax"], p["fail_its"])],
+               steps=int(p["steps"][-1]),
                newton=int(p["newton"][-1]), solves=int(p["solves"][-1]), failures=int(p["failures"][-1]), backtracks=int(p["backtracks"][-1]),
                max_step=p["max_step"], min_step=p["min_step"], soil0_m3=p["soil0"], ss0_m3=p["ss0"],
                end=dict(t=float(p["t"][-1]), rain=float(p["rain"][-1]), lane_proto=float(p["lane"][-1]), lane_ctl=float(cs["lane"][-1]),
                         store_proto=float(p["store"][-1]), store_ctl=float(cs["store"][-1]), other_edges=float(p["other_edges"][-1]),
                         pond_proto=float(p["pond"][-1])),
-               final_press=dict(max_abs_dp=float(np.max(np.abs(dp))), max_abs_dp_top=float(np.max(np.abs(dp[-1]))),
-                                pond_proto_m3=float(host.pond_volume(p["p"])), pond_ctl_m3=float(host.pond_volume(cs["press"]))),
-               reading=r)
+               final_press=None if dp is None else dict(max_abs_dp=float(np.max(np.abs(dp))), max_abs_dp_top=float(np.max(np.abs(dp[-1]))),
+                                                         pond_proto_m3=float(host.pond_volume(p["p"])), pond_ctl_m3=float(host.pond_volume(cs["press"]))),
+               reading=r, d5_pass=bool(r is not None and r["pass"] and p["stall"] is None))
     with open(os.path.join(out, f"{tag}.json"), "x") as f:
         json.dump(res, f, indent=1)
     np.savez(os.path.join(out, f"{tag}.npz"), **{k: v for k, v in p.items() if isinstance(v, np.ndarray)},
              ctl_t=cs["t"], ctl_rain=cs["rain"], ctl_lane=cs["lane"], ctl_store=cs["store"], ctl_soil=cs["soil"])
-    log(f"{tag}: done in {wall:.0f} s; lane worst {r['lane']['worst_pct']:+.4f} % at {r['lane']['worst_t']:.5f}; store worst "
-        f"{r['store']['worst_pct']:+.4f} % at {r['store']['worst_t']:.5f}; books worst {r['books']['worst_pct']:+.5f} %; pass {r['pass']}")
+    if r is None:
+        log(f"{tag}: stalled before the first archived time; {wall:.0f} s")
+        return
+    log(f"{tag}: {'done' if p['stall'] is None else 'STALLED, read to ' + format(p['t'][-1], '.6f') + ' d,'} in {wall:.0f} s; lane worst "
+        f"{r['lane']['worst_pct']:+.4f} % at {r['lane']['worst_t']:.5f}; store worst {r['store']['worst_pct']:+.4f} % at "
+        f"{r['store']['worst_t']:.5f}; books worst {r['books']['worst_pct']:+.5f} %; pass {r['pass'] and p['stall'] is None}")
 
 
 def main():

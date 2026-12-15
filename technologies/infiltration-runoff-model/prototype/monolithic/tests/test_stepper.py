@@ -82,3 +82,14 @@ def test_one_injected_failure_is_recovered_by_halving(monkeypatch):
     assert rec["failures"] == 1 and rec["t"] == 0.002
     s = it.step_log
     assert s[2] == pytest.approx(s[1] * 1.3 / 2)                       # the third step was halved after the failure
+
+
+def test_failures_are_logged_with_time_and_reason():
+    h = column()
+    it = Integrator(h, np.full(h.shape, -1.0), rain=lambda t: 0.5, rule=StepRule(max_newton=0))
+    with pytest.raises(Stall) as e:
+        it.advance_to(0.01, cap=1e-3)
+    log = it.fail_log
+    assert len(log) == it.failures and all(x[2] == "max_newton" and x[0] == 0.0 for x in log)
+    assert [x[1] for x in log[:3]] == pytest.approx([1e-5, 5e-6, 2.5e-6])
+    assert e.value.fail_log == log[-30:]

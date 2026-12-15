@@ -99,3 +99,15 @@ def test_run_series_on_a_small_box_closes_books_and_meters_the_north_edge(tmp_pa
 def test_driver_refuses_an_existing_directory(tmp_path):
     with pytest.raises(FileExistsError):
         d5.check_fresh(str(tmp_path))
+
+
+def test_run_series_returns_the_prefix_and_the_stall():
+    from pmono.host import Host
+    from pmono.stepper import StepRule
+    h = Host(small_box(soil="loam", nx=2, ny=2, nz=4, dz=np.full(4, 0.05)))
+    times = np.array([0.0, 0.004, 0.01])
+    p = d5.run_series(h, np.full(h.shape, -0.5), times, rain=lambda t: 0.5, cap_div=32, rule=StepRule(max_newton=0))
+    assert p["stall"] is not None and p["stall"]["last_time_reached"] == 0.0
+    assert p["t"].size == 1 and p["fail_reason"].size >= 1 and set(p["fail_reason"].tolist()) == {"max_newton"}
+    q = d5.run_series(h, np.full(h.shape, -0.5), times, rain=lambda t: 0.5, cap_div=32)
+    assert q["stall"] is None and q["t"].size == 3 and q["fail_t"].size == 0

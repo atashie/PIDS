@@ -69,3 +69,7 @@ At every archived time t > 0, with R(t) the cumulative rain:
   storage; ParFlow's ledger form (specific storage left out) is reported beside it.
 - **Bar:** 0.5 % for each, at every time. The worst value is reported with its time. A miss is reported as a miss, with
   the halving measure. No host parameter is changed after a comparison.
+
+## Log (tooling failures and deviations, one line each)
+
+- 2026-12-15 10:05. Tooling: the first D5 batch (`c4590eb`) wrote no record for D5c's stall, and it logged failures without their times. Fix in the next commit: the stepper logs each failed attempt (time, step, reason, last max |F|), and `d5.py` writes the record of a stalled run (the series to the last time reached, the failure log). The march is unchanged. The six runs are repeated with it.

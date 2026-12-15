@@ -27,9 +27,9 @@ class StepRule:
 
 
 class Stall(RuntimeError):
-    def __init__(self, t, h, msg):
+    def __init__(self, t, h, msg, fail_log=()):
         super().__init__(msg)
-        self.t, self.h = t, h
+        self.t, self.h, self.fail_log = t, h, list(fail_log)
 
 
 class Integrator:
@@ -44,6 +44,8 @@ class Integrator:
         self.rain_vol = 0.0
         self.out = {k: np.zeros_like(v) for k, v in host.edge_out(self.p).items()}
         self.step_log, self.t_log, self.its_log = [], [], []
+        self.fail_log = []                   # (t, h, reason, max |F| at the last iterate, Newton iterations) per failed attempt
+        self.last_fail = None
         self.wall = 0.0
 
     def record(self):
@@ -53,21 +55,25 @@ class Integrator:
                     failures=self.failures, backtracks=self.backtracks, max_step=self.max_step, min_step=self.min_step, wall=self.wall)
 
     def newton(self, p0, old, dt, rain):
-        """(p, iterations, solves) or None on failure."""
+        """(p, iterations, solves) or None on failure; on failure `last_fail` = (reason, max |F|, iterations)."""
         host, R = self.host, self.rule
         p = p0.ravel().copy()
         its = solves = 0
         while True:
             F, J = host.residual(p, old, dt, rain, jacobian=True)
             if not np.all(np.isfinite(F)):
+                self.last_fail = ("nonfinite", float("nan"), its)
                 return None
-            if np.max(np.abs(F)) <= R.tol:
+            fmax = float(np.max(np.abs(F)))
+            if fmax <= R.tol:
                 return p.reshape(host.shape), its, solves
             if its >= R.max_newton:
+                self.last_fail = ("max_newton", fmax, its)
                 return None
             try:
                 d = spla.splu(J, permc_spec="MMD_AT_PLUS_A").solve(-F)
             except RuntimeError:                                    # singular factor
+                self.last_fail = ("singular", fmax, its)
                 return None
             solves += 1
             its += 1
@@ -80,6 +86,7 @@ class Integrator:
                 lam *= 0.5
                 self.backtracks += 1
             else:
+                self.last_fail = ("line_search", fmax, its)
                 return None
             p = pt
 
@@ -103,10 +110,13 @@ class Integrator:
             res = self.newton(self.p, old, hs, r)
             if res is None:
                 self.failures += 1
+                reason, fmax, its_f = self.last_fail if self.last_fail is not None else ("unknown", float("nan"), -1)
+                self.fail_log.append((self.t, hs, reason, fmax, its_f))
+                self.last_fail = None
                 h = 0.5 * hs
                 if h < R.floor:
                     self.wall += time.perf_counter() - w0
-                    raise Stall(self.t, h, f"stall at t = {self.t:.9f} d: the step fell below the floor {R.floor} d")
+                    raise Stall(self.t, h, f"stall at t = {self.t:.9f} d: the step fell below the floor {R.floor} d", self.fail_log[-30:])
                 continue
             p_new, its, solves = res
             self.p = p_new
