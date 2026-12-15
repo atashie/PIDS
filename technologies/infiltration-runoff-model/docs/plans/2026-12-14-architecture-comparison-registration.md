@@ -174,6 +174,16 @@ tooling failure.
 - **Before C1 is read:** the clay host must also be checked after rain ends (0.6 to 0.9 d), either against a
   tight-tolerance featureless ParFlow control to 0.9 d at the same 0.5 % bar, or by a stated argument the reviewer accepts.
   A new control is a ParFlow run and needs the reviewer's accept with its estimated wall time.
+- **Done 2026-12-15, accepted by the reviewer:** `~/parflow-runs/armB/clay_ctl_09/ctl/control.npz` (sha256 `11970c89…ae337d`,
+  record `validation/sanity/armB_clay_ctl_09__2026-12-15.md`) is the clay reference for 0 to 0.9 d, at the 0.5 % bar. The
+  reviewer recomputed from its archived rows: at 0.9 d runoff 1.99402 m³ and soil gain 1.60608 m³ of 3.6 m³ rain; against
+  `A3_ctl` at most 0.014 % of rain apart over 0 to 0.437 d. Its books: +0.1316 % of rain in the first chunk on the ledger
+  term that leaves out specific storage, at most -0.016 % with it. The reviewer's 0.1 % condition is read on the complete
+  balance and is met; this reading was fixed after seeing the number, and is recorded as such. The informative row uses
+  this control. The October control is dropped: it differs from this one by up to 0.70 % in runoff and 2.08 % in storage
+  (executing session's figures, not recomputed).
+- **Like with like:** the prototype's soil gain is compared with the control's `dS`, or with `dS + dS_ss` if the prototype
+  carries specific storage. The D5 record says which.
 - **Step rule for D5:** per control chunk, step limit chunk/32, growth x1.3, halving on failure to the 1e-7 d floor;
   the halving measure uses chunk/64. Linear solves are direct on every Newton step, so the ladder's third rung is always
   on and is not counted as an escalation. The step rule for coupled runs is stated separately before C1.
