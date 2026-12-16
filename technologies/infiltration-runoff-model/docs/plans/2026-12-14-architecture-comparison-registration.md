@@ -289,6 +289,13 @@ in each; R at 0.9 d does not exist.
    The attribution is open on B7; had a run completed, C1 would have read no higher than the second row on this ground.
    Arik's words to the reviewer on smoothing that rule now or waiting for a traced replay and the drywell-wall volume:
    "Proceed as recommended" (wait).
+   **Correction, 2026-12-16, after the entry above was committed (`0fedab1`).** The executing session's replay of the
+   saved stall state shows this stall is a bug in the prototype's own `dw_cut` "cap" mode, not a property of arm A's
+   rule: the cap's ordering took an unwetted slice (a = 0) with the largest positive head flux, the active set's weight
+   was zero, and the Jacobian got a division by zero (NaN in J, F finite; `pmono/contacts.py` 135; its report, not
+   checked by the reviewer). By §6 that is a tooling failure, not a result. The row above stays as what happened; it
+   carries no reading about arm A's sharing rule. B7 is still unbounded until a corrected sensitivity has run; that
+   rerun needs Arik's word under "Fixed now" item 1.
 5. **Diagnosis so far (executing session's replays; the reviewer read `coupler.py` 978 to 987 and confirms the rule).**
    The final failed step sits on arm A's dry-column closure: the dry model is closed where the band's dry thickness U
    is zero and gets a Dirichlet far face, not scaled by U, as soon as U > 0. Segment 19 was falling through that level
