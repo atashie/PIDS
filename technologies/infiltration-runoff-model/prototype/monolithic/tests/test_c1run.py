@@ -32,3 +32,17 @@ def test_window_reading_counts_steps_and_failures_inside():
                fail_log=[(0.3017, 1e-5, "line_search", 1e-9, 3), (0.2, 1e-5, "line_search", 1e-9, 3)], rung_log=[])
     r = c1run.window_reading(res, [(0.3015, 0.3022)])
     assert r["steps"] == 2 and r["median_newton"] == 4.5 and r["failures"] == 1 and not r["rung_used"]
+
+
+def test_periodic_record_is_appended_and_written_once(tmp_path):
+    import json
+    s = C1()
+    times = np.array([0.0, 0.002, 0.004])
+    res = c1run.run_series(s, times, cap_div=32, record_dir=str(tmp_path))
+    lines = [json.loads(x) for x in open(tmp_path / "series.jsonl")]
+    assert [round(r["t"], 6) for r in lines] == [0.0, 0.002, 0.004]
+    states = sorted(p.name for p in tmp_path.glob("state_*.npz"))
+    assert states == ["state_0000.npz", "state_0001.npz", "state_0002.npz"]
+    z = np.load(tmp_path / "state_0002.npz")
+    assert np.array_equal(z["x"], res["x"]) and abs(float(z["t"]) - 0.004) < 1e-12
+    assert abs(lines[-1]["R"] - res["recs"][-1]["R"]) < 1e-15

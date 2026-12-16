@@ -30,6 +30,11 @@ class StepRule:
     rung: str = None             # registration §6.2: None | "max" -- a stalled interval is redone once with this norm (same tol)
 
 
+class NonFiniteJacobian(RuntimeError):
+    """A non-finite Jacobian entry: a tooling error, raised at once with the row's block named (the reviewer, 2026-12-16), never
+    halved to the floor as if it were a convergence failure."""
+
+
 class Stall(RuntimeError):
     def __init__(self, t, h, msg, fail_log=()):
         super().__init__(msg)
@@ -73,6 +78,12 @@ class Integrator:
         its = solves = 0
         while True:
             F, J = host.residual(p, old, dt, rain, jacobian=True)
+            if not np.all(np.isfinite(J.data)):
+                Jc = J.tocoo()
+                bad = int(Jc.row[np.flatnonzero(~np.isfinite(Jc.data))[0]])
+                where = host.row_block(bad) if hasattr(host, "row_block") else "host"
+                raise NonFiniteJacobian(f"non-finite Jacobian at t = {self.t:.9f} d, dt = {dt:.3e} d: row {bad} ({where}), column "
+                                        f"{int(Jc.col[np.flatnonzero(~np.isfinite(Jc.data))[0]])}")
             if not np.all(np.isfinite(F)):
                 self.last_fail = ("nonfinite", float("nan"), its)
                 return None

@@ -198,3 +198,25 @@ def test_snapshot_hooks_roll_meters_back_with_a_discarded_pass():
     it.advance_to(0.002, cap=1e-4)
     assert len(it.rung_log) == 1 and it.rung_log[0]["stalled_pass"]["steps"] > 0
     assert acc["v"] == pytest.approx(sum(it.step_log)) and acc["v"] == pytest.approx(0.002)
+
+
+def test_a_nonfinite_jacobian_raises_at_once_with_the_block_named():
+    """The reviewer, 2026-12-16: a NaN Jacobian is a tooling error, raised at once (not halved to the floor)."""
+    from pmono.stepper import NonFiniteJacobian
+    h = column()
+    real = h.residual
+
+    def bad(p, old, dt, rain, src=None, jacobian=False):
+        out = real(p, old, dt, rain, src=src, jacobian=jacobian)
+        if jacobian:
+            F, J = out
+            J = J.tocsc(copy=True)
+            J.data[0] = np.nan
+            return F, J
+        return out
+    h.residual = bad
+    h.row_block = lambda i: "testblock"
+    it = Integrator(h, np.full(h.shape, -1.0), rain=lambda t: 0.5, rule=StepRule())
+    with pytest.raises(NonFiniteJacobian) as e:
+        it.advance_to(1e-4, cap=1e-5)
+    assert "testblock" in str(e.value) and it.failures == 0

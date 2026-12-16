@@ -43,7 +43,14 @@ def recharge(s, p):
     return float(w4b2.recharge(cfg, p0, ph.saturation_of_pressure(cfg, p0), p1, ph.saturation_of_pressure(cfg, p1), w4b2.v4_soil_mask(cfg, "rc")))
 
 
-def run_series(s, times, cap_div=32, rule=None, log=None):
+def _jsonable(rec):
+    return {k: (v.tolist() if isinstance(v, np.ndarray) else v) for k, v in rec.items()}
+
+
+def run_series(s, times, cap_div=32, rule=None, log=None, record_dir=None):
+    """Integrate C1 over the archived `times` (cap = interval / cap_div); a stall ends the series and is returned as a result.
+    `record_dir`: the periodic record (the reviewer, 2026-12-16) -- each archived time appends one line to series.jsonl and writes
+    state_####.npz once (x, t, the carried step, the transfer meters), so a crawl or a stall can be inspected from a saved state."""
     rule = StepRule(rung="max", stretch=True) if rule is None else rule
     L = s.layout
     it = Integrator(s, s.initial(), rain_of, rule, switches=(RAIN_SWITCH,))
@@ -68,11 +75,26 @@ def run_series(s, times, cap_div=32, rule=None, log=None):
                     V=x[L["V"]].copy(), E=acc["E"].copy(), r=acc["r"].copy(), c=acc["c"].copy(), s=acc["s"].copy(), O=acc["O"].copy(),
                     R=recharge(s, s.host_p(x)), steps=rec["steps"], newton=rec["newton"], solves=rec["solves"], failures=rec["failures"],
                     wall=rec["wall"])
-    recs = [snap(it.record())]
+    def keep(rec):
+        recs.append(rec)
+        if record_dir is None:
+            return
+        i = len(recs) - 1
+        path = os.path.join(record_dir, f"state_{i:04d}.npz")
+        if os.path.exists(path):
+            raise FileExistsError(f"{path} exists (written once)")
+        np.savez(path, x=it.p, t=rec["t"], h=it.h, **{f"acc_{k}": v for k, v in acc.items()})
+        with open(os.path.join(record_dir, "series.jsonl"), "a") as f:
+            f.write(json.dumps(_jsonable(rec), default=float) + "\n")
+            f.flush()
+            os.fsync(f.fileno())
+
+    recs = []
+    keep(snap(it.record()))
     stall, last_log = None, time.perf_counter()
     try:
         for t0, t1 in zip(times[:-1], times[1:]):
-            recs.append(snap(it.advance_to(t1, cap=(t1 - t0) / cap_div)))
+            keep(snap(it.advance_to(t1, cap=(t1 - t0) / cap_div)))
             if log is not None and time.perf_counter() - last_log > 300:
                 r = recs[-1]
                 log(f"t {r['t']:.5f} d, steps {r['steps']}, newton {r['newton']}, failures {r['failures']}, rung {len(it.rung_log)}, "
@@ -153,7 +175,7 @@ def run(out, cap_div=32, ramp=0.0625, share="headflux"):
     tag = "C1" + ("" if cap_div == 32 else f"_cap{cap_div}") + ("" if ramp == 0.0625 else f"_ramp{ramp:g}") + ("" if share == "headflux" else "_capshare")
     log(f"{tag}: {len(times)} times to {times[-1]:.6f} d; cap = interval / {cap_div}; ramp {ramp} m; {s.n} unknowns; git {g['head'][:7]}; {d5.power()}")
     w0 = time.perf_counter()
-    res = run_series(s, times, cap_div=cap_div, log=log)
+    res = run_series(s, times, cap_div=cap_div, log=log, record_dir=out)
     wall = time.perf_counter() - w0
     rd = reading(res)
     recs = res["recs"]
