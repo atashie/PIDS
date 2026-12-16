@@ -260,6 +260,61 @@ the new state with a stated smoothing width; this one was missed.
 4. A stall of the rerun is a stall. No further closure change is made on C1 inside this comparison without a new entry
    here first.
 
+### 6.4 C1, reruns with the B9 blend, 2026-12-15 to 16: all stalled; what is read and what is fixed next
+
+Written by the reviewer on 2026-12-16 when no run was going. The counts are the reviewer's reading of the four result
+files under `~/parflow-runs/armB/c1b*` (code `733c307`). Arik's words on continuing after the first stall, as the
+executing session reported them: "Build the blend and rerun (Recommended)".
+
+| Run | Stalled at [d] | R at 0.6 d [m³] | Redo uses | Failed attempts | Failure rate 0.30–0.42 / 0.42–0.437 d | Worst books [m³] | Wall [s], parallel |
+|---|---|---|---|---|---|---|---|
+| Gate (cap/32, widths 0.0625 m) | 0.614946 | 2.69738 | 12 | 14,372 | 33.7 % / 29.0 % | 4.3e-5 | 64,344 |
+| cap/64 | 0.614943 | 2.69746 | 7 | 13,570 | 25.0 % / 16.5 % | 1.05e-4 | 76,246 |
+| Widths halved (0.03125 m) | 0.614945 | 2.69727 | 12 | 15,137 | 36.7 % / 28.9 %; one redo inside the first window | 2.4e-5 | 77,906 |
+| Arm A's capped sharing (B7) | 0.096869 | none | 1 | 91 | not reached | 8.5e-7 | 477 |
+
+The median Newton count per accepted step is 2 in both windows in the three long runs. The last archived time is 0.6 d
+in each; R at 0.9 d does not exist.
+
+**Reading under §7.**
+
+1. No run completed. The three long runs stall in the first interval after the rain ends, outside arm A's flagged
+   windows: §7's fourth row, "stalls elsewhere: no conclusion on the coupling". The solver-effort test fails in both
+   windows in all three (limits 2 % and 9.3 %). C1 is not clean on either count.
+2. The partial answer is settled numerically: R(0.6 d) moves by 8e-5 m³ with the step cap halved and by 1.2e-4 m³ with
+   the widths halved. It has no reference at 0.6 d and is not an accuracy result.
+3. The prototype passed arm A's G4 stop point (0.437 d) with no redo in the gate and cap/64 runs. That is reported as
+   an observation. It is not "clean" (item 1).
+4. **The capped-sharing sensitivity stalled and gives no R.** A stalled sensitivity does not bound the B7 difference.
+   The attribution is open on B7; had a run completed, C1 would have read no higher than the second row on this ground.
+   Arik's words to the reviewer on smoothing that rule now or waiting for a traced replay and the drywell-wall volume:
+   "Proceed as recommended" (wait).
+5. **Diagnosis so far (executing session's replays; the reviewer read `coupler.py` 978 to 987 and confirms the rule).**
+   The final failed step sits on arm A's dry-column closure: the dry model is closed where the band's dry thickness U
+   is zero and gets a Dirichlet far face, not scaled by U, as soon as U > 0. Segment 19 was falling through that level
+   (V/V_max 0.5793) at the stall. This is a third closure switch that §4.2 (2) required to be smoothed and that part B
+   listed as kept (B8). It explains the last step only. The crawl at 0.451 to 0.48 d and about 10,700 failures after
+   0.437 d with the largest residual in soil cells are **not attributed**: no channel crosses that level then, the
+   featureless host (D5c) crosses the same stretch with one failure, and no state was saved there (the run script wrote
+   its record only at the end).
+6. **Deviation by the reviewer.** At 00:10 on 2026-12-16 the reviewer projected days to weeks from two intervals and
+   recommended stopping the runs. The runs sped up after 0.48 d; the recommendation was withdrawn at 08:00. Nothing was
+   stopped.
+
+**Fixed now, before the baseline and before any further prototype run:**
+
+1. No closure of the prototype is changed and no C1 run is started without a new entry here and Arik's word.
+2. The run script gets a periodic record with a restartable state at each archived time before any further run.
+3. **Arm A baseline (Arik to the reviewer, 2026-12-16: "Proceed as recommended").** The frozen coupler, unedited, on
+   C1 with `w4b3e.flag_kw(8, "rc_clay_dry")` and on C2 with `w4b3e.flag_kw(32, "v8_open")`: flagged chunks are accepted
+   (`on_limit` "flag") and the one change is `stop_flagged=None`. Kept: the power gate, the disk guard, and a soft wall
+   cap of 3 h per run at chunk ends (the reviewer's choice, to stay inside the approved 6 h; a capped run is a partial
+   result). Launched from the reviewer's scratchpad into `~/parflow-runs/armA_baseline`; no tracked file is edited
+   while it runs. Read from it: completion, the flagged chunks and their times, R at 0.9 d against 2.7702 m³ and the
+   host books on C1 with the featureless control `clay_ctl_09`; the storm ratio and S_eq(0.50) on C2; R, capture,
+   exchange and network storage at 0.6 d on C1 beside the prototype's; wall time. It is a baseline for the comparison
+   record, not a new gate on arm A: no pass mark is set here.
+
 ## 7. Decision rule
 
 The reviewer writes one record with the table of measures and a recommendation; Arik chooses the route.
