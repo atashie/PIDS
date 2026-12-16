@@ -54,3 +54,18 @@ def test_zero_cut_and_no_positive_flux():
     for mode in ("cap", "headflux"):
         cut, d_r, _, _ = dw_cut(mode, 0.05, qn, A)                # no head flux: by wetted wall (the fallback)
         assert np.allclose(cut, 0.05 * A / A.sum()) and d_r.sum() == pytest.approx(1.0)
+
+
+def test_cap_ignores_unwetted_slices_with_the_largest_flux():
+    """C1_capshare's stall (2026-12-16): an unwetted slice (a = 0) with the largest positive qh must not hold the cap; no NaN in any
+    derivative, at r = 0 or above."""
+    qh = np.array([0.62, 3.94, 3.9452, 1.0])
+    a = np.array([0.0512, 0.0053, 0.0, 0.0])
+    for r in (0.0, 0.001, 0.02):
+        cut, d_r, d_q, d_a = dw_cut("cap", r, qh, a)
+        assert np.all(np.isfinite(cut)) and np.all(np.isfinite(d_r)) and np.all(np.isfinite(d_q)) and np.all(np.isfinite(d_a))
+        assert np.all(cut[a == 0] == 0) and d_r.sum() == pytest.approx(1.0)
+        assert cut.sum() == pytest.approx(min(r, float((a * np.maximum(qh, 0)).sum())))
+    e = 1e-7
+    cut, d_r, *_ = dw_cut("cap", 0.01, qh, a)
+    assert np.allclose(d_r, (dw_cut("cap", 0.01 + e, qh, a)[0] - dw_cut("cap", 0.01 - e, qh, a)[0]) / (2 * e), atol=1e-6)

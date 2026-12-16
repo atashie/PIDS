@@ -93,7 +93,7 @@ def dw_cut(mode, r, qh, a):
     qh, a = np.asarray(qh, float), np.asarray(a, float)
     n = qh.size
     d_q, d_a = np.zeros((n, n)), np.zeros((n, n))
-    pos = qh > 0.0
+    pos = (qh > 0.0) & (a > 0.0)        # only wetted slices draw water (an unwetted slice must not hold the cap: C1_capshare, 2026-12-16)
     P = float((a * np.where(pos, qh, 0.0)).sum())
     if not P > 1e-300:                                          # no head flux anywhere: by wetted wall
         Wa = float(a.sum())
