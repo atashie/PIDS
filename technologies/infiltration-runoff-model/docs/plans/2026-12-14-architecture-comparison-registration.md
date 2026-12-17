@@ -322,6 +322,26 @@ in each; R at 0.9 d does not exist.
    exchange and network storage at 0.6 d on C1 beside the prototype's; wall time. It is a baseline for the comparison
    record, not a new gate on arm A: no pass mark is set here.
 
+### 6.5 Arm B closed at C1, 2026-12-17; what the remaining time goes to
+
+Written by the reviewer with nothing running. The reviewer asked Arik on 2026-12-16 whether to close the prototype arm
+at C1 on three recommendations and move the remaining time to the ATS run and the frozen coupler's network rules.
+Arik to the reviewer, 2026-12-17: "Yes, proceed as suggested".
+
+1. **Arm B stops here.** C1's record is `validation/sanity/armB_C1__2026-12-16.md` (`6a81ce4`): seven runs, seven
+   stalls, §7's fourth row. No C2 or C3 run in arm B. The code and archives stay as they are.
+2. **The corrected capped-sharing sensitivity is not run.** B7 therefore stays unbounded. This costs nothing in the
+   reading, because no run completed and no attribution to the coupling is claimed.
+3. **No remedy for the dry-column switch (B8) is built.** It explains the last step of each stall only; the soil-cell
+   failures and the crawl at 0.451 to 0.48 d stay unexplained and are recorded as such.
+4. **Arm C gets a run** (§4 made an install a separate decision; this is it). ATS from its published container image,
+   C3 with the trench meshed, as `docs/strategy/2026-12-14-arm-C-ATS-documentation-check.md` §3 proposes. Reviewer.
+   The observable, the mesh and the measures are fixed in an addendum here before the first run that is read.
+5. **Arm A's network rules are read, not changed.** §2's freeze stands: no edit to the sidecar line. From the existing
+   archives (`~/parflow-runs/armA_baseline`, `w4b3e`, the October runs) the executing session traces where C1's +2.6 %
+   in R and C2's S_eq(0.50) of 0.956 against 0.98 come from, and tests its hypothesis on the spill rule (the pond at
+   the start of a sub-step; 5 L between the two configurations). Any run it needs is proposed to the reviewer first.
+
 ## 7. Decision rule
 
 The reviewer writes one record with the table of measures and a recommendation; Arik chooses the route.
