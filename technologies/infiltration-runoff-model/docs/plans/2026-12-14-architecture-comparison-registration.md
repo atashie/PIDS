@@ -342,6 +342,51 @@ Arik to the reviewer, 2026-12-17: "Yes, proceed as suggested".
    in R and C2's S_eq(0.50) of 0.956 against 0.98 come from, and tests its hypothesis on the spill rule (the pond at
    the start of a sub-step; 5 L between the two configurations). Any run it needs is proposed to the reviewer first.
 
+### 6.6 Arm C run: ATS on C3 with the trench meshed (fixed 2026-12-17, before any run that is read)
+
+Written by the reviewer with nothing running. Authority: §6.5 item 4.
+
+**Code.** ATS 1.6.0 (`metsi/ats@sha256:aa4894fa...52e222`, arm64) in a container (colima, 8 cores, 10 GB) on the M5
+laptop. Input generator `prototype/ats_c3/make_case.py` (sha256 a2f2913f...996a49), which edits ATS's own
+`04_integrated_hydro/hillslope_inf.xml` and builds the mesh with ATS's `meshing_ats.py`. Runs in `~/parflow-runs/armC`.
+
+**Construction.** Box 3 m x 4.8 m, 1 m of soil below the surface everywhere, 48 x 24 x 16 hexahedra (0.0625 x 0.2 x
+0.0625 m, the reference's grid). Soils, Manning n, specific storage, rain (0.5 m/d to 0.6 d, end 0.9 d) and the
+initial water table (0.35 m above the base, parallel to the surface) are the reference deck's, converted to SI.
+Trench: cells with centre in x [1.35, 1.65], y [0, 4.2], full depth (the deck's centre-in-box rule: 4 columns, 21
+rows). All subsurface faces closed. Surface outlet: zero-gradient outflow along the whole edge y = 4.8.
+
+**Declared differences from the reference (ParFlow, `bp0_loam_*`).**
+1. The surface is a real one: z_s = 1 + 0.05 |x − 1.5| − 0.02 min(y, 4.2) − 0.10 max(y − 4.2, 0). ParFlow's slope
+   strips (diversion, kinematic berm, gap) are not the gradient of any surface and cannot be meshed. So there is no
+   diversion and no gap lane: the stream runs over the trench to y = 4.2 and leaves in the valley line.
+2. Overland flow is ATS's diffusion wave, not ParFlow's kinematic wave.
+3. The mesh follows the surface (deformed hexahedra); ParFlow's terrain-following grid is a different approximation.
+4. ATS's discretisation (mimetic finite differences below ground, finite volumes on the surface, upwinded relative
+   permeability) and water properties (997 kg/m3, 8.9e-4 Pa s) replace ParFlow's.
+
+**Observable.** With no gap lane, the comparable reference figure is the all-lanes one: base minus feature
+cumulative edge outflow at 0.9 d, **141.93 L** (`W4b1g_Tdense.json`, `all_lanes_reduction`; the gap-lane T′ is 148.96
+L). Reporting mark: 141.93 ± 6.1 L (T′'s half-width), that is [135.8, 148.1] L. It is a reporting mark, not a pass:
+differences 1 and 2 can move it. Also reported: each run's outflow against the reference's 3,546.3 L (base) and
+3,404.4 L (feature).
+
+**Gates on each run (tooling, not results).** Initial soil water within 0.1 % of the reference's (5.4132 m3 base,
+5.2599 m3 feature). Books: rain − storage change − outflow within 0.1 % of the rain (4.32 m3).
+
+**Solver, fixed.** ATS's coupled-water solve, `nka_bt_ats`, nonlinear tolerance 1e-6, GMRES with block ILU, step
+control by iteration count ("smarter"), largest step 600 s, 4 processes per run.
+
+**Measures (§5).** (1) Completes, with the count of failed steps. (2) The observable. (3) Wall time; the bar is the
+reference's own cost, about 70 s per ParFlow run on one process (`deck_wall_s`). (4) The pair again with the largest
+step 300 s, and again with the nonlinear tolerance 1e-7 (the steps are set by the iteration count, so the tolerance
+is the sharper test). (5) Reported, not read against the mark: the pair on a mesh graded in x (0.0625 m at the
+trench growing to 0.3125 m; 20 x 24 x 16 cells), as a first look at what local refinement buys.
+
+**Seen before this entry (smoke runs, feature mesh only).** One run with the unedited solver settings, stopped at
+0.048 d; three trials to 0.06 d (block ILU, BoomerAMG, block ILU on 4 processes: 201 s, not finished in 270 s, 129
+s). Initial soil water 5.25993 m3. Edge outflow to 0.048 d was 5.9 L. No base run and no observable existed.
+
 ## 7. Decision rule
 
 The reviewer writes one record with the table of measures and a recommendation; Arik chooses the route.
