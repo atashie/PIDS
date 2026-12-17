@@ -68,9 +68,12 @@ At 0.6 d arm B is +0.0047 m³ (+0.18 %) in R and +0.0053 m³ in capture; edge ou
 3. **On C2 the miss of S_eq(0.50) repeats to four digits** at 4 flags (October) and 220 flags (now). It does not depend on
    the coupling budget. That fits the registration's hypothesis that the miss is the storage law on a sloping chain; it is
    still a hypothesis.
-4. **Not explained:** W4b-3e A3's archive (G4, refine) has a cumulative spill of 0.0001 m³ and an edge outflow of 0.3549 m³
-   at 0.4374 d, where this run has 0.1135 and 0.3491 and arm B 0.1140 and 0.3495. Whether the refine mode books spill
-   elsewhere or behaves differently is not checked.
+4. **Corrected 2026-12-16, after the first commit of this record (`f5eb040`).** That commit said W4b-3e A3's archive had a
+   cumulative spill of 0.0001 m³ at 0.4374 d. That figure was a unit error of the executing session, which the reviewer
+   repeated without recomputing: `spill` is m³ per chunk, not a rate. Summed, A3's spill is 0.1185 m³ at 0.43736 d
+   (reviewer's recomputation), starting at 0.3015 d. So G4 spills 5.0 L more than this run at 0.437 d and its edge outflow
+   is 5.8 L higher (0.3549 against 0.3491); arm B is within 0.5 L of this run in both. The 5 to 6 L lies between arm A's
+   two configurations (G4 with refinement, max_iter 32, against G3-flag, max_iter 8) and its cause is not examined.
 5. **Not done:** no L2 run, no matched control from this launch (the host books above are the run's own), no reading of
    the flagged chunks' residuals (`feedback_resid_max` 12.4 on C1 and 53.5 on C2 are in the JSON, units not checked).
 
