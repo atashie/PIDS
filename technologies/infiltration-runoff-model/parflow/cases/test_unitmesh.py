@@ -112,3 +112,14 @@ def test_tags():
     assert um.tag_of("unit", "loam", "long", 1, 1, True, True, "B1") == "unit_loam_long_fed_graded_B1"
     assert um.tag_of("unit", "loam", "long", 2, 2, False, True, "B1", dt_frac=0.5, tol=1e-9) == \
         "unit_loam_long_fed_l2x2_B1_dt0.5_tol1e-09"
+
+
+def test_the_two_combinations_named_by_the_reviewer():
+    """§6 rule 2 (reviewer, 2026-12-18): K1 = C8 + C4 + C6, K2 = C8 + C12d, each one setting on B1."""
+    S = um.SETTINGS
+    k1, k2 = um.setting("K1"), um.setting("K2")
+    assert S["K1"]["base"] == "B1" and S["K2"]["base"] == "B1"
+    assert k1["keys"] == {"Solver.Linear.MaxRestarts": 2, "Solver.MaxConvergenceFailures": 6, "Solver.Nonlinear.EtaValue": 1e-5}
+    assert k1["min_step_frac"] == S["C8"]["min_step_frac"] and k1["dt_frac"] == S["C6"]["dt_frac"]
+    assert k2["keys"] == {"Solver.Linear.MaxRestarts": 2, "Solver.MaxConvergenceFailures": 6}
+    assert k2["min_step_frac"] == S["C8"]["min_step_frac"] and k2["relperm_table"] == S["C12d"]["relperm_table"]

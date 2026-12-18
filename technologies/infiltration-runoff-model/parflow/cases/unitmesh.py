@@ -62,9 +62,15 @@ SETTINGS = {
                  what="candidate 12 with the sample points doubled (its eligibility check)"),
     "C12e": dict(keys={}, relperm_table=dict(NumSamplePoints=80000, MinPressureHead=-10, InterpolationMethod="Spline"),
                  what="candidate 12 at 80000 points (reviewer's condition 4: C12d against it too)"),
+    # the two combinations of §6 rule 2, named by the reviewer on 2026-12-18 as evidence on the cause
+    "K1": dict(keys={"Solver.MaxConvergenceFailures": 6, "Solver.Nonlinear.EtaValue": 1e-5}, min_step_frac=1 / 8,
+               dt_frac=0.25, what="combination C8 + C4 + C6"),
+    "K2": dict(keys={"Solver.MaxConvergenceFailures": 6}, min_step_frac=1 / 8,
+               relperm_table=dict(NumSamplePoints=40000, MinPressureHead=-10, InterpolationMethod="Spline"),
+               what="combination C8 + C12d"),
 }
 for _n, _s in SETTINGS.items():
-    if _n.startswith("C"):
+    if _n[0] in "CK":
         _s.setdefault("base", "B1")
 
 
