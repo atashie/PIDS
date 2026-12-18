@@ -118,3 +118,20 @@ the cited lines before the page was changed.
 
 Confirmed by Codex without change: the other headline numbers; "stalls elsewhere, no conclusion on the coupling";
 that the stop rule on accepted unconverged chunks holds.
+
+## 7. Arik's decisions, 2026-12-17
+
+Arik's reply to the four decisions put to him on this record, in his words: "1 Yes. 2 36 hours. 3 yes with a note that
+we may need to reassess. 4 make a new recommendation for them".
+
+1. **The unit-cell test (§5 item 4) is the next step.** Registered in `docs/plans/2026-12-17-unit-cell-test-registration.md`,
+   as a nine-unit strip: Codex refused the single closed units of the first draft, which are end units.
+2. **Run-time budget for the design tool: 36 hours per storm and site.** The fourth stop rule of §4 can now be read
+   once a cost at a quarter acre is measured. None is: the coupled sidecar was never run at that scale (12 m2 costs
+   1.5 to 2 h per event), and ATS was run on 14.4 m2 only. The one measured figure at a quarter acre is the featureless
+   ParFlow host at 0.25 m, 0.8 to 7.1 h per event on 4 ranks (`STATUS.md` §4), which is inside the budget.
+   So the budget rules out nothing measured so far; it does not show that any route with features meets it.
+3. **The restart-sidecar line is retired in its present form, and this may be reassessed.** The code stays frozen and
+   in place. The reading of its network rules (§3 item 2) carries over.
+4. **The 1.5-hour sensitivity on the frozen coupler (ring distance 0.25 m) is not run.** The reviewer's new
+   recommendation for the executing session is to build and run the unit-cell test under its registration.

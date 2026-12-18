@@ -14,7 +14,7 @@ First deliverable (Arik, 2026-12-14): **a design tool**, fast and robust enough 
 
 ## 2. The current line
 
-A 1-D feature network (`network/pids_network`) coupled through an iterated, chunked-restart sidecar to a coarse ParFlow host
+**Retired in its present form on 2026-12-17 (§5 item 2); kept frozen.** A 1-D feature network (`network/pids_network`) coupled through an iterated, chunked-restart sidecar to a coarse ParFlow host
 (`parflow/cases`). Plan: `docs/plans/2026-09-23-represented-network-plan.md` (rev. 3, with later amendments).
 Current experimental configuration: **G4** (`parflow/cases/w4b3e.py`), built on G2r and G3. No configuration is validated for production.
 
@@ -45,12 +45,17 @@ Passed outright: G0, V1a, V1b, V7. All four are standalone or featureless. **No 
 - Featureless host at a quarter acre, 0.25 m: 0.8 to 7.1 h per event on 4 ranks (G0 record §7). Coupled cost at that scale is not measured.
 - Archive volume: 67 GiB for one package (W4b-3e); 123 GiB of older run files were deleted on 2026-12-13 to free the disk.
 
-## 5. Open decisions
+## 5. Decisions and what is open
 
-1. **Decided (Arik, 2026-12-14):** the restart-sidecar line is frozen and four approaches are compared for two weeks, to 2026-12-28.
-   Registration: `docs/plans/2026-12-14-architecture-comparison-registration.md`. The stop rules of the strategic review §5 apply at the end.
-2. A run-time budget per storm and site for the design tool (Arik). Until it is set, wall times carry no pass mark.
-3. The full repository restructure (same document, §7); only non-breaking changes were made on 2026-12-14.
+1. **Decided (Arik, 2026-12-14):** the restart-sidecar line was frozen and four approaches were compared.
+   Final record: `validation/sanity/architecture_comparison__2026-12-17.md`.
+2. **Decided (Arik, 2026-12-17):** the restart-sidecar line is retired in its present form (two stop rules hold); this may
+   be reassessed. The one-system prototype was closed at C1. No move to a monolithic solver or to ATS now.
+3. **Decided (Arik, 2026-12-17):** the run-time budget for the design tool is **36 hours per storm and site**.
+   No coupled cost at a quarter acre has been measured against it.
+4. **Next step (Arik, 2026-12-17):** the unit-cell test at patent spacing, resolved in ParFlow.
+   Registration: `docs/plans/2026-12-17-unit-cell-test-registration.md`. It builds no closure and chooses no architecture.
+5. Open: the full repository restructure (strategic review §7); pushing `main`; what in `~/parflow-runs` must be kept.
 
 ## 6. Where things are
 
