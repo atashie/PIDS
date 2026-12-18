@@ -148,3 +148,11 @@ def test_a_table_setting_reaches_every_fill_of_the_strip():
     r = _Keys()
     um.apply_setting(r, um.setting("K2"), True)                      # one unit: one fill
     assert "Geom.fill0.RelPerm.NumSamplePoints" in r._store and "Geom.fill1.RelPerm.NumSamplePoints" not in r._store
+
+
+def test_k2e_is_k2_with_the_80000_point_table():
+    """K2's eligibility check (registration §2 S3 item 12; condition 4): K2 with the sample points doubled."""
+    k2, k2e = um.setting("K2"), um.setting("K2e")
+    assert um.SETTINGS["K2e"]["base"] == "B1"
+    assert k2e["keys"] == k2["keys"] and k2e["min_step_frac"] == k2["min_step_frac"]
+    assert k2e["relperm_table"] == um.SETTINGS["C12e"]["relperm_table"]

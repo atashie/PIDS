@@ -68,6 +68,9 @@ SETTINGS = {
     "K2": dict(keys={"Solver.MaxConvergenceFailures": 6}, min_step_frac=1 / 8,
                relperm_table=dict(NumSamplePoints=40000, MinPressureHead=-10, InterpolationMethod="Spline"),
                what="combination C8 + C12d"),
+    "K2e": dict(keys={"Solver.MaxConvergenceFailures": 6}, min_step_frac=1 / 8,
+                relperm_table=dict(NumSamplePoints=80000, MinPressureHead=-10, InterpolationMethod="Spline"),
+                what="K2 with the sample points doubled (its table check)"),
 }
 for _n, _s in SETTINGS.items():
     if _n[0] in "CK":
