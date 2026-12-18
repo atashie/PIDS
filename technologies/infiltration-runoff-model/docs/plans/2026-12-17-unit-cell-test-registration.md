@@ -89,7 +89,7 @@ Per unit, in litres per metre along the channel (a unit's rain in the long storm
 ## 5. What this test cannot show
 
 It covers dense repeating fields only; a lone drywell or trench is outside it. It is 2-D: nothing along the channel
-(outlets, blocks, the daylight return, conveyance). The base is closed and one antecedent state is run. Four cells
+(outlets, blocks, the daylight return, conveyance). The base is closed and one antecedent state is run. The subsurface is level (§8a item 2). Four cells
 across the fill and five down it are checked by one halving only, so these runs are not references in the sense of
 the banked ones. It builds and tests no closure; a "not ruled out" is not a validation. Any law it supports must still
 be carried inside one implicit system with the host, which the monolithic prototype did not achieve on C1.
@@ -110,6 +110,27 @@ is not a mark here; the wall times are reported so that a later estimate at fiel
 
 No tracked file is edited or committed while a run is going. Launches on mains power only. Runs go to `~/parflow-runs/unitcell/`.
 The driver and the reader are committed with the record, and the reader is rerun before the commit.
+
+## 8a. Amendments by the reviewer on the build draft (2026-12-17, before any read run)
+
+The executing session's smoke runs (disclosed in §9) showed three things. The reviewer fixed the following before any read run.
+
+1. **Tolerance 1e-8, not 1e-6.** At 1e-6 the run balance missed the 0.1 % gate in loam (0.19 % after 0.15 d, one sign,
+   growing with the step count); at 1e-8 it was 0.0005 % with the same steps and wall time. All runs use 1e-8. A run that
+   stalls through the ladder at 1e-8 is a stall for §6; it is rerun once at 1e-6, reported beside it, and read only if
+   it passes the balance gate. The gate is not changed.
+2. **The subsurface is level; the slope of 0.02 is in the surface routing only** (terrain-following grid off, the W5-i
+   convention). Reason: in a closed box only a level water table is at rest, and under sloping layers it would lie 2 cm
+   deeper under each next unit, so the units would not start alike. Cost, added to §5: the slope-driven subsurface flow
+   between units is absent. Its size is at most K x 0.02 per unit of saturated section (0.003 m/d in clay, 0.005 m/d in
+   loam), so Q1 tests repetition under passed-on surface water, not under a subsurface slope.
+3. **A third mesh level, and a rule fixed in advance.** A shortened smoke run at half cell size gave C about 16 % higher
+   and I about 13 % lower at 0.1 d than the registered mesh, so the mesh gate may fail. Added: the long storm on STRIP in
+   each soil at a quarter of the cell size (576 x 192), 2 runs, capped at 1 h each. If the gate fails between the
+   registered and the half mesh, and holds between the half and the quarter mesh, the 12 read runs are repeated at half
+   cell size and those are read against §4; the registered-mesh runs are reported beside them. If it fails at both
+   levels, §4's gate row applies as written (indications only) and no further mesh is run.
+4. **The cap** of 1 h covers all ladder rungs of one run together.
 
 ## 9. Build addendum (the executing session writes it here; the reviewer accepts it before any read run)
 
