@@ -519,7 +519,12 @@ Notes on single candidates:
   by S4 (b)'s mark. That comparison holds (worst 0.028 L/m; S_f series 0.062 L/m), so a completed run is read as the fourth
   level. Otherwise it is reported beside the series and not used in §4's rows.
 - **The unfed (8, 8) run under B1** was to run only if row 3's K2 run at (8, 8) also stalled. That run was capped at 1 h,
-  not stalled, so the condition is not met; the reviewer decides whether it runs.
+  not stalled, so the condition was not met. The reviewer then decided: the unfed B1 run at (8, 8) runs, capped at 1 h,
+  only if the fed B1 run at (8, 8) completes in under 40 min of wall time; otherwise the unfed diagonal has three levels.
+  The fed B1 run completed on rung 0 in 374 s, so the unfed B1 run at (8, 8) runs, labelled "added after the K2 stall",
+  and is read as the unfed diagonal's fourth level if it completes. The capped K2 unfed run's values at the storm's end
+  (0.6 d) are reported beside the unfed diagonal, labelled as from a capped run whose storm phase completed, and are not
+  used in §4's rows.
 - If the package's 16 h would be reached, these runs go last and are dropped first. The package had used 9,625 s when
   the registered rows ended (12:48).
 
