@@ -106,6 +106,124 @@ series recorded on one run's steps is applied on another run's steps while keepi
 first cell's surface) and why that is the same as the strip's plane flux under kinematic routing; how the reference's
 plane flow above unit 5 is taken; the smoke runs and what was looked at in them.
 
+**Written by the executing session (2026-12-18); accepted by the reviewer as drafted.**
+
+Code, committed with this section before the first read run (`parflow/cases/`):
+- `unitcascade.py`: the unit deck and the driver for Test A and Test B.
+- The reader change in `unitcell_read.py`, with 4 new tests in `test_unitcell_read.py`.
+- An optional output path in `unitcell_record.py`.
+The cascade's marks code follows with the record.
+
+### 9.1 From the reference archives, before any run: gross subsurface exchange across the planes between units
+
+Planes x = 1 … 8 m (plane m lies between units m and m + 1). In L/m over the whole event: the sum over steps and layers of
+|face flow| × dt, split into the parts toward +x and toward −x.
+
+| Reference | Plane 1 | Plane 2 | Planes 3–7 | Plane 8 | Toward +x, every plane |
+|---|---|---|---|---|---|
+| strip_loam_long | 1.917 | 0.181 | 0.081–0.088 | 0.077 | 0.000 |
+| strip_loam_short | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 |
+| strip_loam_two | 2.537 | 0.291 | 0.118–0.131 | 0.113 | 0.000 |
+| strip_clay_short | 0.007 | 0.006 | 0.006 | 0.006 | 0.000 |
+| strip_loam_long_r2 | 2.641 | 0.184 | 0.069–0.080 | 0.066 | 0.000 |
+
+- **The gross exchange equals |net| on every plane.** Every face flow across every plane, at every layer and step, runs
+  toward −x (upslope). So the net of 0.13 L/m hides no two-way exchange.
+- **Plane 1 carries 1.9 to 2.6 L/m.** This is the end effect of unit 1, which has no run-on. Its effect on units 1 and 2 is
+  of the order of the 2 % mark in the long storms (2 % of I is about 2.5 L/m in loam long).
+- **Interior planes carry 0.07 to 0.13 L/m,** under the 0.5 L/m floor.
+
+### 9.2 The reader's change (tested)
+
+- `Layout(refine, n_units)`: 9 for the strip, 1 for a unit (16 × 48 cells; 32 × 96 at half size).
+- `overland_faces(p_top, lay, inflow)`: the upslope surface face carries `inflow`. That is 0 for the strip, and the run-on
+  rate for a fed unit. It enters cell 0's surface balance, so C, I and M count it, and plane 0's surface flow is the run-on.
+- The run balance is rain + run-on − outflow − change of storage.
+- `run_on_applied`: the run-on that ParFlow actually took in, step by step. It is computed from cell 0's soil-side intake
+  (its storage change plus its subsurface outflow: ParFlow's own cell equation) minus what its surface balance supplies
+  without run-on. The transfer gate uses this series, not the injected value.
+- `read_run` reads a unit's ParFlow runs in order (§9.3) and takes the rain and run-on per step from them.
+- **Regression:** with the change, `unitcell_record.py` regenerates the repeat-unit `record.json` byte for byte (sha256
+  ba379f52…0c5e9a63, written to the scratchpad, not over the archive).
+
+### 9.3 How the run-on enters ParFlow
+
+- **Mechanism.** A fed unit is run as one ParFlow run per source step n, each started from the previous run's final
+  pressure (the pond is carried in the top pressure).
+  - Each run's top boundary is `OverlandFlowPFB`, a full-grid PFB whose top layer holds −rain on every cell and
+    −(rain + Q_n / (dx dy)) on the first cell. Q_n is the source's volume rate over step n [m³/d per m], so Q_n dt_n is the
+    volume the source passed on in that step.
+  - `StopTime` = dt_n, and `InitialStep` = `MaxStep` = dt_n.
+  - So the unit takes exactly the source's steps. Each source step's volume enters over exactly that step and at the same
+    time level, because both are backward Euler with the flux at the step's end.
+  - `BaseUnit` is 1e-9 d, because ParFlow requires `StopTime` and `DumpInterval` (−1) to be multiples of it to 1/20
+    (`input_checks.c` 47–63).
+- **Why not one run with a time-varying boundary.** ParFlow cannot follow a given step sequence: Growth stepping lands only
+  on dump times and the stop time. A rate that changes inside a unit step would not keep each source step's volume.
+- **Time resolution.** The source's own steps: the strip's steps for Test A; unit k's steps for unit k + 1 in Test B.
+- **Where it enters, and why that is the strip's plane flux.**
+  - In the strip, the surface water crossing the plane above unit k is the kinematic face flux into unit k's first cell.
+    It equals the upslope cell's q at the step's end (ParFlow's upwinding, `overlandflow_eval.c` 138–154), and it enters
+    that cell's surface balance as an inflow.
+  - In the unit, the same volume enters the same cell's surface balance as an added top flux, at the same time level.
+  - Under kinematic routing, the water passed on has no effect upslope. So closing the unit's upslope surface edge and
+    adding the run-on reproduces the inflow exactly, given the same source series.
+  - What is not reproduced is the subsurface exchange across the plane (§9.1), and the source's own state when the source
+    is a closed unit (Test B).
+- **The plane flow above unit 5 (Test A).** For every strip step n, Q_n dt_n = the strip's surface face flux at face
+  x = 4 m at the end of step n, times dt_n. This is `M_surf[:, 4]` of the repeat-unit reader. The half-size Test A uses
+  face 128 of `strip_loam_long_r2`.
+- **Unit 9's outflow and every source in Test B:** the kinematic flux through the unit's downslope edge at each step's
+  end, times dt. It equals ParFlow's `overlandsum` on the strip, where that was checked in the repeat-unit build.
+
+### 9.4 Steps and ladder of a unit
+
+- **Unit 1 of a cascade** (no run-on) is run as the strip was: one ParFlow run per phase, Growth stepping, dt_max 0.0025 d
+  (0.00125 d in the half-step cascade), and the ladder 5 substeps PFMG, then 20 substeps PFMG, then 20 substeps SMG.
+- **Fed units.** Rung 0 takes one step per source step, as in 9.3; ParFlow halves the step inside a run after a failed
+  solve. Rung 1 starts each source step at dt_n / 20 and grows by 1.3 up to dt_n. Rung 2 is rung 1 with SMG.
+- **On a stall:** a stalled rung restarts the unit from t = 0 at the next rung, in a fresh subdirectory. A unit that stalls
+  through the ladder stops its cascade (§6 rule 1).
+- **This differs from "the same ladder as the strip" for fed units:** their first rung uses the source's steps rather than
+  5 substeps. That follows from the mechanism and needs your acceptance.
+- **The largest step** of a fed unit is the source's, which is never above dt_max.
+- **Consequence for the reading rule:** Test A's unit takes the strip's own steps, so the step confound of §4's reading
+  rule is absent from A. B's fed units take unit 1's steps, which differ from the strip's.
+- **Caps:** a cascade has 1 h in total, over all units and rungs. A Test A run has 10 min.
+
+### 9.5 Gates and comparisons as computed
+
+- **Unit balance:** rain + run-on − outflow − change of storage (all cells plus pond), cumulative at every step, within
+  0.1 % of the cumulative rain + run-on.
+- **Transfer:** per source step, the cumulative `run_on_applied` of the receiving unit against the cumulative volume of the
+  source. It must be within 0.5 L/m at every source step and within 0.1 % at every reading time.
+- **Cascade balance:** rain on the nine units − unit 9's outflow − the change of storage of all nine, within 0.1 % of rain.
+- **Series:** compared at the strip's dump times, with the unit's series interpolated linearly. Test A's unit has the
+  strip's times, so no interpolation is needed there.
+- **Outflow timing:**
+  - the peak rate = the largest step-mean outflow rate;
+  - the times at 10, 50 and 90 % of the strip's final cumulative outflow, by linear interpolation of each cumulative series.
+- **Everything else** uses the repeat-unit meters, with the 2 % / 0.5 L/m rule of §4.
+
+### 9.6 Smoke runs (all in `~/parflow-runs/unitcascade/smoke/`; none read for any mark)
+
+| Run | What | Looked at |
+|---|---|---|
+| smoke1_free | a loam unit, no run-on, 0.05 + 0.05 d | the one-unit deck runs |
+| smoke2_fed | a fed unit, constant run-on | failed: the flux PFB needs its `.dist` (fixed) |
+| smoke3_fed | a fed unit, Q 0.5 m³/d per m for 20 steps of 0.0025 d | one step per source step; 25.000 L in as injected; cell 0 closure 8e-9 m³; balance 0.00007 % |
+| smoke4_A120 | Test A form, the first 120 strip steps | failed: `BaseUnit` against `DumpInterval` −1 (fixed: 1e-9) |
+| smoke4b_A120 | the same, rerun | the strip's 120 steps taken exactly; transfer gap 3e-15 L/m; cell 0 closure 5e-9 m³; 13 s |
+| smoke5_B2, smoke5b_B2 | unit 1 then unit 2, loam 0.3 + 0.05 d | failed (a name defined too late; then `BaseUnit`) |
+| smoke5c_B2 | the same, rerun | unit 2 takes unit 1's 146 steps; run-on applied against injected within 3.6e-6 L/m; balance 0.0006 % |
+| smoke6_A40_r2, smoke6b_A40_r2 | Test A form at half size, 40 steps | the first failed on `BaseUnit`; then 40 steps exactly, 5 s |
+| smoke/B_loam_long | the committed cascade path (`unitcascade.py B`), loam, storm shortened to 0.15 + 0.05 d | nine units completed in 73 s; units 2–9 took 86 steps each |
+
+- **Cost:** about 0.11 s per ParFlow restart on the registered mesh and 0.125 s at half size. A long-storm fed unit takes
+  about 40 s, and a long-storm cascade about 6 min. Both are well inside the caps.
+- **What was not looked at:** no smoke run was compared with any unit of the strip. The smoke outputs were checked only
+  for steps, transfer, closure and balance.
+
 ## 10. Independent read (Codex, 2026-12-18, read-only, on the first draft)
 
 Codex did not approve the draft. Each point was checked by the reviewer before the page was changed.

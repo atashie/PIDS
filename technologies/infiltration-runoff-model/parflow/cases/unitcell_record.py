@@ -63,7 +63,7 @@ def case_tag(cons, soil, storm, extra=""):
     return t6, "stalled at 1e-8; read at 1e-6 (§8a item 1)"
 
 
-def main():
+def main(out_path=None):
     rec = dict(runs={}, gates={}, mesh={}, cases={}, q1={}, q2={}, q3a={}, q3b={}, q4={}, storage={})
     tags = sorted(d for d in os.listdir(OUT) if exists(d) and d != "smoke")
     for t in tags:                                            # every run's facts
@@ -112,12 +112,12 @@ def main():
                 rec["q4"][f"{soil} {storm}"] = dict(strip=a, strip0=b, **mk.q4(load(a), load(b)))
     # every read case's per-unit readings at every reading time (units 1-9), for the record's tables
     rec["readings"] = {key: mk.readings(load(c["tag"])) for key, c in rec["cases"].items() if c["tag"]}
-    json.dump(rec, open(os.path.join(OUT, "record.json"), "w"), indent=1, default=lambda o: o.tolist() if hasattr(o, "tolist") else str(o))
+    json.dump(rec, open(out_path or os.path.join(OUT, "record.json"), "w"), indent=1, default=lambda o: o.tolist() if hasattr(o, "tolist") else str(o))
     return rec
 
 
 if __name__ == "__main__":
-    rec = main()
+    rec = main(sys.argv[1] if len(sys.argv) > 1 else None)
     for t, i in rec["runs"].items():
         print(f"{t:32s} {i['outcome']:9s} rung {i['rung']} steps {i['steps_last_rung']:5d} (all rungs {i['logged_steps_all_rungs']:5d}) "
               f"wall {i['wall_s']:7.1f} s tol {i['tol']} bal {i.get('balance_run_pct', float('nan')):.5f} % unit "

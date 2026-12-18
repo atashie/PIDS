@@ -102,3 +102,42 @@ def test_cumulate():
     c = ur.cumulate(v)
     assert c.shape == (3, 2)
     assert np.allclose(c[0], 0.0) and np.allclose(c[-1], [2.0, 4.0])
+
+
+# ---- the unit-cascade change (registration 2026-12-18 §3, §9): run-on counted as an inflow ------------------------------
+def test_run_on_enters_the_first_surface_face():
+    lay = ur.Layout(n_units=1)
+    assert lay.nx == 16 and lay.fill_cols(0) == [6, 7, 8, 9] and lay.plane_face(1) == 16
+    p_top = np.zeros(lay.nx)
+    F = ur.overland_faces(p_top, lay, inflow=0.3)
+    assert F[0] == pytest.approx(0.3) and F[1] == 0.0 and F[-1] == 0.0
+    E = ur.top_exchange(0.5, 0.01, F, np.zeros(lay.nx), np.zeros(lay.nx), lay)
+    assert E[0] == pytest.approx(0.5 * lay.dx * lay.dy * 0.01 + 0.3 * 0.01)    # rain on the cell + the run-on of the step
+    assert E[1] == pytest.approx(0.5 * lay.dx * lay.dy * 0.01)
+
+
+def test_plane_flows_of_one_unit_carry_the_run_on_and_the_outflow():
+    lay = ur.Layout(n_units=1)
+    vx = np.zeros((lay.nz, lay.nx + 1))
+    F = np.zeros(lay.nx + 1)
+    F[0], F[-1] = 0.3, 0.2
+    M = ur.plane_flows(vx, F, lay, dt=0.1)
+    assert M["surf"].shape == (2,) and M["surf"][0] == pytest.approx(0.03) and M["surf"][1] == pytest.approx(0.02)
+
+
+def test_the_strip_default_is_unchanged():
+    lay = ur.Layout()
+    assert lay.nx == 144 and ur.overland_faces(np.zeros(lay.nx), lay)[0] == 0.0
+
+
+def test_applied_run_on_from_the_first_cells_soil_side():
+    """The run-on ParFlow took in over a step: the first top cell's soil-side intake (storage change + outflow through its
+    subsurface faces) minus what its surface balance supplies without run-on (rain - surface out - change of pond)."""
+    lay = ur.Layout(n_units=1)
+    rain, dt, a = 0.5, 0.01, lay.dx * lay.dy
+    F = np.zeros(lay.nx + 1)
+    F[1] = 0.2                                                     # passed on from cell 0 to cell 1, m^3/d
+    pond0, pond1 = 0.0, 1e-5
+    soil_side = 4e-3                                               # storage change + subsurface outflow of cell 0 [m^3]
+    got = ur.applied_run_on(soil_side, rain, dt, F, pond0, pond1, lay)
+    assert got == pytest.approx(soil_side - (rain * a * dt - 0.2 * dt - 1e-5))

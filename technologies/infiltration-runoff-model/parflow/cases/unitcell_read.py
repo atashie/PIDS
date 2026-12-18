@@ -29,10 +29,11 @@ FULL_STORE = N_D * CH_W * CH_D * DY            # 30.08 L/m
 class Layout:
     """Cell indices of the strip at mesh refinement `refine` (1 = 144 x 48, 2 = 288 x 96). x index 0 is the upslope edge."""
 
-    def __init__(self, refine=1):
+    def __init__(self, refine=1, n_units=N_UNITS):
         self.f = refine
+        self.n_units = n_units                                     # 9 for the strip, 1 for a unit of the cascade
         self.dx, self.dz, self.dy = DX0 / refine, DZ0 / refine, DY
-        self.nx, self.nz = int(round(N_UNITS * UNIT_L / self.dx)), int(round(H / self.dz))
+        self.nx, self.nz = int(round(n_units * UNIT_L / self.dx)), int(round(H / self.dz))
         self.cpu = int(round(UNIT_L / self.dx))                    # cells per unit
         self.n_soil_a, self.n_ch = int(round(SOIL_A / self.dx)), int(round(CH_W / self.dx))
         self.n_fill_z = int(round(CH_D / self.dz))
@@ -86,12 +87,14 @@ def lin_store(psi_b, s0):
     return float(s0 + N_D * CH_W * DY * min(max(psi_b, 0.0), CH_D))
 
 
-def overland_faces(p_top, lay):
+def overland_faces(p_top, lay, inflow=0.0):
     """Overland flux [m^3/d] through the nx + 1 surface faces, + toward +x: ParFlow's kinematic q = sqrt|S|/n max(p, 0)^(5/3)
-    per unit width with east-face upwinding ke_i = max(q_i, 0) - max(-q_{i+1}, 0); the upslope edge has no inflow and the
-    outlet carries the last cell's q. The slope is uniform and negative (flow toward +x), so every q >= 0."""
+    per unit width with east-face upwinding ke_i = max(q_i, 0) - max(-q_{i+1}, 0); the outlet carries the last cell's q. The
+    slope is uniform and negative (flow toward +x), so every q >= 0. The upslope edge carries `inflow` [m^3/d]: 0 for the
+    strip; the run-on of a cascade unit (unit-cascade registration §3, §9), which enters the first cell's surface."""
     q = np.sqrt(SLOPE) / N_PF * np.maximum(np.asarray(p_top, float), 0.0) ** (5.0 / 3.0) * lay.dy
     F = np.zeros(lay.nx + 1)
+    F[0] = inflow
     F[1:] = q
     return F
 
@@ -99,6 +102,13 @@ def overland_faces(p_top, lay):
 def top_exchange(rain, dt, F, pond0, pond1, lay):
     """Volume through the soil surface of each top cell over one step [m^3], + into the soil: the surface balance."""
     return rain * lay.dx * lay.dy * dt + (F[:-1] - F[1:]) * dt - (np.asarray(pond1) - np.asarray(pond0))
+
+
+def applied_run_on(soil_side0, rain, dt, F, pond0, pond1, lay):
+    """The run-on ParFlow actually took in over one step [m^3]: cell 0's soil-side intake (its storage change plus its outflow
+    through its subsurface faces, i.e. ParFlow's own cell equation) minus what the cell's surface balance supplies without
+    run-on (rain on the cell - surface flow out to cell 1 - change of its pond). The transfer gate uses it."""
+    return float(soil_side0 - (rain * lay.dx * lay.dy * dt - F[1] * dt - (pond1 - pond0)))
 
 
 def fill_exchange(vx, vz, k, lay, dt):
@@ -117,7 +127,7 @@ def fill_exchange(vx, vz, k, lay, dt):
 
 def plane_flows(vx, F, lay, dt):
     """Flow through the planes x = 0 ... 9 over one step [m^3], + toward +x: subsurface (all layers) and surface apart."""
-    faces = [lay.plane_face(m) for m in range(N_UNITS + 1)]
+    faces = [lay.plane_face(m) for m in range(lay.n_units + 1)]
     sub = np.array([vx[:, j].sum() * lay.dy * lay.dz for j in faces]) * dt
     surf = np.array([F[j] for j in faces]) * dt
     sub[0] = sub[-1] = 0.0                                             # closed subsurface sides (ParFlow prints 0 there too)
@@ -153,17 +163,24 @@ def read_run(root):
     man = json.load(open(os.path.join(root, "manifest.json")))
     rung = man["rungs"][-1]
     wd = os.path.join(root, f"rung{rung['rung']}")
-    lay = Layout(man["refine"])
-    channels = man["construction"] == "strip"
+    lay = Layout(man["refine"], man.get("n_units", N_UNITS))
+    channels = man.get("construction", "strip") == "strip"
     tag = man["tag"]
     por = None
     t_all, dt_all, E_all, Xs, Mr, Q, stor_u, S_f, ss_f, psi_b, pond_u, sub_chk, phase_end, F_all, dpond, H_plane = ([] for _ in range(16))
+    rain_steps, applied = [], []
+    # the ParFlow runs of the rung in order: the strip's phases, or a cascade unit's segments (one per phase without run-on,
+    # one per source step with run-on; Q = the run-on rate over the segment, m^3/d per m)
+    if "segments" in rung:
+        segs = [dict(run=g["name"], phase=g["phase"], rain=g["rain"], dur=g["dur"], Q=g["Q"]) for g in rung["segments"]]
+    else:
+        segs = [dict(run=f"{tag}_{ph['name']}", phase=ph["name"], rain=ph["rain"], dur=ph["dur"], Q=0.0)
+                for ph in rung["phases"] if "dur" in ph]
     t_off, first = 0.0, True
-    for ph in rung["phases"]:
-        if "dur" not in ph:
+    for si, sg in enumerate(segs):
+        name, rain, dur, run = sg["phase"], sg["rain"], sg["dur"], sg["run"]
+        if not os.path.exists(os.path.join(wd, f"{run}.out.log")):
             break
-        name, rain, dur = ph["name"], ph["rain"], ph["dur"]
-        run = f"{tag}_{name}"
         if por is None:
             por = np.asarray(read_pfb(os.path.join(wd, f"{run}.out.porosity.pfb")))[:, 0, :]
         vol = lay.dx * lay.dy * lay.dz
@@ -186,63 +203,64 @@ def read_run(root):
             dt = times[i] - t0
             vx = np.asarray(read_pfb(os.path.join(wd, f"{run}.out.velx.{i:05d}.pfb")))[:, 0, :]
             vz = np.asarray(read_pfb(os.path.join(wd, f"{run}.out.velz.{i:05d}.pfb")))[:, 0, :]
-            F = overland_faces(P[-1], lay)
+            F = overland_faces(P[-1], lay, inflow=sg["Q"])
             E = top_exchange(rain, dt, F, pond0, pond, lay)
             # the same exchange from the subsurface side of each top cell: storage change + outflow through its x faces
             # and its bottom face (the top cell's subsurface balance); the difference is the meter's closure
             k = lay.nz - 1
             sub_out = ((vx[k, 1:] - vx[k, :-1]) * lay.dy * lay.dz - vz[k, :] * lay.dx * lay.dy) * dt
             sub_chk.append(float(np.abs(E - (cell[k] - cell0[k] + sub_out)).max()))
+            applied.append(applied_run_on(cell[k][0] - cell0[k][0] + sub_out[0], rain, dt, F, pond0[0], pond[0], lay))
             E_all.append(E)
             F_all.append(F * dt)
             dpond.append(pond - pond0)
-            Xs.append([fill_exchange(vx, vz, u, lay, dt) for u in range(N_UNITS)] if channels else None)
+            Xs.append([fill_exchange(vx, vz, u, lay, dt) for u in range(lay.n_units)] if channels else None)
             Mr.append(plane_flows(vx, F, lay, dt))
             Q.append(F[-1] * dt)
             t_all.append(t_off + times[i])
             dt_all.append(dt)
+            rain_steps.append(rain)
             _record_state(lay, channels, P, S, por, cell, pond, stor_u, S_f, ss_f, psi_b, pond_u, H_plane)
             prev = (times[i], P, cell, pond)
         t_off += dur
-        phase_end.append((name, t_off, len(t_all) - 1))
+        if si == len(segs) - 1 or segs[si + 1]["phase"] != name:
+            phase_end.append((name, t_off, len(t_all) - 1))
     return _assemble(man, lay, channels, np.array(t_all), np.array(dt_all), E_all, Xs, Mr, Q, stor_u, S_f, ss_f, psi_b,
-                     pond_u, sub_chk, phase_end, np.array(F_all), np.array(dpond), np.array(H_plane))
+                     pond_u, sub_chk, phase_end, np.array(F_all), np.array(dpond), np.array(H_plane), np.array(rain_steps),
+                     np.array(applied))
 
 
 def _record_state(lay, channels, P, S, por, cell, pond, stor_u, S_f, ss_f, psi_b, pond_u, H_plane):
     vol = lay.dx * lay.dy * lay.dz
     fl = lay.fill_layers()
-    stor_u.append([cell[:, lay.unit_cols(u)].sum() for u in range(N_UNITS)])
-    pond_u.append([pond[lay.unit_cols(u)].sum() for u in range(N_UNITS)])
+    stor_u.append([cell[:, lay.unit_cols(u)].sum() for u in range(lay.n_units)])
+    pond_u.append([pond[lay.unit_cols(u)].sum() for u in range(lay.n_units)])
     zc = lay.zc()
     hp = []
-    for m in range(N_UNITS + 1):                                    # the planes x = 0 ... 9 m: mean total head (psi + z,
+    for m in range(lay.n_units + 1):                                    # the planes x = 0 ... 9 m: mean total head (psi + z,
         j = lay.plane_face(m)                                       # datum the flat base) of the two cell columns beside the
         cols = [c for c in (j - 1, j) if 0 <= c < lay.nx]           # plane, over the channel's depth layers (Q3b, §9.5)
         hp.append(float(np.mean([P[k, c] + zc[k] for k in fl for c in cols])))
     H_plane.append(hp)
     if channels:
-        S_f.append([(por[np.ix_(fl, lay.fill_cols(u))] * S[np.ix_(fl, lay.fill_cols(u))]).sum() * vol for u in range(N_UNITS)])
-        ss_f.append([(SS * S[np.ix_(fl, lay.fill_cols(u))] * P[np.ix_(fl, lay.fill_cols(u))]).sum() * vol for u in range(N_UNITS)])
-        psi_b.append([P[fl[0], lay.base_center_cols(u)].mean() + 0.5 * lay.dz for u in range(N_UNITS)])
+        S_f.append([(por[np.ix_(fl, lay.fill_cols(u))] * S[np.ix_(fl, lay.fill_cols(u))]).sum() * vol for u in range(lay.n_units)])
+        ss_f.append([(SS * S[np.ix_(fl, lay.fill_cols(u))] * P[np.ix_(fl, lay.fill_cols(u))]).sum() * vol for u in range(lay.n_units)])
+        psi_b.append([P[fl[0], lay.base_center_cols(u)].mean() + 0.5 * lay.dz for u in range(lay.n_units)])
 
 
-def _assemble(man, lay, channels, t, dt, E_all, Xs, Mr, Q, stor_u, S_f, ss_f, psi_b, pond_u, sub_chk, phase_end, Fv, dpond, Hp):
+def _assemble(man, lay, channels, t, dt, E_all, Xs, Mr, Q, stor_u, S_f, ss_f, psi_b, pond_u, sub_chk, phase_end, Fv, dpond, Hp, rain_steps,
+              applied):
     E = np.array(E_all)                                                           # (steps, nx) [m^3 per step]
-    out = dict(tag=man["tag"], t=t, dt=dt, phase_end=phase_end, refine=lay.f, outcome=man["outcome"], H_plane=Hp)
-    rates = dict((p[0], p[1]) for p in man["phases"])
-    rate, k0 = [], 0
-    for name, _t_end, i_end in phase_end:
-        rate += [rates[name]] * (i_end - k0)
-        k0 = i_end
-    rate = np.array(rate)
+    out = dict(tag=man["tag"], t=t, dt=dt, phase_end=phase_end, refine=lay.f, outcome=man["outcome"], H_plane=Hp,
+               n_units=lay.n_units)
+    rate = np.asarray(rain_steps, float)
     out["rain_step_unit"] = rate * UNIT_L * DY * dt                               # m^3 per unit per step
-    units = range(N_UNITS)
+    units = range(lay.n_units)
     out["I"] = np.array([[E[s, lay.soil_top_cols(u)].sum() for u in units] for s in range(len(dt))])
     if channels:
         out["C"] = np.array([[E[s, lay.fill_cols(u)].sum() for u in units] for s in range(len(dt))])
         # C = rain on the channel's top + overland water in at its upslope edge - out at its downslope edge - d(pond over it)
-        out["C_direct"] = (rate * CH_W * DY * dt)[:, None] * np.ones(N_UNITS)
+        out["C_direct"] = (rate * CH_W * DY * dt)[:, None] * np.ones(lay.n_units)
         out["C_in"] = np.array([[Fv[s, lay.fill_cols(u)[0]] for u in units] for s in range(len(dt))])
         out["C_out"] = np.array([[Fv[s, lay.fill_cols(u)[-1] + 1] for u in units] for s in range(len(dt))])
         out["C_dpond"] = np.array([[dpond[s, lay.fill_cols(u)].sum() for u in units] for s in range(len(dt))])
@@ -264,13 +282,15 @@ def _assemble(man, lay, channels, t, dt, E_all, Xs, Mr, Q, stor_u, S_f, ss_f, ps
     dS = np.diff(out["stor_u"] + out["pond_u"], axis=0)
     out["unit_resid"] = out["rain_step_unit"][:, None] + Mnet_in - dS               # per step per unit [m^3]
     tot = (out["stor_u"] + out["pond_u"]).sum(axis=1)
-    out["run_resid"] = (out["rain_step_unit"] * N_UNITS - out["Q"]) - np.diff(tot)
+    out["run_on"] = out["M_surf"][:, 0]                                          # run-on per step, as injected (0 for the strip)
+    out["run_on_applied"] = applied                                               # run-on per step, as ParFlow took it in
+    out["run_resid"] = (out["rain_step_unit"] * lay.n_units + out["run_on"] - out["Q"]) - np.diff(tot)
     return out
 
 
 def summary(R):
     """The balances and the reading-time values in L/m (printed by `python unitcell_read.py <run dir>`)."""
-    rain_c = np.cumsum(R["rain_step_unit"]) * N_UNITS
+    rain_c = np.cumsum(R["rain_step_unit"]) * R["n_units"]
     run_res = np.cumsum(R["run_resid"])
     unit_res = np.cumsum(R["unit_resid"], axis=0)
     lines = [f"{R['tag']}: outcome {R['outcome']}, {len(R['dt'])} steps, max top-cell meter closure {R['sub_chk_max']:.2e} m3"]
