@@ -157,7 +157,7 @@ def read_run(root):
     channels = man["construction"] == "strip"
     tag = man["tag"]
     por = None
-    t_all, dt_all, E_all, Xs, Mr, Q, stor_u, S_f, ss_f, psi_b, pond_u, sub_chk, phase_end, F_all, dpond = ([] for _ in range(15))
+    t_all, dt_all, E_all, Xs, Mr, Q, stor_u, S_f, ss_f, psi_b, pond_u, sub_chk, phase_end, F_all, dpond, H_plane = ([] for _ in range(16))
     t_off, first = 0.0, True
     for ph in rung["phases"]:
         if "dur" not in ph:
@@ -178,7 +178,7 @@ def read_run(root):
             if prev is None:
                 if first:                                                         # the run's initial state, once
                     t_all.append(0.0)
-                    _record_state(lay, channels, P, S, por, cell, pond, stor_u, S_f, ss_f, psi_b, pond_u)
+                    _record_state(lay, channels, P, S, por, cell, pond, stor_u, S_f, ss_f, psi_b, pond_u, H_plane)
                     first = False
                 prev = (times[i], P, cell, pond)
                 continue
@@ -201,28 +201,35 @@ def read_run(root):
             Q.append(F[-1] * dt)
             t_all.append(t_off + times[i])
             dt_all.append(dt)
-            _record_state(lay, channels, P, S, por, cell, pond, stor_u, S_f, ss_f, psi_b, pond_u)
+            _record_state(lay, channels, P, S, por, cell, pond, stor_u, S_f, ss_f, psi_b, pond_u, H_plane)
             prev = (times[i], P, cell, pond)
         t_off += dur
         phase_end.append((name, t_off, len(t_all) - 1))
     return _assemble(man, lay, channels, np.array(t_all), np.array(dt_all), E_all, Xs, Mr, Q, stor_u, S_f, ss_f, psi_b,
-                     pond_u, sub_chk, phase_end, np.array(F_all), np.array(dpond))
+                     pond_u, sub_chk, phase_end, np.array(F_all), np.array(dpond), np.array(H_plane))
 
 
-def _record_state(lay, channels, P, S, por, cell, pond, stor_u, S_f, ss_f, psi_b, pond_u):
+def _record_state(lay, channels, P, S, por, cell, pond, stor_u, S_f, ss_f, psi_b, pond_u, H_plane):
     vol = lay.dx * lay.dy * lay.dz
     fl = lay.fill_layers()
     stor_u.append([cell[:, lay.unit_cols(u)].sum() for u in range(N_UNITS)])
     pond_u.append([pond[lay.unit_cols(u)].sum() for u in range(N_UNITS)])
+    zc = lay.zc()
+    hp = []
+    for m in range(N_UNITS + 1):                                    # the planes x = 0 ... 9 m: mean total head (psi + z,
+        j = lay.plane_face(m)                                       # datum the flat base) of the two cell columns beside the
+        cols = [c for c in (j - 1, j) if 0 <= c < lay.nx]           # plane, over the channel's depth layers (Q3b, §9.5)
+        hp.append(float(np.mean([P[k, c] + zc[k] for k in fl for c in cols])))
+    H_plane.append(hp)
     if channels:
         S_f.append([(por[np.ix_(fl, lay.fill_cols(u))] * S[np.ix_(fl, lay.fill_cols(u))]).sum() * vol for u in range(N_UNITS)])
         ss_f.append([(SS * S[np.ix_(fl, lay.fill_cols(u))] * P[np.ix_(fl, lay.fill_cols(u))]).sum() * vol for u in range(N_UNITS)])
         psi_b.append([P[fl[0], lay.base_center_cols(u)].mean() + 0.5 * lay.dz for u in range(N_UNITS)])
 
 
-def _assemble(man, lay, channels, t, dt, E_all, Xs, Mr, Q, stor_u, S_f, ss_f, psi_b, pond_u, sub_chk, phase_end, Fv, dpond):
+def _assemble(man, lay, channels, t, dt, E_all, Xs, Mr, Q, stor_u, S_f, ss_f, psi_b, pond_u, sub_chk, phase_end, Fv, dpond, Hp):
     E = np.array(E_all)                                                           # (steps, nx) [m^3 per step]
-    out = dict(tag=man["tag"], t=t, dt=dt, phase_end=phase_end, refine=lay.f, outcome=man["outcome"])
+    out = dict(tag=man["tag"], t=t, dt=dt, phase_end=phase_end, refine=lay.f, outcome=man["outcome"], H_plane=Hp)
     rates = dict((p[0], p[1]) for p in man["phases"])
     rate, k0 = [], 0
     for name, _t_end, i_end in phase_end:
