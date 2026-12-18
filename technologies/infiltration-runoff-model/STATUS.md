@@ -58,6 +58,9 @@ Passed outright: G0, V1a, V1b, V7. All four are standalone or featureless. **No 
    Record: `validation/sanity/unitcell_test__2026-12-18.md` (2026-12-18): the mesh gate fails at half cell size, so every
    reading is an indication only; the units repeat (Q1); of the two registered storage laws, the equilibrium-profile law fits
    within 10 % and arm A's linear law does not (Q2); 4 of the 12 read runs stalled, all in clay.
+   Unit-cascade test (Arik, 2026-12-18): `validation/sanity/unitcascade_test__2026-12-18.md`. The strip is reproduced by a
+   chain of closed units joined only by passed-on surface water, in every case run (loam long, short and two-storm, clay
+   short, loam long at half size); a predicted pass on a level 2-D subsurface, not a field result.
 5. Open: the full repository restructure (strategic review §7); pushing `main`; what in `~/parflow-runs` must be kept.
 
 ## 6. Where things are
