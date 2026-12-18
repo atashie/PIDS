@@ -61,6 +61,10 @@ Passed outright: G0, V1a, V1b, V7. All four are standalone or featureless. **No 
    Unit-cascade test (Arik, 2026-12-18): `validation/sanity/unitcascade_test__2026-12-18.md`. The strip is reproduced by a
    chain of closed units joined only by passed-on surface water, in every case run (loam long, short and two-storm, clay
    short, loam long at half size); a predicted pass on a level 2-D subsurface, not a field result.
+   Single-unit mesh and stall test (Arik, 2026-12-18): `validation/sanity/unitmesh_test__2026-12-18.md`. Clay stalls are
+   rescued only by a setting with a relative-permeability table (K2), not at the finest fed levels; with run-on the unit's
+   total intake is inside 2 % at the registered mesh and its split is not converged; unfed, and without a channel, the
+   outflow is not mesh-converged in loam.
 5. Open: the full repository restructure (strategic review §7); pushing `main`; what in `~/parflow-runs` must be kept.
 
 ## 6. Where things are
