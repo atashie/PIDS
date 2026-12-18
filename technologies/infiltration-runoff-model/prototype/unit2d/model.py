@@ -1,0 +1,277 @@
+"""The unit's discrete equations (registration 5df0baf §2.1, §2.2): cell-centred finite volumes, backward Euler, one
+residual for every unknown, and its exact Jacobian.
+
+Unknowns: the pressure head p of every cell (m), then, in the in-house mode, the surface pressure head p_s of every column,
+which acts at the top face of the column's top cell. In the ParFlow-like mode (§2.2 item 10) there is no surface unknown:
+the top cell's own pressure carries the pond, as in ParFlow's OverlandFlow boundary.
+
+Residuals are volumes per metre along the channel over the step [m^2]: a cell's is its storage change plus dt times its net
+outflow; a surface column's is its pond change plus dt times (sheet out - sheet in - rain + exchange into the ground).
+
+Face rules (both modes): the flux from a to b is T (Phi_a - Phi_b) kr_up, with Phi = p + z, T the series (harmonic)
+conductance of the two half cells, Ks (dz or dx) / (half distances / Ks), and kr from the upstream side of Phi. The exchange
+e into the ground at the top face is T_top (Phi_s - Phi_c) kr_up with Phi_s = p_s + 3 m and T_top = dx Ks_c / (dz_c / 2): the
+half-cell's gravity term is the dz_c / 2 in Phi_s - Phi_c = p_s - p_c + dz_c / 2. kr_up is kr(p_s) with the top cell's
+material when water enters the ground, else the cell's own kr.
+"""
+import numpy as np
+import scipy.sparse as sp
+
+import curves as cv
+
+H_TOP = 3.0
+
+
+class NonFiniteError(FloatingPointError):
+    """A non-finite state, residual or Jacobian entry; the message names the first unknown affected."""
+
+
+class Model:
+    def __init__(self, mesh, soil, channels=True, mode="inhouse", eps=5e-4, krmean=None, bottom_head=None, materials=None,
+                 delta=None):
+        """bottom_head and materials are verification options (V5: a water table held at the base; V6: a given map of
+        soil 0 and fill 1). Both are off in every read run."""
+        if mode not in ("inhouse", "parflow"):
+            raise ValueError(mode)
+        if krmean is None:                                           # the in-house rule, or ParFlow's
+            krmean = "arithmetic" if mode == "inhouse" else "upstream"
+        if krmean not in ("upstream", "arithmetic") or (mode == "parflow" and krmean != "upstream"):
+            raise ValueError(f"kr mean {krmean} in mode {mode}")
+        self.krmean = krmean
+        if delta is None:                                            # the C1 pond, in-house only (ParFlow-like: the kink)
+            delta = eps / 50.0 if mode == "inhouse" else 0.0
+        if mode == "parflow" and delta != 0.0:
+            raise ValueError("the ParFlow-like mode keeps ParFlow's pond, max(p, 0)")
+        self.delta = float(delta)
+        self.m, self.mode, self.channels, self.soil, self.eps = mesh, mode, channels, soil, eps
+        self.cur = [cv.Curves(cv.SOILS[soil], eps), cv.Curves(cv.FILL, eps)]
+        nx, nz = mesh.nx, mesh.nz
+        self.nc = mesh.ncell
+        self.ns = nx if mode == "inhouse" else 0
+        self.n = self.nc + self.ns
+        mat = np.zeros((nz, nx), int)
+        if channels:
+            mat[mesh.fill_mask()] = 1
+        self.mat = mat.ravel() if materials is None else np.asarray(materials, int).copy()                                   # 0 soil, 1 fill, per cell (row-major, row 0 at the base)
+        self.fill = self.mat == 1
+        Ks = np.where(self.mat == 1, cv.FILL["Ks"], cv.SOILS[soil]["Ks"])
+        self.phi = np.where(self.mat == 1, cv.FILL["theta_s"], cv.SOILS[soil]["theta_s"])
+        self.V = (mesh.dz[:, None] * mesh.dx[None, :]).ravel()
+        self.z = np.repeat(mesh.zc, nx)
+        I, J = np.meshgrid(np.arange(nx), np.arange(nz))
+        I, J = I.ravel(), J.ravel()
+        # interior faces: x then z; a -> b is +x or +z
+        ax = (J * nx + I)[I < nx - 1]
+        bx = ax + 1
+        ix, jx = I[I < nx - 1], J[I < nx - 1]
+        Tx = mesh.dz[jx] / (0.5 * mesh.dx[ix] / Ks[ax] + 0.5 * mesh.dx[ix + 1] / Ks[bx])
+        az = (J * nx + I)[J < nz - 1]
+        bz = az + nx
+        iz, jz = I[J < nz - 1], J[J < nz - 1]
+        Tz = mesh.dx[iz] / (0.5 * mesh.dz[jz] / Ks[az] + 0.5 * mesh.dz[jz + 1] / Ks[bz])
+        self.fa = np.concatenate([ax, az])
+        self.fb = np.concatenate([bx, bz])
+        self.fT = np.concatenate([Tx, Tz])
+        self.f_is_x = np.concatenate([np.ones(len(ax), bool), np.zeros(len(az), bool)])
+        self.fA = np.concatenate([mesh.dz[jx], mesh.dx[iz]])         # face areas per metre along the channel [m]
+        self.top = (nz - 1) * nx + np.arange(nx)                 # the top cell of each column
+        self.dxc = mesh.dx.copy()
+        self.T_top = mesh.dx * Ks[self.top] / (0.5 * mesh.dz[-1])
+        self.top_mat = self.mat[self.top]
+        self.bottom_head = bottom_head
+        self.bot = np.arange(nx)                                     # the bottom cell of each column
+        self.T_bot = mesh.dx * Ks[self.bot] / (0.5 * mesh.dz[0])
+        # the fill's faces with the soil (walls and base), outward = fill -> soil
+        fa_fill, fb_fill = self.fill[self.fa], self.fill[self.fb]
+        self.fx_faces = np.where(fa_fill != fb_fill)[0]
+        self.fx_sign = np.where(fa_fill[self.fx_faces], 1.0, -1.0)
+        self.fx_wall = self.f_is_x[self.fx_faces]
+
+    # ---- the curves of every cell, by material ---------------------------------------------------------------------
+    def _curves(self, p, mats):
+        S, dS, kr, dkr = (np.empty_like(p) for _ in range(4))
+        for k, c in enumerate(self.cur):
+            s = mats == k
+            if s.any():
+                S[s], dS[s] = c.S(p[s])
+                kr[s], dkr[s] = c.kr(p[s])
+        return S, dS, kr, dkr
+
+    def storage(self, p):
+        """Per cell: pore water phi S V and the specific-storage part Ss S p V [m^2]."""
+        S = self._curves(p, self.mat)[0]
+        return self.phi * S * self.V, cv.SS * S * p * self.V
+
+    def scale(self):
+        """The residual's weights: cell volume for a cell [m^2], column width for a surface unknown [m]."""
+        return np.concatenate([self.V, self.dxc]) if self.ns else self.V.copy()
+
+    # ---- the residual and its Jacobian -----------------------------------------------------------------------------
+    def residual(self, u, u_old, dt, rain, Qin, jac=True):
+        if not np.all(np.isfinite(u)):
+            raise NonFiniteError(f"state: unknown {int(np.argmax(~np.isfinite(u)))}")
+        nc, nx = self.nc, self.m.nx
+        p, p_old = u[:nc], u_old[:nc]
+        S, dS, kr, dkr = self._curves(p, self.mat)
+        S0 = self._curves(p_old, self.mat)[0]
+        R = np.zeros(self.n)
+        R[:nc] = self.V * (self.phi * (S - S0) + cv.SS * (S * p - S0 * p_old))
+        rows, cols, vals = [np.arange(nc)], [np.arange(nc)], [self.V * (self.phi * dS + cv.SS * (dS * p + S))]
+        # interior faces
+        a, b, T = self.fa, self.fb, self.fT
+        dPhi = (p[a] + self.z[a]) - (p[b] + self.z[b])
+        if self.krmean == "upstream":
+            up = dPhi >= 0.0
+            kru = np.where(up, kr[a], kr[b])
+            dka, dkb = np.where(up, dkr[a], 0.0), np.where(up, 0.0, dkr[b])
+        else:                                                        # arithmetic mean: no direction switch
+            kru = 0.5 * (kr[a] + kr[b])
+            dka, dkb = 0.5 * dkr[a], 0.5 * dkr[b]
+        F = T * kru * dPhi
+        dFa = T * (kru + dPhi * dka)
+        dFb = T * (-kru + dPhi * dkb)
+        np.add.at(R, a, dt * F)
+        np.add.at(R, b, -dt * F)
+        rows += [a, a, b, b]
+        cols += [a, b, a, b]
+        vals += [dt * dFa, dt * dFb, -dt * dFa, -dt * dFb]
+        top = self.top
+        if self.bottom_head is not None:                             # V5 only: a held head at z = 0 below each column
+            bt = self.bot
+            dPb = (p[bt] + self.z[bt]) - (self.bottom_head + 0.0)
+            krb = self.cur[0].kr(np.full(nx, float(self.bottom_head)))[0]
+            if self.krmean == "upstream":
+                upb = dPb >= 0.0
+                kb, dkb = np.where(upb, kr[bt], krb), np.where(upb, dkr[bt], 0.0)
+            else:
+                kb, dkb = 0.5 * (kr[bt] + krb), 0.5 * dkr[bt]
+            Fb = self.T_bot * kb * dPb                                   # out of the column, downward
+            R[bt] += dt * Fb
+            rows += [bt]
+            cols += [bt]
+            vals += [dt * self.T_bot * (kb + dPb * dkb)]
+        if self.mode == "inhouse":
+            s_idx = nc + np.arange(nx)
+            ps, ps_old = u[nc:], u_old[nc:]
+            krs = np.empty(nx)
+            dkrs = np.empty(nx)
+            for k, c in enumerate(self.cur):
+                sel = self.top_mat == k
+                if sel.any():
+                    krs[sel], dkrs[sel] = c.kr(ps[sel])
+            dPs = (ps + H_TOP) - (p[top] + self.z[top])                  # = ps - p_top + dz_top / 2
+            ups = dPs >= 0.0
+            kre = np.where(ups, krs, kr[top])
+            e = self.T_top * kre * dPs                                   # into the ground
+            de_s = self.T_top * (kre + dPs * np.where(ups, dkrs, 0.0))
+            de_c = self.T_top * (-kre + dPs * np.where(ups, 0.0, dkr[top]))
+            R[top] -= dt * e
+            rows += [top, top]
+            cols += [s_idx, top]
+            vals += [-dt * de_s, -dt * de_c]
+            hs, dhs = cv.pond(ps, self.delta)
+            hs0 = cv.pond(ps_old, self.delta)[0]
+            q, dq = cv.sheet(hs)
+            q_in = np.concatenate([[Qin], q[:-1]])
+            R[nc:] = self.dxc * (hs - hs0) + dt * (q - q_in) - dt * rain * self.dxc + dt * e
+            rows += [s_idx, s_idx, s_idx, s_idx[1:]]
+            cols += [s_idx, s_idx, top, s_idx[:-1]]
+            vals += [self.dxc * dhs + dt * dq * dhs, dt * de_s, dt * de_c, -dt * (dq * dhs)[:-1]]
+            self._last = dict(F=F, e=e, q=q, h=hs)
+        else:
+            hs, dhs = cv.pond(p[top])
+            hs0 = cv.pond(p_old[top])[0]
+            q, dq = cv.sheet(hs)
+            q_in = np.concatenate([[Qin], q[:-1]])
+            R[top] += self.dxc * (hs - hs0) + dt * (q - q_in) - dt * rain * self.dxc
+            rows += [top, top[1:]]
+            cols += [top, top[:-1]]
+            vals += [self.dxc * dhs + dt * dq * dhs, -dt * (dq * dhs)[:-1]]
+            # the exchange through the soil surface of each top cell, from the surface balance (the record's reader)
+            e = (rain * self.dxc + (q_in - q)) - self.dxc * (hs - hs0) / dt
+            self._last = dict(F=F, e=e, q=q, h=hs)
+        if not np.all(np.isfinite(R)):
+            raise NonFiniteError(f"residual: unknown {int(np.argmax(~np.isfinite(R)))}")
+        if not jac:
+            return R, None
+        Jv = np.concatenate(vals)
+        if not np.all(np.isfinite(Jv)):
+            bad = np.concatenate(rows)[~np.isfinite(Jv)][0]
+            raise NonFiniteError(f"Jacobian: row {int(bad)}")
+        Jm = sp.csc_matrix((Jv, (np.concatenate(rows), np.concatenate(cols))), shape=(self.n, self.n))
+        return R, Jm
+
+    def project_surface(self, u, u_old, dt, rain, Qin):
+        """In-house mode: the surface unknowns solved exactly, column by column downslope, for the given cell pressures.
+
+        Column i's surface residual dx (h - h_old) + dt (q - q_in) - dt r dx + dt e is increasing in p_s (h, q and e all
+        are), and depends on the columns upslope only through q_in. So each column has one root, found by Newton steps
+        kept inside a bracket (bisection when a step leaves it), in order from x = 0. Returns a copy of u with the surface
+        part replaced; the cells are unchanged."""
+        nc, nx = self.nc, self.m.nx
+        v = u.copy()
+        p = u[:nc]
+        hs0 = cv.pond(u_old[nc:], self.delta)[0]
+        A = cv.A_SHEET
+        delta = self.delta
+        q_in = Qin
+        for i in range(nx):
+            try:
+                v[nc + i], q_in = self._project_column(i, p, u, hs0, dt, rain, q_in, A, delta)
+            except (OverflowError, ZeroDivisionError, ValueError) as e:   # Python's scalar powers raise; name the column
+                raise NonFiniteError(f"surface projection: column {i}: {type(e).__name__} {e}") from None
+        return v
+
+    def _project_column(self, i, p, u, hs0, dt, rain, q_in, A, delta):
+        """Column i's surface unknown for the given cell pressures and inflow q_in: returns (p_s, the sheet out of it)."""
+        nc = self.nc
+        if not (np.isfinite(u[nc + i]) and np.isfinite(p[self.top[i]])):
+            raise NonFiniteError(f"surface projection: column {i}: non-finite start")
+        t = self.top[i]
+        ct = self.cur[self.top_mat[i]]
+        krc = ct.kr_scalar(float(p[t]))[0]
+        g0 = 3.0 - (float(p[t]) + float(self.z[t]))           # g = p_s + g0 = p_s - p_c + dz/2
+        T, dx = float(self.T_top[i]), float(self.dxc[i])
+
+        def f(ps):
+            h, dh = cv.pond_scalar(ps, delta)
+            q = A * h ** (5.0 / 3.0)
+            dq = (5.0 / 3.0) * A * h ** (2.0 / 3.0)
+            g = ps + g0
+            if g >= 0.0:
+                k, dk = ct.kr_scalar(ps)
+                e, de = T * k * g, T * (k + g * dk)
+            else:
+                e, de = T * krc * g, T * krc
+            return dx * (h - hs0[i]) + dt * (q - q_in) - dt * rain * dx + dt * e, dx * dh + dt * dq * dh + dt * de, q
+
+        x = float(u[nc + i])
+        lo, hi = x - 1.0, x + 1.0
+        while f(lo)[0] > 0.0:
+            lo -= 2.0 * (x - lo)
+        while f(hi)[0] < 0.0:
+            hi += 2.0 * (hi - x)
+        x = min(max(x, lo), hi)
+        for _ in range(200):
+            fx, dfx, qx = f(x)
+            if fx > 0.0:
+                hi = x
+            else:
+                lo = x
+            tol = 1e-15 * dx + 1e-15 * abs(dt * (q_in + rain * dx))
+            if abs(fx) <= tol or hi - lo <= 1e-15 * max(1.0, abs(x)):
+                break
+            xn = x - fx / dfx if dfx > 0.0 else 0.5 * (lo + hi)
+            x = xn if lo < xn < hi else 0.5 * (lo + hi)
+        return x, f(x)[2]
+
+    def pond_depth(self, u):
+        """The pond depth of every column for state u (the residual's own pond function)."""
+        if self.ns:
+            return cv.pond(u[self.nc:], self.delta)[0]
+        return cv.pond(u[self.top], 0.0)[0]
+
+    def last_fluxes(self):
+        """The face flows of the last residual evaluation [m^2/d]: F (interior faces, a -> b), e (into the ground per
+        column), q (sheet out of each column), h (pond depth per column)."""
+        return self._last
