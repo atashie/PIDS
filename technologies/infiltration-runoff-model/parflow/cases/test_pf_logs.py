@@ -180,3 +180,68 @@ def test_read_pfidb_parses_the_count_key_value_layout(tmp_path):
     p = tmp_path / "x.pfidb"
     p.write_text("2\n21\nBCPressure.PatchNames\n13\nx_lower upper\n28\nSolver.Nonlinear.ResidualTol\n5\n1e-06\n")
     assert pf_logs.read_pfidb(str(p)) == {"BCPressure.PatchNames": "x_lower upper", "Solver.Nonlinear.ResidualTol": "1e-06"}
+
+
+# ---- single-unit mesh and stall registration, S2: each solve's return path and counts --------------------------------
+_TWO_SOLVES = """
+KINSOL starting step for time 0.100000
+scsteptol used:        1e-16 
+fnormtol  used:        1e-08 
+ KINInitialStop:scaled f norm (for stopping):     0.000183
+KINSolInit nni=    0  fnorm=      0.0001990210416011332  nfe=     1 
+ scaled f norm (for stopping):     2.5e-07
+KINSol nni=    1 fnorm=      3.0e-06 nfe=     9
+ scaled f norm (for stopping):     4.1e-08
+KINSol nni=    2 fnorm=      9.0e-07 nfe=    10
+KINSol return value 4
+---KINSOL_LNSRCH_NONCONV
+
+-------------------------------------------------- 
+                    Iteration             Total
+Nonlin. Its.:               2                 2
+Lin. Its.:                 40                40
+Func. Evals.:              10                10
+PC Evals.:                  2                 2
+PC Solves:                 42                42
+Lin. Conv. Fails:           2                 2
+Beta Cond. Fails:           1                 1
+Backtracks:                 3                 3
+-------------------------------------------------- 
+
+KINSOL starting step for time 0.050000
+scsteptol used:        1e-16 
+fnormtol  used:        1e-08 
+KINSolInit nni=    0  fnorm=      2.0e-05  nfe=     1 
+KINSol nni=    1 fnorm=      5.0e-09 nfe=     2
+KINSol return value 1
+---KINSOL_SUCCESS
+
+-------------------------------------------------- 
+                    Iteration             Total
+Nonlin. Its.:               1                 3
+Lin. Its.:                  5                45
+Func. Evals.:               2                12
+PC Evals.:                  1                 3
+PC Solves:                  6                48
+Lin. Conv. Fails:           0                 2
+Beta Cond. Fails:           0                 1
+Backtracks:                 0                 3
+-------------------------------------------------- 
+"""
+
+
+def test_kinsol_solves_read_the_return_path_not_the_label(tmp_path):
+    p = tmp_path / "x.out.kinsol.log"
+    p.write_text(_TWO_SOLVES)
+    s = pf_logs.kinsol_solves(str(p))
+    assert len(s) == 2
+    a, b = s
+    assert (a["t"], a["ret"], a["nni"], a["lin_its"], a["lin_conv_fails"], a["beta_fails"], a["backtracks"]) == \
+        (0.1, 4, 2, 40, 2, 1, 3)
+    assert a["path"] == "iteration limit"                            # labelled LNSRCH_NONCONV; kinsol.c KINStop returns 4 at nni >= mxiter
+    assert a["fmax_last"] == 4.1e-08 and a["fmax_min"] == 4.1e-08 and a["fnorm_last"] == 9.0e-07
+    assert a["label"] == "KINSOL_LNSRCH_NONCONV"
+    assert b["ret"] == 1 and b["path"] == "converged" and b["fmax_last"] is None and b["lin_its"] == 5
+    assert pf_logs.RETURN_PATH[2] == "step stagnation (accepted by ParFlow)"
+    assert pf_logs.RETURN_PATH[3] == "global strategy failed"
+    assert pf_logs.RETURN_PATH[8] == "Krylov failure"

@@ -13,7 +13,6 @@ idiom), at one rung of the ladder; a run that stalls is rerun from t = 0 at the 
 import argparse
 import json
 import os
-import signal
 import subprocess
 import sys
 import time
@@ -197,25 +196,21 @@ def set_timing(r, dur, substeps, dt_max):
 
 
 def run_parflow(r, run_name, wd, timeout_s):
-    """Write the database and run ParFlow in its own process group; (ok, wall_s, timed_out)."""
+    """Write the database and run ParFlow; at the cap its whole process tree is killed (pf_proc; the group kill used
+    before 2026-12-18 left parflow running). (wall_s, timed_out); a process still alive after the kill is an error."""
+    import pf_proc
     from parflow.tools import settings
     settings.set_working_directory(wd)
     r.write()
     errs = int(r.validate(working_directory=wd, enable_print=False))
     if errs:
         raise SystemExit(f"{run_name}: {errs} validation errors")
-    t0 = time.time()
-    p = subprocess.Popen(["sh", os.path.join(os.environ["PARFLOW_DIR"], "bin", "run"), run_name, "1"], cwd=wd,
-                         stdout=open(os.path.join(wd, f"{run_name}.driver.stdout"), "w"), stderr=subprocess.STDOUT,
-                         start_new_session=True)
-    try:
-        p.wait(timeout=max(timeout_s, 1.0))
-        timed_out = False
-    except subprocess.TimeoutExpired:
-        os.killpg(p.pid, signal.SIGKILL)
-        p.wait()
-        timed_out = True
-    return time.time() - t0, timed_out
+    with open(os.path.join(wd, f"{run_name}.driver.stdout"), "w") as fo:
+        wall, timed_out, left = pf_proc.run_capped(["sh", os.path.join(os.environ["PARFLOW_DIR"], "bin", "run"), run_name, "1"],
+                                                   cwd=wd, timeout_s=max(timeout_s, 1.0), stdout=fo)
+    if left:
+        raise SystemExit(f"{run_name}: processes {left} still alive after the cap's kill")
+    return wall, timed_out
 
 
 def final_press(wd, run_name):
@@ -232,7 +227,10 @@ def _git_state():
     return dict(head=g("rev-parse", "HEAD"), unitcell_dirty=bool(dirty))
 
 
-def run_case(construction, soil, storm, refine=1, step_frac=1.0, out_root=None, cap_s=CAP_S, tag_extra=""):
+def run_case(construction, soil, storm, refine=1, step_frac=1.0, out_root=None, cap_s=CAP_S, tag_extra="", hook=None,
+             setting=None):
+    """hook(r, dur, rung, dt_max), if given, runs after the deck and its timing are set (a solver setting of the single-unit
+    mesh and stall registration, S4 (d)); `setting` names it in the manifest."""
     from parflow import Run
     channels = construction == "strip"
     g = grid(refine)
@@ -247,7 +245,7 @@ def run_case(construction, soil, storm, refine=1, step_frac=1.0, out_root=None, 
     manifest = dict(tag=tag, construction=construction, soil=soil, storm=storm, refine=refine, step_frac=step_frac,
                     grid=g, dt_max=dt_max, cap_s=cap_s, tol=TOL, ladder=LADDER, phases=STORMS[storm], rungs=[],
                     driver_sha256=__import__("hashlib").sha256(open(__file__, "rb").read()).hexdigest(),
-                    git=_git_state(),
+                    git=_git_state(), setting=setting,
                     started=time.strftime("%Y-%m-%d %H:%M:%S"))
     outcome = "stalled"
     for ri, rung in enumerate(LADDER):
@@ -265,6 +263,8 @@ def run_case(construction, soil, storm, refine=1, step_frac=1.0, out_root=None, 
             r = Run(run_name, __file__)
             configure(r, SOILS[soil], channels, g, rain, rung["precond"], ic)
             set_timing(r, dur, rung["substeps"], dt_max)
+            if hook is not None:
+                hook(r, dur, rung, dt_max)
             wall, timed_out = run_parflow(r, run_name, wd, left)
             log = os.path.join(wd, f"{run_name}.out.log")
             ks = pf_logs.kinsol_summary(pf_logs.kinsol_log_for(log))

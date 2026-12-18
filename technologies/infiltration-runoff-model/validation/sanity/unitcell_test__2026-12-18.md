@@ -269,3 +269,102 @@ minus water passed on at its downslope edge:
 | `unitcell_record.py` | 7e67712ee2786268bee24f1c9098f537c6b295312957ff0362f24cac53f27031 |
 | `test_unitcell_read.py` | 32b4b8d56c71b6f4859bbdefca56a0a98246e6ef006d7ad4ce1b69914ea8db49 |
 | `test_unitcell_marks.py` | 9a18341ce3dce445c71ac8c27ae9d970fcdcb6f2c10ee4dec0466a985d2e780e |
+
+## 9. Correction (2026-12-18, later the same day; single-unit mesh and stall registration 4d34358, part T)
+
+Sections 1 to 8 above are unchanged. Where this section differs from them, this section is right.
+
+### 9.1 The 1 h cap did not stop ParFlow in two runs
+
+- **Cause.** The driver started ParFlow as `sh` → Open MPI's `mpiexec` → `parflow`, and killed the shell's process group
+  at the cap. Open MPI 5 puts the application in a session of its own, so the group kill missed `parflow`.
+- **strip_loam_long_r4.** The driver recorded it as capped at 00:30:51, with 346 solves (52 failed) in a log that was
+  not yet flushed. Its ParFlow ran on until 01:23:41 (ParFlow's own run time 6,769 s) and completed the storm phase
+  (0.6 d): 542 solves, 446 accepted, 96 failed. Of the failed solves, 84 stopped at the iteration limit (all at 200
+  iterations; return code 4, labelled `LNSRCH_NONCONV`), 11 on a Krylov failure (code 8), 1 in the line search (code 3).
+  The recession phase was never started. So the quarter-size loam strip is slow, not stuck; §2's row and §5's sentence
+  "neither soil completed the storm inside the cap" are wrong for loam.
+- **strip_clay_long_r4, rung 2.** The driver recorded rung 2 as killed at 23:30:51 at 0 d. Its ParFlow ran on until
+  23:38:28 (1,083 s) and stopped on its own at 0.108 d, after three failed solves (codes 3 and 7). Rungs 0 and 1 are as
+  recorded.
+- **Stop rule 2 of the registration was broken** in both runs, and nobody knew at the time.
+- **No other run left a process behind.** Over all 144 run directories of this test, the unit-cascade test and their
+  smoke runs, every other run's last ParFlow file is within 1.0 s of its manifest's end. No cascade run reached a cap.
+- **The fix** (commit of registration 4d34358 §9): the driver collects ParFlow's whole process tree by parent id,
+  kills every process in it, and then also looks for any process named `parflow` on the machine (runs go one at a
+  time, and a process re-parented to pid 1 is outside the tree). It stops with an error if any is still alive. A smoke
+  run capped at 30 s (`~/parflow-runs/unitmesh/smoke/strip_loam_long_r4_capproof`) left no process, and no file in its
+  folder changed in the 60 s after the cap.
+
+### 9.2 Runs that shared the machine with an orphaned ParFlow
+
+"Runs went one at a time" (§2) is not true for these runs. Their outputs do not change: each run is deterministic and
+wrote only to its own folder. Their wall times in §2 are not clean cost readings, because a second ParFlow ran beside
+them. Each ParFlow is one process; the machine (Apple M5) has 10 cores, 4 performance and 6 efficiency. The effect is
+likely small, but it was not measured.
+
+The cost readings affected include figures quoted elsewhere. The numbers are not changed:
+- the registered loam strip's 35 s (strip_loam_long, 35.0 s): in the unit-cascade record §5 and in the unit-cascade
+  registration §7;
+- the 609 s of strip_clay_long: in this record §5 ("up to 609 s for a clay run through three stalled rungs");
+- the unit-cascade record §5's strip times for loam short (2.0 s), loam two-storm (25.8 s) and clay short (2.5 s).
+- `STATUS.md` quotes no cost figure from these runs.
+
+| Run | Start – end (2026-12-17/18) | Wall [s] | Shared with | Overlap [s] |
+|---|---|---|---|---|
+| strip_loam_long_r4 | 23:30:51 – 00:30:51 | 3,600.1 | strip_clay_long_r4 rung 2 | 457 |
+| strip_clay_long | 00:30:52 – 00:41:01 | 609.2 | strip_loam_long_r4 | 609 |
+| strip_loam_long | 00:41:01 – 00:41:36 | 35.0 | strip_loam_long_r4 | 35 |
+| strip_loam_short | 00:43:01 – 00:43:03 | 2.0 | strip_loam_long_r4 | 2 |
+| strip_loam_two | 00:43:03 – 00:43:29 | 25.8 | strip_loam_long_r4 | 26 |
+| strip0_loam_long | 00:43:30 – 00:43:46 | 16.3 | strip_loam_long_r4 | 16 |
+| strip0_loam_short | 00:43:46 – 00:43:48 | 1.6 | strip_loam_long_r4 | 2 |
+| strip0_loam_two | 00:43:48 – 00:44:07 | 18.9 | strip_loam_long_r4 | 19 |
+| strip_clay_long_tol1e-6 | 00:44:07 – 00:48:11 | 243.9 | strip_loam_long_r4 | 244 |
+| strip_clay_long_r2_tol1e-6 | 00:48:12 – 00:59:58 | 706.7 | strip_loam_long_r4 | 706 |
+| strip_clay_long_dt0.5_tol1e-6 | 00:59:59 – 01:02:44 | 165.6 | strip_loam_long_r4 | 165 |
+| strip_clay_short | 01:02:45 – 01:02:47 | 2.5 | strip_loam_long_r4 | 2 |
+| strip_clay_two | 01:02:48 – 01:07:04 | 256.8 | strip_loam_long_r4 | 256 |
+| strip_clay_two_tol1e-6 | 01:07:05 – 01:16:50 | 584.8 | strip_loam_long_r4 | 585 |
+| strip0_clay_long | 01:16:50 – 01:18:02 | 72.1 | strip_loam_long_r4 | 72 |
+| strip0_clay_long_tol1e-6 | 01:18:03 – 01:19:28 | 85.8 | strip_loam_long_r4 | 85 |
+| strip0_clay_short | 01:19:29 – 01:19:32 | 3.2 | strip_loam_long_r4 | 3 |
+| strip0_clay_two | 01:19:32 – 01:20:44 | 72.1 | strip_loam_long_r4 | 72 |
+| strip0_clay_two_tol1e-6 | 01:20:45 – 01:25:09 | 264.3 | strip_loam_long_r4 | 176 |
+
+### 9.3 The Krylov restart key
+
+The deck writes `Solver.Linear.MaxRestart = 2`. ParFlow 3.15.0 reads `Solver.Linear.MaxRestarts`
+(`kinsol_nonlin_solver.c` 792) and its default is 0. So every run of this record, and of the unit-cascade record, had
+one Krylov cycle of 20 and no restart. No number in this record changes. The solver was weaker than the deck's author
+meant. The single-unit mesh and stall test runs both forms (B0 as run, B1 with `MaxRestarts` 2).
+
+The same misspelt key is in every older deck in the repository: `parflow/cases/` `coupled_column.py`,
+`coupled_hillslope_3d.py`, `contour_box.py` (also where a restart count is passed in), `feature_probe_3d.py`,
+`feature_probe_tiltedv.py`, `feature_trench_tiltedv.py`, `overland_hillslope.py`, `tilted_v_catchment.py` and
+`w3_keys_toy.py`, and the restart-sidecar host `network/pids_network/sidecar/parflow_host.py` (its test
+`network/tests/test_w4b1j.py` checks a variant written as KrylovDimension 60 with `MaxRestart` 6, which therefore also
+had no restart). So all earlier ParFlow work in this repository ran without Krylov restarts. Those decks are not
+changed; this is a fact for Arik.
+
+### 9.4 Found data: the quarter-size loam storm (not a registered run)
+
+The storm-phase output that the orphaned strip_loam_long_r4 left was read with this record's reader. It is found data:
+it was not a registered run, it was capped by the driver's record, and it has no recession phase. It is shown beside §3's
+mesh table for the storm's end only. Units 3 to 7, L/m:
+
+| Loam, storm end (0.6 d) | Registered (144 × 48) | Half size (288 × 96) | Quarter size (576 × 192), found data |
+|---|---|---|---|
+| C | 134.46–134.66 | 141.53–141.71 | 145.61–145.78 |
+| I | 126.09–126.24 | 118.90–119.05 | 114.56–114.70 |
+| gross X out | 131.32–131.43 | 140.53–140.62 | 145.31–145.39 |
+| C + I | 260.70–260.75 | 260.58–260.62 | 260.31–260.34 |
+
+- The quarter-size run's water balance holds to 0.003 % of rain at the storm's end, and its meters close to 1e-8 m³ per
+  top cell per step, as on the other meshes.
+- From registered to half size to quarter size, the mean of units 3 to 7 moves: C +7.06 then +4.07 L/m; I −7.19 then
+  −4.34 L/m; gross X out +9.20 then +4.78 L/m; C + I −0.13 then −0.28 L/m. Each change of C, I and X is smaller than
+  the one before it, by a factor of 1.7 to 1.9.
+- This is one triple from found data, read outside any registration. It supports no claim about a limit, and it does
+  not change §1's outcome: the readings stay indications. The single-unit mesh test (registration 4d34358, part M)
+  measures the mesh relation on one unit.

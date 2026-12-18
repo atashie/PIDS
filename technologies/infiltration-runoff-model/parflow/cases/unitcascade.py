@@ -71,20 +71,16 @@ def write_top_flux(path, g, rain, Q):
 
 
 def _run(r, name, wd, timeout_s):
+    """Write the database and run ParFlow; at the cap its whole process tree is killed (pf_proc)."""
+    import pf_proc
     from parflow.tools import settings
     settings.set_working_directory(wd)
     r.write()
-    t0 = time.time()
-    p = subprocess.Popen(["sh", os.path.join(os.environ["PARFLOW_DIR"], "bin", "run"), name, "1"], cwd=wd,
-                         stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT, start_new_session=True)
-    try:
-        p.wait(timeout=max(timeout_s, 1.0))
-        return time.time() - t0, False
-    except subprocess.TimeoutExpired:
-        import signal
-        os.killpg(p.pid, signal.SIGKILL)
-        p.wait()
-        return time.time() - t0, True
+    wall, timed_out, left = pf_proc.run_capped(["sh", os.path.join(os.environ["PARFLOW_DIR"], "bin", "run"), name, "1"],
+                                               cwd=wd, timeout_s=max(timeout_s, 1.0))
+    if left:
+        raise SystemExit(f"{name}: processes {left} still alive after the cap's kill")
+    return wall, timed_out
 
 
 def _final(wd, name):

@@ -27,16 +27,34 @@ FULL_STORE = N_D * CH_W * CH_D * DY            # 30.08 L/m
 
 
 class Layout:
-    """Cell indices of the strip at mesh refinement `refine` (1 = 144 x 48, 2 = 288 x 96). x index 0 is the upslope edge."""
+    """Cell indices of the strip at mesh refinement `refine` (1 = 144 x 48, 2 = 288 x 96). x index 0 is the upslope edge.
+    A level (rx, rz) of the single-unit mesh test has cells DX0 / rx across and DZ0 / rz deep; `dz_layers` (bottom to top,
+    physical thicknesses summing to H) gives graded layers instead, and then `dz` is None and every use goes through `dzk`."""
 
-    def __init__(self, refine=1, n_units=N_UNITS):
+    def __init__(self, refine=1, n_units=N_UNITS, rx=None, rz=None, dz_layers=None):
         self.f = refine
         self.n_units = n_units                                     # 9 for the strip, 1 for a unit of the cascade
-        self.dx, self.dz, self.dy = DX0 / refine, DZ0 / refine, DY
-        self.nx, self.nz = int(round(n_units * UNIT_L / self.dx)), int(round(H / self.dz))
+        self.rx, self.rz = (refine if rx is None else rx), (refine if rz is None else rz)
+        self.dx, self.dy = DX0 / self.rx, DY
+        self.nx = int(round(n_units * UNIT_L / self.dx))
+        if dz_layers is None:
+            self.dz = DZ0 / self.rz
+            self.nz = int(round(H / self.dz))
+            self.dzk = np.full(self.nz, self.dz)
+            self.uniform = True
+            self.n_fill_z = int(round(CH_D / self.dz))
+        else:
+            self.dzk = np.asarray(dz_layers, float)
+            self.dz, self.nz, self.uniform = None, len(self.dzk), False
+            if abs(self.dzk.sum() - H) > 1e-12:
+                raise ValueError(f"the layers sum to {self.dzk.sum()} m, not {H} m")
+            depth = np.cumsum(self.dzk[::-1])                      # from the top down
+            n = int(np.argmin(np.abs(depth - CH_D))) + 1
+            if abs(depth[n - 1] - CH_D) > 1e-12:
+                raise ValueError("the channel's base does not lie on a cell face")
+            self.n_fill_z = n
         self.cpu = int(round(UNIT_L / self.dx))                    # cells per unit
         self.n_soil_a, self.n_ch = int(round(SOIL_A / self.dx)), int(round(CH_W / self.dx))
-        self.n_fill_z = int(round(CH_D / self.dz))
 
     def unit_cols(self, k):
         return list(range(k * self.cpu, (k + 1) * self.cpu))
@@ -61,7 +79,66 @@ class Layout:
         return [fc[len(fc) // 2 - 1], fc[len(fc) // 2]]
 
     def zc(self):
-        return (np.arange(self.nz) + 0.5) * self.dz
+        if self.uniform:
+            return (np.arange(self.nz) + 0.5) * self.dz
+        return np.cumsum(self.dzk) - 0.5 * self.dzk
+
+
+def layout_of(man):
+    """The Layout of a run from its manifest: the strip (refine), a cascade unit (refine, n_units 1), or a level of the
+    single-unit mesh test (rx, rz, and dz_layers for the graded deck)."""
+    return Layout(man.get("refine") or 1, man.get("n_units", N_UNITS), rx=man.get("rx"), rz=man.get("rz"),
+                  dz_layers=man.get("dz_layers"))
+
+
+def cell_volumes(lay):
+    """(nz, 1) cell volumes [m^3]: dx dy dz_k (ParFlow's vol * z_mult, nl_function_eval.c 404)."""
+    return lay.dx * lay.dy * lay.dzk[:, None]
+
+
+def layer_face_flow(vx, j, lay):
+    """Flow [m^3/d] through the x-face column j over all layers: ParFlow's velx times the face area dy dz_k
+    (velx = u / (ffx z_mult), nl_function_eval.c 846)."""
+    if lay.uniform:
+        return vx[:, j].sum() * lay.dy * lay.dz
+    return (vx[:, j] * lay.dzk).sum() * lay.dy
+
+
+def surface_bins(E, lay, width=0.0625):
+    """A per-top-cell series summed into bins of `width` m across the unit(s) (16 bins of the registered cells per unit)."""
+    per = int(round(width / lay.dx))
+    return np.asarray(E, float).reshape(-1, per).sum(axis=1)
+
+
+def region_masks(lay):
+    """Four fixed regions of one unit that every level resolves, as (nz, nx) masks: soil beside the channel above its base
+    level, upslope ('up') and downslope ('down'); the channel's cells above that level ('channel': the fill, or soil in
+    UNIT-0); and everything below it ('below')."""
+    fl = set(lay.fill_layers())
+    fc = set(lay.fill_cols(0))
+    m = {k: np.zeros((lay.nz, lay.nx), bool) for k in ("up", "channel", "down", "below")}
+    for k in range(lay.nz):
+        for c in range(lay.nx):
+            if k not in fl:
+                m["below"][k, c] = True
+            elif c in fc:
+                m["channel"][k, c] = True
+            elif c < min(fc):
+                m["up"][k, c] = True
+            else:
+                m["down"][k, c] = True
+    return m
+
+
+def base_head(P, lay, u):
+    """psi_b: the mean pressure of the two centre cells of the fill's base layer plus half that layer's thickness."""
+    fl = lay.fill_layers()
+    return P[fl[0], lay.base_center_cols(u)].mean() + 0.5 * lay.dzk[fl[0]]
+
+
+def fill_top_pressure(P, lay, u):
+    """The pressure of the fill's top layer at the same two centre columns (shown beside psi_b, registration §3)."""
+    return P[lay.nz - 1, lay.base_center_cols(u)].mean()
 
 
 # ---- arithmetic (tested) --------------------------------------------------------------------------------------------
@@ -114,7 +191,7 @@ def applied_run_on(soil_side0, rain, dt, F, pond0, pond1, lay):
 def fill_exchange(vx, vz, k, lay, dt):
     """Gross and net flow between unit k's fill and the soil over one step [m^3], outward = fill -> soil."""
     fc, fl = lay.fill_cols(k), lay.fill_layers()
-    A_x, A_z = lay.dy * lay.dz, lay.dx * lay.dy
+    A_x, A_z = lay.dy * lay.dzk[fl], lay.dx * lay.dy
     left = -vx[fl, fc[0]] * A_x                                       # outward = toward -x
     right = vx[fl, fc[-1] + 1] * A_x                                  # outward = toward +x
     base = -vz[fl[0], fc] * A_z                                       # face below the fill's lowest layer; outward = down
@@ -128,7 +205,7 @@ def fill_exchange(vx, vz, k, lay, dt):
 def plane_flows(vx, F, lay, dt):
     """Flow through the planes x = 0 ... 9 over one step [m^3], + toward +x: subsurface (all layers) and surface apart."""
     faces = [lay.plane_face(m) for m in range(lay.n_units + 1)]
-    sub = np.array([vx[:, j].sum() * lay.dy * lay.dz for j in faces]) * dt
+    sub = np.array([layer_face_flow(vx, j, lay) for j in faces]) * dt
     surf = np.array([F[j] for j in faces]) * dt
     sub[0] = sub[-1] = 0.0                                             # closed subsurface sides (ParFlow prints 0 there too)
     return dict(sub=sub, surf=surf)
@@ -163,11 +240,13 @@ def read_run(root):
     man = json.load(open(os.path.join(root, "manifest.json")))
     rung = man["rungs"][-1]
     wd = os.path.join(root, f"rung{rung['rung']}")
-    lay = Layout(man["refine"], man.get("n_units", N_UNITS))
-    channels = man.get("construction", "strip") == "strip"
+    lay = layout_of(man)
+    channels = man.get("channels", man.get("construction", "strip") == "strip")
+    ss = man.get("specific_storage", SS)                                       # the deck's 1e-6 unless a setting changes it
     tag = man["tag"]
     por = None
     t_all, dt_all, E_all, Xs, Mr, Q, stor_u, S_f, ss_f, psi_b, pond_u, sub_chk, phase_end, F_all, dpond, H_plane = ([] for _ in range(16))
+    st = dict(lay=lay, channels=channels, ss=ss, masks=region_masks(lay) if lay.n_units == 1 else None, regions=[], p_top_f=[])
     rain_steps, applied = [], []
     # the ParFlow runs of the rung in order: the strip's phases, or a cascade unit's segments (one per phase without run-on,
     # one per source step with run-on; Q = the run-on rate over the segment, m^3/d per m)
@@ -183,19 +262,19 @@ def read_run(root):
             break
         if por is None:
             por = np.asarray(read_pfb(os.path.join(wd, f"{run}.out.porosity.pfb")))[:, 0, :]
-        vol = lay.dx * lay.dy * lay.dz
+        vol = cell_volumes(lay)
         times = _dump_times(os.path.join(wd, f"{run}.out.log"))
         idx = sorted(times)
         prev = None
         for i in idx:
             P = np.asarray(read_pfb(os.path.join(wd, f"{run}.out.press.{i:05d}.pfb")))[:, 0, :]
             S = np.asarray(read_pfb(os.path.join(wd, f"{run}.out.satur.{i:05d}.pfb")))[:, 0, :]
-            cell = (por * S + SS * S * P) * vol                                  # ParFlow's storage terms per cell
+            cell = (por * S + ss * S * P) * vol                                  # ParFlow's storage terms per cell
             pond = np.maximum(P[-1], 0.0) * lay.dx * lay.dy
             if prev is None:
                 if first:                                                         # the run's initial state, once
                     t_all.append(0.0)
-                    _record_state(lay, channels, P, S, por, cell, pond, stor_u, S_f, ss_f, psi_b, pond_u, H_plane)
+                    _record_state(st, P, S, por, cell, pond, stor_u, S_f, ss_f, psi_b, pond_u, H_plane)
                     first = False
                 prev = (times[i], P, cell, pond)
                 continue
@@ -208,7 +287,7 @@ def read_run(root):
             # the same exchange from the subsurface side of each top cell: storage change + outflow through its x faces
             # and its bottom face (the top cell's subsurface balance); the difference is the meter's closure
             k = lay.nz - 1
-            sub_out = ((vx[k, 1:] - vx[k, :-1]) * lay.dy * lay.dz - vz[k, :] * lay.dx * lay.dy) * dt
+            sub_out = ((vx[k, 1:] - vx[k, :-1]) * lay.dy * lay.dzk[k] - vz[k, :] * lay.dx * lay.dy) * dt
             sub_chk.append(float(np.abs(E - (cell[k] - cell0[k] + sub_out)).max()))
             applied.append(applied_run_on(cell[k][0] - cell0[k][0] + sub_out[0], rain, dt, F, pond0[0], pond[0], lay))
             E_all.append(E)
@@ -220,19 +299,30 @@ def read_run(root):
             t_all.append(t_off + times[i])
             dt_all.append(dt)
             rain_steps.append(rain)
-            _record_state(lay, channels, P, S, por, cell, pond, stor_u, S_f, ss_f, psi_b, pond_u, H_plane)
+            _record_state(st, P, S, por, cell, pond, stor_u, S_f, ss_f, psi_b, pond_u, H_plane)
             prev = (times[i], P, cell, pond)
         t_off += dur
         if si == len(segs) - 1 or segs[si + 1]["phase"] != name:
             phase_end.append((name, t_off, len(t_all) - 1))
-    return _assemble(man, lay, channels, np.array(t_all), np.array(dt_all), E_all, Xs, Mr, Q, stor_u, S_f, ss_f, psi_b,
-                     pond_u, sub_chk, phase_end, np.array(F_all), np.array(dpond), np.array(H_plane), np.array(rain_steps),
-                     np.array(applied))
+    out = _assemble(man, lay, channels, np.array(t_all), np.array(dt_all), E_all, Xs, Mr, Q, stor_u, S_f, ss_f, psi_b,
+                    pond_u, sub_chk, phase_end, np.array(F_all), np.array(dpond), np.array(H_plane), np.array(rain_steps),
+                    np.array(applied))
+    if st["masks"] is not None:                                     # one unit: the regions and the fill's top pressure
+        out["regions"] = np.array(st["regions"])                    # (dumps, 4): up, channel, down, below [m^3]
+        out["region_names"] = list(st["masks"])
+        if channels:
+            out["p_top_f"] = np.array(st["p_top_f"])
+    return out
 
 
-def _record_state(lay, channels, P, S, por, cell, pond, stor_u, S_f, ss_f, psi_b, pond_u, H_plane):
-    vol = lay.dx * lay.dy * lay.dz
+def _record_state(st, P, S, por, cell, pond, stor_u, S_f, ss_f, psi_b, pond_u, H_plane):
+    lay, channels, ss = st["lay"], st["channels"], st["ss"]
+    vol = lay.dx * lay.dy * lay.dz if lay.uniform else cell_volumes(lay)[lay.fill_layers()]
     fl = lay.fill_layers()
+    if st["masks"] is not None:
+        st["regions"].append([float(cell[m].sum()) for m in st["masks"].values()])
+        if channels:
+            st["p_top_f"].append(float(fill_top_pressure(P, lay, 0)))
     stor_u.append([cell[:, lay.unit_cols(u)].sum() for u in range(lay.n_units)])
     pond_u.append([pond[lay.unit_cols(u)].sum() for u in range(lay.n_units)])
     zc = lay.zc()
@@ -243,9 +333,13 @@ def _record_state(lay, channels, P, S, por, cell, pond, stor_u, S_f, ss_f, psi_b
         hp.append(float(np.mean([P[k, c] + zc[k] for k in fl for c in cols])))
     H_plane.append(hp)
     if channels:
-        S_f.append([(por[np.ix_(fl, lay.fill_cols(u))] * S[np.ix_(fl, lay.fill_cols(u))]).sum() * vol for u in range(lay.n_units)])
-        ss_f.append([(SS * S[np.ix_(fl, lay.fill_cols(u))] * P[np.ix_(fl, lay.fill_cols(u))]).sum() * vol for u in range(lay.n_units)])
-        psi_b.append([P[fl[0], lay.base_center_cols(u)].mean() + 0.5 * lay.dz for u in range(lay.n_units)])
+        if lay.uniform:
+            S_f.append([(por[np.ix_(fl, lay.fill_cols(u))] * S[np.ix_(fl, lay.fill_cols(u))]).sum() * vol for u in range(lay.n_units)])
+            ss_f.append([(ss * S[np.ix_(fl, lay.fill_cols(u))] * P[np.ix_(fl, lay.fill_cols(u))]).sum() * vol for u in range(lay.n_units)])
+        else:                                                       # graded layers: each cell's own volume
+            S_f.append([(por[np.ix_(fl, lay.fill_cols(u))] * S[np.ix_(fl, lay.fill_cols(u))] * vol).sum() for u in range(lay.n_units)])
+            ss_f.append([(ss * S[np.ix_(fl, lay.fill_cols(u))] * P[np.ix_(fl, lay.fill_cols(u))] * vol).sum() for u in range(lay.n_units)])
+        psi_b.append([base_head(P, lay, u) for u in range(lay.n_units)])
 
 
 def _assemble(man, lay, channels, t, dt, E_all, Xs, Mr, Q, stor_u, S_f, ss_f, psi_b, pond_u, sub_chk, phase_end, Fv, dpond, Hp, rain_steps,
@@ -285,6 +379,8 @@ def _assemble(man, lay, channels, t, dt, E_all, Xs, Mr, Q, stor_u, S_f, ss_f, ps
     out["run_on"] = out["M_surf"][:, 0]                                          # run-on per step, as injected (0 for the strip)
     out["run_on_applied"] = applied                                               # run-on per step, as ParFlow took it in
     out["run_resid"] = (out["rain_step_unit"] * lay.n_units + out["run_on"] - out["Q"]) - np.diff(tot)
+    out["E_bins"] = np.array([surface_bins(E[s], lay) for s in range(len(dt))]) if len(dt) else np.zeros((0, lay.nx))
+    out["E_cell0"] = E[:, 0] if len(dt) else np.zeros(0)
     return out
 
 

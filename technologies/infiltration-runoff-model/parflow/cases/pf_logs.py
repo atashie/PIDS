@@ -250,3 +250,52 @@ def config_string(env):
             v = os.path.basename(os.path.normpath(v))
         items.append(f"{k}={v}")
     return " ".join(items)
+
+
+# The path by which bundled KINSOL (pfsimulator/kinsol, SUNDIALS off) returns each code, read from the executed code, not
+# from the label it prints (single-unit mesh and stall registration §1 fact 3, §9). KINStop (kinsol.c 1507-1580): 1 when
+# the max norm of the scaled residual is <= fnormtol; 3 when the global strategy (line search) failed with the
+# preconditioner current; 2 when the scaled step is <= scsteptol with the preconditioner current; 4 when nni >= mxiter;
+# 5 after five consecutive steps of the maximum length. KINSol also returns 2 before its loop when the initial guess
+# already meets 0.01 fnormtol (kinsol.c 731; no return line is printed then). The main loop (kinsol.c 787-852): 7 after
+# more than 10 beta-condition failures; 9 when the preconditioner setup fails and 8 when the linear solve fails
+# (KINLinSolDrv, kinsol.c 1425-1462; kinspgmr.c 405-415: SPGMR neither converged nor reduced the residual, or a recoverable
+# preconditioner-solve failure with the preconditioner current); 10 for an unrecoverable preconditioner-solve failure.
+# A linear solve that only reduced the residual is accepted, and counted in `Lin. Conv. Fails`. 6 is labelled but never
+# returned by this build. ParFlow accepts 1 and 2 (kinsol_nonlin_solver.c 442).
+RETURN_PATH = {1: "converged", 2: "step stagnation (accepted by ParFlow)", 3: "global strategy failed", 4: "iteration limit",
+               5: "five maximum steps", 7: "beta-condition failures", 8: "Krylov failure", 9: "preconditioner setup failed",
+               10: "preconditioner solve failed"}
+
+
+def kinsol_solves(kinsol_log_path):
+    """One record per `KINSOL starting step` block that returned: the step time, the return code and its path (RETURN_PATH),
+    the printed label, the Newton and linear iterations, the linear convergence failures, beta-condition failures and
+    backtracks of that solve, the last L2 norm `fnorm`, and the max norm KINSOL tests (`scaled f norm (for stopping)`,
+    printed at NormalVerbosity only): its last and smallest value in the solve, None if not printed."""
+    if not os.path.exists(kinsol_log_path):
+        return []
+    text = open(kinsol_log_path, errors="ignore").read()
+    out = []
+    for blk in re.split(r"KINSOL starting step for time", text)[1:]:
+        m = re.search(r"KINSol return value\s+(-?\d+)", blk)
+        its = re.search(r"Nonlin\. Its\.:\s+(\d+)", blk)
+        if m:
+            ret, path = int(m.group(1)), RETURN_PATH.get(int(m.group(1)), "other")
+        elif its and int(its.group(1)) == 0:                      # the pre-loop return (kinsol.c 731)
+            ret, path = KINSOL_INITIAL_GUESS_OK, "initial guess (accepted by ParFlow)"
+        else:
+            continue
+        lab = re.search(r"---(KINSOL_\w+)", blk)
+        fm = [float(v) for v in re.findall(r"(?<!KINInitialStop:)scaled f norm \(for stopping\):\s+([0-9.eE+-]+)", blk)]
+        fl = re.findall(r"KINSol nni=\s*\d+\s+fnorm=\s*([0-9.eE+-]+)", blk)
+
+        def stat(name):
+            s = re.search(name + r":\s+(\d+)\s+\d+", blk)
+            return int(s.group(1)) if s else None
+        out.append(dict(t=float(blk.split(None, 1)[0]), ret=ret, path=path,
+                        label=lab.group(1) if lab else None, nni=stat(r"Nonlin\. Its\."), lin_its=stat(r"Lin\. Its\."),
+                        lin_conv_fails=stat(r"Lin\. Conv\. Fails"), beta_fails=stat(r"Beta Cond\. Fails"),
+                        backtracks=stat("Backtracks"), fnorm_last=float(fl[-1]) if fl else None,
+                        fmax_last=fm[-1] if fm else None, fmax_min=min(fm) if fm else None))
+    return out

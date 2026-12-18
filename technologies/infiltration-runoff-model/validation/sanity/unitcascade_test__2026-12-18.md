@@ -196,6 +196,8 @@ the registered mesh. It is not the cost of solving a unit. Both are given here.
 - A unit solved alone, as unit 1 is (one ParFlow run per phase), costs 1.5 s on the registered mesh and 5.6 s at half
   size. The strip costs 35 and 568 s for nine units.
 - These are measured points only. This test does not show a cheaper way to compute a field (§8).
+- **Correction (2026-12-18):** the strip times in this table (35.0, 2.0, 25.8 and 2.5 s) were measured while an
+  orphaned ParFlow ran beside them (`validation/sanity/unitcell_test__2026-12-18.md` §9.2). The numbers are not changed.
 
 ## 6. Half step and half size
 
