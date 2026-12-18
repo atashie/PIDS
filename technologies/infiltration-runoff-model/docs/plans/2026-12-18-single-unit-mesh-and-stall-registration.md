@@ -509,6 +509,20 @@ Notes on single candidates:
     the spatial statements carry that.
   - **row 9** (clay, UNIT fed and unfed at (1, 1), (2, 2), (4, 4)) runs with K2.
 
+### 9.14 The reviewer's addition after the K2 stall at (8, 8) (2026-12-18; named before it runs, §6 rule 2)
+
+- **A limit of the accepted setting.** K2 is accepted on the S4 cases. In part M it stalls at the storm's start (0.0007 d,
+  all three rungs, line-search failures) on loam long UNIT fed at (8, 8), where B1's smoke run completed the first
+  0.05 d without a failed solve. Row 9's clay long UNIT fed at (4, 4) stalls under K2 at the storm's start in the same way.
+- **Added run:** loam long UNIT fed at (8, 8) under B1, capped at 1 h, labelled "added after the K2 stall", after the
+  registered rows. It is read as the fourth level of the diagonal only if row 2b's B1-against-K2 comparison holds at (4, 4)
+  by S4 (b)'s mark. That comparison holds (worst 0.028 L/m; S_f series 0.062 L/m), so a completed run is read as the fourth
+  level. Otherwise it is reported beside the series and not used in §4's rows.
+- **The unfed (8, 8) run under B1** was to run only if row 3's K2 run at (8, 8) also stalled. That run was capped at 1 h,
+  not stalled, so the condition is not met; the reviewer decides whether it runs.
+- If the package's 16 h would be reached, these runs go last and are dropped first. The package had used 9,625 s when
+  the registered rows ended (12:48).
+
 ## 10. Independent read (Codex, 2026-12-18, read-only, on the first draft)
 
 Codex did not approve the draft. The reviewer checked the three facts of §1 in the source and the run files, and
