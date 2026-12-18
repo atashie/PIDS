@@ -338,7 +338,8 @@ if __name__ == "__main__":
     else:
         if a.phases:
             raise SystemExit("--phases is for smoke runs only")
-        root, ledger = OUT, os.path.join(OUT, "ledger.jsonl")
+        # part M's runs have a folder of their own: some share a configuration (and so a name) with an S4 (b) run
+        root, ledger = (OUT if a.part == "S" else os.path.join(OUT, "M")), os.path.join(OUT, "ledger.jsonl")
         left = budget_left(ledger, a.part)
         if left <= 0:
             raise SystemExit(f"part {a.part}: no run time left under §6 rule 3")
