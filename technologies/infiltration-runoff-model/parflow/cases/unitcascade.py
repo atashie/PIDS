@@ -26,6 +26,20 @@ import pf_logs  # noqa: E402
 import unitcell as uc  # noqa: E402
 
 CAP_CASCADE, CAP_A = 3600.0, 600.0
+BASE_UNIT = 1e-9                                                 # ParFlow's TimingInfo.BaseUnit for a fed unit's runs
+
+
+def snap_source(source):
+    """The source steps with their edges snapped to the BASE_UNIT grid and each rate rescaled so that the step's volume
+    Q dt is kept exactly. ParFlow rejects a StopTime that is not a multiple of BaseUnit to 1/20 (input_checks.c 47-63);
+    a source that recovered on rung 1 has steps of dt/20 x 1.3^k, which are not (tooling failure of 2026-12-18)."""
+    edges = np.cumsum([0.0] + [s["dt"] for s in source])
+    snapped = np.round(edges / BASE_UNIT) * BASE_UNIT
+    out = []
+    for n, s in enumerate(source):
+        dt = float(snapped[n + 1] - snapped[n])
+        out.append(dict(s, dt=dt, Q=float(s["Q"] * s["dt"] / dt), dt_source=s["dt"]))
+    return out
 
 
 def grid(refine=1):
@@ -102,14 +116,14 @@ def run_fed(wd, tag, soil, source, g, rung, deadline):
     """A unit with run-on: one ParFlow run per source step (phase, rain, dt, Q). Returns (ok, capped, segs)."""
     from parflow import Run
     ic, segs = None, []
-    for n, s in enumerate(source):
+    for n, s in enumerate(snap_source(source)):
         name = f"{tag}_s{n:04d}"
         top = f"{name}_top.pfb"
         write_top_flux(os.path.join(wd, top), g, s["rain"], s["Q"])
         r = Run(name, __file__)
         configure_unit(r, soil, g, s["rain"], rung["precond"], ic, runon_file=top)
         dt0 = s["dt"] / rung["substeps_fed"]
-        r.TimingInfo.BaseUnit = 1e-9                             # ParFlow checks StopTime and DumpInterval (-1) against it
+        r.TimingInfo.BaseUnit = BASE_UNIT                        # ParFlow checks StopTime and DumpInterval (-1) against it
         r.TimingInfo.StartCount = 0
         r.TimingInfo.StartTime = 0.0
         r.TimingInfo.StopTime = s["dt"]
@@ -213,11 +227,11 @@ def run_A(root, soil, storm, refine=1):
     return run_unit(root, tag, soil, storm, refine=refine, source=strip_plane_series(R, 4), cap_s=CAP_A)
 
 
-def run_B(root, soil, storm, refine=1, step_frac=1.0):
+def run_B(root, soil, storm, refine=1, step_frac=1.0, suffix=""):
     """Test B: nine units in order, unit 1 with no run-on, each next one fed by the outflow of the one before; 1 h in total.
     A unit that stalls through the ladder, or reaches the cap, stops the cascade (§6 rule 1)."""
     import unitcell_read as ur
-    base = f"B_{soil}_{storm}" + ("_r2" if refine == 2 else "") + (f"_dt{step_frac:g}" if step_frac != 1.0 else "")
+    base = f"B_{soil}_{storm}" + ("_r2" if refine == 2 else "") + (f"_dt{step_frac:g}" if step_frac != 1.0 else "") + suffix
     d = os.path.join(root, base)
     if os.path.exists(d):
         raise SystemExit(f"{d} exists: every run directory is fresh")
@@ -259,7 +273,7 @@ if __name__ == "__main__":
     if a.phases:
         durs = [float(v) for v in a.phases.split(",")]
         uc.STORMS[a.storm] = [(n, r_, d) for (n, r_, _), d in zip(uc.STORMS[a.storm], durs)]
-    if a.what not in ("A", "B"):                                 # smoke and test modes write only under .../smoke
+    if a.what not in ("A", "B"):                                 # (for A and B, --tag is a name suffix, e.g. _rerun1)                                 # smoke and test modes write only under .../smoke
         if not a.tag:
             raise SystemExit("smoke modes need --tag")
         if not a.out.rstrip("/").endswith("smoke"):
@@ -269,7 +283,7 @@ if __name__ == "__main__":
     if a.what == "A":
         run_A(a.out, a.soil, a.storm, a.refine)
     elif a.what == "B":
-        run_B(a.out, a.soil, a.storm, a.refine, a.step_frac)
+        run_B(a.out, a.soil, a.storm, a.refine, a.step_frac, suffix=a.tag)
     elif a.what == "free":
         run_unit(a.out, a.tag, a.soil, a.storm, refine=a.refine)
     elif a.what == "smoke_A":                                    # the strip's plane flow above unit 5, first n steps
