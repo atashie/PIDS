@@ -491,6 +491,24 @@ Notes on single candidates:
 4. Conditions 1 to 4 (the cap's name check, the correction's cores and quoted figures, the older decks' restart key,
    C12e) are applied above.
 
+### 9.13 Part S's outcome and the reviewer's amendment to part M (2026-12-18, before M's first read run)
+
+- **Candidates alone:** only candidate 8 passed S4 (a); it passed (b) and failed (c) (it stalls at tolerance 1e-9).
+- **Combinations** (§6 rule 2, named by the reviewer as evidence on the cause): K1 = C8 + C4 + C6 and K2 = C8 + C12d
+  (code 74b3e39). K1 passed (a) and (b) and failed (c) at 1e-9. K2 passed (a) to (d): the nine-unit clay long strip
+  completed on rung 0, balance 0.00005 % of rain. Before (d), a fix put the table on all nine fills of the strip
+  (3e6fa29); no earlier run used a table on the strip.
+- **K2's table check** (chosen by the reviewer; code 0751a9d): K2e = K2 with the 80,000-point table, run on all nine runs K2
+  made in S4 (a) to (c). Each agrees with K2 by S4 (b)'s mark (worst 0.076 L/m; S_f series 0.057 L/m). **K2 is accepted.**
+- Part S used 3,820 s of its 3 h. The part S report goes into the record as written, with these additions.
+- **Part M runs with K2 on every level.** The reviewer's amendment, fixed before M's first read run and applying because
+  K2 is accepted:
+  - **row 2b**, after row 2: the loam diagonal fed under B1 at (1, 1), (2, 2) and (4, 4), compared with K2's by S4 (b)'s
+    mark. S4 (b) showed the table changes nothing on loam at the two coarse levels only; this checks it where M's claims
+    are made. If the (4, 4) comparison is outside the mark, the record says that M's fine levels depend on the table, and
+    the spatial statements carry that.
+  - **row 9** (clay, UNIT fed and unfed at (1, 1), (2, 2), (4, 4)) runs with K2.
+
 ## 10. Independent read (Codex, 2026-12-18, read-only, on the first draft)
 
 Codex did not approve the draft. The reviewer checked the three facts of §1 in the source and the run files, and
