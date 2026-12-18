@@ -194,11 +194,11 @@ def configure(r, soil, g, channels, rain, precond, ic, top_file=None):
     r.Solver.Nonlinear.PrintFlag = "NormalVerbosity"             # output only: the max norm KINSOL tests, per iteration
 
 
-def apply_setting(r, s, channels):
+def apply_setting(r, s, channels, n_fills=1):
     for k, v in s["keys"].items():
         _set(r, k, v)
     if s.get("relperm_table"):
-        for reg in ["domain"] + (["fill0"] if channels else []):
+        for reg in ["domain"] + ([f"fill{i}" for i in range(n_fills)] if channels else []):
             for k, v in s["relperm_table"].items():
                 _set(r, f"Geom.{reg}.RelPerm.{k}", v)
     if s.get("bc"):
@@ -302,7 +302,7 @@ def strip_hook(name):
     s = setting(name)
 
     def hook(r, dur, rung, dt_max):
-        apply_setting(r, s, True)
+        apply_setting(r, s, True, n_fills=uc.N_UNITS)               # the strip has nine fills
         timing(r, dur, rung["substeps"], dt_max * s.get("dt_frac", 1.0), s)
         r.Solver.Nonlinear.PrintFlag = "NormalVerbosity"
     return hook

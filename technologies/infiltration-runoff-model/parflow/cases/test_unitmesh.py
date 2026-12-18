@@ -123,3 +123,28 @@ def test_the_two_combinations_named_by_the_reviewer():
     assert k1["min_step_frac"] == S["C8"]["min_step_frac"] and k1["dt_frac"] == S["C6"]["dt_frac"]
     assert k2["keys"] == {"Solver.Linear.MaxRestarts": 2, "Solver.MaxConvergenceFailures": 6}
     assert k2["min_step_frac"] == S["C8"]["min_step_frac"] and k2["relperm_table"] == S["C12d"]["relperm_table"]
+
+
+class _Keys:
+    """A stand-in for a pftools Run: records every dotted key set on it."""
+
+    def __init__(self, store=None, path=""):
+        object.__setattr__(self, "_store", {} if store is None else store)
+        object.__setattr__(self, "_path", path)
+
+    def __getattr__(self, name):
+        return _Keys(self._store, f"{self._path}.{name}" if self._path else name)
+
+    def __setattr__(self, name, value):
+        self._store[f"{self._path}.{name}" if self._path else name] = value
+
+
+def test_a_table_setting_reaches_every_fill_of_the_strip():
+    """S4 (d) runs the setting on the nine-unit strip: the relative-permeability table must be set on all nine fills."""
+    r = _Keys()
+    um.apply_setting(r, um.setting("K2"), True, n_fills=9)
+    for k in ["domain"] + [f"fill{i}" for i in range(9)]:
+        assert r._store[f"Geom.{k}.RelPerm.NumSamplePoints"] == 40000
+    r = _Keys()
+    um.apply_setting(r, um.setting("K2"), True)                      # one unit: one fill
+    assert "Geom.fill0.RelPerm.NumSamplePoints" in r._store and "Geom.fill1.RelPerm.NumSamplePoints" not in r._store
