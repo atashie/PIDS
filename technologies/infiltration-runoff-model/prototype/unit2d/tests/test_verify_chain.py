@@ -56,3 +56,13 @@ def test_identity_compares_the_failed_iterate_where_both_have_one(tmp_path):
     assert not vc.identity(a, b)["identical"]
     os.remove(os.path.join(b, "failed_iterate.npz"))
     assert not vc.identity(a, b)["identical"]
+
+
+def test_t1_h0_includes_the_transfer(tmp_path):
+    """Codex's read of the record draft: T1's H0 must check the transfer against the run's own source.npz."""
+    import unitrun
+    ph = [("storm", 0.5, 0.01), ("rec", 0.0, 0.005)]
+    d = str(tmp_path / "T1")
+    unitrun.run(d, "loam", "unit", ph, "F0", "inhouse", 5e-4, Settings(), source=sr.Source.phase_feed(ph, 0.25), kind="test")
+    h = vc.h0_with_own_source(d)
+    assert h["ok"] and "transfer" in h and h["transfer"]["missing_ends"] == 0 and h["transfer"]["n_ends"] == 2

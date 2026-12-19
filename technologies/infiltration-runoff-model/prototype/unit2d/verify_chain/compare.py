@@ -101,6 +101,12 @@ def h0_unit(run_dir, source=None):
     return out
 
 
+def h0_with_own_source(run_dir):
+    """H0 for a unit fed by a series: its balances and the transfer against the source it was given (its source.npz)."""
+    z = np.load(os.path.join(run_dir, "source.npz"))
+    return h0_unit(run_dir, (z["edges"], z["rates"] * np.diff(np.concatenate([[0.0], z["edges"]]))))
+
+
 def h0_strip(strip_dir):
     s = json.load(open(os.path.join(strip_dir, "summary.json")))
     w = s["worst_imbalance_L"]
@@ -129,7 +135,8 @@ def main(what, root, out):
     elif what == "t1":
         for soil, name in (("loam", "N1_loam_unit_long_fed_F1"), ("clay", "N5_clay_unit_long_fed_F1")):
             new = os.path.join(root, f"T1_{soil}_F1")
-            res[soil] = dict(identity=identity(new, os.path.join(TRIAL, name)), h0=h0_unit(new))
+            # H0 with the transfer against the run's own source (Codex's read of the record draft, 2026-12-19)
+            res[soil] = dict(identity=identity(new, os.path.join(TRIAL, name)), h0=h0_with_own_source(new))
         ok = all(v["identity"]["identical"] and v["h0"]["ok"] for v in res.values())
     elif what == "t2":
         ok = True
