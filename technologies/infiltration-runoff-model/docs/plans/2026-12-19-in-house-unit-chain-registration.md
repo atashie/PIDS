@@ -192,10 +192,185 @@ tests before code; two runs at once at most, the cost runs alone; nothing is pus
 
 ## 9. Build addendum
 
-(The executing session writes it here; the reviewer accepts it before any smoke run that bears on a gate.) It documents:
-how the series run-on reaches the unchanged model (the expected route: a new time loop that calls the unchanged `solver.newton` and `step_growth`, because `solver.integrate` takes a run-on that is constant per phase and `case.run` derives it from the rain); the nine-fill mesh, its masks and meters, with the plane flows; the
-regression's field list; T2's replay (how the archive's step ends and outflows are read); the reader of the ParFlow
-archives used for T2 and T3; the smoke runs and what was seen in them.
+**Written by the executing session (pids-03), 2026-12-19. Accepted by the reviewer (pids-5d), 2026-12-19, before any
+verification or read run, with the four interpretations in §9.12 and the reviewer's additions (§9.1, §9.4, §9.5, §9.10). It
+documents how §2–§7 are implemented and selects nothing from results.**
+
+Code (new files only, in `prototype/unit2d/`): `series_runon.py`, `unitrun.py`, `strip9.py`, `chain9.py`, `chain_read.py`,
+`chain_gates.py`, `capped_any.py`, `chain_runs.py`, `verify_chain/compare.py`, `verify_chain/t2_replay.py`, and their tests.
+`curves.py`, `model.py`, `solver.py`, `meters.py` and `readrule.py` are byte-identical to 765a855 (`git diff 765a855 -- …` is
+empty); no other existing file is edited either. It reads, and does not change, `case.py` (the manifest, the atomic save, the
+mesh specs, the start, the storms), `mesh.py`, `parflow/cases/pf_proc.py` (the cap's kill), `unitmesh_marks.py` (t95) and
+`unitcell_read.py`, `unitcascade.py` (the archives).
+
+### 9.1 The series run-on (§2.3; `series_runon.py`)
+
+- **Route:** the expected one. `integrate_series` is `solver.integrate`'s loop, line for line, calling the unchanged
+  `solver.newton` and `solver.step_growth`, with one change: the next boundary is the nearer of the phase end and the next
+  source step end. `solver.integrate` is not used for a fed unit, because its run-on is constant per phase and each phase
+  restarts the step.
+- **The source** (`Source`): the source unit's accepted step ends and, for each step, a rate. A source unit's rate over its
+  step is its outflow rate at the step's end (the sheet `q` of its last column, the backward-Euler flux), so rate × step = the
+  step's outflow volume as `meters.py` counts it (`Q`). The rate is constant over that source step.
+- **Receiver steps:** they may subdivide a source step and never cross a source step end, a rain boundary or a reading time
+  (every reading time and rain boundary is a phase end). A step shortened to land on a source step end is a landing step: as
+  in `solver.integrate`, the proposal is not changed by it, so the proposed step is carried across source step ends; the step
+  restarts at `dt_start` only at the phases' own boundaries. A failed attempt halves the step from the same start, as before.
+- **A property of the registered transfer** (the reviewer's addition): with a source, most receiver steps can be landing
+  steps, and a landing step neither grows nor shrinks the proposal. So the step control's iteration-count shrink acts less
+  often than in the trial; a failed attempt still halves. The record reports, per unit, the share of landing steps.
+- **The trial's feed** (`Source.phase_feed`): one source step per phase, rate 0.25 m³/d per m during rain, 0 otherwise, its
+  ends accumulated as the loop accumulates the phase ends. Then the loop makes the same calls in the same order as
+  `solver.integrate`: same steps and states bit for bit (`test_the_phase_constant_feed_of_the_trial_is_solver_integrate`).
+- **Tests, written before the code** (`tests/test_series_runon.py`): unequal source intervals; a short pulse (2e-6 d at
+  5 m³/d per m); gaps of zero flow; subdivision after rejected steps (three attempts made to fail); run-on that continues after
+  the rain stops; the phase-constant feed of the trial; and the carry (the step after two landings equals the proposal made
+  before them). Each checks that every source step end is a receiver step end and that each source volume enters over exactly
+  its interval (to 1e-12 relative).
+
+### 9.2 One unit (`unitrun.py`)
+
+`case.run`'s body with `integrate_series` in place of `solver.integrate`; the same files, written as they occur. Added:
+`source.npz` (the series the unit was given, at the start) and two series columns, `q_out` (the outflow rate at each step's
+end) and `qin` (the run-on rate of the step). `outflow_source(run)` gives a unit's outflow as the next unit's `Source`.
+Tests: with the trial's feed it repeats `case.run` in every state, step and reading; its outflow series is a source volume
+for volume; every source step end is one of its step ends, and its applied run-on agrees there.
+
+### 9.3 STRIP-9 (`strip9.py`)
+
+- **Mesh:** `StripMesh` tiles a unit's mesh nine times in x (the planes x = 1, …, 8 m are mesh lines; each fill is the unit's
+  fill shifted by k m). `mesh.Mesh` refuses a domain that is not 1 m, so `StripMesh` is a new class offering what `model.Model`
+  uses (`dx`, `dz`, `zc`, `nx`, `nz`, `ncell`, `fill_mask`); `Model` builds the material map, the faces (the planes included,
+  with the ordinary coupling), the closed sides and base and the surface (closed at x = 0, kinematic outlet at x = 9 m) as for
+  one unit. Tested explicitly on F0, F1 and PF(1, 1): cell counts, the planes, each unit's columns, each fill's columns and its
+  walls at k + 0.375 and k + 0.625 m, one fill per unit, ψ_b's columns at k + 0.5 m, 9 × the unit's fill cells and fill faces,
+  one x face per layer on each plane.
+- **Meters** (`StripMeters`), from the residual's own flows at each accepted step's end: per unit, C, I, the four exchange
+  parts, net X, F = C + gross X in, C + I, the surface water passed on (the sheet out of the unit's last column), S_f with its
+  Ss part, ψ_b, t95 (the trial's rule); per plane x = 0, …, 9 m, the surface flow and the subsurface flow each way. Balances
+  (largest absolute cumulative residual over the step ends): the whole domain; every fill (C − net X − its pore and Ss storage
+  change); every unit as a region (rain on it plus the surface and subsurface flows through both planes, minus its storage and
+  pond change), with the unit's rain plus gross inflow through its planes kept as H0's denominator.
+- **Tests:** the meters close (domain, fills, units); what a unit passes on is the next plane's surface flow; F = C + Xin; and a
+  **one-unit strip is the trial's unit**: `StripMesh(F0, 1)` and `StripMeters` give `meters.py`'s C, I, X parts, outflow, S_f
+  max, ψ_b max and t95 for the same run (to 1e-9 L/m). The ParFlow-like strip closes too.
+
+### 9.4 CHAIN-9 (`chain9.py`)
+
+- Units 1 to 9 in order (`unitrun.run`), unit 1 with no run-on, unit k + 1 fed by `outflow_source(unit k)`; computed whole from
+  unit 1 at every mesh and step setting; one deadline for the whole chain (55 min); a unit that does not complete stops the
+  chain (`chain.json`: each unit's outcome, wall time, steps, failed attempts).
+- **H0** (`h0_chain`): each unit's and fill's balance (`meters.py`'s largest cumulative residual) within 0.1 % of the unit's
+  rain plus run-on; the **transfer**: the source's cumulative outflow against the receiver's applied run-on (`meters.py`'s
+  reconstruction from the first cell's storage and fluxes, independent of the prescribed term) at every source step end,
+  within 0.01 L/m. The receiver lands exactly on each source step end inside the loop, but `meters.py` records a step's end
+  as t0 + dt, which can differ from the landed time by a unit of rounding; the ends are matched within 1e-12 d, and an
+  unmatched end fails. The **chain balance**: rain on the nine units minus unit 9's outflow minus the change of every unit's
+  stored water (its four regions' storage and its pond), within 0.1 % of the rain, on the union of the units' step ends. Each
+  unit's stored water and the cumulative volumes are linear between its own step ends; rain, run-on and outflow are constant
+  over a step, so this form is exact. For every unit with a source, `h0_chain` lists the count of source step ends, the count
+  matched and the largest transfer gap (the reviewer's addition), so that H0's transfer reading can be checked from the files.
+  Tests: a three-unit chain passes H0; the balance is not circular (dropping unit 2's
+  outflow from a two-unit long-storm chain breaks it); the whole-chain cap.
+
+### 9.5 The regression's field list (§2.2)
+
+`verify_chain/compare.py identity`: against each archived run, every saved state array (`state_*.npz`, `last_accepted.npz`,
+and `failed_iterate.npz` where either run has one: compared where both have it, a difference where only one has it; the
+reviewer's addition, with its test), every step with every `steps.csv` column, every `series.npz` array, and every
+`summary.json` value. Not compared, because they are not solution fields (accepted by the reviewer): `wall_s`, `cost`,
+`ended`, `kind`, `checkpoints` (and `source`, which `unitrun` adds). Extra fields of
+the new run are allowed (`unitrun`'s `q_out`, `qin`). The same check serves T1. Each regression and T1 run is also read by
+H0 (the unit and fill balances within 0.1 % of rain plus run-on).
+
+### 9.6 T2's replay (`verify_chain/t2_replay.py`)
+
+- Unit k (k ≥ 2) receives the series stored in the archive's manifest for `B_loam_long_u{k}` (the upstream unit's ParFlow steps,
+  as `unitcascade.unit_outflow_series` read them: each step's length and rate). Its ends are the running sums of those lengths.
+  ParFlow ran these steps snapped to its 1e-9 d time unit with each volume kept (`unitcascade.snap_source`); the replay uses
+  the recorded steps.
+- **Phase ends:** a recorded end within 1e-12 d of a phase end (for example 0.5999999999999982 against 0.6) is set to that phase
+  end, and the two steps that share it are rescaled to keep their volumes (`align_to_phase_ends`; one or two ends per unit).
+  An end between 1e-12 and 1e-6 d from a phase end is refused; a step that spans a phase end is kept, and the receiver splits it.
+- Unit 1 has no run-on. Each unit runs in the ParFlow-like mode on PF(1, 1); the nine run in one process under one 55 min cap.
+- H0 for the replayed units: the unit and fill balances against the unit's rain plus the archived inflow, and the transfer
+  against the archived source (§4). The chain balance does not apply (§4 H0).
+
+### 9.7 The archives' reader and H1 (`chain_read.py`)
+
+- `archive_units` (from `unitcell_read.read_run`'s arrays, read and not changed): per unit, at every phase end, the sums of the
+  per-step volumes: C, I, Xin = X_wall_in + X_base_in, F = C + Xin, C + I, Xout = X_wall_out + X_base_out, net X, and the water
+  passed on (a strip's unit u: `M_surf` at plane u + 1; a cascade unit: its `Q`); over the event S_f max and ψ_b max from the
+  state arrays (start included), and t95 by `unitmesh_marks.first_time` on S_f (L/m) with the start, as the trial's reader
+  did. The end: the outflow at every phase end, the peak as the largest per-step volume over its step, and t10, t50, t90 as the
+  first crossings of 10, 50, 90 % of the comparator's final outflow, linear between step ends of the cumulative volume.
+- The in-house side is read in the same form: `unit_quantities` (a unit's `summary.json`), `strip_quantities`, `unit_end`,
+  `strip_end`.
+- **H1** (`compare_h1`): every reference field must be present on the in-house side; volumes within max(0.5 % of the reference,
+  0.1 L/m), heads 0.001 m, times 0.001 d; "not reached" on both sides agrees, on one side fails. **Interpretation for your
+  acceptance:** H1 names no criterion for the outlet's peak rate; the reader applies the volume criterion to it (0.5 % or
+  0.1 L/d per m).
+
+### 9.8 The gates (`chain_gates.py`)
+
+As §4: the marks (volumes 2 % or 0.5 L/m, heads 0.005 m, times 0.005 d, the peak 5 % of the comparator's); H2 on every gated
+reading of the nine units and the end, with the tail screen per observable and reading (e_i over the units; units 3–5 and 7–9;
+a missing or one-sided value gives e = ∞, which fails); the end's readings not read when the comparator's final outflow is
+under 0.5 L/m; H3 with the F2 chain as comparator ("both under a quarter of the mark" read strictly); H4 within a quarter of
+the mark (read as ≤); H5 (complete; no step under 1e-7 d after a failed attempt; a capped run is not complete); H6 (the median
+process wall time of the cost runs: 10 min long, 20 min two-storm); each soil's outcome by the first row that applies, and the
+overall rule. Tests on synthetic readings for each (`tests/test_chain_gates.py`).
+
+### 9.9 The run driver (`chain_runs.py`, `capped_any.py`)
+
+- Steps in §2.5's order, one per call: `verify` (the regression on N1, N5, N6 at F1 by `case.py`; V1–V7 by
+  `verify/verify_all.sh`; T1 loam and clay; T2; T3), `5` (S3, C3), `6` (S1, C1), `7` (S2, C2, S4, C4), `8` (C5–C8), `9` (C9, C10 at
+  `--dt-max 0.00125`), `10` (cost). After `verify` and after `5` the builder reports to the reviewer before calling the next.
+- Caps (`capped_any.py`, the trial's kill with the exit code recorded): 55 min for a strip, a whole chain and the T2 replay
+  (nine units); **30 min for a single unit (the regression, T1) and for V1–V7** (the registration names caps for strips and
+  chains only; the trial's 30 min is taken for the rest — for your acceptance).
+- Budget (§7): the sum of process wall times (`*.cap.json`), verification included; before a launch the caps of the running
+  runs and of the run about to launch are reserved; 90 min are withheld until step 8; a run that does not fit is not launched
+  and is logged "not run (budget)". Two runs at once; each cost run alone (no other unit2d run or parflow process).
+- At each launch: mains power, and a clean tree for the read and verification runs (each run also records its manifest and
+  refuses a dirty tree when kind is read).
+
+### 9.10 Smoke runs (`~/parflow-runs/unit2d_chain/smoke/`; none bears on a gate)
+
+None sets a chain beside a strip and no reading was compared with a mark; only completion, steps and wall time were looked at.
+
+**A deviation** (the reviewer's addition; the record repeats it beside H5 and H6): two smoke runs were whole read cases, loam long
+at F1, the strip and the chain, run before the reviewer's acceptance. Their completion and wall times (121 s and 91 s) bear on
+H5 and H6 and were seen by both the builder and the reviewer before the read runs. No further smoke run of a whole read case
+is made; the clay pair stays unseen beyond its first 0.1 d.
+
+| Run | What | Outcome | Steps / failed attempts | Wall [s] |
+|---|---|---|---|---|
+| `t2_two_units` | T2's code path: replay units 1 and 2 (PF(1, 1), loam long) | both completed; one source end aligned to a phase end | 383 / 0; 404 / 2 | 3.6 |
+| `strip_PF_0.1d` | T3's code path: the ParFlow-like strip, the first 0.1 d of rain | completed | 51 / 0 | 2.6 |
+| `strip_loam_long_F1` | a whole strip at F1, for its cost | completed | 533 / 7 (smallest step after a failure 1.9e-5 d) | 121.2 |
+| `chain_loam_long_F1` | a whole chain at F1, for its cost | completed, nine units | 421–546 per unit / 0–4 per unit | 91.4 (9.6–10.5 per unit) |
+| `strip_clay_0.1d_F1` | clay strip at F1, the first 0.1 d of rain only, for its cost rate | completed | 145 / 1 | 41.5 |
+| `chain_clay_0.1d_F1` | clay chain at F1, the first 0.1 d of rain only, for its cost rate | completed, nine units | 106–174 per unit / 0 | 42.3 |
+
+Neither the loam strip and chain nor the clay pair were read against each other; their readings were not opened. They run
+the same case (loam long) only because cost was the question; nothing of theirs is reused by a read run (every read run is
+a fresh run on the committed code).
+
+### 9.11 Files and tests
+
+- New tests: `test_series_runon.py` (7), `test_unitrun.py` (3), `test_strip9.py` (6), `test_chain9.py` (3), `test_chain_read.py`
+  (4), `test_verify_chain.py` (2), `test_capped_any.py` (2), `test_chain_runs.py` (9), `test_chain_gates.py` (16). All tests:
+  226 passed in 49.59s.
+
+### 9.12 Interpretations accepted by the reviewer (2026-12-19, before any result)
+
+1. Transfer ends are matched within 1e-12 d; an unmatched end fails (§9.4).
+2. T2's source ends within 1e-12 d of a phase end are set to it, and the two adjacent steps rescaled to keep their volumes;
+   an end 1e-12 to 1e-6 d off is refused (§9.6).
+3. H1's peak rate is read by the volume criterion's form: within 0.5 % of the reference or 0.1 L/d per m (§9.7).
+4. Caps: 55 min for T2's replay (nine units in one process); 30 min for the single-unit runs (the regression, T1) and for
+   V1–V7 (§9.9).
 
 ## 10. Codex's read of the first draft (REFUSE) and what changed
 
