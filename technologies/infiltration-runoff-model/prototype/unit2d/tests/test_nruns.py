@@ -135,3 +135,42 @@ def test_two_levels_run_each_case_once_registered_first():
     assert len(rn) == len(set(rn)) and rn[:12] == [n for n, _c, _a in n_runs.regularisation_jobs("F1")]
     cc = n_runs.cost_cases(["F2", "F1"])
     assert [c[4] for _r, c in cc] == ["F2"] * 8 + ["F1"] * 8
+
+
+def test_N10_gives_N5_at_F3_55_min():
+    """The reviewer's go ruling (caps), 2026-12-18: N5 at F3 at eps/2 and eps/4 have 55 min; every other N10 run 30 min."""
+    for W in ("F2", ["F2", "F1"]):
+        for n, cap, _a in n_runs.regularisation_jobs(W):
+            assert cap == (3300.0 if n.startswith("N5") and "_F3_" in n else 1800.0)
+    assert sum(1 for n, cap, _a in n_runs.regularisation_jobs("F2") if cap == 3300.0) == 2
+
+
+def test_a_run_in_the_ledger_is_reused_never_rerun(tmp_path, monkeypatch):
+    """The reviewer's go ruling (order), 2026-12-18: a run already in the ledger is skipped whatever its outcome and listed
+    as reused (reused.jsonl); it is never launched again."""
+    import json
+    monkeypatch.setattr(n_runs, "ROOT", str(tmp_path))
+    monkeypatch.setattr(n_runs, "LEDGER", str(tmp_path / "ledger.jsonl"))
+    monkeypatch.setattr(n_runs, "REUSED", str(tmp_path / "reused.jsonl"))
+    monkeypatch.setattr(n_runs, "on_ac", lambda: True)
+    monkeypatch.setattr(n_runs, "clean", lambda: True)
+    launched = []
+
+    class _P:
+        def poll(self):
+            return 0
+
+    def fake_launch(name, cap, a):
+        launched.append(name)
+        os.makedirs(os.path.join(str(tmp_path), name))
+        return _P(), os.path.join(str(tmp_path), name), 0.0
+    monkeypatch.setattr(n_runs, "launch", fake_launch)
+    with open(tmp_path / "ledger.jsonl", "w") as f:
+        f.write(json.dumps(dict(name="a", wall_s=10.0, outcome="completed")) + "\n")
+        f.write(json.dumps(dict(name="b", wall_s=1800.0, outcome="capped")) + "\n")
+    n_runs.run_list([("a", 1800.0, []), ("b", 1800.0, []), ("c", 1800.0, [])], parallel=1)
+    assert launched == ["c"]
+    reused = [json.loads(l)["name"] for l in open(tmp_path / "reused.jsonl")]
+    assert reused == ["a", "b"]
+    names = [json.loads(l)["name"] for l in open(tmp_path / "ledger.jsonl")]
+    assert names == ["a", "b", "c"]                                  # the ledger keeps one entry per run

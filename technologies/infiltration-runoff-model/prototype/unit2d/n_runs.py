@@ -3,7 +3,9 @@
 `--kind read` (case.py refuses a dirty tree), at most two at once (§9.15, accepted by the reviewer for N1-N10), on mains
 power and a clean tree, into ~/parflow-runs/unit2d/N/, with a ledger of wall times (ledger.jsonl).
 
-Caps: 30 min; 55 min for N5's floor runs at F3 (ruling 4) and for N8 at F3 (ruling 6).
+Caps: 30 min; 55 min for N5's floor runs at F3 (ruling 4), for N8 at F3 (ruling 6), and for N5 at F3 at eps/2 and eps/4
+(the reviewer's go ruling on caps, 2026-12-18). A run already in the ledger is never launched again, whatever its outcome:
+it is listed as reused in reused.jsonl (the reviewer's go ruling on order), so that separate calls can share runs.
 Budget (§7, the reviewer's reading): run time is the sum of the runs' process wall times. Before a launch, the full caps of
 the running jobs are reserved; the new job's cap is the smaller of its own and what is left, and with under 60 s left it
 does not start. N1-N8 stop at 5.5 h, all read runs at 8 h.
@@ -25,6 +27,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.expanduser("~/parflow-runs/unit2d/N")
 LEDGER = os.path.join(ROOT, "ledger.jsonl")
+REUSED = os.path.join(ROOT, "reused.jsonl")
 PY = sys.executable
 CAP, CAP_LONG = 1800.0, 3300.0
 AT_ONCE = 2
@@ -50,16 +53,17 @@ def args(soil, cons, storm, fed, mesh):
     return a + (["--fed"] if fed else []) + ["--kind", "read"]
 
 
-def cap_for(row, mesh, floor=False):
-    """Ruling 4: N5's floor runs at F3 have 55 min; ruling 6: N8 at F3 has 55 min; every other run 30 min."""
-    if mesh == "F3" and ((row == "N5" and floor) or row == "N8"):
+def cap_for(row, mesh, floor=False, reg=False):
+    """Ruling 4: N5's floor runs at F3 have 55 min; ruling 6: N8 at F3 has 55 min; the go ruling on caps: N5's N10 runs at F3
+    have 55 min; every other run 30 min."""
+    if mesh == "F3" and ((row == "N5" and (floor or reg)) or row == "N8"):
         return CAP_LONG
     return CAP
 
 
-def job(row, c, extra="", more=(), floor=False):
+def job(row, c, extra="", more=(), floor=False, reg=False):
     a = args(*c)
-    return (tag(row, *c, extra), cap_for(row, c[4], floor), a[:-2] + list(more) + a[-2:])
+    return (tag(row, *c, extra), cap_for(row, c[4], floor, reg), a[:-2] + list(more) + a[-2:])
 
 
 def first_jobs():
@@ -102,7 +106,7 @@ def regularisation_jobs(W):
         cases = [(r, CASES[r] + (w,)) for r in ("N1", "N2", "N5", "N6")]
         if nxt:
             cases += [(r, CASES[r] + (nxt,)) for r in ("N1", "N5")]
-        jobs += [job(r, c, f"_eps{e}", ["--eps", e]) for r, c in cases for e in ("2.5e-4", "1.25e-4")]
+        jobs += [job(r, c, f"_eps{e}", ["--eps", e], reg=True) for r, c in cases for e in ("2.5e-4", "1.25e-4")]
     return _unique(jobs)
 
 
@@ -128,6 +132,11 @@ def on_ac():
 
 def ledger():
     return [json.loads(l) for l in open(LEDGER)] if os.path.exists(LEDGER) else []
+
+
+def ledger_names():
+    """{name: outcome} of every run in the ledger, whatever its outcome."""
+    return {r["name"]: r.get("outcome") for r in ledger()}
 
 
 def used():
@@ -181,6 +190,12 @@ def run_list(jobs, parallel=AT_ONCE, budget=READ_BUDGET, alone=False):
     os.makedirs(ROOT, exist_ok=True)
     live = []
     for name, cap, a in jobs:
+        done = ledger_names()
+        if name in done:
+            with open(REUSED, "a") as f:
+                f.write(json.dumps(dict(name=name, outcome=done[name], at=time.strftime("%Y-%m-%d %H:%M:%S"))) + "\n")
+            print(f"{time.strftime('%H:%M:%S')} reused {name} ({done[name]}): already in the ledger, not run again", flush=True)
+            continue
         while len(live) >= parallel:
             live = _reap(live)
             time.sleep(2)
