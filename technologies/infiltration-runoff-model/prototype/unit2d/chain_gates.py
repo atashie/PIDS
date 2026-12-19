@@ -6,8 +6,9 @@ required crossing fails, and a capped run fails H5 (Codex's read of the record d
 Marks: volumes 2 % of the comparator's value or 0.5 L/m, the larger; heads 0.005 m; times 0.005 d; the peak rate 5 % of the
 comparator's. The gated readings: per unit, F, C + I, the water passed on and gross X out at every reading time, and S_f max,
 psi_b max and t95; at the end, the outflow at every reading time, its peak and t10, t50, t90, which are not read when the
-comparator's final outflow is under 0.5 L/m. t95 and the crossing times: "not reached" (None) is a value: two of them differ by
-zero; reached against not reached fails. A missing reading fails.
+comparator's final outflow is under 0.5 L/m. t95: "not reached" (None) is a value: two of them differ by zero; reached against
+not reached fails. The crossing times t10, t50, t90: an unreached required crossing fails, on one side or both. A missing
+reading fails.
 """
 import math
 
