@@ -71,7 +71,12 @@ Passed outright: G0, V1a, V1b, V7. All four are standalone or featureless. **No 
    pass G2 against ParFlow there, and a long storm runs in under 30 s at F1 (two-storm clay 73 s); the path check G1b fails
    by the rule on three totals whose series stay within 0.2 L/m. Every clay run completed. Which reading matters is Arik's
    decision.
-5. Open: the full repository restructure (strategic review §7); pushing `main`; what in `~/parflow-runs` must be kept.
+5. **Decided (Arik, 2026-12-19):** the design tool may rest on the unit's totals (the fill's total intake F, C + I, Q, gross
+   X out, the drain time, the heads); the split of the intake between the channel's top and the soil beside it is not
+   required. The in-house solver (`prototype/unit2d`) at F1 is the candidate for the unit, with the limits of
+   `validation/sanity/unit2d_trial__2026-12-18.md` §1 and §11 (not a clean pass: G4 at the finer level, G1b on three
+   totals). No next step is named yet.
+6. Open: the full repository restructure (strategic review §7); pushing `main`; what in `~/parflow-runs` must be kept.
 
 ## 6. Where things are
 
