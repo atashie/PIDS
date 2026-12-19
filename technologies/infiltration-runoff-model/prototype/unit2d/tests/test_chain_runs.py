@@ -47,3 +47,13 @@ def test_cost_runs():
     (18000 - 3300 + 1, [], 3300.0, "9", False)])
 def test_budget(used, running, cap, step, want):
     assert cr.fits(used, running, cap, step) is want
+
+
+def test_a_run_held_by_the_reviewer_can_be_skipped():
+    """The reviewer's ruling of 2026-12-19 (§6 rule 3 holds S4 for Arik): step 7 runs S2, C2 and C4, in the registered order,
+    and leaves S4 out; a name that is not in the step is refused."""
+    assert [j["name"] for j in cr.selected("7", ["S4_strip_clay_two_F1"])] == ["S2_strip_loam_two_F1", "C2_chain_loam_two_F1",
+                                                                              "C4_chain_clay_two_F1"]
+    assert [j["name"] for j in cr.selected("7", [])] == names("7")
+    with pytest.raises(SystemExit):
+        cr.selected("7", ["S9_not_a_run"])

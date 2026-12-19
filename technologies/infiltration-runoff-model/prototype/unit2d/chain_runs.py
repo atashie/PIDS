@@ -5,14 +5,15 @@ cap, into ~/parflow-runs/unit2d_chain/, with a ledger of process wall times (led
 Steps, in the registered order: verify (the regression on N1, N5, N6 at F1; V1-V7; T1; T2; T3), 5 (clay long: S3, C3),
 6 (loam long: S1, C1), 7 (two-storm: S2, C2, S4, C4), 8 (C5-C8: chains at F0 and F2, long), 9 (C9, C10: half the largest
 step), 10 (cost: C1-C4, each alone, three times, once if the first takes over 20 min). The driver runs one step per call;
-the reviewer is told after verify and after step 5 (§6 rule 5), before the next step is called.
+the reviewer is told after verify and after step 5 (§6 rule 5), before the next step is called. A run the reviewer holds
+(§6 rule 3: a run expected over 1 h goes to Arik first) is left out with --skip NAME; the others keep their order.
 
 Caps: 55 min for a strip, a whole chain and the T2 replay; 30 min for a single unit and for V1-V7 (§6 rule 3).
 Budget (§7): 5 h of summed process wall time; before a launch, the caps of the running runs and of the run about to launch are
 reserved; 90 min are withheld for steps 8 and 9 until step 8 starts; a run that does not fit is not launched (its soil is
 Incomplete). Two runs at once; the cost runs alone (no other unit2d run, no parflow process on the machine). Mains power and a
 clean tree are checked at each launch; the read and verification runs run as kind read or verify.
-Usage: chain_runs.py STEP"""
+Usage: chain_runs.py STEP [--skip NAME ...]"""
 import json
 import os
 import subprocess
@@ -84,6 +85,15 @@ def jobs(step):
         return [_chain(f"{c}_chain_{s}_{st}_F1_cost1", s, st, alone=True)
                 for c, s, st in (("C1", "loam", "long"), ("C2", "loam", "two"), ("C3", "clay", "long"), ("C4", "clay", "two"))]
     raise SystemExit(__doc__)
+
+
+def selected(step, skip=()):
+    """The step's runs without the ones held (each held name must be one of the step's runs)."""
+    js = jobs(step)
+    unknown = set(skip) - {j["name"] for j in js}
+    if unknown:
+        raise SystemExit(f"not runs of step {step}: {sorted(unknown)}")
+    return [j for j in js if j["name"] not in set(skip)]
 
 
 def fits(used, running_caps, cap, step):
@@ -162,10 +172,12 @@ def _reap(live):
     return keep
 
 
-def run_step(step):
+def run_step(step, skip=()):
     os.makedirs(ROOT, exist_ok=True)
     live = []
-    for job in jobs(step):
+    for name in skip:
+        print(f"{time.strftime('%H:%M:%S')} held by the reviewer, not launched: {name}", flush=True)
+    for job in selected(step, skip):
         alone = job.get("alone", False)
         while len(live) >= (1 if alone else AT_ONCE) or (alone and live):
             live = _reap(live)
@@ -209,6 +221,7 @@ def run_step(step):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
+    args = sys.argv[1:]
+    if not args or (len(args) > 1 and args[1] != "--skip"):
         raise SystemExit(__doc__)
-    run_step(sys.argv[1])
+    run_step(args[0], args[2:])
