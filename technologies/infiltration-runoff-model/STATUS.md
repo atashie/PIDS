@@ -65,6 +65,12 @@ Passed outright: G0, V1a, V1b, V7. All four are standalone or featureless. **No 
    rescued only by a setting with a relative-permeability table (K2), not at the finest fed levels; with run-on the unit's
    total intake is inside 2 % at the registered mesh and its split is not converged; unfed, and without a channel, the
    outflow is not mesh-converged in loam.
+   In-house unit solver trial (Arik, 2026-12-18): `validation/sanity/unit2d_trial__2026-12-18.md`. Registered outcome Fail:
+   G1 names no working mesh in either soil (the channel/soil split does not settle; it leaves its mark only in loam unfed);
+   at F2 clay also fails G4 (one quantity, by 0.02 L/m) and G5. The totals (C + I, Q, the fill's intake F) settle by F1,
+   pass G2 against ParFlow there, and a long storm runs in under 30 s at F1 (two-storm clay 73 s); the path check G1b fails
+   by the rule on three totals whose series stay within 0.2 L/m. Every clay run completed. Which reading matters is Arik's
+   decision.
 5. Open: the full repository restructure (strategic review §7); pushing `main`; what in `~/parflow-runs` must be kept.
 
 ## 6. Where things are
