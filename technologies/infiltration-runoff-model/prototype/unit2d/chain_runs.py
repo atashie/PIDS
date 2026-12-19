@@ -13,6 +13,8 @@ Budget (§7): 5 h of summed process wall time; before a launch, the caps of the 
 reserved; 90 min are withheld for steps 8 and 9 until step 8 starts; a run that does not fit is not launched (its soil is
 Incomplete). Two runs at once; the cost runs alone (no other unit2d run, no parflow process on the machine). Mains power and a
 clean tree are checked at each launch; the read and verification runs run as kind read or verify.
+Arik's raise of 2026-12-19 ("Raise the budget"): the budget is 7 h; step S4 runs S4 alone with a 2 h cap; step C11 runs the
+one diagnosis round (the loam long chain at F3) alone with 55 min.
 Usage: chain_runs.py STEP [--skip NAME ...]"""
 import json
 import os
@@ -24,7 +26,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.expanduser("~/parflow-runs/unit2d_chain")
 LEDGER = os.path.join(ROOT, "ledger.jsonl")
 PY = sys.executable
-BUDGET_S, WITHHELD_S = 5 * 3600.0, 90 * 60.0
+BUDGET_S, WITHHELD_S = 7 * 3600.0, 90 * 60.0     # 5 h registered (§7); 7 h by Arik's "Raise the budget", 2026-12-19
 CAP_LONG, CAP_UNIT = 3300.0, 1800.0
 AT_ONCE = 2
 STORMS = {"long": "long", "two": "two"}
@@ -43,6 +45,9 @@ def _chain(name, soil, storm, mesh="F1", dt_max=None, kind="read", alone=False):
     if dt_max is not None:
         cmd += ["--dt-max", str(dt_max)]
     return dict(name=name, cap=CAP_LONG, kind=kind, out=out, cmd=cmd, alone=alone)
+
+
+CAP_S4 = 7200.0                                      # Arik, 2026-12-19: S4 alone with a 2 h cap (§6 rule 3)
 
 
 def jobs(step):
@@ -81,6 +86,11 @@ def jobs(step):
     if step == "9":
         return [_chain("C9_chain_loam_long_F1_dt0.5", "loam", "long", dt_max=0.00125),
                 _chain("C10_chain_clay_long_F1_dt0.5", "clay", "long", dt_max=0.00125)]
+    if step == "S4":                                 # held under §6 rule 3; run last, alone, with Arik's cap
+        j = _strip("S4_strip_clay_two_F1", "clay", "two")
+        return [dict(j, cap=CAP_S4, alone=True)]
+    if step == "C11":                                # the one diagnosis round (§6 rule 4), named by the reviewer; no outcome
+        return [_chain("C11_chain_loam_long_F3", "loam", "long", "F3", alone=True)]
     if step == "10":
         return [_chain(f"{c}_chain_{s}_{st}_F1_cost1", s, st, alone=True)
                 for c, s, st in (("C1", "loam", "long"), ("C2", "loam", "two"), ("C3", "clay", "long"), ("C4", "clay", "two"))]
@@ -96,10 +106,11 @@ def selected(step, skip=()):
     return [j for j in js if j["name"] not in set(skip)]
 
 
-def fits(used, running_caps, cap, step):
-    """The budget rule of §7: the caps of the running runs and of this run reserved; 90 min withheld before step 8."""
-    held = 0.0 if step in ("8", "9", "10") else WITHHELD_S
-    return used + sum(running_caps) + cap <= BUDGET_S - held
+def fits(used, running_caps, cap, step, budget=None):
+    """The budget rule of §7: the caps of the running runs and of this run reserved; 90 min withheld before step 8. The
+    budget is BUDGET_S unless given (the registered 5 h is 18,000 s)."""
+    held = 0.0 if step in ("8", "9", "10", "S4", "C11") else WITHHELD_S
+    return used + sum(running_caps) + cap <= (BUDGET_S if budget is None else budget) - held
 
 
 def ledger():

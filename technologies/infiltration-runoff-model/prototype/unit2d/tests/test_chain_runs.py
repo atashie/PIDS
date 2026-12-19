@@ -46,7 +46,7 @@ def test_cost_runs():
     (18000 - 3300, [], 3300.0, "8", True),                           # from step 8 the withheld time is free
     (18000 - 3300 + 1, [], 3300.0, "9", False)])
 def test_budget(used, running, cap, step, want):
-    assert cr.fits(used, running, cap, step) is want
+    assert cr.fits(used, running, cap, step, budget=18000.0) is want         # the registered 5 h
 
 
 def test_a_run_held_by_the_reviewer_can_be_skipped():
@@ -57,3 +57,17 @@ def test_a_run_held_by_the_reviewer_can_be_skipped():
     assert [j["name"] for j in cr.selected("7", [])] == names("7")
     with pytest.raises(SystemExit):
         cr.selected("7", ["S9_not_a_run"])
+
+
+def test_arik_s_raise_of_2026_12_19():
+    """Arik, 2026-12-19 ("Raise the budget"): S4 alone with a 2 h cap; C11, the loam long chain at F3, alone with 55 min; the
+    run budget 5 h -> 7 h. Each is its own step, run alone."""
+    s4 = cr.jobs("S4")
+    assert [j["name"] for j in s4] == ["S4_strip_clay_two_F1"] and s4[0]["cap"] == 7200.0 and s4[0]["alone"]
+    assert s4[0]["cmd"][-2:] == ["--kind", "read"] and "--storm" in s4[0]["cmd"] and "two" in s4[0]["cmd"]
+    c11 = cr.jobs("C11")
+    assert [j["name"] for j in c11] == ["C11_chain_loam_long_F3"] and c11[0]["cap"] == 3300.0 and c11[0]["alone"]
+    assert "F3" in c11[0]["cmd"] and "loam" in c11[0]["cmd"]
+    assert cr.BUDGET_S == 25200.0
+    assert cr.fits(11554.0, [], 7200.0, "S4") and cr.fits(11554.0 + 7200.0, [], 3300.0, "C11")
+    assert not cr.fits(25200.0 - 3299.0, [], 3300.0, "C11")
