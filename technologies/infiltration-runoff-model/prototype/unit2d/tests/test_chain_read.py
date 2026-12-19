@@ -65,3 +65,20 @@ def test_transfer_check_matches_ends_within_1e_12():
     assert r["ok"] and r["missing_ends"] == 0 and r["worst_L"] < 1e-12
     r2 = cr.transfer_check(src_t, src_vol, rec_t, rec_app + 2e-5)
     assert not r2["ok"]                                              # 0.02 L/m over the limit of 0.01 L/m
+
+
+def test_an_absent_t95_is_missing_not_unreached(tmp_path):
+    """Codex's second read of the chain record (2026-12-19): an absent t95 field in a unit's summary is a missing reading, which
+    fails its gate; only an explicit null is "not reached"."""
+    import json
+    import chain_gates as g
+    readings = {"rec": dict(C=1.0, I=1.0, Xin=0.0, Xout=0.0, Xnet=0.0, Q=1.0)}
+    for name, extra in (("absent", {}), ("null", {"t95": None})):
+        d = tmp_path / name
+        d.mkdir()
+        (d / "summary.json").write_text(json.dumps(dict(readings=readings, Sf_max=30.0, psi_b_max=0.3, **extra)))
+    absent, null = cr.unit_quantities(str(tmp_path / "absent")), cr.unit_quantities(str(tmp_path / "null"))
+    assert "t95" not in absent and null["t95"] is None
+    ref = dict(null)
+    assert g._e("t95", absent.get("t95", "missing"), ref["t95"]) == float("inf")      # absent: fails
+    assert g._e("t95", null["t95"], ref["t95"]) == 0.0                                # not reached on both sides: agrees

@@ -69,7 +69,9 @@ def unit_quantities(run_dir):
         k = tag(name)
         q.update({f"C@{k}": r["C"], f"I@{k}": r["I"], f"CI@{k}": r["C"] + r["I"], f"Xin@{k}": r["Xin"],
                   f"F@{k}": r["C"] + r["Xin"], f"Xout@{k}": r["Xout"], f"Xnet@{k}": r["Xnet"], f"passed_on@{k}": r["Q"]})
-    q.update(Sf_max=s.get("Sf_max"), psi_b_max=s.get("psi_b_max"), t95=s.get("t95"))
+    for k in ("Sf_max", "psi_b_max", "t95"):                         # an absent field stays absent (a missing reading, which
+        if k in s:                                                   # fails); only an explicit null t95 is "not reached"
+            q[k] = s[k]
     return q
 
 
