@@ -76,6 +76,12 @@ Passed outright: G0, V1a, V1b, V7. All four are standalone or featureless. **No 
    required. The in-house solver (`prototype/unit2d`) at F1 is the candidate for the unit, with the limits of
    `validation/sanity/unit2d_trial__2026-12-18.md` §1 and §11 (not a clean pass: G4 at the finer level, G1b on three
    totals). No next step is named yet.
+   Chain test (registration 48e5bd2; record `validation/sanity/unitchain_test__2026-12-19.md`): registered outcome Not
+   established — loam: mesh or step dependence not excluded (H3 fails on 23 of 105 readings, each change within its mark; a
+   capped F3 diagnosis shows the change shrinking on the 16 readings it reached); clay: Incomplete as registered, because the
+   two-storm strip took 3,420 s against a 3,300 s cap; under Arik's amendment of 2026-12-19 (2 h cap, set before the run) clay
+   reads Pass and the overall Clay only. In all four cases the chain of nine units reproduces the F1 strip within the marks. No
+   next step is named yet.
 6. Open: the full repository restructure (strategic review §7); pushing `main`; what in `~/parflow-runs` must be kept.
 
 ## 6. Where things are
