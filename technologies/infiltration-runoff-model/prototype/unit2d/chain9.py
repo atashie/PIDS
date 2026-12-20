@@ -125,5 +125,7 @@ if __name__ == "__main__":
     ap.add_argument("--n-units", type=int, default=9)
     ap.add_argument("--dt-max", type=float, default=Settings.dt_max)
     ap.add_argument("--kind", choices=["read", "smoke", "verify", "test"], default="smoke")
+    ap.add_argument("--cap-s", type=float, default=CAP_S, help="the whole chain's cap [s] (loam mesh study, 2026-12-19)")
     a = ap.parse_args()
-    run_chain(a.out, a.soil, case.STORMS[a.storm], a.mesh, a.mode, Settings(dt_max=a.dt_max), n_units=a.n_units, kind=a.kind)
+    run_chain(a.out, a.soil, case.STORMS[a.storm], a.mesh, a.mode, Settings(dt_max=a.dt_max), n_units=a.n_units, kind=a.kind,
+              cap_s=a.cap_s)

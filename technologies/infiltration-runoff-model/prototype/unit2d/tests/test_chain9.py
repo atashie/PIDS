@@ -48,3 +48,25 @@ def test_the_whole_chain_is_capped(tmp_path):
     d = str(tmp_path / "cap")
     res = chain9.run_chain(d, "loam", PH, "F0", "inhouse", Settings(), n_units=3, kind="test", deadline=time.time() - 1.0)
     assert res["outcome"] == "capped" and res["units"][0]["outcome"] == "capped" and len(res["units"]) == 1
+
+
+def test_the_cli_cap_reaches_the_chain_s_deadline(tmp_path, monkeypatch):
+    """The loam mesh study (registration 2026-12-19, §3): chain9.py takes the whole chain's cap as an argument, its default
+    unchanged; 7,200 s on the command line becomes the deadline every unit is given."""
+    import runpy
+    import sys
+    import unitrun
+    seen = []
+
+    def fake_run(out, *a, deadline=None, **k):
+        seen.append(deadline - time.time())
+        return dict(outcome="completed", wall_s=0.0, accepted=0, failed=0)
+    monkeypatch.setattr(unitrun, "run", fake_run)
+    monkeypatch.setattr(unitrun, "outflow_source", lambda d: None)
+    for args, want in ((["--cap-s", "7200"], 7200.0), ([], chain9.CAP_S)):
+        seen.clear()
+        monkeypatch.setattr(sys, "argv", ["chain9.py", str(tmp_path / f"c{len(args)}"), "--soil", "loam", "--mesh", "F0",
+                                          "--n-units", "2"] + args)
+        runpy.run_path(os.path.join(os.path.dirname(chain9.__file__), "chain9.py"), run_name="__main__")
+        assert len(seen) == 2 and all(abs(s - want) < 5.0 for s in seen)
+    assert chain9.CAP_S == 3300.0
