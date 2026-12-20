@@ -71,3 +71,22 @@ def test_arik_s_raise_of_2026_12_19():
     assert cr.BUDGET_S == 25200.0
     assert cr.fits(11554.0, [], 7200.0, "S4") and cr.fits(11554.0 + 7200.0, [], 3300.0, "C11")
     assert not cr.fits(25200.0 - 3299.0, [], 3300.0, "C11")
+
+
+def test_c12_the_loam_mesh_study(tmp_path, monkeypatch):
+    """Registration 2026-12-19 (the loam chain on a fourth mesh, 0aebcd9 §3): C12 is the loam long chain at F3, alone, cap
+    7,200 s passed to the chain as well, one attempt; its budget is its own 7,200 s, apart from the chain test's ledger."""
+    import json
+    c12 = cr.jobs("C12")
+    assert [j["name"] for j in c12] == ["C12_chain_loam_long_F3"] and c12[0]["cap"] == 7200.0 and c12[0]["alone"]
+    cmd = c12[0]["cmd"]
+    assert cmd[cmd.index("--mesh") + 1] == "F3" and cmd[cmd.index("--soil") + 1] == "loam" and cmd[cmd.index("--storm") + 1] == "long"
+    assert cmd[cmd.index("--cap-s") + 1] == "7200.0" and cmd[cmd.index("--kind") + 1] == "read"
+    monkeypatch.setattr(cr, "LEDGER", str(tmp_path / "ledger.jsonl"))
+    with open(tmp_path / "ledger.jsonl", "w") as f:                      # the chain test's closed ledger: 18,274 s used
+        f.write(json.dumps(dict(name="S4_strip_clay_two_F1", wall_s=18274.0, outcome="completed")) + "\n")
+    assert cr.step_used("C12") == 0.0 and cr.step_budget("C12") == 7200.0
+    assert cr.fits(cr.step_used("C12"), [], 7200.0, "C12", budget=cr.step_budget("C12"))
+    with open(tmp_path / "ledger.jsonl", "a") as f:
+        f.write(json.dumps(dict(name="C12_chain_loam_long_F3", wall_s=10.0, outcome="capped")) + "\n")
+    assert not cr.fits(cr.step_used("C12"), [], 7200.0, "C12", budget=cr.step_budget("C12"))     # no second attempt

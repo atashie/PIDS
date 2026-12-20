@@ -15,6 +15,8 @@ Incomplete). Two runs at once; the cost runs alone (no other unit2d run, no parf
 clean tree are checked at each launch; the read and verification runs run as kind read or verify.
 Arik's raise of 2026-12-19 ("Raise the budget"): the budget is 7 h; step S4 runs S4 alone with a 2 h cap; step C11 runs the
 one diagnosis round (the loam long chain at F3) alone with 55 min.
+The loam mesh study (registration 0aebcd9): step C12 runs the loam long chain at F3 alone, cap 7,200 s (passed to the chain's
+own deadline too), one attempt, with its own 7,200 s budget apart from the chain test's ledger.
 Usage: chain_runs.py STEP [--skip NAME ...]"""
 import json
 import os
@@ -48,6 +50,8 @@ def _chain(name, soil, storm, mesh="F1", dt_max=None, kind="read", alone=False):
 
 
 CAP_S4 = 7200.0                                      # Arik, 2026-12-19: S4 alone with a 2 h cap (§6 rule 3)
+CAP_C12 = 7200.0                                     # the loam mesh study (registration 0aebcd9 §3): C12 alone, 7,200 s
+STEP_BUDGETS = {"C12": 7200.0}                       # a step with its own budget, apart from the chain test's ledger
 
 
 def jobs(step):
@@ -91,6 +95,9 @@ def jobs(step):
         return [dict(j, cap=CAP_S4, alone=True)]
     if step == "C11":                                # the one diagnosis round (§6 rule 4), named by the reviewer; no outcome
         return [_chain("C11_chain_loam_long_F3", "loam", "long", "F3", alone=True)]
+    if step == "C12":                                # the loam chain on a fourth mesh, to completion; one attempt
+        j = _chain("C12_chain_loam_long_F3", "loam", "long", "F3", alone=True)
+        return [dict(j, cap=CAP_C12, cmd=j["cmd"] + ["--cap-s", str(CAP_C12)])]
     if step == "10":
         return [_chain(f"{c}_chain_{s}_{st}_F1_cost1", s, st, alone=True)
                 for c, s, st in (("C1", "loam", "long"), ("C2", "loam", "two"), ("C3", "clay", "long"), ("C4", "clay", "two"))]
@@ -109,7 +116,7 @@ def selected(step, skip=()):
 def fits(used, running_caps, cap, step, budget=None):
     """The budget rule of §7: the caps of the running runs and of this run reserved; 90 min withheld before step 8. The
     budget is BUDGET_S unless given (the registered 5 h is 18,000 s)."""
-    held = 0.0 if step in ("8", "9", "10", "S4", "C11") else WITHHELD_S
+    held = 0.0 if step in ("8", "9", "10", "S4", "C11", "C12") else WITHHELD_S
     return used + sum(running_caps) + cap <= (BUDGET_S if budget is None else budget) - held
 
 
@@ -119,6 +126,18 @@ def ledger():
 
 def used():
     return sum(r.get("wall_s", 0.0) for r in ledger())
+
+
+def step_budget(step):
+    return STEP_BUDGETS.get(step, BUDGET_S)
+
+
+def step_used(step):
+    """Run time charged to a step's budget: its own runs for a step with its own budget, else every run in the ledger."""
+    if step not in STEP_BUDGETS:
+        return used()
+    names = {j["name"] for j in jobs(step)}
+    return sum(r.get("wall_s", 0.0) for r in ledger() if r["name"] in names)
 
 
 def git_clean():
@@ -199,7 +218,7 @@ def run_step(step, skip=()):
             raise SystemExit(f"the tree is not clean: stopped before {job['name']}")
         if alone and others_running():
             raise SystemExit(f"{job['name']}: the machine is not alone: {others_running()[:3]}")
-        if not fits(used(), [x["job"]["cap"] for x in live], job["cap"], step):
+        if not fits(step_used(step), [x["job"]["cap"] for x in live], job["cap"], step, budget=step_budget(step)):
             with open(LEDGER, "a") as f:
                 f.write(json.dumps(dict(name=job["name"], wall_s=0.0, outcome="not run (budget)")) + "\n")
             print(f"budget: {job['name']} not run", flush=True)
