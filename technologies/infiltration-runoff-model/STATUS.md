@@ -82,7 +82,7 @@ Passed outright: G0, V1a, V1b, V7. All four are standalone or featureless. **No 
    two-storm strip took 3,420 s against a 3,300 s cap; under Arik's amendment of 2026-12-19 (2 h cap, set before the run) clay
    reads Pass and the overall Clay only. In all four cases the chain of nine units reproduces the F1 strip within the marks. No
    next step is named yet.
-6. Open: the full repository restructure (strategic review §7); pushing `main`; what in `~/parflow-runs` must be kept.
+6. Open: the full repository restructure (strategic review §7); what in `~/parflow-runs` must be kept. (`main` was pushed on 2026-12-19 at a917594, at Arik's request.)
 
 ## 6. Where things are
 
