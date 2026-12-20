@@ -82,6 +82,12 @@ Passed outright: G0, V1a, V1b, V7. All four are standalone or featureless. **No 
    two-storm strip took 3,420 s against a 3,300 s cap; under Arik's amendment of 2026-12-19 (2 h cap, set before the run) clay
    reads Pass and the overall Clay only. In all four cases the chain of nine units reproduces the F1 strip within the marks. No
    next step is named yet.
+   Loam mesh study (registration 0aebcd9; record validation/sanity/unitchain_loam_mesh__2026-12-19.md): outcome "F1 not
+   within the mark of F3" — the fill time t95 of units 2–9 moves 0.0054 d from F1 to F3 against a 0.005 d mark, and its
+   one-ratio estimate leaves the mark for units 1–9. The other 96 of 105 readings (every volume, fill-state reading, outlet
+   time and the peak) are within the mark at F1 and pass the estimate gate: 59 by the ratio (largest (D + r)/mark 0.80, the
+   outlet's t10; volumes at most 0.62), 37 because the last change is under a tenth of the mark. It changes no outcome of
+   the chain test. No next step is named yet.
 6. Open: the full repository restructure (strategic review §7); what in `~/parflow-runs` must be kept. (`main` was pushed on 2026-12-19 at a917594, at Arik's request.)
 
 ## 6. Where things are
