@@ -17,11 +17,21 @@ import case  # noqa: E402
 SHORT = [("r1", 0.0, 0.01), ("r2", 0.0, 0.01)]
 
 
-def test_the_tolerances_are_those_of_section_9():
-    t = ck.TOL
-    assert (t["rest_dp_m"], t["rest_flow_L"], t["j0_abs_L_per_m"]) == (1e-9, 1e-8, 1e-6)
-    assert (t["mirror_dp_m"], t["mirror_vol_L"]) == (1e-6, 1e-6)
-    assert (t["relax_floor_m"], t["relax_final_m"]) == (1e-6, 1e-3)
+def test_the_tolerances_are_those_of_section_9_and_of_amendment_1():
+    """§9.3 as first registered; §11 (902b349) changes two: J0 of the no-input runs with flow, (f) and (g), to 1e-3 L/m,
+    and (g)'s floor to 1e-5 m. Everything else, (d)'s J0 included, is the same in both."""
+    t, a = ck.TOL_REGISTERED, ck.TOL_AMENDED
+    for x in (t, a):
+        assert (x["rest_dp_m"], x["rest_flow_L"], x["j0_abs_L_per_m"]) == (1e-9, 1e-8, 1e-6)
+        assert (x["mirror_dp_m"], x["mirror_vol_L"], x["relax_final_m"]) == (1e-6, 1e-6, 1e-3)
+    assert (t["j0_abs_flow_L"], t["relax_floor_m"]) == (1e-6, 1e-6)
+    assert (a["j0_abs_flow_L"], a["relax_floor_m"]) == (1e-3, 1e-5)
+    assert {k for k in t if t[k] != a[k]} == {"j0_abs_flow_L", "relax_floor_m"}
+
+
+def test_the_relaxation_rule_under_both_floors():
+    clay = [0.098, 0.078, 0.0395, 0.00495, 3.67e-5, 2.014e-6, 2.014e-6]      # J1's measured ranges (clay F1)
+    assert not ck.relax_verdict(clay, ck.TOL_REGISTERED)["ok"] and ck.relax_verdict(clay, ck.TOL_AMENDED)["ok"]
 
 
 def test_the_relaxation_rule():
@@ -94,3 +104,9 @@ def test_phi_is_computed_from_the_mesh_s_coordinates():
     mod.cos, mod.elev = 2.0, mod.elev + 1.0                            # corrupted: the start must not change
     assert sv.parallel_start(mod, 2.85).tobytes() == u.tobytes()
     assert np.allclose(u[:mod.nc], c * (2.85 - z), rtol=0, atol=1e-15) and np.allclose(u[mod.nc:], c * (2.85 - 3.0))
+
+
+def test_the_balance_of_the_no_input_runs_with_flow_under_both_sets():
+    s = {"worst_imbalance_L": {"unit": 1.45e-5, "fill": 2.27e-4}}             # J1's largest measured values
+    assert not ck._j0_flow(s, ck.TOL_REGISTERED) and ck._j0_flow(s, ck.TOL_AMENDED)
+    assert not ck._j0_flow({"worst_imbalance_L": {"unit": 2e-3, "fill": 0.0}}, ck.TOL_AMENDED)
