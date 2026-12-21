@@ -13,6 +13,11 @@ conductance of the two half cells, Ks (dz or dx) / (half distances / Ks), and kr
 e into the ground at the top face is T_top (Phi_s - Phi_c) kr_up with Phi_s = p_s + 3 m and T_top = dx Ks_c / (dz_c / 2): the
 half-cell's gravity term is the dz_c / 2 in Phi_s - Phi_c = p_s - p_c + dz_c / 2. kr_up is kr(p_s) with the top cell's
 material when water enters the ground, else the cell's own kr.
+
+The slope (registration 68de303 §2.1): in a tilted frame the mesh lies along the slope, x downslope and z normal to it, and
+the gravity term z becomes elev = z sqrt(1 - S^2) - x S (S = sin theta, the soil slope), for the cells, for the surface at
+z = 3 m and for V5's held head at z = 0. The sheet's coefficient is sqrt(sheet slope) / n, this model's own. At S = 0
+elev is z and the surface's is 3 m exactly, and the sheet slope 0.02 gives curves.A_SHEET exactly: the level model.
 """
 import numpy as np
 import scipy.sparse as sp
@@ -28,9 +33,10 @@ class NonFiniteError(FloatingPointError):
 
 class Model:
     def __init__(self, mesh, soil, channels=True, mode="inhouse", eps=5e-4, krmean=None, bottom_head=None, materials=None,
-                 delta=None):
+                 delta=None, slope=0.0, sheet_slope=cv.SLOPE):
         """bottom_head and materials are verification options (V5: a water table held at the base; V6: a given map of
-        soil 0 and fill 1). Both are off in every read run."""
+        soil 0 and fill 1). Both are off in every read run. slope: the soil slope S = sin theta; sheet_slope: the slope in
+        the sheet's coefficient (registration 68de303 §2.1); the defaults are the level soil under the sheet at 0.02."""
         if mode not in ("inhouse", "parflow"):
             raise ValueError(mode)
         if krmean is None:                                           # the in-house rule, or ParFlow's
@@ -58,6 +64,13 @@ class Model:
         self.phi = np.where(self.mat == 1, cv.FILL["theta_s"], cv.SOILS[soil]["theta_s"])
         self.V = (mesh.dz[:, None] * mesh.dx[None, :]).ravel()
         self.z = np.repeat(mesh.zc, nx)
+        self.x = np.tile(mesh.xc, nz)
+        self.slope, self.sheet_slope = float(slope), float(sheet_slope)
+        self.cos = np.sqrt(1.0 - self.slope * self.slope)            # 1.0 exactly at S = 0
+        self.A_sheet = np.sqrt(self.sheet_slope) / cv.N_MANNING          # curves.py line 20's operations
+        self.elev = self.z * self.cos - self.x * self.slope              # the gravity term of Phi: z at S = 0
+        self.elev_s = H_TOP * self.cos - mesh.xc * self.slope            # the surface's (3 m at S = 0)
+        self.elev_b = 0.0 * self.cos - mesh.xc * self.slope              # V5's held head at z = 0 (0 at S = 0)
         I, J = np.meshgrid(np.arange(nx), np.arange(nz))
         I, J = I.ravel(), J.ravel()
         # interior faces: x then z; a -> b is +x or +z
@@ -119,7 +132,7 @@ class Model:
         rows, cols, vals = [np.arange(nc)], [np.arange(nc)], [self.V * (self.phi * dS + cv.SS * (dS * p + S))]
         # interior faces
         a, b, T = self.fa, self.fb, self.fT
-        dPhi = (p[a] + self.z[a]) - (p[b] + self.z[b])
+        dPhi = (p[a] + self.elev[a]) - (p[b] + self.elev[b])
         if self.krmean == "upstream":
             up = dPhi >= 0.0
             kru = np.where(up, kr[a], kr[b])
@@ -138,7 +151,7 @@ class Model:
         top = self.top
         if self.bottom_head is not None:                             # V5 only: a held head at z = 0 below each column
             bt = self.bot
-            dPb = (p[bt] + self.z[bt]) - (self.bottom_head + 0.0)
+            dPb = (p[bt] + self.elev[bt]) - (self.bottom_head + self.elev_b)
             krb = self.cur[0].kr(np.full(nx, float(self.bottom_head)))[0]
             if self.krmean == "upstream":
                 upb = dPb >= 0.0
@@ -159,7 +172,7 @@ class Model:
                 sel = self.top_mat == k
                 if sel.any():
                     krs[sel], dkrs[sel] = c.kr(ps[sel])
-            dPs = (ps + H_TOP) - (p[top] + self.z[top])                  # = ps - p_top + dz_top / 2
+            dPs = (ps + self.elev_s) - (p[top] + self.elev[top])         # = ps - p_top + sqrt(1 - S^2) dz_top / 2
             ups = dPs >= 0.0
             kre = np.where(ups, krs, kr[top])
             e = self.T_top * kre * dPs                                   # into the ground
@@ -171,7 +184,7 @@ class Model:
             vals += [-dt * de_s, -dt * de_c]
             hs, dhs = cv.pond(ps, self.delta)
             hs0 = cv.pond(ps_old, self.delta)[0]
-            q, dq = cv.sheet(hs)
+            q, dq = self.sheet(hs)
             q_in = np.concatenate([[Qin], q[:-1]])
             R[nc:] = self.dxc * (hs - hs0) + dt * (q - q_in) - dt * rain * self.dxc + dt * e
             rows += [s_idx, s_idx, s_idx, s_idx[1:]]
@@ -181,7 +194,7 @@ class Model:
         else:
             hs, dhs = cv.pond(p[top])
             hs0 = cv.pond(p_old[top])[0]
-            q, dq = cv.sheet(hs)
+            q, dq = self.sheet(hs)
             q_in = np.concatenate([[Qin], q[:-1]])
             R[top] += self.dxc * (hs - hs0) + dt * (q - q_in) - dt * rain * self.dxc
             rows += [top, top[1:]]
@@ -212,7 +225,7 @@ class Model:
         v = u.copy()
         p = u[:nc]
         hs0 = cv.pond(u_old[nc:], self.delta)[0]
-        A = cv.A_SHEET
+        A = self.A_sheet
         delta = self.delta
         q_in = Qin
         for i in range(nx):
@@ -230,7 +243,7 @@ class Model:
         t = self.top[i]
         ct = self.cur[self.top_mat[i]]
         krc = ct.kr_scalar(float(p[t]))[0]
-        g0 = 3.0 - (float(p[t]) + float(self.z[t]))           # g = p_s + g0 = p_s - p_c + dz/2
+        g0 = float(self.elev_s[i]) - (float(p[t]) + float(self.elev[t]))   # g = p_s + g0 = p_s - p_c + sqrt(1 - S^2) dz/2
         T, dx = float(self.T_top[i]), float(self.dxc[i])
 
         def f(ps):
@@ -264,6 +277,11 @@ class Model:
             xn = x - fx / dfx if dfx > 0.0 else 0.5 * (lo + hi)
             x = xn if lo < xn < hi else 0.5 * (lo + hi)
         return x, f(x)[2]
+
+    def sheet(self, h):
+        """curves.sheet with this model's coefficient: q = A h^(5/3) [m^2/d] and dq/dh (identical to it at 0.02)."""
+        h = np.maximum(np.asarray(h, float), 0.0)
+        return self.A_sheet * h ** (5.0 / 3.0), (5.0 / 3.0) * self.A_sheet * h ** (2.0 / 3.0)
 
     def pond_depth(self, u):
         """The pond depth of every column for state u (the residual's own pond function)."""

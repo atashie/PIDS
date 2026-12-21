@@ -11,6 +11,9 @@ four exchange parts and net X, the surface water passed on, S_f with its Ss part
 the subsurface flow each way across x = 0, ..., 9 m), and the balances: the whole domain; every fill (C - net X - change of
 its pore and Ss storage); every unit as a region (rain on it, plus the surface and subsurface flows through both planes,
 minus the change of its storage and pond). Volumes per metre of channel [m^2], read in L/m.
+
+The slope (registration 68de303 §2.1, §2.2): slope and sheet_slope go to the model, whose x is the strip's (0 to 9 m); the
+start is the constant-Phi state over the strip's x. The defaults are the level soil and the sheet at 0.02.
 """
 import argparse
 import csv
@@ -28,6 +31,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, "..", "..", "parflow", "cases"))
 import case  # noqa: E402
+import curves as cv  # noqa: E402
 import series_runon as sr  # noqa: E402
 import unitmesh_marks as mm  # noqa: E402  (read, not changed: the trial's t95 rule)
 from model import Model  # noqa: E402
@@ -194,7 +198,8 @@ class StripMeters:
                     outlet_L=L * self.outlet, outlet_peak_rate=float(qs.max()) if len(qs) else None, steps=len(rows))
 
 
-def run(out, soil, phases, unit_spec, mode, eps, st, n_units=9, kind="smoke", checkpoint_s=60.0, deadline=None):
+def run(out, soil, phases, unit_spec, mode, eps, st, n_units=9, kind="smoke", checkpoint_s=60.0, deadline=None, slope=0.0,
+        sheet_slope=cv.SLOPE):
     """One STRIP-n run, with case.run's files; series.npz holds the per-unit and per-plane series ((steps, n), (steps, n+1))."""
     man = case.manifest()
     if kind == "read":
@@ -202,11 +207,12 @@ def run(out, soil, phases, unit_spec, mode, eps, st, n_units=9, kind="smoke", ch
     os.makedirs(out, exist_ok=False)
     t_wall0 = time.time()
     sm = StripMesh(case.make_mesh(unit_spec), n_units)
-    model = Model(sm, soil, True, mode, eps)
+    model = Model(sm, soil, True, mode, eps, slope=slope, sheet_slope=sheet_slope)
     u0 = case.initial_state(model)
     settings = dict(soil=soil, unit_mesh=sm.unit.name, n_units=n_units, mesh=sm.name, nx=sm.nx, nz=sm.nz, cells=sm.ncell,
                     unknowns=model.n, mode=mode, eps=eps, krmean=model.krmean, delta=model.delta, solver=st.asdict(),
-                    phases=phases, kind=kind, checkpoint_s=checkpoint_s, git=man,
+                    phases=phases, slope=model.slope, sheet_slope=model.sheet_slope, kind=kind, checkpoint_s=checkpoint_s,
+                    git=man,
                     started=time.strftime("%Y-%m-%d %H:%M:%S"), pid=os.getpid())
     with open(os.path.join(out, "settings.json"), "w") as f:
         json.dump(settings, f, indent=1)
@@ -300,5 +306,8 @@ if __name__ == "__main__":
     ap.add_argument("--mode", choices=["inhouse", "parflow"], default="inhouse")
     ap.add_argument("--n-units", type=int, default=9)
     ap.add_argument("--kind", choices=["read", "smoke", "verify", "test"], default="smoke")
+    ap.add_argument("--slope", type=float, default=0.0, help="the soil slope S = sin theta (registration 68de303)")
+    ap.add_argument("--sheet-slope", type=float, default=cv.SLOPE, help="the slope in the sheet's coefficient")
     a = ap.parse_args()
-    run(a.out, a.soil, case.STORMS[a.storm], a.unit_mesh, a.mode, 5e-4, Settings(), n_units=a.n_units, kind=a.kind)
+    run(a.out, a.soil, case.STORMS[a.storm], a.unit_mesh, a.mode, 5e-4, Settings(), n_units=a.n_units, kind=a.kind,
+        slope=a.slope, sheet_slope=a.sheet_slope)

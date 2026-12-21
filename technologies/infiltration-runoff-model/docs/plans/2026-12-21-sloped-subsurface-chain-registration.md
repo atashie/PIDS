@@ -209,7 +209,157 @@ Build: two days.
 
 ## 9. Build addendum
 
-(the builder's; accepted by the reviewer before any verification or read run)
+(the builder's, pids-03, 2026-12-21. Accepted by the reviewer (pids-5d) on 2026-12-21, after their line-by-line read of
+`model.py`'s diff, with two changes for independence (A, B below), both made; the rulings are written in.)
+
+### 9.1 The code
+
+The code, its tests and this section are one commit, made with nothing running. That commit freezes the numerical
+implementation (§6 rule 2). Before it, nothing had run except the unit tests.
+
+- **Frozen files, unchanged:** `solver.py`, `meters.py`, `readrule.py` and `curves.py` are byte-identical to 765a855.
+  `series_runon.py` is unchanged since a917594. No frozen file had to change.
+  - `meters.py` takes the model's own flows (F, e, q), so the slope enters every metered flow and balance through them.
+  - It reads `model.z` only as geometric depth (the deep cells, the admissibility's depth). `model.z` therefore stays the
+    geometric z.
+  - ψ_b stays the registered proxy (§2.1).
+- **`model.py`** (36 lines of diff; the slope term and the sheet coefficient only):
+  - Inputs: `slope` (S = sinθ, default 0) and `sheet_slope` (default `curves.SLOPE`, 0.02).
+  - New arrays: `x` (cell-centre x), `cos` = sqrt(1 − S²), `A_sheet` = sqrt(sheet slope) / n (the operations of
+    `curves.py` line 20), `elev` = z·cos − x·S for the cells, `elev_s` = 3·cos − x·S for the surface, and `elev_b` =
+    0·cos − x·S for V5's held head.
+  - Replaced: z by `elev` in the face rule; 3 m by `elev_s` in the top exchange; z and 3 m in the projection's g0; V5's
+    head; `cv.sheet` by `self.sheet` (the same expression with the model's coefficient); `cv.A_SHEET` by `self.A_sheet` in
+    the projection.
+  - At S = 0 every new term is exact: cos = 1.0, z·1.0 − x·0.0 = z, 3·1.0 − x·0.0 = 3.0.
+- **`case.py`:** `initial_state(model, x0=0.0)` gives §2.2's start from the coordinates alone (change A): c = sqrt(1 − S²)
+  computed in `case.py`, Φ0 = 0.35·c − 4.5·S, p = Φ0 − z·c + (x + x0)·S in the cells and Φ0 − 3·c + (x + x0)·S at the
+  surface. It does not read the model's elev, elev_s or cos. x0 is the model's offset in the strip's x. At S = 0 it is
+  Z_WT − z and Z_WT − 3 m, bit for bit (a test).
+- **`unitrun.py`:** `slope`, `sheet_slope` and `x0` go to the model and the start, and are recorded in `settings.json`.
+  New options `--slope`, `--sheet-slope`, `--x0`.
+- **`chain9.py`:**
+  - Every unit takes the chain's slope and sheet slope, and unit k gets x0 = k − 1. `chain.json` records both slopes.
+    New options `--slope`, `--sheet-slope`.
+  - **`h0_chain` now takes each unit's own start storage.** It used one start for all nine units, which is right only on
+    a level soil. A `chain.json` without the slope fields (every archived chain) reads as level with the sheet at 0.02. At
+    S = 0 every unit's start is the same, so archived chains read as before (a test).
+- **`strip9.py`:** `slope` and `sheet_slope` go to the model, whose x is the strip's (0 to 9 m); the start uses x0 = 0. They
+  are recorded in `settings.json`. New options `--slope`, `--sheet-slope`.
+- **New files:**
+  - `slope_runs.py`: the driver.
+  - `verify_slope/slope_verify.py`: J1's constructed runs.
+  - `verify_slope/check.py`: J1's checker, with the tolerances of §9.3.
+- **Tests:** 50 new, in `tests/test_slope_model.py` (17), `test_slope_start.py` (12), `test_slope_runs.py` (6),
+  `test_slope_check.py` (8) and `test_slope_driver.py` (7). The suite has 316 tests, and all pass.
+
+### 9.2 Choices the registration leaves to the builder, with the reviewer's rulings
+
+1. **The start state.** Draft 1 built it from the model's own gravity term, so (d)'s rest would have held by construction
+   even with a wrong term. **Ruling: replaced by change A** (§9.1, `case.py`). A test corrupts the model's elev, elev_s and
+   cos and requires a byte-identical start. Since then, the start at rest in the model's potential is a cross-check of the
+   model's gravity term against the coordinates (a test). **Ruling:** chain unit k's start equal to the strip's over metre k
+   within 1e-12 m (not bit for bit; the strip's x is a sum over the tiles) is accepted as (h)'s meaning.
+2. **The ParFlow-like mode takes the slope term too** (the same face rule). No run of this package uses that mode.
+3. **After a capped SS1, the driver launches no further loam run.** It enters SC1, SS2, SC2, SS3, SC3, SC7 and SC9 in the
+   ledger as withheld. This is my reading of §6 rule 3 ("the loam cells are Incomplete"). The clay runs proceed.
+4. **Two conditions stop the driver before a launch, and the reviewer then asks Arik** (§6 rule 3, §7):
+   - the run's cap does not fit what is left of its budget;
+   - the run's projection is over 3,600 s.
+
+   A projection that rests on a capped or unrun run is 7,200 s.
+5. **Every run, verification included, is alone and one at a time.** It runs on mains power and from a clean tree, as the
+   registration's read runs do.
+6. **The strip's bins are not added (§3).** The record will say so.
+
+**Rulings:** (2)–(6) accepted. `h0_chain` taking each unit's own start is accepted.
+
+### 9.3 J1: runs, meshes, durations and tolerances (fixed here; checked by `verify_slope/check.py all`)
+
+**Ruling:** the tolerances, meshes and durations below are accepted and fixed. If (d), (f) or (g) fails, that is a J1
+failure, reported to Arik; it is not a tolerance to retune.
+
+Each verification run is capped at 1,800 s, against the 7,200 s verification budget. There are 18 runs; my estimate is under
+2,500 s in all. Except for the regression runs and V1–V7, every run has the sheet slope at 0.10. J1 passes only if every item
+passes.
+
+- **(a) Regression, at the defaults (S = 0, sheet 0.02), through the new code.**
+  - Runs: N1, N5 and N6 at F1 (`case.py`); the chain C1 (loam long F1; every unit); the strip S1 (loam long F1).
+  - Comparison: `compare.identity` against the archives (N: `~/parflow-runs/unit2d/N`; C1 and S1:
+    `~/parflow-runs/unit2d_chain`). It compares every saved state array and failed iterate, every step column, every series
+    array and every summary value. It excludes wall_s, cost, ended, kind, checkpoints and source, and allows extra fields.
+  - Each run also has its H0 (`h0_unit`, `h0_chain`, `h0_strip`).
+  - Before any run, a unit test already compares the new `model.py` at S = 0 and 0.02 with 765a855's `model.py` loaded
+    from git: residual, Jacobian, fluxes and projection, bit for bit. It covers the tiny and F0 meshes, both modes, with and
+    without run-on, and V5's held head.
+- **(b) The suite and V1–V7.** `verify/verify_all.sh` must exit 0 and print "verify done".
+- **(c) The sheet coefficient** (a test): at 0.02 it equals `A_SHEET` bit for bit (`float.hex`).
+- **(d) Rest.**
+  - Setup: §2.2's start at S = 0.10, no rain, 0.9 d in nine phases of 0.1 d, through the read runs' own code (`unitrun.run`,
+    `strip9.run`).
+  - Runs:
+    - units, loam F2 and clay F1, each at x0 = 0 (the table 0.10 m below the base at x = 0: no saturated layer) and
+      x0 = 8 (the table 0.80 m above the base at x = 9);
+    - three-unit strips, loam F2 and clay F1 (x from 0 to 3 m).
+  - Tolerances, at every 0.1 d:
+    - |p − p_start| ≤ 1e-9 m in every cell and surface store, and at the end;
+    - every cumulative flow the meters record ≤ 1e-8 L/m. For a unit: Q, C, I, I_ch, Xout, Xin, Xnet, the applied run-on,
+      column 0 and every bin. For a strip, per unit: C, I, the four X parts, Xnet and the water passed on; per plane: the
+      surface flow and the subsurface flow each way; and the outlet.
+  - J0, absolute: unit and fill ≤ 1e-6 L/m. For a strip: the domain ≤ 3e-6 L/m, and every unit region and fill ≤ 1e-6 L/m.
+- **(e) Hand values at S = 0.10** (tests):
+  - the x-face and z-face flux between equal pressures, to 1e-12 relative, with their signs;
+  - the top exchange with the sqrt(1 − S²)·dz/2 half-cell, to 1e-12, into the ground;
+  - the sheet's discharge (sqrt(0.10)/n)·h^(5/3) in the residual, to 1e-14. The projection's result zeroes the residual's
+    surface rows (to 1e-12·dx), and its root and discharge equal the residual's (to 1e-12);
+  - the Jacobian against central differences on a wet state (rtol 1e-5), both modes, both soils;
+  - the strip's plane meters on a three-unit strip at equal p, against the summed hand face fluxes (gross each way and net,
+    to 1e-12). Unit 1's region loses the water, unit 2's passes it on (to 1e-12 of the flow) and unit 3's gains it.
+- **(f) Mirror, subsurface only.**
+  - Setup: no rain, no run-on, a dry surface. The start is a table parallel to the surface at z = 0.35 m,
+    p = sqrt(1 − S²)·(0.35 − z), which is not at rest.
+  - Runs: the unit at S = +0.10 against the unit on the mirrored mesh (dx reversed) at S = −0.10, loam F2 and clay F1.
+    Each runs 0.5 d in fixed steps of 0.0025 d (dt_start = dt_max), with the state at every 0.1 d.
+  - Tolerances, at every 0.1 d: |p − mirrored p| ≤ 1e-6 m in every cell and surface store; C, I, Xout, Xin, Xnet, Q and the
+    change of storage ≤ 1e-6 L/m. Both runs complete, and J0 ≤ 1e-6 L/m for each.
+  - Also a test: the mirrored unit's residual at the mirrored state is the mirrored residual (rtol 1e-9).
+- **(g) Relaxation.**
+  - Setup: a closed unit at S = 0.10 with no rain. The start is a table parallel to the surface, 0.15 m below it
+    (z = 2.85 m, p = sqrt(1 − S²)·(2.85 − z)). Loam F2 and clay F1, 3 d, sampled at 0.01, 0.03, 0.1, 0.3, 1 and 3 d.
+  - Rule: the range of Φ over every cell (soil and fill) falls at every sample while it is over 1e-6 m. The checker
+    computes Φ = p + z·sqrt(1 − S²) − x·S from the mesh's coordinates with its own expression (change B), not from the
+    model's gravity term; the parallel starts compute sqrt(1 − S²) themselves (a test). Once it
+    is at or under 1e-6 m, it stays there. At 3 d it is at most 1e-3 m, 1 % of the start's (about 0.1 m). J0 ≤ 1e-6 L/m.
+  - Why the table is near the surface: with the table deep (0.35 m above the base), the dry upper 2.6 m (loam kr about
+    6e-5 at −2.65 m) would keep its lateral differences of Φ for years. Near the surface the column is wet; my estimate
+    (not a run) is that it relaxes within hours to a day.
+  - Why the floor: the solver stops at a scaled residual of 1e-8, so changes of that order are noise.
+  - A sign error in the slope term would leave a range near 0.2 m.
+- **(h) Start state** (a test): chain unit k's start equals the strip's over metre k, to 1e-12 m. It covers F0 and F1 at
+  S = 0.02 and 0.10, cells and surface.
+- **(i) T1 at S = 0.10.** Units at loam F2 and clay F1, at x0 = 1, fed by the trial's feed (0.25 m²/d during rain), long
+  storm. H0 with the transfer: the applied run-on against the feed within 0.01 L/m at every source step end, and the
+  balances within 0.1 % of rain plus run-on.
+
+### 9.4 What has run
+
+Only the unit tests have run. To test the checker, the suite runs J1's scripts for at most 0.03 d on F0 (kind test). I read
+pass or fail from them, not their values.
+
+### 9.5 The reader and gate code (J0, J2–J6)
+
+It is not written yet. After J1, it will be written with its tests, then committed and accepted before the first read run
+(§6 rule 2).
+
+### 9.6 Lapses in the build (to be stated in the record, the reviewer's ruling)
+
+- `verify_slope/slope_verify.py` was written before its test. The test (`test_slope_check.py`) followed before any run of
+  the script.
+- Four errors in my own tests were found and corrected before the code they test first ran:
+  - the budget arithmetic in a driver test;
+  - a command-line test whose `runpy` approach intercepted nothing, so it would have started a real run;
+  - an assumed count of 16 surface columns, where F0 has 21;
+  - an approximate expected value for the relaxation's start range.
 
 ## 10. Codex's read of this registration
 

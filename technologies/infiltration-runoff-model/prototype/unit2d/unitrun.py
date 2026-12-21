@@ -4,7 +4,11 @@ written as case.run writes it; added: source.npz (the run-on series the unit was
 columns, q_out (the outflow rate at each accepted step's end, which over the step is its volume) and qin (the run-on rate
 of the step). outflow_source(run folder) gives the series as the next unit's source.
 
-Usage (smoke): unitrun.py OUT --soil loam --storm long --mesh F1 [--feed 0.25 | --source-from RUN_FOLDER] [--kind ...]"""
+The slope (registration 68de303 §2.1, §2.2): slope and sheet_slope go to the model; x0 is the unit's offset in the strip's x
+for its start state (chain unit k: k - 1). The defaults are the level soil, the sheet at 0.02 and no offset.
+
+Usage (smoke): unitrun.py OUT --soil loam --storm long --mesh F1 [--feed 0.25 | --source-from RUN_FOLDER] [--kind ...]
+               [--slope S --sheet-slope S --x0 X]"""
 import argparse
 import csv
 import json
@@ -20,6 +24,7 @@ import numpy as np  # noqa: E402
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import case  # noqa: E402
+import curves as cv  # noqa: E402
 import series_runon as sr  # noqa: E402
 from meters import Meters  # noqa: E402
 from model import Model  # noqa: E402
@@ -33,7 +38,7 @@ def outflow_source(run_dir):
 
 
 def run(out, soil, construction, phases, mesh_spec, mode, eps, st, source=None, kind="smoke", checkpoint_s=60.0,
-        deadline=None, label=None):
+        deadline=None, label=None, slope=0.0, sheet_slope=cv.SLOPE, x0=0.0):
     """phases: [(name, rain, duration)]; source: a series_runon.Source or None (no run-on)."""
     man = case.manifest()
     if kind == "read":
@@ -41,13 +46,14 @@ def run(out, soil, construction, phases, mesh_spec, mode, eps, st, source=None, 
     os.makedirs(out, exist_ok=False)
     t_wall0 = time.time()
     mesh = case.make_mesh(mesh_spec)
-    model = Model(mesh, soil, construction == "unit", mode, eps)
-    u0 = case.initial_state(model)
+    model = Model(mesh, soil, construction == "unit", mode, eps, slope=slope, sheet_slope=sheet_slope)
+    u0 = case.initial_state(model, x0)
     src = dict(steps=len(source.edges), volume_L=1000.0 * float(np.sum(np.array(source.rates) * np.diff(np.concatenate([[0.0], source.edges])))),
                label=label) if source is not None else None
     settings = dict(soil=soil, construction=construction, mesh=mesh.name, nx=mesh.nx, nz=mesh.nz, cells=mesh.ncell,
                     unknowns=model.n, mode=mode, eps=eps, krmean=model.krmean, delta=model.delta, solver=st.asdict(),
-                    phases=phases, source=src, kind=kind, checkpoint_s=checkpoint_s, git=man,
+                    phases=phases, source=src, slope=model.slope, sheet_slope=model.sheet_slope, x0=float(x0), kind=kind,
+                    checkpoint_s=checkpoint_s, git=man,
                     started=time.strftime("%Y-%m-%d %H:%M:%S"), pid=os.getpid())
     with open(os.path.join(out, "settings.json"), "w") as f:
         json.dump(settings, f, indent=1)
@@ -157,7 +163,11 @@ if __name__ == "__main__":
     ap.add_argument("--source-from", default=None, help="a unit run folder whose outflow is this unit's run-on")
     ap.add_argument("--dt-max", type=float, default=Settings.dt_max)
     ap.add_argument("--kind", choices=["read", "smoke", "verify", "test"], default="smoke")
+    ap.add_argument("--slope", type=float, default=0.0, help="the soil slope S = sin theta (registration 68de303)")
+    ap.add_argument("--sheet-slope", type=float, default=cv.SLOPE, help="the slope in the sheet's coefficient")
+    ap.add_argument("--x0", type=float, default=0.0, help="the unit's offset in the strip's x, for its start state [m]")
     a = ap.parse_args()
     ph = case.STORMS[a.storm]
     src = sr.Source.phase_feed(ph, a.feed) if a.feed is not None else (outflow_source(a.source_from) if a.source_from else None)
-    run(a.out, a.soil, a.construction, ph, a.mesh, a.mode, 5e-4, Settings(dt_max=a.dt_max), source=src, kind=a.kind)
+    run(a.out, a.soil, a.construction, ph, a.mesh, a.mode, 5e-4, Settings(dt_max=a.dt_max), source=src, kind=a.kind,
+        slope=a.slope, sheet_slope=a.sheet_slope, x0=a.x0)

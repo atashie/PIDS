@@ -8,6 +8,10 @@ storage and fluxes independently of the prescribed term, at every source step en
 balance (rain on the units, minus the last unit's outflow, minus the change of every unit's stored water, within 0.1 % of
 the rain, on the union of the units' step ends, with stored water and cumulative volumes linear between each unit's step
 ends: rain, run-on and outflow are constant over a step, so the linear form is exact).
+
+The slope (registration 68de303 §2.1, §2.2): every unit takes the chain's slope and sheet slope, and unit k starts at the
+offset k - 1 in the strip's x; the chain balance takes each unit's own start. A chain.json without them (every archived
+chain) is level with the sheet at 0.02.
 """
 import argparse
 import json
@@ -24,6 +28,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import case  # noqa: E402
 import chain_read  # noqa: E402
+import curves as cv  # noqa: E402
 import unitrun  # noqa: E402
 from model import Model  # noqa: E402
 from solver import Settings  # noqa: E402
@@ -32,7 +37,8 @@ L = 1000.0
 CAP_S = 3300.0
 
 
-def run_chain(out, soil, phases, mesh_spec, mode, st, n_units=9, kind="smoke", deadline=None, cap_s=CAP_S, checkpoint_s=60.0):
+def run_chain(out, soil, phases, mesh_spec, mode, st, n_units=9, kind="smoke", deadline=None, cap_s=CAP_S, checkpoint_s=60.0,
+              slope=0.0, sheet_slope=cv.SLOPE):
     os.makedirs(out, exist_ok=False)
     t0 = time.time()
     deadline = deadline if deadline is not None else t0 + cap_s
@@ -40,7 +46,8 @@ def run_chain(out, soil, phases, mesh_spec, mode, st, n_units=9, kind="smoke", d
     for k in range(1, n_units + 1):
         d = os.path.join(out, f"u{k}")
         s = unitrun.run(d, soil, "unit", phases, mesh_spec, mode, 5e-4, st, source=source, kind=kind,
-                        checkpoint_s=checkpoint_s, deadline=deadline, label=(f"u{k - 1}" if k > 1 else None))
+                        checkpoint_s=checkpoint_s, deadline=deadline, label=(f"u{k - 1}" if k > 1 else None),
+                        slope=slope, sheet_slope=sheet_slope, x0=float(k - 1))
         units.append(dict(unit=k, outcome=s["outcome"], wall_s=s["wall_s"], steps=s["accepted"], failed=s["failed"]))
         if s["outcome"] != "completed":
             break
@@ -48,6 +55,7 @@ def run_chain(out, soil, phases, mesh_spec, mode, st, n_units=9, kind="smoke", d
     outcome = "completed" if len(units) == n_units and all(u["outcome"] == "completed" for u in units) else \
         ("capped" if units[-1]["outcome"] == "capped" else "stopped")
     res = dict(soil=soil, phases=phases, mesh=mesh_spec, mode=mode, n_units=n_units, solver=st.asdict(), kind=kind,
+               slope=float(slope), sheet_slope=float(sheet_slope),
                units=units, outcome=outcome, wall_s=time.time() - t0, cap_s=cap_s, git=case.manifest())
     with open(os.path.join(out, "chain.json"), "w") as f:
         json.dump(res, f, indent=1)
@@ -94,15 +102,18 @@ def h0_chain(d, _drop_last_outflow=False):
         res["ok"] = res["ok"] and r["ok"]
     res["transfer_worst_L"] = worst
     # the chain balance on the union of step ends
-    mod = Model(case.make_mesh(ch["mesh"]), ch["soil"], True, ch["mode"], 5e-4)
-    u0 = case.initial_state(mod)
-    pore, ss = mod.storage(u0[:mod.nc])
-    s0 = float((pore + ss).sum() + (mod.m.dx * mod.pond_depth(u0)).sum())
+    mod = Model(case.make_mesh(ch["mesh"]), ch["soil"], True, ch["mode"], 5e-4, slope=ch.get("slope", 0.0),
+                sheet_slope=ch.get("sheet_slope", cv.SLOPE))
+    s0 = []                                                          # each unit's own start (unit k at the offset k - 1)
+    for k in range(n):
+        u0 = case.initial_state(mod, float(k))
+        pore, ss = mod.storage(u0[:mod.nc])
+        s0.append(float((pore + ss).sum() + (mod.m.dx * mod.pond_depth(u0)).sum()))
     tu = np.unique(np.concatenate([[0.0]] + [s["t"] for s in ser]))
     stored = np.zeros_like(tu)
-    for s in ser:
+    for s, s0k in zip(ser, s0):
         tot = sum(s[f"region_{r}"] for r in ("up", "channel", "down", "below")) + s["pond"]
-        stored += np.interp(tu, np.concatenate([[0.0], s["t"]]), np.concatenate([[s0], tot])) - s0
+        stored += np.interp(tu, np.concatenate([[0.0], s["t"]]), np.concatenate([[s0k], tot])) - s0k
     out_n = np.interp(tu, np.concatenate([[0.0], ser[-1]["t"]]), np.concatenate([[0.0], np.cumsum(ser[-1]["Q"])]))
     if _drop_last_outflow:
         out_n = np.zeros_like(out_n)
@@ -126,6 +137,8 @@ if __name__ == "__main__":
     ap.add_argument("--dt-max", type=float, default=Settings.dt_max)
     ap.add_argument("--kind", choices=["read", "smoke", "verify", "test"], default="smoke")
     ap.add_argument("--cap-s", type=float, default=CAP_S, help="the whole chain's cap [s] (loam mesh study, 2026-12-19)")
+    ap.add_argument("--slope", type=float, default=0.0, help="the soil slope S = sin theta (registration 68de303)")
+    ap.add_argument("--sheet-slope", type=float, default=cv.SLOPE, help="the slope in the sheet's coefficient")
     a = ap.parse_args()
     run_chain(a.out, a.soil, case.STORMS[a.storm], a.mesh, a.mode, Settings(dt_max=a.dt_max), n_units=a.n_units, kind=a.kind,
-              cap_s=a.cap_s)
+              cap_s=a.cap_s, slope=a.slope, sheet_slope=a.sheet_slope)
