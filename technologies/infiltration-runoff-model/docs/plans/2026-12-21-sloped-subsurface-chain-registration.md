@@ -7,6 +7,8 @@
 - It follows the chain test (registration 48e5bd2, record a917594) and the loam mesh study (registration 0aebcd9, record
   4d15e43). Terms, constructions (STRIP-9, CHAIN-9, the transfer rule), observables, marks, reading times and gates H0, H2
   and H5 are those of 48e5bd2 unless this page says otherwise.
+- **Amended once, after the verification's values were seen: §11** (two verification tolerances; Arik's approval of
+  2026-12-21). The text of §4 and §9 below is left as first registered.
 - Gates are fixed here before any code. The builder (pids-03) builds nothing before this page is committed, and runs
   nothing before the build addendum (§9) is accepted by the reviewer.
 
@@ -379,3 +381,37 @@ that the balance and transfer parts of `meters.py` take the model's own fluxes.
 | §5 dropped the parent's limits; the archive comparison is a combined change | §5, §3 |
 
 Codex did not read the text after these changes.
+
+## 11. Amendment 1: two verification tolerances (2026-12-21, after the result)
+
+- **What happened.** The verification (J1, 18 runs, 891 s, code at fa1e52a) failed by the tolerances first registered.
+  Under §6 rule 4 the package stopped and the reviewer reported to Arik. No read run had started.
+- **Set after the values were seen.** This amendment was written with every J1 value known
+  (`~/parflow-runs/unit2d_slope/j1_check.json`). Under it, all 18 runs pass. It turns J1 from a fail into a pass. The
+  record states both verdicts: as first registered, **J1 fails**; as amended, the re-read's result.
+- **Approval.** Arik, 2026-12-21: "Yes proceed as recommended", his answer to the reviewer's question "May I amend the two
+  verification tolerances as in option 1 and let the sixteen test runs proceed once the re-read passes?", asked after the
+  reviewer told him the amendment is post hoc and that all 18 existing runs pass under it.
+- **The two changes.**
+  1. J0 for the constructed runs with no input and with flow, J1 (f) mirror and (g) relaxation: the absolute tolerance on
+     the unit and fill balances is **1e-3 L/m** (was 1e-6 L/m). Measured: at most 2.27e-4 L/m (clay relaxation, fill);
+     1.47e-4 L/m (loam relaxation, fill); 1.45e-5 and 9.5e-6 L/m (mirror, unit).
+  2. J1 (g): the floor on the range of Φ is **1e-5 m** (was 1e-6 m), in both places the rule names it ("while it is
+     over" and "once it is at or under"). Measured: clay's range stops at 2.0e-6 m; loam's reaches 9.3e-7 m.
+- **What does not change.**
+  - J1 (d) rest keeps J0 ≤ 1e-6 L/m (3e-6 L/m for a strip's domain). It passed: flows at most 3.7e-15 L/m.
+  - J1 (f)'s agreement tolerances (1e-6 m, 1e-6 L/m; measured 1e-13 m and 5e-13 L/m), (g)'s limit at 3 d (1e-3 m), and
+    (a), (b), (c), (e), (h), (i).
+  - J0 for the read runs and for every run with input: H0's relative tolerances, as registered.
+  - Gates J2 to J6, the outcomes, the stop rules, the budget and the frozen implementation (fa1e52a). The amended checker
+    is tooling; `model.py`, `solver.py`, `case.py`, `meters.py`, `readrule.py` and `curves.py` do not change.
+- **Why these values (the reviewer's reading, not tested by a run).** The first tolerances were the reviewer's, set
+  without a check against the solver's stopping rule. Newton stops at a scaled residual of 1e-8 per step; a relaxation
+  run takes over a thousand steps and the unit holds several hundred L/m, so a summed balance error of order 1e-4 L/m
+  and a Φ range that stops near 1e-6 m are what that stopping rule allows. 1e-3 L/m is 0.2 % of the smallest volume
+  mark (0.5 L/m). This reading has not been tested (for example by a run at a tighter stopping tolerance); a slope-term
+  error small enough to hide under these limits is not excluded by (f) and (g)'s balances. The checks that do not
+  depend on either tolerance are (a) the level regression, (d) rest, (e) the hand values and (f)'s mirror agreement.
+- **Conduct.** Nothing was running when this was committed. The builder changes only the checker's two tolerances
+  (one commit, nothing else), re-reads the same 18 runs without rerunning them, and reports both verdicts. No read run
+  starts before the reviewer accepts that re-read and the reader and gate code for J0 and J2 to J6.
