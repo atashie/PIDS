@@ -88,7 +88,7 @@ Passed outright: G0, V1a, V1b, V7. All four are standalone or featureless. **No 
    time and the peak) are within the mark at F1 and pass the estimate gate: 59 by the ratio (largest (D + r)/mark 0.80, the
    outlet's t10; volumes at most 0.62), 37 because the last change is under a tenth of the mark. It changes no outcome of
    the chain test. No next step is named yet.
-6. Open: the full repository restructure (strategic review §7); what in `~/parflow-runs` must be kept. (`main` was pushed on 2026-12-19 at a917594, at Arik's request.)
+6. Open: the full repository restructure (strategic review §7); what in `~/parflow-runs` must be kept. (`main` was pushed at Arik's request on 2026-12-19 at a917594 and on 2026-12-21 at 4d15e43.)
 
 ## 6. Where things are
 
