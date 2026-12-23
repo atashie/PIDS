@@ -115,7 +115,11 @@ def test_b1_and_b2_classes():
     assert rb.b1_class(+0.5, -0.01) == "disagrees" and rb.b1_class(-0.5, +0.01) == "disagrees"
     assert rb.b1_class(5e-4, 0.01) == "neutral" and rb.b1_class(0.5, 5e-7) == "neutral"
     assert rb.b1_class(0.5, None) == "unavailable"
-    assert rb.b2_row(-0.5, -0.01, +0.02) == dict(downslope_higher_at_start=True, downslope_higher_at_end=False)
+    # B2 per end, with the registered "no drop" threshold (Codex's read of record draft 1): three classes
+    assert rb.b2_row(-0.5, -0.01, +0.02) == dict(start="downslope higher", end="upslope higher")
+    assert rb.b2_row(-0.5, -5.55e-17, -1.1e-16) == dict(start="no drop", end="no drop")
+    assert rb.b2_row(-0.5, -7e-8, -2e-6) == dict(start="no drop", end="downslope higher")
+    assert rb.b2_row(-0.5, 1e-6, -1e-6) == dict(start="upslope higher", end="downslope higher")      # at the threshold: a drop
 
 
 def test_b3_rise_against_depth():
@@ -165,9 +169,20 @@ def test_a_strip_and_its_chain_read_end_to_end(tmp_path, monkeypatch):
     ref = rs._strip_soil_change(dict(dir=sd))
     assert [u["soil_water_change_L"] for u in st[-1]["units"]] == pytest.approx(ref, abs=1e-9)
     assert len(res["chain"]["units"]) == 9 and res["chain"]["units"][8]["x0"] == 8.0
+    um = case.make_mesh("F0")                                         # the chain's fill columns are marked, as the strip's
+    fc = set(int(i) for i in um.fill_cols())
+    for u in res["chain"]["units"]:
+        for col_i, c in enumerate(u["states"][0]["columns"]):
+            assert c.get("fill", False) == (col_i in fc)
+    sc = res["strip"]["states"][0]["columns"]
+    assert sum(1 for c in sc if c.get("fill")) == 9 * len(fc)
     assert len(res["b3"]["strip"]) == 9 and len(res["b3"]["chain"]) == 9
     svg = open(tmp_path / "out" / res["figure"]).read()
     assert svg.startswith("<svg") and svg.rstrip().endswith("</svg>")
+    n_chain_wt = sum(1 for u in res["chain"]["units"] for s in u["states"] for c in s["columns"] if c["phi_wt"] is not None)
+    assert svg.count('class="chain-wt"') == n_chain_wt > 0                # the chain's Phi_wt is plotted, point by point
+    n_strip_wt = sum(1 for s in res["strip"]["states"] for c in s["columns"] if c["phi_wt"] is not None)
+    assert svg.count('class="strip-wt"') == n_strip_wt
 
 
 def test_b1_tallies_keep_unavailable_apart_from_resolved_pairs():

@@ -12,7 +12,7 @@ the base table (the upper bound of the zone holding the lowest cell, "resolved";
 top cell; with a dry lowest cell, z_ex = z1 + p1 / sqrt(1 - S^2), "extrapolated" if z_ex >= 0, else "below the base"); upper
 zones; Phi_wt, Phi_low, Phi_mid (the centre nearest z = 1.5 m), Phi_top. Per plane and interval between saved states: the
 gross flows and the net from the strip's cumulative series, and Phi_low and Phi_wt beside the plane at both ends with their
-drop (upslope minus downslope). Per unit: width-weighted mean base tables (resolved; resolved or extrapolated) with what is
+drop (upslope minus downslope); B2 per end in three classes (downslope higher, upslope higher, no drop). Per unit: width-weighted mean base tables (resolved; resolved or extrapolated) with what is
 left out, and the change of soil water (pore and specific storage, without ponded water). Counts B1-B3 (§3.3) with the
 thresholds 1e-3 L/m (no net flow) and 1e-6 m (no drop).
 Usage: read_supp_b.py OUT_DIR"""
@@ -99,8 +99,16 @@ def b1_class(net_L, drop_m):
     return "agrees" if (net_L > 0) == (drop_m > 0) else "disagrees"
 
 
+def b2_class(drop_m):
+    """B2 per end, with the registered threshold (a drop under 1e-6 m in size is "no drop"); the drop is upslope minus
+    downslope."""
+    if abs(drop_m) < DROP_MIN_M:
+        return "no drop"
+    return "downslope higher" if drop_m < 0 else "upslope higher"
+
+
 def b2_row(net_L, drop_start, drop_end):
-    return dict(downslope_higher_at_start=bool(drop_start < 0), downslope_higher_at_end=bool(drop_end < 0))
+    return dict(start=b2_class(drop_start), end=b2_class(drop_end))
 
 
 def b3(start_mean, state_means):
@@ -168,8 +176,11 @@ def read_chain(code, n=9):
         owner = np.zeros(m.ncell, int)
         stor0 = _storage_by(model, states[0][2], owner, 1)[0]
         per = []
+        fill_cols = set(int(i) for i in m.fill_cols())
         for name, t, u in states:
             cols = columns(u[:m.ncell], m, S, x0)
+            for i in fill_cols:                                       # marked as the strip's are (§3.1)
+                cols[i]["fill"] = True
             per.append(dict(name=name, t=t, columns=cols, mean=unit_mean(cols, m.dx),
                             soil_water_change_L=float(L * (_storage_by(model, u, owner, 1)[0] - stor0))))
         units.append(dict(unit=k, x0=x0, states=per))
@@ -248,8 +259,8 @@ COLORS = ("#1b4f72", "#b03a2e", "#1e8449", "#7d3c98", "#b9770e", "#566573")
 
 
 def figure(strip, chain, path):
-    """Phi_low (lines) and Phi_wt (points: filled resolved, hollow extrapolated) against x at each state, the strip's and the
-    chain units' (dashed) beside it."""
+    """Phi_low (lines; the chain's dashed) and Phi_wt (the strip's circles, the chain's squares; filled resolved, hollow
+    extrapolated) against x at each state."""
     W, H, ml, mr, mt, mb = 900, 520, 70, 170, 40, 50
     pts = []
     for s in strip["states"]:
@@ -265,7 +276,7 @@ def figure(strip, chain, path):
     out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" font-family="sans-serif" font-size="12">',
            f'<rect x="0" y="0" width="{W}" height="{H}" fill="white"/>',
            f'<text x="{ml}" y="22" font-size="14">{strip["code"]} ({strip["soil"]}, S = {strip["slope"]:g}): Φ_low (lines; chain '
-           f'dashed) and Φ_wt (points; hollow = extrapolated) against x</text>',
+           f'dashed) and Φ_wt (circles strip, squares chain; hollow = extrapolated) against x</text>',
            f'<line x1="{ml}" y1="{H - mb}" x2="{W - mr}" y2="{H - mb}" stroke="black"/>',
            f'<line x1="{ml}" y1="{mt}" x2="{ml}" y2="{H - mb}" stroke="black"/>']
     for xv in range(10):
@@ -284,12 +295,18 @@ def figure(strip, chain, path):
         for c in s["columns"]:
             if c["phi_wt"] is not None:
                 fill = col if c["flag"] == "resolved" else "white"
-                out.append(f'<circle cx="{X(c["x"]):.1f}" cy="{Y(c["phi_wt"]):.1f}" r="1.8" fill="{fill}" stroke="{col}" stroke-width="0.8"/>')
+                out.append(f'<circle class="strip-wt" cx="{X(c["x"]):.1f}" cy="{Y(c["phi_wt"]):.1f}" r="1.8" fill="{fill}" '
+                           f'stroke="{col}" stroke-width="0.8"/>')
         for u in chain["units"]:
             cs = [st for st in u["states"] if st["name"] == s["name"]]
             if cs:
                 line = " ".join(f"{X(c['x']):.1f},{Y(c['phi_low']):.1f}" for c in cs[0]["columns"])
                 out.append(f'<polyline points="{line}" fill="none" stroke="{col}" stroke-width="1" stroke-dasharray="4 3"/>')
+                for c in cs[0]["columns"]:                              # the chain's Phi_wt: squares (hollow: extrapolated)
+                    if c["phi_wt"] is not None:
+                        fill = col if c["flag"] == "resolved" else "white"
+                        out.append(f'<rect class="chain-wt" x="{X(c["x"]) - 1.6:.1f}" y="{Y(c["phi_wt"]) - 1.6:.1f}" width="3.2" '
+                                   f'height="3.2" fill="{fill}" stroke="{col}" stroke-width="0.8"/>')
         out.append(f'<line x1="{W - mr + 15}" y1="{mt + 18 * si}" x2="{W - mr + 40}" y2="{mt + 18 * si}" stroke="{col}" stroke-width="2"/>'
                    f'<text x="{W - mr + 45}" y="{mt + 18 * si + 4}">{s["name"]} (t = {s["t"]:g} d)</text>')
     out.append("</svg>")
