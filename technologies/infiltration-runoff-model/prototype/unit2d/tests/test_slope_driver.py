@@ -103,3 +103,37 @@ def test_the_verification_runs():
         ("0.25", 0.1, 0.1, "F2")
     for j in js:                                                         # every folder under the verify root, as check.py reads
         assert j["out"].startswith(os.path.join(sr.ROOT, "verify") + os.sep)
+
+
+def test_an_approved_run_passes_the_projection_stop_and_only_it():
+    """Arik's approval of SS6 (2026-12-23, through the reviewer): the run named with --approved launches over 3,600 s by
+    projection; any other run over 3,600 s still stops."""
+    led = _led(SS4=(1765.0, False))
+    assert sr.launch_check("SS6", led)["stop"]
+    assert not sr.launch_check("SS6", led, approved={"SS6"})["stop"]
+    led2 = _led(SC5=(1000.0, False))                                      # SC8 = 4 x 1,000 = 4,000 s
+    assert sr.launch_check("SC8", led2, approved={"SS6"})["stop"]
+
+
+def test_a_run_already_in_the_ledger_is_not_run_again(tmp_path, monkeypatch):
+    """One attempt per run: re-entering a step after a stop skips the runs the ledger already has (completed, capped or
+    withheld) and launches the rest in order."""
+    monkeypatch.setattr(sr, "ROOT", str(tmp_path))
+    monkeypatch.setattr(sr, "LEDGER", str(tmp_path / "ledger.jsonl"))
+    for n in (sr.read_name("SS3"), sr.read_name("SC3")):
+        sr._record(dict(name=n, kind="read", wall_s=100.0, capped=False, outcome="completed"))
+    launched = []
+    monkeypatch.setattr(sr, "on_ac", lambda: True)
+    monkeypatch.setattr(sr, "git_clean", lambda: True)
+    monkeypatch.setattr(sr, "others_running", lambda: [])
+    monkeypatch.setattr(sr, "run_one", lambda job: launched.append(job["code"]) or sr._record(
+        dict(name=job["name"], kind="read", wall_s=500.0, capped=False, outcome="completed")))
+    sr._record(dict(name="SS4_x", kind="read", wall_s=1765.0, capped=False, outcome="completed"))
+    sr._record(dict(name="SC4_x", kind="read", wall_s=523.0, capped=False, outcome="completed"))
+    with pytest.raises(SystemExit):
+        sr.run_step("4")                                                 # SS6 is over 3,600 s by projection: stops
+    assert launched == []
+    sr.run_step("4", approved={"SS6"})
+    assert launched == ["SS6", "SC6"]
+    rec = [r for r in sr.ledger() if r["name"] == sr.read_name("SS6")]
+    assert len(rec) == 1

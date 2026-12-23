@@ -14,7 +14,10 @@ driver (the reviewer asks Arik). Projections (§6 rule 3), from the process wall
 projection is over 3,600 s stops the driver before it (the reviewer asks Arik); a projection resting on a run that was capped
 or not run is 7,200 s. If SS1 is capped, the loam cells are Incomplete: no further loam run is launched (each is entered in
 the ledger as withheld) and the clay runs proceed.
-Usage: slope_runs.py STEP"""
+One attempt per run: a step entered again (after a stop) skips every run the ledger already has. A run Arik approved over
+3,600 s by projection (through the reviewer) is named with --approved CODE; it alone passes that stop, and its ledger line
+says so (SS6, Arik's approval of 2026-12-23).
+Usage: slope_runs.py STEP [--approved CODE ...]"""
 import json
 import os
 import subprocess
@@ -149,9 +152,11 @@ def projection(code, led):
     return READ_CAP_S if w is None else rule[1] * w
 
 
-def launch_check(code, led):
+def launch_check(code, led, approved=()):
+    """The stop over 3,600 s by projection, unless Arik approved this run by name (through the reviewer)."""
     p = projection(code, led)
-    return dict(projection_s=p, stop=bool(p is not None and p > STOP_OVER_S))
+    over = bool(p is not None and p > STOP_OVER_S)
+    return dict(projection_s=p, over=over, approved=bool(over and code in approved), stop=bool(over and code not in approved))
 
 
 def loam_withheld(led):
@@ -208,16 +213,21 @@ def run_one(job):
     rec = dict(name=job["name"], kind=job["kind"], wall_s=cap.get("wall_s", time.time() - t0), cap_s=job["cap"],
                capped=cap.get("capped"), returncode=cap.get("returncode", p.returncode),
                outcome=("capped" if cap.get("capped") else _outcome(job)), ended=time.strftime("%Y-%m-%d %H:%M:%S"))
+    if job.get("approved_over_3600"):
+        rec["approved_over_3600"] = job["approved_over_3600"]
     _record(rec)
     print(f"{rec['ended']} {rec['name']}: {rec['outcome']} after {rec['wall_s']:.0f} s "
           f"({job['kind']} used {used(ledger(), job['kind']):.0f} s)", flush=True)
     return rec
 
 
-def run_step(step):
+def run_step(step, approved=()):
     os.makedirs(ROOT, exist_ok=True)
     for job in jobs(step):
         led = ledger()
+        if any(r["name"] == job["name"] for r in led):
+            print(f"already in the ledger, not run again: {job['name']}", flush=True)
+            continue
         if withheld(job, led):
             _record(dict(name=job["name"], kind="read", wall_s=0.0, outcome="withheld", why="SS1 capped: loam cells Incomplete"))
             print(f"withheld (SS1 capped): {job['name']}", flush=True)
@@ -232,15 +242,18 @@ def run_step(step):
             raise SystemExit(f"budget: {job['name']} does not fit ({job['kind']} used {used(led, job['kind']):.0f} s); "
                              "the reviewer asks Arik")
         if job["kind"] == "read":
-            c = launch_check(job["code"], led)
+            c = launch_check(job["code"], led, approved)
             if c["stop"]:
                 raise SystemExit(f"{job['name']}: projection {c['projection_s']:.0f} s is over 3,600 s; the reviewer asks "
                                  "Arik before this run")
+            if c["approved"]:
+                job = dict(job, approved_over_3600=f"projection {c['projection_s']:.0f} s; approved by Arik (--approved)")
         print(f"{time.strftime('%H:%M:%S')} launch {job['name']} (cap {job['cap']:.0f} s)", flush=True)
         run_one(job)
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
+    args = sys.argv[1:]
+    if not args or (len(args) > 1 and args[1] != "--approved") or len(args) == 2:
         raise SystemExit(__doc__)
-    run_step(sys.argv[1])
+    run_step(args[0], set(args[2:]))
