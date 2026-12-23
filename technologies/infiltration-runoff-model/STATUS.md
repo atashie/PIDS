@@ -98,7 +98,7 @@ Passed outright: G0, V1a, V1b, V7. All four are standalone or featureless. **No 
    to 2.2 marks); clay 10 % Chain fails (seven readings, up to 3.5 marks at units 8–9; the chain also over the cost limit,
    655 s against 600 s). The 10 % mesh and step screens pass. The clay strips' net upslope subsurface flow (10 % long,
    2 % two-storm) is not explained. Loam's working mesh is F2 and clay's F1 (Arik, 2026-12-21). No next step is named yet.
-6. Open: the full repository restructure (strategic review §7); what in `~/parflow-runs` must be kept. (`main` was pushed at Arik's request on 2026-12-19 at a917594 and on 2026-12-21 at 4d15e43.)
+6. Open: the full repository restructure (strategic review §7); what in `~/parflow-runs` must be kept. (`main` was pushed at Arik's request on 2026-12-19 at a917594, on 2026-12-21 at 4d15e43 and on 2026-12-23 at 30f3421.)
 
 ## 6. Where things are
 
