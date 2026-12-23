@@ -13,7 +13,12 @@ its own folder (never over one that exists); verify_slope/check.py reads them ag
                                                                  0.15 m below it, no rain, 3 d; the state at 0.01, 0.03,
                                                                  0.1, 0.3, 1 and 3 d
 The sheet's slope is 0.10 in every one (the read runs' setting). The mirror and relaxation runs use the model, the solver and
-the meters directly (solver.integrate, meters.Meters), with each accepted state's flows metered as in unitrun."""
+the meters directly (solver.integrate, meters.Meters), with each accepted state's flows metered as in unitrun.
+
+The supplements (registration 2026-12-23-slope-supplements §2.1): --tol sets Settings.tol for the mirror and relaxation
+runs (default: Settings' own, 1e-8), and those runs add output only: steps.csv (per accepted step: time, step, Newton
+iterations, whether the fallback was used) and, in summary.json, every failed attempt, the smallest step after a failed
+attempt, the fallback uses, the accepted steps, the Newton total and tol. "fails" keeps its first 20, as before."""
 import argparse
 import json
 import os
@@ -70,7 +75,8 @@ def rest_run(out, what, soil, mesh, x0=0.0, kind="verify", phases=REST):
 
 
 def integrate_metered(out, model, u0, phases, st, kind, extra):
-    """One run of `model` from u0 over phases (no run-on), metered at every accepted step; the state at each phase end."""
+    """One run of `model` from u0 over phases (no run-on), metered at every accepted step; the state at each phase end; the
+    attempts' log (output only)."""
     os.makedirs(out, exist_ok=False)
     t0w = time.time()
     with open(os.path.join(out, "settings.json"), "w") as f:
@@ -81,10 +87,11 @@ def integrate_metered(out, model, u0, phases, st, kind, extra):
     met = Meters(model, u0)
     met.start(u0)
     ends = np.cumsum([d for _n, _r, d in phases])
-    fails = []
+    fails, log = [], []
 
     def on_accept(t0, dt, u_old, u, k, iters, landing, block, norm, info):
         name, rain, _d = phases[k]
+        log.append(dict(ok=True, t=t0 + dt, dt=dt, iters=iters, fallback=int(bool(info) and "ptc_iters" in info)))
         model.residual(u, u_old, dt, rain, 0.0, jac=False)
         met.accept(t0, dt, u_old, u, rain, 0.0, k, iters, landing)
         if abs(t0 + dt - ends[k]) < 1e-12:
@@ -93,18 +100,31 @@ def integrate_metered(out, model, u0, phases, st, kind, extra):
 
     def on_fail(t0, dt, u_try, reason, iters, block, norm=None, info=None):
         fails.append(dict(t=t0, dt=dt, reason=reason))
+        log.append(dict(ok=False, t=t0, dt=dt, iters=iters))
 
     outcome, t_end, u_end = integrate(model, u0, [(n, r, d, 0.0) for n, r, d in phases], st, on_accept, on_fail)
     summ = met.summary()
     summ.update(outcome=outcome, t_end=t_end, failed=len(fails), fails=fails[:20], kind=kind, wall_s=time.time() - t0w)
+    acc = [r for r in log if r["ok"]]
+    after_fail = [log[i + 1]["dt"] for i in range(len(log) - 1) if not log[i]["ok"]]
+    summ.update(failed_attempts=fails, smallest_step_after_failure=(min(after_fail) if after_fail else None),
+                fallback_uses=sum(r["fallback"] for r in acc), accepted_steps=len(acc), newton_total=sum(r["iters"] for r in log),
+                tol=st.tol)
+    with open(os.path.join(out, "steps.csv"), "w") as f:
+        f.write("t,dt,iters,fallback\n" + "".join(f"{r['t']!r},{r['dt']!r},{r['iters']},{r['fallback']}\n" for r in acc))
     with open(os.path.join(out, "summary.json"), "w") as f:
         json.dump(summ, f, indent=1, default=float)
     return summ
 
 
-def mirror_run(out, soil, mesh, kind="verify", phases=MIRROR):
+def _settings(tol, **kw):
+    """The run's Settings; tol only when given (None: Settings' own default, 1e-8)."""
+    return Settings(**kw) if tol is None else Settings(tol=tol, **kw)
+
+
+def mirror_run(out, soil, mesh, kind="verify", phases=MIRROR, tol=None):
     os.makedirs(out, exist_ok=False)
-    st = Settings(dt_start=MIRROR_DT, dt_max=MIRROR_DT)
+    st = _settings(tol, dt_start=MIRROR_DT, dt_max=MIRROR_DT)
     m = case.make_mesh(mesh)
     res = {}
     for name, mm_, s in (("plus", m, S), ("minus", mirrored(m), -S)):
@@ -114,12 +134,13 @@ def mirror_run(out, soil, mesh, kind="verify", phases=MIRROR):
     return res
 
 
-def relax_run(out, soil, mesh, kind="verify", phases=RELAX):
+def relax_run(out, soil, mesh, kind="verify", phases=RELAX, tol=None):
     model = Model(case.make_mesh(mesh), soil, True, "inhouse", 5e-4, slope=S, sheet_slope=S)
-    return integrate_metered(out, model, parallel_start(model, Z_PARALLEL_RELAX), phases, Settings(), kind, dict(test="relax"))
+    return integrate_metered(out, model, parallel_start(model, Z_PARALLEL_RELAX), phases, _settings(tol), kind,
+                             dict(test="relax"))
 
 
-if __name__ == "__main__":
+def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("what", choices=["rest", "mirror", "relax"])
     ap.add_argument("out")
@@ -128,11 +149,16 @@ if __name__ == "__main__":
     ap.add_argument("--unit", choices=["unit", "strip3"], default="unit")
     ap.add_argument("--x0", type=float, default=0.0)
     ap.add_argument("--kind", choices=["verify", "test"], default="verify")
-    a = ap.parse_args()
+    ap.add_argument("--tol", type=float, default=None, help="Settings.tol for the mirror and relaxation runs (supplements §2)")
+    a = ap.parse_args(argv)
     if a.what == "rest":
-        s = rest_run(a.out, a.unit, a.soil, a.mesh, a.x0, a.kind)
+        rest_run(a.out, a.unit, a.soil, a.mesh, a.x0, a.kind)
     elif a.what == "mirror":
-        s = mirror_run(a.out, a.soil, a.mesh, a.kind)
+        mirror_run(a.out, a.soil, a.mesh, a.kind, tol=a.tol)
     else:
-        s = relax_run(a.out, a.soil, a.mesh, a.kind)
+        relax_run(a.out, a.soil, a.mesh, a.kind, tol=a.tol)
     print(f"{a.what} {os.path.basename(a.out)}: done", flush=True)
+
+
+if __name__ == "__main__":
+    main()
