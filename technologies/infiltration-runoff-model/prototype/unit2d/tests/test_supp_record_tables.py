@@ -155,3 +155,14 @@ def test_part_b_names_its_complete_supplement_and_no_mechanism(inputs):
     assert "perched" not in md and "upper saturated zone" in md
     head, rows = next(x for x in _tables(md) if "Φ_low up (start)" in x[0])
     assert "Φ_low down (end)" in head
+
+
+def test_the_a0_sums_are_the_sums_of_the_rows(inputs):
+    """The first committed form (c0245b9) summed the formatted cells and wrote "In all: 0 files, 0 arrays"."""
+    root, _ = inputs
+    md = t.part_a(json.load(open(root / "a.json")), [json.loads(l) for l in open(root / "ledger.jsonl")],
+                  archive=str(root / "archive"))
+    head, rows = next(x for x in _tables(md) if x[0][:2] == ["Run", "A0"])
+    nf = sum(int(r[head.index("Files (.npz)")]) for r in rows)
+    na = sum(int(r[head.index("Arrays")]) for r in rows)
+    assert nf > 0 and f"In all: {nf} files, {na} arrays." in md

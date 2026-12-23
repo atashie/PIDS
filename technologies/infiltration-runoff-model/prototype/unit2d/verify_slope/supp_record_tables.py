@@ -72,14 +72,14 @@ def part_a(a, led, archive=None):
     md.append("\n### A2. A0: each run at 1e-8 against J1's archived run: start.npz, every state_*.npz, and every archived "
               "summary value except the registered exclusions (wall times, costs, timestamps, paths, the new fields). The archive "
               "holds no step table, series or last-accepted state for these runs, so those were not compared\n\n")
-    rows = []
+    rows, counts = [], []
     for k, v in a["a0"].items():
         nf, na = _archive_counts(archive, k)
+        counts.append((nf or 0, na or 0))
         rows.append([k, g(v["ok"]), g(nf), g(na), ", ".join(v.get("differ", [])) or "none",
                      ", ".join(v.get("summary_differ", [])) or "none"])
     md.append(table(["Run", "A0", "Files (.npz)", "Arrays", "Arrays that differ", "Summary values that differ"], rows))
-    md.append(f"\nIn all: {sum(r[2] for r in rows if isinstance(r[2], int))} files, "
-              f"{sum(r[3] for r in rows if isinstance(r[3], int))} arrays.\n")
+    md.append(f"\nIn all: {sum(c[0] for c in counts)} files, {sum(c[1] for c in counts)} arrays.\n")
     md.append("\n### A3. A1 and the costs: every run at every level. The run's wall is its own summary's; the launch walls "
               "are in A1. The solver's iteration counter includes the fallback's iterations; per-attempt counts of failed "
               "attempts were not logged (only their total, inside the counter over all attempts)\n\n")
