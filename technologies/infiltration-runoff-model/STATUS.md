@@ -88,6 +88,16 @@ Passed outright: G0, V1a, V1b, V7. All four are standalone or featureless. **No 
    time and the peak) are within the mark at F1 and pass the estimate gate: 59 by the ratio (largest (D + r)/mark 0.80, the
    outlet's t10; volumes at most 0.62), 37 because the last change is under a tenth of the mark. It changes no outcome of
    the chain test. No next step is named yet.
+   Sloped subsurface, chain against strip (registration 68de303 with amendment 1, 902b349; record
+   `validation/sanity/unitchain_slope__2026-12-23.md`): as first registered, Verification failed — two balance and
+   relaxation tolerances of the verification were missed, and no cell has an outcome. Under amendment 1 (the two
+   tolerances loosened after the values were seen, approved by Arik on 2026-12-21; the reading that the misses are the
+   solver's stopping tolerance is not tested) the outcomes are: loam 2 % Pass (long and two-storm; no mesh or step screen
+   at 2 %); clay 2 % not Pass (long storm: every reading within its mark, the tail screen missed at 0.251 and 0.254 against
+   0.25 at unit 9; two-storm: one reading at 1.2 marks at unit 9); loam 10 % Chain fails (passed-on water of units 1–6, up
+   to 2.2 marks); clay 10 % Chain fails (seven readings, up to 3.5 marks at units 8–9; the chain also over the cost limit,
+   655 s against 600 s). The 10 % mesh and step screens pass. The clay strips' net upslope subsurface flow (10 % long,
+   2 % two-storm) is not explained. Loam's working mesh is F2 and clay's F1 (Arik, 2026-12-21). No next step is named yet.
 6. Open: the full repository restructure (strategic review §7); what in `~/parflow-runs` must be kept. (`main` was pushed at Arik's request on 2026-12-19 at a917594 and on 2026-12-21 at 4d15e43.)
 
 ## 6. Where things are
