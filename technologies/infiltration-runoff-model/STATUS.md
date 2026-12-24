@@ -97,7 +97,19 @@ Passed outright: G0, V1a, V1b, V7. All four are standalone or featureless. **No 
    0.25 at unit 9; two-storm: one reading at 1.2 marks at unit 9); loam 10 % Chain fails (passed-on water of units 1–6, up
    to 2.2 marks); clay 10 % Chain fails (seven readings, up to 3.5 marks at units 8–9; the chain also over the cost limit,
    655 s against 600 s). The 10 % mesh and step screens pass. The clay strips' net upslope subsurface flow (10 % long,
-   2 % two-storm) is not explained. Loam's working mesh is F2 and clay's F1 (Arik, 2026-12-21). No next step is named yet.
+   2 % two-storm) is not explained.
+   Two supplements (registration a6e9f80; record
+   `validation/sanity/unitchain_slope_supplements__2026-12-23.md`) change no outcome above. Stopping tolerance (the six
+   verification runs repeated at 1e-9 and 1e-10): Partly supported — the balance errors and the relaxation range fall
+   with the stop in every run, to 5e-6–0.013 (balance) and 0.010–0.015 (range) of their 1e-8 values at 1e-10; the clay
+   mirror's balance at 1e-9 fell to 0.44 where the rule asks a third; at 1e-10 the relaxation runs still miss the
+   first-registered 1e-6 L/m; the loam relaxation at 1e-10 cost 1,293 s against 11 s. The clay strips' saved states
+   (description only, same code for flow and potential): the strips' mean base table had moved at most 0.055 m at the
+   storm endpoints (the chains' 0.068 m) and rose up to 2.0–2.2 m at the downslope units by the event's end (the
+   chains' 2.1–2.3 m); of the 13 plane-intervals with net upslope flow in the strips, four (clay 10 %, planes 5–8,
+   recession) have the lowest cells' potential higher downslope at both ends, six (clay 2 % two-storm, planes 3–8) at
+   the end only, three show no drop. The cause is not established.
+   Loam's working mesh is F2 and clay's F1 (Arik, 2026-12-21). No next step is named yet.
 6. Open: the full repository restructure (strategic review §7); what in `~/parflow-runs` must be kept. (`main` was pushed at Arik's request on 2026-12-19 at a917594, on 2026-12-21 at 4d15e43 and on 2026-12-23 at 30f3421.)
 
 ## 6. Where things are
