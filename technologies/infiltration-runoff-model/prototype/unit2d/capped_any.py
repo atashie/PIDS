@@ -6,6 +6,7 @@ a copy goes into the folder when it exists. One thread for NumPy's libraries.
 Usage: capped_any.py CAP_S OUT -- command ..."""
 import json
 import os
+import resource
 import subprocess
 import sys
 import time
@@ -29,8 +30,10 @@ def main(cap_s, out, cmd):
             pids = pf_proc.kill_tree(p.pid)
             p.wait()
             capped, left = True, pf_proc.alive(pids)
+    rss = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss        # the largest waited child's resident set
+    rss_bytes = rss if sys.platform == "darwin" else rss * 1024              # bytes on macOS, KiB on Linux
     rec = dict(cap_s=cap_s, wall_s=time.time() - t0, capped=capped, left=left, returncode=p.returncode, cmd=cmd,
-               started=t0, ended=time.time())
+               started=t0, ended=time.time(), maxrss_bytes=int(rss_bytes), maxrss_source="getrusage(RUSAGE_CHILDREN).ru_maxrss")
     with open(out.rstrip("/") + ".cap.json", "w") as f:
         json.dump(rec, f, indent=1)
     if os.path.isdir(out):

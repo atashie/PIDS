@@ -14,6 +14,16 @@ minus the change of its storage and pond). Volumes per metre of channel [m^2], r
 
 The slope (registration 68de303 §2.1, §2.2): slope and sheet_slope go to the model, whose x is the strip's (0 to 9 m); the
 start is the constant-Phi state over the strip's x. The defaults are the level soil and the sheet at 0.02.
+
+The strip tool (registration d4df945 §2.2-§2.5, §4): the anchor ("today": x0 = 0; "last_nine": x0 = 9 - N, so that the
+last nine units start as the nine-unit strip) and the table height z_table (default Z_WT) set the start; open_end closes
+or opens the downslope end, its outside potential the start's own (or open_end_H); features=False is the control
+without fills (Model(channels=False)); the largest step is the Settings' dt_max, saved with the settings. The meters keep
+the open end's outward and inward volumes apart per face and step (B_out, B_in), take B out of the domain and the last
+region, add B_in to the last region's gross inflow, and record per step the largest change of the unknowns over the step
+and since the start. A control has no fill readings (S_f, psi_b, t95). start.npz holds the start. The summary's site
+totals (§4): rain, the outflow Q, the change of subsurface water (stor) in all and per unit, the change of surface water,
+B_out, B_in and B; with features the sums over units of F and C + I at the last reading.
 """
 import argparse
 import csv
@@ -111,6 +121,8 @@ class StripMeters:
         self.worst = dict(domain=0.0, unit=np.zeros(n), fill=np.zeros(n))
         self.rows, self.readings, self.t = [], {}, 0.0
         self.sf0 = self.st0["fill_pore"].copy()
+        self.B_out = self.B_in = 0.0                                   # the open end's gross volumes [m^2]
+        self.u0 = np.asarray(u0, float).copy()
 
     def _state(self, u):
         mod, n = self.model, self.n
@@ -147,16 +159,23 @@ class StripMeters:
         c["passed_on"] += surf[1:]
         c["rain"] += rain * 1.0 * dt
         c["gross_in"] += surf[:-1] + pos[:-1] + neg[1:]
+        Qb = fl.get("B")                                               # the open end: per face, outward and inward apart
+        bo = float(np.maximum(Qb, 0.0).sum() * dt) if Qb is not None else 0.0
+        bi = float(np.maximum(-Qb, 0.0).sum() * dt) if Qb is not None else 0.0
+        self.B_out += bo
+        self.B_in += bi
+        c["gross_in"][n - 1] += bi
         self.outlet += surf[n]
         self.rain_total += rain * n * dt
         st = self._state(u)
         d_unit = (st["stor"] + st["pond"]) - (self.st0["stor"] + self.st0["pond"])
         net_in = c["rain"] + self.pl["surf"][:-1] - self.pl["surf"][1:] + (self.pl["sub_pos"][:-1] - self.pl["sub_neg"][:-1]) \
             - (self.pl["sub_pos"][1:] - self.pl["sub_neg"][1:])
+        net_in[n - 1] -= self.B_out - self.B_in
         unit_imb = net_in - d_unit
         d_fill = (st["fill_pore"] + st["fill_ss"]) - (self.st0["fill_pore"] + self.st0["fill_ss"])
         fill_imb = c["C"] - c["Xnet"] - d_fill
-        dom_imb = self.rain_total - self.outlet - d_unit.sum()
+        dom_imb = self.rain_total - self.outlet - (self.B_out - self.B_in) - d_unit.sum()
         self.worst["unit"] = np.maximum(self.worst["unit"], np.abs(unit_imb))
         self.worst["fill"] = np.maximum(self.worst["fill"], np.abs(fill_imb))
         self.worst["domain"] = max(self.worst["domain"], abs(dom_imb))
@@ -165,7 +184,9 @@ class StripMeters:
         row = dict(t=t0 + dt, dt=dt, outlet_step=float(surf[n]), outlet=self.outlet, q_out=float(q[-1]),
                    S_f=st["fill_pore"].tolist(), ss_f=st["fill_ss"].tolist(), psi_b=psi.tolist(),
                    stor=st["stor"].tolist(), pond=st["pond"].tolist(), unit_imb=unit_imb.tolist(), fill_imb=fill_imb.tolist(),
-                   domain_imb=dom_imb, **{k: v.tolist() for k, v in c.items()},
+                   domain_imb=dom_imb, B_out=self.B_out, B_in=self.B_in, B_out_step=bo, B_in_step=bi,
+                   dp_step_max=float(np.abs(np.asarray(u) - np.asarray(u_old)).max()),
+                   dp_start_max=float(np.abs(np.asarray(u) - self.u0).max()), **{k: v.tolist() for k, v in c.items()},
                    **{f"plane_{k}": v.tolist() for k, v in self.pl.items()})
         self.rows.append(row)
         self.t = t0 + dt
@@ -178,6 +199,8 @@ class StripMeters:
         r["CI"] = [a + b for a, b in zip(r["C"], r["I"])]
         r.update({f"plane_{k}": (L * v).tolist() for k, v in self.pl.items()})
         r["outlet"] = L * self.outlet
+        if self.model.open_H is not None:                              # a closed end's readings stay as fa1e52a's
+            r["B_out"], r["B_in"] = L * self.B_out, L * self.B_in
         r["t"] = self.t
         self.readings[name] = r
         return r
@@ -187,19 +210,47 @@ class StripMeters:
         t = np.array([0.0] + [r["t"] for r in rows])
         units = []
         for k in range(self.n):
+            if not self.model.channels:                                # a control: no fill, no fill readings
+                units.append({})
+                continue
             sf = L * np.array([self.sf0[k]] + [r["S_f"][k] for r in rows])
             psi = np.array([r["psi_b"][k] for r in rows])
             units.append(dict(Sf_max=float(sf.max()), psi_b_max=float(psi.max()), t95=mm.first_time(t, sf, S_TARGET)))
         qs = np.array([r["q_out"] for r in rows])
-        return dict(readings=self.readings, units=units, rain_L=L * self.rain_total,
+        stor = np.array(rows[-1]["stor"]) if rows else self.st0["stor"]
+        pond = np.array(rows[-1]["pond"]) if rows else self.st0["pond"]
+        dw = L * (stor - self.st0["stor"])
+        site = dict(rain_L=L * self.rain_total, Q_L=L * self.outlet, dW_L=float(dw.sum()),
+                    dSurf_L=float(L * (pond - self.st0["pond"]).sum()), B_out_L=L * self.B_out, B_in_L=L * self.B_in,
+                    B_L=L * (self.B_out - self.B_in), dW_unit_L=dw.tolist())
+        if self.model.channels and self.readings:                     # exchange totals at the last reading, not a partition
+            last = list(self.readings.values())[-1]
+            site.update(F_sum_L=float(sum(last["F"])), CI_sum_L=float(sum(last["CI"])))
+        return dict(readings=self.readings, units=units, rain_L=L * self.rain_total, site=site,
                     worst_imbalance_L=dict(domain=L * self.worst["domain"], unit=(L * self.worst["unit"]).tolist(),
                                            fill=(L * self.worst["fill"]).tolist()),
                     unit_rain_L=(L * self.cum["rain"]).tolist(), unit_gross_in_L=(L * self.cum["gross_in"]).tolist(),
-                    outlet_L=L * self.outlet, outlet_peak_rate=float(qs.max()) if len(qs) else None, steps=len(rows))
+                    outlet_L=L * self.outlet, outlet_peak_rate=float(qs.max()) if len(qs) else None, steps=len(rows),
+                    B_out_L=L * self.B_out, B_in_L=L * self.B_in)
+
+
+def anchor_x0(anchor, n_units):
+    """The start's offset in x (registration d4df945 §2.2): "today" 0; "last_nine" 9 - N (the last nine units as STRIP-9)."""
+    if anchor == "today":
+        return 0.0
+    if anchor == "last_nine":
+        return 9.0 - n_units
+    raise ValueError(anchor)
+
+
+def start_potential(slope, x0, z_table):
+    """The start's constant potential: Phi = z_table sqrt(1 - S^2) - 4.5 S + x0 S (H_N for the anchor last_nine)."""
+    S = float(slope)
+    return z_table * np.sqrt(1.0 - S * S) - case.X_TABLE * S + x0 * S
 
 
 def run(out, soil, phases, unit_spec, mode, eps, st, n_units=9, kind="smoke", checkpoint_s=60.0, deadline=None, slope=0.0,
-        sheet_slope=cv.SLOPE):
+        sheet_slope=cv.SLOPE, anchor="today", z_table=case.Z_WT, open_end=False, open_end_H=None, features=True):
     """One STRIP-n run, with case.run's files; series.npz holds the per-unit and per-plane series ((steps, n), (steps, n+1))."""
     man = case.manifest()
     if kind == "read":
@@ -207,15 +258,19 @@ def run(out, soil, phases, unit_spec, mode, eps, st, n_units=9, kind="smoke", ch
     os.makedirs(out, exist_ok=False)
     t_wall0 = time.time()
     sm = StripMesh(case.make_mesh(unit_spec), n_units)
-    model = Model(sm, soil, True, mode, eps, slope=slope, sheet_slope=sheet_slope)
-    u0 = case.initial_state(model)
+    x0 = anchor_x0(anchor, n_units)
+    H = float(open_end_H) if open_end_H is not None else (start_potential(slope, x0, z_table) if open_end else None)
+    model = Model(sm, soil, features, mode, eps, slope=slope, sheet_slope=sheet_slope, open_end_H=H)
+    u0 = case.initial_state(model, x0, z_table)
     settings = dict(soil=soil, unit_mesh=sm.unit.name, n_units=n_units, mesh=sm.name, nx=sm.nx, nz=sm.nz, cells=sm.ncell,
                     unknowns=model.n, mode=mode, eps=eps, krmean=model.krmean, delta=model.delta, solver=st.asdict(),
-                    phases=phases, slope=model.slope, sheet_slope=model.sheet_slope, kind=kind, checkpoint_s=checkpoint_s,
+                    phases=phases, slope=model.slope, sheet_slope=model.sheet_slope, anchor=anchor, x0=x0,
+                    z_table=float(z_table), open_end_H=H, features=bool(features), kind=kind, checkpoint_s=checkpoint_s,
                     git=man,
                     started=time.strftime("%Y-%m-%d %H:%M:%S"), pid=os.getpid())
     with open(os.path.join(out, "settings.json"), "w") as f:
         json.dump(settings, f, indent=1)
+    case.save_atomic(os.path.join(out, "start.npz"), u=u0)
     model.residual(u0, u0, 1e-6, 0.0, 0.0, jac=False)
     met = StripMeters(model, sm, u0)
     ends = np.cumsum([d for _n, _r, d in phases])
@@ -297,7 +352,7 @@ def load_summary(d):
     return json.load(open(os.path.join(d, "summary.json")))
 
 
-if __name__ == "__main__":
+def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("out")
     ap.add_argument("--soil", choices=["loam", "clay"], required=True)
@@ -308,6 +363,17 @@ if __name__ == "__main__":
     ap.add_argument("--kind", choices=["read", "smoke", "verify", "test"], default="smoke")
     ap.add_argument("--slope", type=float, default=0.0, help="the soil slope S = sin theta (registration 68de303)")
     ap.add_argument("--sheet-slope", type=float, default=cv.SLOPE, help="the slope in the sheet's coefficient")
-    a = ap.parse_args()
-    run(a.out, a.soil, case.STORMS[a.storm], a.unit_mesh, a.mode, 5e-4, Settings(), n_units=a.n_units, kind=a.kind,
-        slope=a.slope, sheet_slope=a.sheet_slope)
+    ap.add_argument("--anchor", choices=["today", "last_nine"], default="today", help="the start's anchor (d4df945 §2.2)")
+    ap.add_argument("--z-table", type=float, default=case.Z_WT, help="the start table's height above the base at x = 4.5 m of the nine-unit frame (x = N - 4.5 m with last_nine)")
+    ap.add_argument("--open-end", action="store_true", help="open the downslope end at the start's potential (§2.3)")
+    ap.add_argument("--open-end-H", type=float, default=None, help="open the downslope end at this outside potential")
+    ap.add_argument("--no-features", action="store_true", help="the control without fills (§2.4)")
+    ap.add_argument("--dt-max", type=float, default=Settings.dt_max, help="the largest step [d], saved with the settings")
+    a = ap.parse_args(argv)
+    run(a.out, a.soil, case.STORMS[a.storm], a.unit_mesh, a.mode, 5e-4, Settings(dt_max=a.dt_max), n_units=a.n_units,
+        kind=a.kind, slope=a.slope, sheet_slope=a.sheet_slope, anchor=a.anchor, z_table=a.z_table, open_end=a.open_end,
+        open_end_H=a.open_end_H, features=not a.no_features)
+
+
+if __name__ == "__main__":
+    main()

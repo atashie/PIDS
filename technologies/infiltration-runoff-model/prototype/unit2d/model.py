@@ -18,6 +18,13 @@ The slope (registration 68de303 §2.1): in a tilted frame the mesh lies along th
 the gravity term z becomes elev = z sqrt(1 - S^2) - x S (S = sin theta, the soil slope), for the cells, for the surface at
 z = 3 m and for V5's held head at z = 0. The sheet's coefficient is sqrt(sheet slope) / n, this model's own. At S = 0
 elev is z and the surface's is 3 m exactly, and the sheet slope 0.02 gives curves.A_SHEET exactly: the level model.
+
+The open downslope end (registration d4df945 §2.3; off unless open_end_H is given): for each cell i of the last column,
+a fixed outside pressure at the face p_b = H - z_i sqrt(1 - S^2) + x_N S (H the outside potential, x_N the face's x), and
+the outward flow Q_i = (K_i dz_i / h) (kr(p_i) + kr(p_b)) / 2 (p_i - p_b + S h), h = dx / 2, K_i and kr of the cell's own
+material: the arithmetic-mean rule of the interior faces over half a cell. The cell's residual gains +dt Q_i and the
+Jacobian's diagonal dt (K_i dz_i / h) ((kr(p_i) + kr(p_b)) / 2 + kr'(p_i) (p_i - p_b + S h) / 2). The flows are in
+last_fluxes()["B"] (outward positive), only when the end is open. The open end exists only in the mode "inhouse".
 """
 import numpy as np
 import scipy.sparse as sp
@@ -33,10 +40,12 @@ class NonFiniteError(FloatingPointError):
 
 class Model:
     def __init__(self, mesh, soil, channels=True, mode="inhouse", eps=5e-4, krmean=None, bottom_head=None, materials=None,
-                 delta=None, slope=0.0, sheet_slope=cv.SLOPE):
+                 delta=None, slope=0.0, sheet_slope=cv.SLOPE, open_end_H=None):
         """bottom_head and materials are verification options (V5: a water table held at the base; V6: a given map of
         soil 0 and fill 1). Both are off in every read run. slope: the soil slope S = sin theta; sheet_slope: the slope in
-        the sheet's coefficient (registration 68de303 §2.1); the defaults are the level soil under the sheet at 0.02."""
+        the sheet's coefficient (registration 68de303 §2.1); the defaults are the level soil under the sheet at 0.02.
+        open_end_H: the outside potential of the open downslope end (registration d4df945 §2.3); None (the default) closes
+        it."""
         if mode not in ("inhouse", "parflow"):
             raise ValueError(mode)
         if krmean is None:                                           # the in-house rule, or ParFlow's
@@ -99,6 +108,22 @@ class Model:
         self.fx_faces = np.where(fa_fill != fb_fill)[0]
         self.fx_sign = np.where(fa_fill[self.fx_faces], 1.0, -1.0)
         self.fx_wall = self.f_is_x[self.fx_faces]
+        self.open_H = None if open_end_H is None else float(open_end_H)
+        if self.open_H is not None and mode != "inhouse":             # §2.3's rule is the in-house arithmetic mean
+            raise ValueError("the open downslope end exists only in the mode 'inhouse'")
+        if self.open_H is not None:                                   # the open downslope end (registration d4df945 §2.3)
+            self.ob = (np.arange(nz) * nx + nx - 1).astype(int)       # the last column, base to top
+            if self.fill[self.ob].any():
+                raise ValueError("a fill touches the open downslope end")
+            self.ob_h = 0.5 * float(mesh.dx[-1])
+            self.ob_T = Ks[self.ob] * mesh.dz / self.ob_h
+            self.ob_pb = self.open_H - self.z[self.ob] * self.cos + float(mesh.xe[-1]) * self.slope
+            krb = np.empty(nz)
+            for k, c in enumerate(self.cur):
+                sel = self.mat[self.ob] == k
+                if sel.any():
+                    krb[sel] = c.kr(self.ob_pb[sel])[0]
+            self.ob_krb = krb
 
     # ---- the curves of every cell, by material ---------------------------------------------------------------------
     def _curves(self, p, mats):
@@ -203,6 +228,16 @@ class Model:
             # the exchange through the soil surface of each top cell, from the surface balance (the record's reader)
             e = (rain * self.dxc + (q_in - q)) - self.dxc * (hs - hs0) / dt
             self._last = dict(F=F, e=e, q=q, h=hs)
+        if self.open_H is not None:                                    # the open downslope end, outward positive
+            ob = self.ob
+            dH = p[ob] - self.ob_pb + self.slope * self.ob_h
+            km = 0.5 * (kr[ob] + self.ob_krb)
+            Qb = self.ob_T * km * dH
+            R[ob] += dt * Qb
+            rows += [ob]
+            cols += [ob]
+            vals += [dt * self.ob_T * (km + 0.5 * dkr[ob] * dH)]
+            self._last["B"] = Qb
         if not np.all(np.isfinite(R)):
             raise NonFiniteError(f"residual: unknown {int(np.argmax(~np.isfinite(R)))}")
         if not jac:

@@ -332,9 +332,235 @@ is never read as a difference.
 
 ## 9. Build addendum
 
-To be written by the builder after this page is committed, and accepted by the reviewer before any run: the code, the
-choices this page leaves open with the reviewer's rulings, K1's runs with every mesh, duration, sample and tolerance, the
-saved-data contract of §4 as implemented, and the reader.
+Written by the builder (pids-03) on 2026-12-24 after d4df945 (draft 1). Accepted by the reviewer (pids-5d) on
+2026-12-24, with three additions (9.3), which are in the build. The reviewer's rulings are written in below as the
+reviewer's. The build and this section are committed together, alone. That commit freezes the implementation (§2.5).
+No run of any kind came before it; the only strips that ran are the small F0 cases of the test suite.
+
+### 9.1 The code
+
+Changed files, against fa1e52a (the sloped test's frozen implementation):
+
+- `model.py` (+37 −2 lines). It changes only for the open end of §2.3.
+  - New input `open_end_H`, the outside potential H. The default is None, and then the end is closed. The open end
+    exists only in the mode "inhouse" (another mode with `open_end_H` given is a ValueError: the reviewer's addition a).
+  - In `__init__`, with the end open: the cells of the last column, base to top; h = Δx/2 of that column;
+    K_i·Δz_i/h; p_b = H − z_i·c + x_N·S, with x_N the face's x (N m); kr(p_b) with each cell's own material. If a fill
+    touches the face, the model is not built (a ValueError).
+  - In `residual`: ΔH = p_i − p_b + S·h; Q_i = (K_i·Δz_i/h)·½(kr(p_i) + kr(p_b))·ΔH; R_i gains +Δt·Q_i; the Jacobian's
+    diagonal gains Δt·(K_i·Δz_i/h)·(½(kr(p_i) + kr(p_b)) + ½·kr′(p_i)·ΔH); `last_fluxes()["B"]` holds Q (outward
+    positive). The key "B" exists only when the end is open. The sign is that of the interior faces (R[a] += Δt·F, F
+    out of a).
+  - With H = H_N and x_N = N: p_b = Φ0 − z_i·c + 9·S, the formula of §2.3.
+- `case.py` (+3 −2): `initial_state(model, x0, z_table=Z_WT)`, with Φ0 = z_table·c − 4.5·S. The default is today's start.
+- `strip9.py`:
+  - inputs `anchor` ("today": x0 = 0; "last_nine": x0 = 9 − N), `z_table`, `open_end` (H = the start's own potential,
+    H_N with the anchor last_nine), `open_end_H` (H given apart from the start: K1 (g)), `features` (False: the control,
+    `Model(channels=False)`); the command line gains `--anchor`, `--z-table`, `--open-end`, `--open-end-H`,
+    `--no-features`, `--dt-max`; the settings save all of them and the solver's settings with dt_max;
+  - `start.npz` holds the start;
+  - the meters: per face and accepted step, the outward and the inward volume of the open end apart (B_out, B_in); B
+    leaves the domain and the last region; B_in joins the last region's gross inflow; per step the largest change of
+    any unknown over the step (`dp_step_max`) and since the start (`dp_start_max`); the series holds B_out, B_in,
+    B_out_step, B_in_step;
+  - the summary gains the site totals of §4 (`site`) and B_out_L, B_in_L. The readings gain B_out and B_in only when the
+    end is open, so that a closed run's readings stay as fa1e52a's (68de303 §9.3 (a) compares the readings whole);
+  - a control's units carry no fill readings (`units = [{}, ...]`).
+- `capped_any.py` (+3): the run's peak resident memory, `getrusage(RUSAGE_CHILDREN).ru_maxrss` after the wait (bytes on
+  macOS), in the cap record. A capped run is killed and then waited for, so its peak is counted too.
+
+Unchanged: `solver.py`, `meters.py`, `readrule.py` and `curves.py` are byte-identical to fa1e52a.
+
+New files:
+
+| File | What |
+|---|---|
+| `strip_runs.py` | the driver: K1's runs (step `verify`), the 22 runs of §3 (step `runs`), caps, budgets, rules 4, 5, 6, the ledger |
+| `verify_strip/strip_k1.py` | K1's constructed runs (d), (e), (g), (h) through `strip9.run` |
+| `verify_strip/k1_check.py` | K1's checker: one JSON with every item and `K1_passes` |
+| `reading_strip/strip_gates.py` | K0, K4, K5 and a run's validity (rule 6) |
+| `reading_strip/read_strip.py` | the reader: K2, K3, the outcome per soil, parts B to E, the reported values |
+
+Tests, written before the code they test: `test_strip_open_end.py` (20), `test_strip_tool_build.py` (27),
+`test_strip_gates.py` (16), `test_strip_runs.py` (36), `test_strip_k1.py` (6), `test_strip_k1_check.py` (15),
+`test_read_strip.py` (28); `test_capped_any.py` gains one, and `test_slope_runs.py`'s spies take the new `z_table`. The
+suite has 510 tests, and all pass. One exception to the order: in `strip_k1.py` the tests and the code were written in
+the same step, and the tests were not run before the code.
+
+What the tests establish, in short:
+
+- K1 (a)'s unit test: the built `model.py` against fa1e52a's, loaded from git, with the end closed: residual, Jacobian,
+  flows and projection bit for bit, on the tiny and F0 meshes, at S = 0, 0.02 and 0.10, with and without features.
+- In small: fa1e52a's `strip9.run` against the built one at the defaults (F0, three units, S = 0 and 0.10), identical by
+  `compare.identity`. The first form of the build failed this test on the readings (B_out and B_in in every reading).
+  The readings of a closed end now stay as before.
+- The start at the defaults is fa1e52a's bit for bit. K1 (c) for N = 18 and 36, S = 0.02 and 0.10, F0 and F1, and at
+  loam's F2 for N = 36 (399,168 cells), at both slopes.
+- §2.3 by hand (the soil's curves, not the model's routine), with both signs at once and unsaturated and saturated
+  rows; the upstream rule, a whole cell and no S·h each differ from the model by more than 1 %; the residual's change is
+  Δt·Q on the last column only; the Jacobian against finite differences, loam and clay; the open end refused outside the
+  mode "inhouse".
+- The meters' B_out and B_in per face; the last region and the domain with B; a short open run's balances; the site
+  totals close (rain − Q − B − ΔW − Δsurface within the domain's worst imbalance).
+
+### 9.2 Choices this page left open, and the reviewer's rulings
+
+The builder proposed each item below. The reviewer accepted points 1 to 18 as proposed, with the notes marked
+"Reviewer".
+
+1. **Anchor.** All 22 runs use the anchor last_nine. For N = 9 this is x0 = 0, today's start.
+2. **The open end in C1 to C4.** The outside potential is the start's own, H_N (`--open-end`). K1 (e) checks that it is
+   H_N to 1e-12 m, from §2.2's formula in the checker.
+3. **K0 in a control.** The meters of a control still count the infiltration over the fill's footprint columns as "C"
+   and have no fill storage or fill faces. Their "fill" line is then C itself (2.5 L/m per unit after 0.02 d of rain in
+   a test). Reviewer: confirmed. In a control K0 reads the domain and every region; the fill line is reported and not
+   read. A control's C, I and X are not read anywhere.
+4. **K0's absolute form** applies when the run's rain is exactly zero (K1 (d), (e), (g), (h)): 1e-3 L/m per region and
+   fill, N × 1e-3 L/m for the domain. Otherwise the relative form of 68de303's J0 (`compare.h0_strip`'s rule), with B.
+5. **K4**: the run's outcome is "completed"; it is not capped; its exit code is 0; its process wall is under its cap; no
+   step under 1e-7 d after a failed attempt.
+6. **K5**, for every phase end: every reading array has N values (planes N + 1), all finite; with features, per unit F,
+   C + I, the water passed on and gross X out at both reading times, S_f max and ψ_b max finite, t95 present (null only
+   as "not reached"); the end's outflow at both reading times, its peak, t10, t50 and t90 against its own final outflow
+   (not required when the final is under 0.5 L/m, as chain_gates); the site totals and the per-unit change of subsurface
+   water finite; the series arrays present with one row per accepted step. With the open end, B_out and B_in in every
+   reading.
+7. **The saved data of §4** are checked per run (`read_strip.saved`). Reviewer: a report, not part of K5.
+8. **The comparators.** SS2 and SS5 are read from K1 (a)'s reruns through the built code. They are identical to the
+   archive in every archived value, and they also carry the site totals. SS1 and SS4 (part D) are read from the sloped
+   test's archive; their site totals are computed from their files, with the start rebuilt from fa1e52a's recipe (x0 =
+   0, table 0.35 m); K0, K4 and K5 are applied to them as to every run. Reviewer: accepted; the record says so. SS1 and
+   SS4 on the condition of addition (b) (9.3).
+9. **A K2 or K3 comparison that cannot be made** (a run of the pair missing or invalid). A missing or invalid run of A or
+   B already makes the soil Incomplete. If only the comparator is invalid (it cannot be after K1 (a) passes), the soil
+   reads "Incomplete", with the reason. Reviewer: accepted.
+10. **K3's saved step**: the run under test must be saved with dt_max = 0.00125 d and its comparator with 0.0025 d.
+11. **The reach** counts units from the downslope end up to and including the most upslope unit with any gated reading
+    over 1 mark. The end's readings are reported apart.
+12. **The features' effect** (parts D, E): the site totals of the strip with features minus those of the control: Q,
+    ΔW, Δ(surface water), B, in L/m and as shares of the rain.
+13. **Part B's log2 wall ratios**: from 9 to 18 units (B1 against SS2, B2 against SS5) and from 18 to 36 units (B3
+    against B1, B4 against B2), at 10 %; and at 2 % from 9 to 36 units (B5 against SS1, B6 against SS4). The nine-unit
+    walls are the sloped test's ledger's. Reviewer: the 2 % figure is labelled as the ratio over two doublings (9 to 36),
+    not as an 18-to-36 exponent (`9_to_36_over_two_doublings_2pct`).
+14. **The refits** (§3) take w(SS1) = 621.6 s, w(SS2) = 615.6 s, w(SS4) = 1,765.1 s, w(SS5) = 1,869.9 s from the sloped
+    test's ledger (process walls, unrounded), and w(B1), w(B2), w(C1), w(C2) from each run's cap record, if the run
+    completed under its cap.
+15. **"The change of p" in K1 (d), (e), (h)** is read over every unknown, cells and surface stores.
+16. **K1 (g) and (h)** run in both soils (loam F2, clay F1).
+17. **Rule 4 stop.** The driver stops before the run and names the failed conditions. Arik's decision is entered by
+    name: `--approved CODE` launches it; `--withheld CODE` enters it in the ledger as withheld (missing). Reviewer:
+    `--approved CODE` is used only after the reviewer relays Arik's direct approval for that run, never on the
+    builder's own reading. Rule 6: a run whose needed run is not valid is entered as "not launched", with the reason,
+    and the driver goes on. Rule 5: the driver stops after a completed run that fails K0.
+18. **No run of §3 starts** unless K1's JSON says `K1_passes: true`. The reviewer's acceptance of K1 and Arik's approval
+    of the run table are conduct; the driver cannot check them.
+
+### 9.3 The reviewer's additions, in the build
+
+- (a) `model.py`: the open end exists only in the mode "inhouse" (its rule is the in-house arithmetic mean). A ValueError
+  if `open_end_H` is given with another mode. One test.
+- (b) Site totals from files. For the SS2 and SS5 reruns, which have both, K1's JSON reports the largest difference
+  between the summary's site totals and those computed from the files with the start rebuilt from the recipe
+  (`read_strip._site_from_files(..., rebuild_start=True)`, the path of SS1 and SS4), over Q, ΔW, Δ(surface water), B_out,
+  B_in, B, the F and C + I sums and the per-unit ΔW. K1 (a) requires it at most 1e-9 L/m. This is what lets SS1's and
+  SS4's file-computed totals stand beside the new runs'.
+- (c) K1 (c) also at loam's F2 for N = 36 (the production mesh and length), at S = 0.02 and 0.10. It is in the suite
+  (0.02 s per case).
+
+### 9.4 K1's runs
+
+K1 does not start before Arik approves the run table of §3 (the reviewer's ruling, from this page's header). Each job is
+a separate process under `capped_any.py`, alone, on mains power, from a clean tree, in this order. Budget: 14,400 s. The
+driver checks the budget used plus the job's cap before each one.
+
+| Job | Item | What | Soil, mesh | N | S | Phases | Cap [s] | Expected wall |
+|---|---|---|---|---|---|---|---|---|
+| V_a_S1 | (a) | S1 at the defaults (long storm, level, sheet 0.02) | loam F1 | 9 | 0 | long storm | 1,800 | 129 s (ledger) |
+| V_a_rest_strip3_loam_F2 | (a) | 68de303's rest strip, `slope_verify.py rest --unit strip3` | loam F2 | 3 | 0.10 | 9 × 0.1 d, no rain | 1,800 | 7 s |
+| V_a_rest_strip3_clay_F1 | (a) | the same | clay F1 | 3 | 0.10 | the same | 1,800 | 2 s |
+| V_d_rest_closed_loam_F2_N18 | (d) | rest, closed | loam F2 | 18 | 0.10 | 9 × 0.1 d, no rain | 1,800 | not known |
+| V_d_rest_closed_clay_F1_N18 | (d) | the same | clay F1 | 18 | 0.10 | the same | 1,800 | not known |
+| V_e_rest_open_loam_F2_N18 | (e) | rest, open end at H_N | loam F2 | 18 | 0.10 | the same | 1,800 | not known |
+| V_e_rest_open_clay_F1_N18 | (e) | the same | clay F1 | 18 | 0.10 | the same | 1,800 | not known |
+| V_g_drain_loam_F2_N3 | (g) | drain-down | loam F2 | 3 | 0.10 | the same | 1,800 | not known |
+| V_g_drain_clay_F1_N3 | (g) | the same | clay F1 | 3 | 0.10 | the same | 1,800 | not known |
+| V_h_control_rest_loam_F2_N3 | (h) | the control at rest | loam F2 | 3 | 0.10 | the same | 1,800 | not known |
+| V_h_control_rest_clay_F1_N3 | (h) | the same | clay F1 | 3 | 0.10 | the same | 1,800 | not known |
+| V_b_v1_v7 | (b) | `verify/verify_all.sh`: the suite, then V1 to V7 | – | – | – | – | 1,800 | 477 s before; the suite is now 112 s |
+| V_a_SS2 | (a) | SS2 in full at the defaults | loam F2 | 9 | 0.10 | long storm | 3,600 | 616 s |
+| V_a_SS5 | (a) | SS5 in full at the defaults | clay F1 | 9 | 0.10 | long storm | 3,600 | 1,870 s |
+
+The rest runs (d), (e), (h) and the drain-down (g) use the anchor last_nine, the sheet's slope 0.10 and 0.9 d in nine
+phases of 0.1 d (the phases of 68de303's rest runs), so the state is saved at every 0.1 d. The drain-down's table is
+0.35 + 0.30/c m above the base at x = N − 4.5 m, so its potential is H_N + 0.30 m. Its outside potential is H_N, given
+to the model apart from the start (`open_end_H`). Cells: loam F2 at 18 units 199,584; clay F1 at 18 units 49,896.
+
+K1's tolerances (`verify_strip/k1_check.py`, TOL):
+
+| Item | Passes if |
+|---|---|
+| (a) | each rerun is identical to its archive by `compare.identity` (every state, step, series array, reading and summary value of the archived run; fields only the new run has are allowed at the top level of the summary and in the series), and passes K0. For SS2 and SS5 also addition (b): site totals from the summary and from the files at most 1e-9 L/m apart. Archives: `unit2d_slope/SS2_strip_loam_long_F2_S0.1`, `unit2d_slope/SS5_strip_clay_long_F1_S0.1`, `unit2d_chain/S1_strip_loam_long_F1`, `unit2d_slope/verify/rest/strip3_{loam_F2, clay_F1}` |
+| (b) | `verify_all.sh` exits 0, is not capped, and its log says "verify done". The suite holds (a)'s unit test, (c), (f) and (h)'s material test |
+| (d), (h) | the construction as above (checked from the settings); K4; dp_step_max ≤ 1e-6 m at every accepted step; K0 read absolutely |
+| (e) | as (d), and the outside potential H_N to 1e-12 m, and B_out < 1e-3 L/m and B_in < 1e-3 L/m |
+| (g) | the construction; the saved start's potential from the mesh's coordinates H_N + 0.30 m to 1e-12 m (cells and surface stores); B_out_step − B_in_step > 0 at every accepted step; B = B_out − B_in > 1 L/m at the end; K4; K0 read absolutely, with B |
+
+Measured in the tests on F0 (not K1): a three-unit drain-down passes 2.49 L/m (loam) and 1.50 L/m (clay) in 0.02 d, out
+at every step, with domain imbalances of 1.2e-7 and 6.9e-7 L/m.
+
+### 9.5 The saved data (§4), as implemented
+
+Per run folder: `settings.json` (soil, unit mesh, N, cells, mode, eps, slope, sheet slope, anchor, x0, z_table,
+open_end_H, features, the solver's settings with dt_max, the phases, kind, the git manifest); `start.npz`;
+`state_storm.npz` and `state_rec.npz`; `last_accepted.npz`; `checkpoint.npz` (every 60 s); `steps.csv` (every
+attempt: time, step, accepted, iterations, reason, block, landing, norm, the fallback's columns); `series.jsonl` and
+`series.npz` (per accepted step: t, dt, the outlet, per unit stor, pond, S_f, ψ_b and the cumulative meters, per plane
+the flows, the balances, B_out, B_in, B_out_step, B_in_step, dp_step_max, dp_start_max); `summary.json` (the readings
+at every phase end, the units' S_f max, ψ_b max and t95, the site totals, the worst imbalances, the costs). Beside the
+folder: `.cap.json` (cap, process wall, capped, exit code, peak memory), `.log`, `.runner.log`. The ledger line of each
+run: walls, cap, outcome, the projection stated at launch, peak memory, K0, K4, K5 and validity.
+
+### 9.6 Registered thresholds and the lines that apply them
+
+| Threshold | Line |
+|---|---|
+| K0 relative 0.1 % | `reading_strip/strip_gates.py:28` (REL), :70–71 |
+| K0 absolute 1e-3 L/m, N × 1e-3 | :29 (ABS_REGION_L), :65–68 |
+| K0 fill not read in a control | :72, :77 |
+| K4 floor 1e-7 d, cap, exit 0 | :30, :92, :94 |
+| Marks (2 % or 0.5 L/m, 0.005 m, 0.005 d, 5 %) | `chain_gates.py:21–28` (unchanged) |
+| K2 e ≤ 1 | `reading_strip/read_strip.py:154` |
+| K3 e ≤ 0.25 and both saved steps | :162–163 (HALF_STEP :47) |
+| Reach (e over 1) | :168–170 |
+| K1 tolerances | `verify_strip/k1_check.py:42`, :94, :116, :121 |
+| Addition (b) | `verify_strip/k1_check.py:146`, :169 |
+| The open end only in "inhouse" | `model.py:112` |
+| Caps | `strip_runs.py:37–38`, :59 |
+| Budgets | :36, :186, :272 |
+| Rule 4 (1.5 ×, under the cap, budget) | :184–186 |
+| Rule 6 | :55 and `run_valid` / `blocked` |
+| Rule 5 | :315 |
+| No run before K1 passes | :280 |
+
+### 9.7 Launch plan
+
+1. This commit: the build and §9, alone.
+2. After Arik approves the run table (the reviewer relays it): `strip_runs.py verify` (about 4,000 s expected), then
+   `verify_strip/k1_check.py`. The builder reports K1 to the reviewer.
+3. With K1 accepted by the reviewer: `strip_runs.py runs` in groups, with a report after each: (i) A1 to C2, the twelve
+   nine-unit runs (13,710 s by the table); after it, the builder sends the reviewer the result files, and the reviewer
+   reports parts D and E to Arik as preliminary; (ii) B1, B2 (7,030 s), with the refitted projections of the 36-unit
+   runs; (iii) A4, A2 (11,240 s); (iv) B3, B5, B4, B6; (v) C3, C4. Reviewer: the groups are accepted.
+
+### 9.8 Limits of the build
+
+- Peak memory is read after the run. Nothing limits it during the run. Whether 16 GB holds the 36-unit loam strip
+  (399,168 cells) is not known.
+- `strip9.py` keeps every step's meters in memory until the end of the run (as at fa1e52a). For 36 units and about
+  10,000 steps this is of the order of 0.5 GB. This is an estimate, not a measure.
+- `case.manifest` lists `capped.py`, not `capped_any.py`, as the runner (unchanged since the sloped test).
+- In a control the meters compute C, I and X over the footprint columns as if a fill existed. They are not read.
 
 ## 10. Codex's read of the first text
 

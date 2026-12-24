@@ -109,15 +109,16 @@ def make_mesh(spec):
 X_TABLE = 4.5                                                     # the strip's mid-length (registration 68de303 §2.2)
 
 
-def initial_state(model, x0=0.0):
+def initial_state(model, x0=0.0, z_table=Z_WT):
     """Constant Phi (registration 68de303 §2.2): a level water table at rest, Z_WT above the base (in z) at the strip's
     x = 4.5 m; x0 is the model's offset in the strip's x (chain unit k: k - 1; a strip: 0). From the registration's formula
     with the coordinates alone (the reviewer's change A: not the model's gravity term, so that a wrong one cannot make the
     rest hold by construction): c = sqrt(1 - S^2), Phi0 = Z_WT c - 4.5 S, p = Phi0 - z c + (x + x0) S, and the surface stores
-    at Phi0 - 3 c + (x + x0) S. At S = 0 it is Z_WT - z (and Z_WT - 3 m), bit for bit."""
+    at Phi0 - 3 c + (x + x0) S. At S = 0 it is Z_WT - z (and Z_WT - 3 m), bit for bit. z_table (registration d4df945
+    §2.2, part E): the table's height above the base at x = 4.5 m of the anchored strip; its default is Z_WT, today's."""
     S = model.slope
     c = np.sqrt(1.0 - S * S)
-    phi0 = Z_WT * c - X_TABLE * S
+    phi0 = z_table * c - X_TABLE * S
     p = phi0 - model.z * c + (model.x + x0) * S
     return np.concatenate([p, phi0 - 3.0 * c + (model.m.xc + x0) * S]) if model.ns else p
 

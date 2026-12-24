@@ -27,3 +27,15 @@ def test_a_finished_run_records_its_wall(tmp_path):
     assert r.returncode == 0, r.stderr
     cap = json.load(open(out + ".cap.json"))
     assert not cap["capped"] and 0.2 <= cap["wall_s"] < 5 and cap["returncode"] == 0
+
+
+def test_the_peak_resident_memory_of_the_run_is_recorded(tmp_path):
+    """Registration d4df945 §4: the process's peak resident memory, where the driver can read it: the largest resident set
+    of the waited run (getrusage RUSAGE_CHILDREN, in bytes on macOS). A run that holds about 200 MB reads over 150 MB."""
+    out = str(tmp_path / "mem")
+    r = subprocess.run([sys.executable, os.path.join(HERE, "capped_any.py"), "60", out, "--", sys.executable, "-c",
+                        "import numpy as np; a = np.ones(25_000_000); print(a.sum())"], capture_output=True, text=True,
+                       timeout=60)
+    assert r.returncode == 0, r.stderr
+    cap = json.load(open(out + ".cap.json"))
+    assert cap["maxrss_bytes"] > 150e6 and cap["maxrss_source"] == "getrusage(RUSAGE_CHILDREN).ru_maxrss"

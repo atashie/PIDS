@@ -27,9 +27,10 @@ def _calls(monkeypatch, module):
     """Record every start-state call (the model's slope and sheet slope, the offset) made through `module`'s case."""
     seen, real = [], case.initial_state
 
-    def spy(model, x0=0.0):
+    def spy(model, x0=0.0, z_table=case.Z_WT):                      # z_table: registration d4df945 §2.2 (default today's)
+        assert z_table == case.Z_WT
         seen.append((model.slope, model.sheet_slope, x0))
-        return real(model, x0)
+        return real(model, x0, z_table)
     monkeypatch.setattr(module.case, "initial_state", spy)
     return seen
 
@@ -127,8 +128,8 @@ def _cli(monkeypatch, tmp_path, script, args):
     class Fake:
         def __init__(self, *a, **k):
             seen.update(k)
-    def stop(m, x0=0.0):
-        seen["x0"] = x0
+    def stop(m, x0=0.0, z_table=case.Z_WT):
+        seen["x0"], seen["z_table"] = x0, z_table
         raise _Stop
     monkeypatch.setattr(model_module, "Model", Fake)
     monkeypatch.setattr(case, "initial_state", stop)
