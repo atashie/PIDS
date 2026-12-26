@@ -193,3 +193,14 @@ def test_observations_are_the_spec_s(built):
         w = find(q, "wall_in_0")
         assert val(w, "direction normalized flux relative to region") == "fill_0"
         assert val(w, "modifier", "function-exprtk", "formula") == "max(-t,0.0)"
+
+
+def test_the_kr_smoothing_changes_the_width_of_every_material_and_nothing_else():
+    base = dict(soil="clay", level=0, n_units=2)
+    root = ats_xml.build(sp.Spec(**base, kr_smooth=2e-5)).getroot()
+    wrm = find(root, "state", "model parameters", "WRM parameters")
+    assert [float(val(w, "smoothing interval width [saturation]")) for w in wrm] == [2e-5] * 4
+    d = list(difflib.ndiff(_lines(sp.Spec(**base)), _lines(sp.Spec(**base, kr_smooth=2e-5))))
+    gone, new = [x for x in d if x.startswith("- ")], [x for x in d if x.startswith("+ ")]
+    assert len(gone) == 4 and len(new) == 4
+    assert all('name="smoothing interval width [saturation]"' in x for x in gone + new)

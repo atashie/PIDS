@@ -88,3 +88,16 @@ def test_solver_settings_default_to_the_present_ones():
 def test_a_solver_setting_outside_the_list_is_refused(kw):
     with pytest.raises(ValueError):
         sp.Spec("loam", **kw)
+
+
+def test_the_kr_smoothing_is_off_by_default_and_old_specs_read():
+    s = sp.Spec("clay")
+    assert s.kr_smooth == 0.0
+    old = {k: v for k, v in s.to_dict().items() if k != "kr_smooth"}
+    assert sp.Spec.from_dict(old) == s
+
+
+@pytest.mark.parametrize("w", [-1e-6, 2e-3, float("nan")])
+def test_a_kr_smoothing_width_outside_the_range_is_refused(w):
+    with pytest.raises(ValueError):
+        sp.Spec("clay", kr_smooth=w)

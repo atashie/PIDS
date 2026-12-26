@@ -108,6 +108,7 @@ def main(argv=None, sh=subprocess.run, work=WORK):
     ap.add_argument("--precon", default=sp.PRECON[0], choices=list(sp.PRECON))
     ap.add_argument("--min-its", type=int, default=7)
     ap.add_argument("--partitioner", default=sp.PARTITIONER[0], choices=list(sp.PARTITIONER))
+    ap.add_argument("--kr-smooth", type=float, default=0.0)
     ap.add_argument("--kind", required=True, choices=["smoke", "read"])
     ap.add_argument("--cap", required=True, type=int)
     ap.add_argument("--ranks", type=int, default=4)
@@ -118,7 +119,8 @@ def main(argv=None, sh=subprocess.run, work=WORK):
     if os.path.exists(out):
         raise SystemExit(f"{out} is there already")
     spec = sp.Spec(a.soil, level=a.level, n_units=a.n_units, features=not a.control, nltol=a.nltol, kr=a.kr,
-                   max_dt=a.max_dt, precon=a.precon, min_its=a.min_its, partitioner=a.partitioner)
+                   max_dt=a.max_dt, precon=a.precon, min_its=a.min_its, partitioner=a.partitioner,
+                   kr_smooth=a.kr_smooth)
     if not on_mains(sh):
         raise SystemExit("on battery: not launched")
     man = manifest()

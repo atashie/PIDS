@@ -139,7 +139,7 @@ def _materials(s, root):
         num(e, "van Genuchten alpha [Pa^-1]", m["alpha"] / RHOG)
         num(e, "van Genuchten n [-]", m["n"])
         num(e, "residual saturation [-]", m["theta_r"] / m["theta_s"])
-        num(e, "smoothing interval width [saturation]", 0.0)
+        num(e, "smoothing interval width [saturation]", s.kr_smooth)
 
 
 def _outputs(s, root):

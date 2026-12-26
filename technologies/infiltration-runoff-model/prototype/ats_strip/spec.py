@@ -47,11 +47,13 @@ class Spec:
     precon: str = PRECON[0]
     min_its: int = 7                                             # the step grows below this Newton count
     partitioner: str = PARTITIONER[0]
+    kr_smooth: float = 0.0                                       # saturation width below 1 with a spline on kr
 
     def __post_init__(self):
         if self.soil not in SOILS or self.level not in (0, 1, 2) or not 1 <= self.n_units <= 9 or self.kr not in KR \
                 or not self.nltol > 0 or not self.max_dt > 0 or self.precon not in PRECON \
-                or not 0 < self.min_its < 18 or self.partitioner not in PARTITIONER:    # 18: the input's max
+                or not 0 < self.min_its < 18 or self.partitioner not in PARTITIONER \
+                or not 0.0 <= self.kr_smooth <= 1e-3:                           # min_its: below the input's max, 18
             raise ValueError(f"outside the case: {self}")
 
     def to_dict(self):
