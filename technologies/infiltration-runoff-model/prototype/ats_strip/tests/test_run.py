@@ -93,9 +93,11 @@ def test_a_smoke_run_is_launched_and_recorded(tmp_path, clean):
 def test_the_options_reach_the_spec(tmp_path, clean):
     fake = Fake(tmp_path)
     go(tmp_path, fake, ["c", "--soil", "clay", "--level", "1", "--n-units", "9", "--control", "--nltol", "1e-7", "--kr",
-                        "arithmetic mean", "--max-dt", "21.6", "--kind", "smoke", "--cap", "10", "--ranks", "2"])
+                        "arithmetic mean", "--max-dt", "21.6", "--precon", "amesos: klu", "--min-its", "13", "--partitioner",
+                        "metis", "--kind", "smoke", "--cap", "10", "--ranks", "2"])
     assert sp.Spec.from_dict(_js(tmp_path, "c", "spec_in.json")) == sp.Spec(
-        "clay", level=1, n_units=9, features=False, nltol=1e-7, kr="arithmetic mean", max_dt=21.6)
+        "clay", level=1, n_units=9, features=False, nltol=1e-7, kr="arithmetic mean", max_dt=21.6, precon="amesos: klu",
+        min_its=13, partitioner="metis")
     assert fake.launched()[0][-6:] == ["10", "mpiexec", "-n", "2", "ats", "case.xml"]
 
 

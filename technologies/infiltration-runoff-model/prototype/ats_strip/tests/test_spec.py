@@ -74,3 +74,17 @@ def test_spec_refuses_values_outside_the_case(bad):
 def test_spec_round_trips_through_a_dict():
     s = sp.Spec("clay", level=0, n_units=2, features=False, nltol=1e-7, kr="arithmetic mean")
     assert sp.Spec.from_dict(s.to_dict()) == s
+
+
+def test_solver_settings_default_to_the_present_ones():
+    s = sp.Spec("loam")
+    assert (s.precon, s.min_its, s.partitioner) == ("block ilu", 7, "")
+    old = {k: v for k, v in s.to_dict().items() if k not in ("precon", "min_its", "partitioner")}
+    assert sp.Spec.from_dict(old) == s                              # a spec.json written before these fields
+
+
+@pytest.mark.parametrize("kw", [dict(precon="boomer amg"), dict(min_its=0), dict(min_its=18),
+                                dict(partitioner="zoltan_rcb")])
+def test_a_solver_setting_outside_the_list_is_refused(kw):
+    with pytest.raises(ValueError):
+        sp.Spec("loam", **kw)

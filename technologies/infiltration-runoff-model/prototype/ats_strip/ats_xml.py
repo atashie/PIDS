@@ -73,7 +73,7 @@ def _regions(s, root):
 def _solver(s, root):
     mpc = find(root, "PKs", "Top level MPC")
     inv = find(mpc, "inverse")
-    par(inv, "preconditioning method", "string", "block ilu")
+    par(inv, "preconditioning method", "string", s.precon)
     gm = clear(find(inv, "gmres parameters"))
     par(gm, "preconditioning strategy", "string", "left")
     num(gm, "error tolerance", 1e-6)
@@ -84,7 +84,7 @@ def _solver(s, root):
     par(nk, "limit iterations", "int", 40)
     num(nk, "backtrack tolerance", 0.01)
     ts = find(mpc, "time integrator", "timestep controller smarter parameters")
-    par(ts, "min iterations", "int", 7)
+    par(ts, "min iterations", "int", s.min_its)
     num(ts, "max timestep", s.max_dt)
     num(ts, "initial timestep [s]", 1.0)
     for path in (("PKs", "Top level MPC"), ("PKs", "Top level MPC", "water delegate"),
@@ -178,6 +178,8 @@ def build(s):
     root = tree.getroot()
     par(find(root, "mesh", "domain", "read mesh file parameters"), "file", "string", EXO)
     par(find(root, "mesh", "domain"), "build columns", "bool", "false")     # ATS assumes vertical columns; these tilt
+    if s.partitioner:
+        par(find(root, "mesh", "domain"), "partitioner", "string", s.partitioner)
     cd = find(root, "cycle driver")
     num(cd, "end time", sp.T_END)
     clear(find(cd, "timestep manager"))

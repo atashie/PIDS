@@ -1,5 +1,8 @@
 """The ATS input (ats_xml.build): regions select what they name, boundary and start conditions, materials, settings,
 observations."""
+import difflib
+import io
+
 import numpy as np
 import pytest
 
@@ -142,10 +145,35 @@ def test_settings(built):
     assert float(val(ts, "max timestep")) == s.max_dt and float(val(ts, "initial timestep [s]")) == 1.0
     assert val(root, "PKs", "subsurface flow", "relative permeability method") == s.kr
     assert val(root, "mesh", "domain", "build columns") == "false"
+    assert val(mpc, "inverse", "preconditioning method") == "block ilu"
+    assert val(ts, "min iterations") == "7" and val(ts, "max iterations") == "18"
+    assert "partitioner" not in [c.get("name") for c in find(root, "mesh", "domain")]
     vis = find(root, "visualization")
     for dom in ("domain", "surface"):
         assert arr(val(vis, dom, "times")) == [0.0, 51840.0, 77760.0]
     assert "../data" not in str([c.get("value") for c in root.iter("Parameter")])
+
+
+def _lines(s):
+    b = io.BytesIO()
+    ats_xml.build(s).write(b)
+    return b.getvalue().decode().replace("><", ">\n<").splitlines()
+
+
+@pytest.mark.parametrize("kw,names,removed", [(dict(precon="amesos: klu"), "preconditioning method", 1),
+                                              (dict(min_its=13), "min iterations", 1),
+                                              (dict(partitioner="metis"), "partitioner", 0)])
+def test_a_solver_setting_changes_its_own_line_only(kw, names, removed):
+    base = dict(soil="loam", level=0, n_units=1)
+    d = list(difflib.ndiff(_lines(sp.Spec(**base)), _lines(sp.Spec(**base, **kw))))
+    gone, new = [x for x in d if x.startswith("- ")], [x for x in d if x.startswith("+ ")]
+    assert len(gone) == removed and len(new) == 1 and f'name="{names}"' in new[0]
+    assert f'value="{list(kw.values())[0]}"' in new[0]
+
+
+def test_the_partitioner_is_on_the_mesh_list_ats_reads():
+    root = ats_xml.build(sp.Spec("loam", level=0, n_units=1, partitioner="metis")).getroot()
+    assert val(root, "mesh", "domain", "partitioner") == "metis"
 
 
 def test_observations_are_the_spec_s(built):

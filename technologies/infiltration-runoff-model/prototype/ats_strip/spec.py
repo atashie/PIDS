@@ -31,6 +31,8 @@ T_RAIN_OFF = 51840.000001                                        # the table's s
 RHO, G, MU, PATM = 997.0, 9.80665, 8.9e-4, 101325.0
 NM = 55347.3783                                                  # molar density of water [mol/m^3]
 KR = ("upwind with Darcy flux", "arithmetic mean")
+PRECON = ("block ilu", "amesos: klu")                            # solver settings; the first of each is the one in use
+PARTITIONER = ("", "metis")                                      # "": ATS's own default
 
 
 @dataclasses.dataclass(frozen=True)
@@ -42,10 +44,14 @@ class Spec:
     nltol: float = 1e-6
     kr: str = KR[0]
     max_dt: float = 43.2                                         # [s] = 0.0005 d
+    precon: str = PRECON[0]
+    min_its: int = 7                                             # the step grows below this Newton count
+    partitioner: str = PARTITIONER[0]
 
     def __post_init__(self):
         if self.soil not in SOILS or self.level not in (0, 1, 2) or not 1 <= self.n_units <= 9 or self.kr not in KR \
-                or not self.nltol > 0 or not self.max_dt > 0:
+                or not self.nltol > 0 or not self.max_dt > 0 or self.precon not in PRECON \
+                or not 0 < self.min_its < 18 or self.partitioner not in PARTITIONER:    # 18: the input's max
             raise ValueError(f"outside the case: {self}")
 
     def to_dict(self):
