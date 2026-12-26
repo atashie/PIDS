@@ -177,6 +177,7 @@ def build(s):
     tree = ET.parse(REF)
     root = tree.getroot()
     par(find(root, "mesh", "domain", "read mesh file parameters"), "file", "string", EXO)
+    par(find(root, "mesh", "domain"), "build columns", "bool", "false")     # ATS assumes vertical columns; these tilt
     cd = find(root, "cycle driver")
     num(cd, "end time", sp.T_END)
     clear(find(cd, "timestep manager"))

@@ -141,6 +141,7 @@ def test_settings(built):
     ts = find(mpc, "time integrator", "timestep controller smarter parameters")
     assert float(val(ts, "max timestep")) == s.max_dt and float(val(ts, "initial timestep [s]")) == 1.0
     assert val(root, "PKs", "subsurface flow", "relative permeability method") == s.kr
+    assert val(root, "mesh", "domain", "build columns") == "false"
     vis = find(root, "visualization")
     for dom in ("domain", "surface"):
         assert arr(val(vis, dom, "times")) == [0.0, 51840.0, 77760.0]
