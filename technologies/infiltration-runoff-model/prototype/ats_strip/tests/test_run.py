@@ -17,8 +17,10 @@ DIRTY = dict(head="abc", tree_clean=False, tree_status=[" M x.py"],
 
 class Fake:
     def __init__(self, work, power="AC Power", image=ra.IMAGE_ID, exists=True, binds=None, busy=False, gen_rc=0,
-                 run_rc=0, left=False):
+                 run_rc=0, left=False, folders=(), folders_after=None):
         self.work, self.power, self.image, self.exists, self.busy = str(work), power, image, exists, busy
+        self.folders = list(folders)                                  # run folders of the ATS processes in ats_strip
+        self.folders_after = list(folders if folders_after is None else folders_after)
         self.binds = binds if binds is not None else ra.binds(self.work)
         self.gen_rc, self.run_rc, self.left, self.calls = gen_rc, run_rc, left, []
 
@@ -37,7 +39,11 @@ class Fake:
         elif cmd[:2] == ["docker", "ps"]:
             out = "ats\nats_strip\n"
         elif cmd[:2] == ["docker", "top"]:
-            out = "UID PID CMD\namanzi 1 sleep infinity\n" + ("amanzi 2 mpiexec -n 4 ats x.xml\n" if self.busy else "")
+            busy = self.busy is True or (bool(self.busy) and cmd[2] in self.busy)
+            out = "UID PID CMD\namanzi 1 sleep infinity\n" + ("amanzi 2 mpiexec -n 4 ats x.xml\n" if busy else "")
+        elif cmd[:2] == ["docker", "exec"] and cmd[3:5] == ["sh", "-c"]:
+            names = self.folders_after if self.launched() else self.folders
+            out = "".join(f"{ra.IN_WORK}/{n}\n" if n != "unknown" else "unknown\n" for n in names)
         elif cmd[:2] == ["docker", "exec"] and "pgrep" in cmd:
             rc = 0 if self.left else 1
         elif cmd[:2] == ["docker", "exec"]:                                  # the generator
@@ -188,3 +194,107 @@ def test_the_manifest_lists_what_a_run_and_its_reading_use():
                     "ref_hillslope_inf.xml", "mesh.py", "curves.py", "chain_read.py", "unitmesh_marks.py", "case.py",
                     "model.py", "strip9.py", "meters.py", "series_runon.py", "solver.py"}
     assert all(len(f["blob"]) == 40 for f in man["files"])
+
+
+# ---- runs at the same time ------------------------------------------------------------------------------------------------
+def pair(name, concurrent):
+    return [name] + ARGS[1:] + ["--concurrent", str(concurrent), "--ranks", "1"]
+
+
+@pytest.fixture
+def other(tmp_path):
+    """Another runner that holds its place, as main() holds it, until the test ends."""
+    held = []
+
+    def hold(name, concurrent):
+        held.append(ra.claim(str(tmp_path), name, concurrent))
+
+    yield hold
+    for h in held:
+        h.release()
+
+
+def test_one_run_at_a_time_is_the_default_and_is_recorded(tmp_path, clean):
+    assert go(tmp_path, Fake(tmp_path)) == 0
+    st, done = _js(tmp_path, "n1", "settings.json"), _js(tmp_path, "n1", "done.json")
+    assert st["concurrent"] == 1 and st["going_at_launch"] == ["n1"] and done["going_at_end"] == ["n1"]
+
+
+@pytest.mark.parametrize("extra", [["--concurrent", "0", "--ranks", "1"], ["--concurrent", "5", "--ranks", "1"],
+                                   ["--concurrent", "2"], ["--concurrent", "2", "--ranks", "2"]])
+def test_runs_at_the_same_time_have_one_rank_and_a_maximum(tmp_path, clean, extra):
+    fake = Fake(tmp_path)
+    with pytest.raises(SystemExit):
+        go(tmp_path, fake, ARGS + extra)
+    assert fake.calls == [] and not os.path.exists(tmp_path / "n1")
+
+
+def test_a_run_joins_another_and_both_are_recorded(tmp_path, clean, other):
+    other("o1", 4)
+    fake = Fake(tmp_path, busy=("ats_strip",), folders=["o1"])
+    assert go(tmp_path, fake, pair("n1", 4)) == 0
+    assert fake.launched()[0][-6:] == ["600", "mpiexec", "-n", "1", "ats", "case.xml"]
+    st, done = _js(tmp_path, "n1", "settings.json"), _js(tmp_path, "n1", "done.json")
+    assert st["concurrent"] == 4 and st["going_at_launch"] == ["n1", "o1"] and done["going_at_end"] == ["n1", "o1"]
+
+
+@pytest.mark.parametrize("kw", [dict(folders=["orphan"]), dict(folders=["o1", "orphan"]), dict(folders=["unknown"]),
+                                dict(busy=("ats",))])
+def test_a_run_does_not_join_an_ats_that_no_runner_holds(tmp_path, clean, other, kw):
+    other("o1", 4)
+    fake = Fake(tmp_path, **kw)
+    with pytest.raises(SystemExit):
+        go(tmp_path, fake, pair("n1", 4))
+    assert not fake.launched() and not os.path.exists(tmp_path / "n1")
+
+
+def test_the_default_waits_for_no_one_and_is_refused_beside_a_runner(tmp_path, clean, other):
+    other("o1", 4)                                             # its case is being made: no ATS process yet
+    fake = Fake(tmp_path)
+    with pytest.raises(SystemExit):
+        go(tmp_path, fake)
+    assert not fake.launched() and not os.path.exists(tmp_path / "n1")
+
+
+def test_no_run_joins_a_default_run(tmp_path, clean, other):
+    other("o1", 1)
+    fake = Fake(tmp_path, folders=["o1"])
+    with pytest.raises(SystemExit):
+        go(tmp_path, fake, pair("n1", 4))
+    assert not fake.launched() and not os.path.exists(tmp_path / "n1")
+
+
+@pytest.mark.parametrize("stated,asked", [(2, 2), (2, 4), (4, 2)])
+def test_the_smallest_stated_maximum_holds(tmp_path, clean, other, stated, asked):
+    other("o1", stated)
+    other("o2", stated)
+    fake = Fake(tmp_path, folders=["o1", "o2"])
+    with pytest.raises(SystemExit):
+        go(tmp_path, fake, pair("n1", asked))
+    assert not fake.launched() and not os.path.exists(tmp_path / "n1")
+
+
+def test_a_place_is_free_again_after_the_run_and_after_a_refusal(tmp_path, clean):
+    with pytest.raises(SystemExit) as refused:        # its traceback keeps the refused frame: only release() frees the place
+        go(tmp_path, Fake(tmp_path, busy=True))
+    assert go(tmp_path, Fake(tmp_path)) == 0 and refused.traceback
+    assert go(tmp_path, Fake(tmp_path), ["n2"] + ARGS[1:]) == 0
+    assert go(tmp_path, Fake(tmp_path, run_rc=124), pair("n3", 2)) == 1
+    assert go(tmp_path, Fake(tmp_path), ["n4"] + ARGS[1:]) == 0
+
+
+@pytest.mark.parametrize("after,left", [(["o1"], False), (["o1", "n1"], True)])
+def test_a_run_counts_only_its_own_leftover_processes(tmp_path, clean, other, after, left):
+    other("o1", 2)
+    fake = Fake(tmp_path, folders=["o1"], folders_after=after, left=True)     # the other run's ats is there at the end
+    assert go(tmp_path, fake, pair("n1", 2)) == (1 if left else 0)
+    assert _js(tmp_path, "n1", "done.json")["leftover_ats"] is left
+
+
+def test_the_folder_listing_asks_the_container_for_each_ats_process(tmp_path, clean, other):
+    other("o1", 2)
+    fake = Fake(tmp_path, folders=["o1"], folders_after=[])
+    assert go(tmp_path, fake, pair("n1", 2)) == 0
+    asks = [c for c in fake.calls if c[3:5] == ["sh", "-c"]]
+    assert asks and all(c[:3] == ["docker", "exec", "ats_strip"] and "pgrep -x ats" in c[5]
+                        and "/proc/$p/cwd" in c[5] and "unknown" in c[5] for c in asks)
