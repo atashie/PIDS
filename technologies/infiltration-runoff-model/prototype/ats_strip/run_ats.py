@@ -1,0 +1,163 @@
+#!/usr/bin/env python3
+"""One ATS strip run: gates, the case (generated inside the container), the launch under a cap, the records, into
+~/parflow-runs/ats_strip/NAME. A run is never written over.
+
+  run_ats.py NAME --soil loam --level 1 --n-units 9 [--control] [--nltol X] [--kr K] [--max-dt S] --kind smoke|read
+             --cap SECONDS [--ranks 4]
+
+Refused: on battery; if the run is there; if the container is not the pinned image with these mounts; if an ATS run is
+already going in any container; a read run unless every manifest file is tracked and unchanged and the tree is clean.
+Writes spec_in.json, gen.log, settings.json (spec, cap, manifest), run.log and done.json (wall, exit code, capped,
+leftover processes, hashes)."""
+import argparse
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+PROTO = os.path.dirname(HERE)
+UNIT2D = os.path.join(PROTO, "unit2d")
+sys.path[:0] = [HERE, UNIT2D]
+import case  # noqa: E402
+import spec as sp  # noqa: E402
+
+WORK = os.path.expanduser("~/parflow-runs/ats_strip")
+CONTAINER = "ats_strip"
+IMAGE = "metsi/ats:ats-1.6-latest"
+IMAGE_ID = "sha256:aa4894fa5393c24931f8b097024d410759ab3e22f04330cb4be2e10f7d52e222"
+IN_PROTO, IN_WORK = "/home/amanzi_user/proto", "/home/amanzi_user/work"
+FILES = [os.path.join(HERE, n) for n in ("spec.py", "ats_xml.py", "make_case.py", "read_case.py", "run_ats.py",
+                                         "vendor/meshing_ats.py", "vendor/ref_hillslope_inf.xml")] \
+    + [os.path.join(UNIT2D, n) for n in ("case.py", "chain_read.py", "curves.py", "mesh.py", "meters.py", "model.py",
+                                         "series_runon.py", "solver.py", "strip9.py")] \
+    + [os.path.join(PROTO, "..", "parflow", "cases", "unitmesh_marks.py")]
+
+
+def manifest():
+    """case.manifest's form, over the files a run and its reading use."""
+    root = case.git("rev-parse", "--show-toplevel").strip()
+    rel = sorted(os.path.relpath(os.path.realpath(f), os.path.realpath(root)) for f in FILES)
+    tracked = set(case.git("-C", root, "ls-files", "--", *rel).split())
+    dirty = {line[3:] for line in case.git("-C", root, "status", "--porcelain", "--", *rel).splitlines()}
+    blobs = case.git("-C", root, "hash-object", "--", *rel).split()
+    status = case.git("-C", root, "status", "--porcelain").splitlines()
+    return dict(head=case.git("rev-parse", "HEAD").strip(), tree_clean=(status == []), tree_status=status,
+                files=[dict(path=r, tracked=r in tracked, dirty=(r in dirty or r not in tracked), blob=b)
+                       for r, b in zip(rel, blobs, strict=True)])
+
+
+def binds(work):
+    return [f"{PROTO}:{IN_PROTO}:ro", f"{work}:{IN_WORK}"]
+
+
+def _out(sh, cmd):
+    r = sh(cmd, capture_output=True, text=True)
+    if r.returncode != 0:
+        raise SystemExit(f"{' '.join(cmd[:3])} failed ({r.returncode}): {r.stderr.strip()}")
+    return r.stdout
+
+
+def on_mains(sh):
+    return "AC Power" in _out(sh, ["pmset", "-g", "batt"]).split("\n")[0]
+
+
+def ensure_container(sh, work):
+    look = lambda: sh(["docker", "inspect", CONTAINER], capture_output=True, text=True)      # noqa: E731
+    r = look()
+    if r.returncode != 0:
+        mounts = [x for b in binds(work) for x in ("-v", b)]
+        _out(sh, ["docker", "run", "-d", "--name", CONTAINER, *mounts, IMAGE, "sleep", "infinity"])
+        r = look()
+    info = json.loads(r.stdout)[0]
+    if not info["State"]["Running"]:
+        _out(sh, ["docker", "start", CONTAINER])
+    if info["Image"] != IMAGE_ID or sorted(info["HostConfig"]["Binds"]) != sorted(binds(work)):
+        raise SystemExit(f"container {CONTAINER} is not the pinned one: {info['Image']} {info['HostConfig']['Binds']}")
+
+
+def check_idle(sh):
+    for name in _out(sh, ["docker", "ps", "--format", "{{.Names}}"]).split():
+        for line in _out(sh, ["docker", "top", name]).splitlines()[1:]:
+            if re.search(r"(^|[\s/])(ats|mpiexec|orted|hydra_pmi_proxy)(\s|$)", line):
+                raise SystemExit(f"an ATS run is going in container {name}: {line.strip()}")
+
+
+def _write(path, obj):
+    with open(path, "x") as f:
+        json.dump(obj, f, indent=1)
+
+
+def _sha(path):
+    return hashlib.sha256(open(path, "rb").read()).hexdigest()
+
+
+def main(argv=None, sh=subprocess.run, work=WORK):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("name")
+    ap.add_argument("--soil", required=True, choices=list(sp.SOILS))
+    ap.add_argument("--level", required=True, type=int)
+    ap.add_argument("--n-units", required=True, type=int)
+    ap.add_argument("--control", action="store_true")
+    ap.add_argument("--nltol", type=float, default=1e-6)
+    ap.add_argument("--kr", default=sp.KR[0], choices=list(sp.KR))
+    ap.add_argument("--max-dt", type=float, default=43.2)
+    ap.add_argument("--kind", required=True, choices=["smoke", "read"])
+    ap.add_argument("--cap", required=True, type=int)
+    ap.add_argument("--ranks", type=int, default=4)
+    a = ap.parse_args(argv)
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", a.name):
+        raise SystemExit(f"not a plain folder name: {a.name!r}")
+    out = os.path.join(work, a.name)
+    if os.path.exists(out):
+        raise SystemExit(f"{out} is there already")
+    spec = sp.Spec(a.soil, level=a.level, n_units=a.n_units, features=not a.control, nltol=a.nltol, kr=a.kr,
+                   max_dt=a.max_dt)
+    if not on_mains(sh):
+        raise SystemExit("on battery: not launched")
+    man = manifest()
+    if a.kind == "read":
+        case.check_read(man)
+    os.makedirs(work, exist_ok=True)
+    ensure_container(sh, work)
+    check_idle(sh)
+    os.mkdir(out)
+    _write(os.path.join(out, "spec_in.json"), spec.to_dict())
+    there = f"{IN_WORK}/{a.name}"
+    gen = sh(["docker", "exec", "-e", "PYTHONDONTWRITEBYTECODE=1", CONTAINER, "python3",
+              f"{IN_PROTO}/ats_strip/make_case.py", there, f"{there}/spec_in.json"], capture_output=True, text=True)
+    with open(os.path.join(out, "gen.log"), "x") as f:
+        f.write((gen.stdout or "") + (gen.stderr or ""))
+    done = dict(kind=a.kind, wall_s=None, rc=gen.returncode, capped=False, leftover_ats=False)
+    if gen.returncode != 0:
+        _write(os.path.join(out, "done.json"), dict(done, stage="generate"))
+        print(f"{out}: the generator failed, see gen.log")
+        return 1
+    _write(os.path.join(out, "settings.json"), dict(spec=spec.to_dict(), kind=a.kind, cap_s=a.cap, ranks=a.ranks,
+                                                    image=IMAGE_ID, binds=binds(work), manifest=man,
+                                                    started=time.strftime("%Y-%m-%dT%H:%M:%S%z")))
+    if not on_mains(sh):
+        _write(os.path.join(out, "done.json"), dict(done, rc=None, stage="power"))
+        raise SystemExit("on battery: not launched")
+    cmd = ["caffeinate", "-s", "-i", "docker", "exec", "-w", there, CONTAINER, "timeout", "-k", "10", str(a.cap),
+           "mpiexec", "-n", str(a.ranks), "ats", "case.xml"]
+    t0 = time.monotonic()
+    with open(os.path.join(out, "run.log"), "x") as log:
+        r = sh(cmd, stdout=log, stderr=subprocess.STDOUT)
+    wall = time.monotonic() - t0
+    left = sh(["docker", "exec", CONTAINER, "pgrep", "-x", "ats"], capture_output=True, text=True).returncode == 0
+    outputs = {n: _sha(os.path.join(out, n)) for n in ("case.exo", "case.xml", "spec.json", "mesh.json", "gen.log",
+                                                        "obs.dat", "run.log") if os.path.exists(os.path.join(out, n))}
+    _write(os.path.join(out, "done.json"), dict(done, stage="run", wall_s=wall, rc=r.returncode,
+                                                capped=r.returncode in (124, 137), leftover_ats=left,
+                                                on_mains_after=on_mains(sh), manifest_unchanged=manifest() == man,
+                                                outputs=outputs))
+    print(f"{out}: exit {r.returncode}, {wall:.1f} s" + (", PROCESSES LEFT" if left else ""))
+    return 0 if r.returncode == 0 and not left else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
