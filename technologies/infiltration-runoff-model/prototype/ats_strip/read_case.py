@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """The reader of one ATS strip run (obs.dat, spec.json, done.json, run.log). Volumes in L per m of width, heads in m, times
 in d, the readings and names of registration d4df945 §4 as strip9.py and chain_read.py define them. The outlet goes through
-chain_read.end_quantities itself. It applies no marks.
+chain_read.end_quantities itself. It applies no marks. With a comparator, one more gate: every reading exists and is
+finite, but a crossing time may be "not reached". A run without a row at a reading time gets that gate failed and no
+readings.
 
   read_case.py RUNDIR OUT.json --smoke                 cost, solver behaviour, gates, confirmations; no outflow, no reading
   read_case.py RUNDIR OUT.json --comparator STRIPDIR   the same, the readings, the in-house run's and the differences
@@ -27,6 +29,13 @@ L = 1000.0
 PHASE_ENDS = {"storm": 0.6, "end": 0.9}                            # [d], as the in-house summaries name them
 START_REL, START_SURF_M3, RAIN_REL, BOOKS_REL = 1e-5, 1e-9, 1e-6, 1e-3
 SITE_KEYS = ("rain_L", "Q_L", "dW_L", "dSurf_L")
+UNIT_FLUXES = ("C", "I", "CI", "Xin", "F", "Xout", "Xnet", "passed_on")
+FILL_KEYS = ("Sf_max", "psi_b_max", "t95")
+END_KEYS = tuple(f"outlet@{k}" for k in PHASE_ENDS) + ("peak", "t10", "t50", "t90", "final_L")
+
+
+class NoReadingRow(ValueError):
+    pass
 
 
 def load_obs(path):
@@ -54,7 +63,7 @@ def load_obs(path):
 def _row(t, t_read):
     i = int(np.argmin(np.abs(t - t_read)))
     if not abs(t[i] - t_read) <= 1e-3:
-        raise ValueError(f"no row at the reading time {t_read:.0f} s (nearest {t[i]:.3f} s)")
+        raise NoReadingRow(f"no row at the reading time {t_read:.0f} s (nearest {t[i]:.3f} s)")
     return i
 
 
@@ -113,8 +122,6 @@ def gates(s, o, start_m3, done):
     rain, want = float(o["rain"].sum()), sp.rain_total_m3(s)
     imbalance = rain - float(o["outlet"].sum()) / sp.NM - (water[-1] - water[0]) - (surf[-1] - surf[0])
     rel = (water[0] - start_m3) / start_m3
-    bad = {n: [float(o[n][0]), float(o[n][-1]), v] for n, v in sp.expected_counts(s).items()
-           if not (abs(o[n][0] - v) < 0.5 and abs(o[n][-1] - v) < 0.5)}
     rc, capped = (None, None) if done is None else (done.get("rc"), done.get("capped"))
     return dict(
         completed=dict(ok=bool(rc == 0 and capped is False and abs(t[-1] - sp.T_END) <= 1e-3), rc=rc, capped=capped,
@@ -125,7 +132,45 @@ def gates(s, o, start_m3, done):
         rain=dict(ok=bool(abs(rain - want) <= RAIN_REL * want), L=L * rain, want_L=L * want, mark=RAIN_REL),
         books=dict(ok=bool(abs(imbalance) <= BOOKS_REL * rain), imbalance_L=float(L * imbalance),
                    of_rain=float(imbalance / rain) if rain else None, mark=BOOKS_REL),
-        counts=dict(ok=not bad, wrong=bad, number=len(sp.expected_counts(s))))
+        series=series_gate(s, o))
+
+
+def series_gate(s, o):
+    """Every column finite at every row, time strictly increasing, every count column at its value at every row. It names
+    columns and counts rows; it holds no value of an observation."""
+    nonfinite = {n: ~np.isfinite(v) for n, v in o.items()}
+    rows = int(np.logical_or.reduce(list(nonfinite.values())).sum())
+    back = int((~(np.diff(o["time"]) > 0)).sum())
+    wrong = {}
+    for n, v in sp.expected_counts(s).items():
+        k = int((~(np.abs(o[n] - v) < 0.5)).sum())
+        if k:
+            wrong[n] = [k, v]                                                    # [rows that are wrong, the count wanted]
+    return dict(ok=not (rows or back or wrong), rows=len(o["time"]), columns=len(o),
+                not_finite=[n for n, m in nonfinite.items() if m.any()], not_finite_rows=rows, time_not_increasing=back,
+                wrong_counts=wrong, counts=len(sp.expected_counts(s)))
+
+
+def readings_gate(s, ats):
+    """Every registered reading of one ATS run. None is a reading only for a crossing time: "not reached"."""
+    unit = [f"{k}@{p}" for k in UNIT_FLUXES for p in PHASE_ENDS] + list(FILL_KEYS if s.features else ())
+    groups = [("site", ats["site"], SITE_KEYS), ("end", ats["end"], END_KEYS)]
+    groups += [(f"unit {k}", u, unit) for k, u in enumerate(ats["units"])]
+    missing = [f"unit {k}" for k in range(len(ats["units"]), s.n_units)]
+    not_finite, not_reached, number = [], [], 0
+    for where, have, want in groups:
+        for key in want:
+            name = f"{where} {key}"
+            if key not in have:
+                missing.append(name)
+                continue
+            number += 1
+            if have[key] is None and key in chain_read.TIMES:
+                not_reached.append(name)
+            elif have[key] is None or not np.isfinite(have[key]):
+                not_finite.append(name)
+    return dict(ok=not (missing or not_finite), number=number, missing=missing, not_finite=not_finite,
+                not_reached=not_reached)
 
 
 def residuals(s, o):
@@ -199,13 +244,26 @@ def report(run_dir, comparator=None):
     files.update({n: _sha(os.path.join(HERE, n)) for n in ("read_case.py", "spec.py")})
     files["chain_read.py"] = _sha(os.path.join(UNIT2D, "chain_read.py"))
     out = dict(mode="smoke" if comparator is None else "full", run=os.path.abspath(run_dir), spec=s.to_dict(),
-               cost=cost(o, run_dir, done), gates=g, all_gates_ok=all(v["ok"] for v in g.values()),
+               cost=cost(o, run_dir, done), gates=g, all_gates_ok=None,
                residuals=residuals(s, o), confirmations=confirmations(s, o), files=files)
-    if comparator is None:
-        return out
+    if comparator is not None:
+        against(out, s, o, comparator)
+    out["all_gates_ok"] = all(v["ok"] for v in g.values())
+    return out
+
+
+def against(out, s, o, comparator):
+    """Adds the readings gate, and, if the run has its reading times, its readings, the comparator's and the differences."""
     c = load_comparator(comparator, s)
     ref_final = c["summary"]["site"]["Q_L"]
-    ats = dict(site=site_totals(o), units=unit_readings(s, o), end=end_readings(o, ref_final))
+    out["files"].update({f"comparator/{n}": _sha(os.path.join(comparator, n))
+                         for n in ("settings.json", "summary.json", "series.npz")})
+    try:
+        ats = dict(site=site_totals(o), units=unit_readings(s, o), end=end_readings(o, ref_final))
+    except NoReadingRow as e:
+        out["gates"]["readings"] = dict(ok=False, error=str(e))
+        return
+    out["gates"]["readings"] = readings_gate(s, ats)
     ref = dict(dir=os.path.abspath(comparator), unit_mesh=c["settings"].get("unit_mesh"),
                site={k: c["summary"]["site"][k] for k in SITE_KEYS},
                units=chain_read.strip_quantities(comparator), end=chain_read.strip_end(comparator, ref_final))
@@ -213,9 +271,6 @@ def report(run_dir, comparator=None):
     out.update(ats=ats, comparator=ref, differences=dict(
         site=both(ats["site"], ref["site"]), end=both(ats["end"], ref["end"]),
         units=[both(a, b) for a, b in zip(ats["units"], ref["units"], strict=True)]))
-    files.update({f"comparator/{n}": _sha(os.path.join(comparator, n))
-                  for n in ("settings.json", "summary.json", "series.npz")})
-    return out
 
 
 def main(argv=None):

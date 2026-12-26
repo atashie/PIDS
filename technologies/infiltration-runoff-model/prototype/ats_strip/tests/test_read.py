@@ -123,7 +123,7 @@ def test_gates_pass_on_closed_books():
     for kw in (dict(), dict(features=False)):
         s, o, start = _gate_case(**kw)
         g = rc.gates(s, o, start, dict(rc=0, capped=False))
-        assert set(g) == {"completed", "start_water", "start_surface_water", "rain", "books", "counts"}
+        assert set(g) == {"completed", "start_water", "start_surface_water", "rain", "books", "series"}
         assert all(v["ok"] for v in g.values()), g
 
 
@@ -142,8 +142,12 @@ def test_books_count_the_surface_water():
     ("start_surface_water", lambda o: o["swc_total"].__setitem__(slice(None), o["swc_total"] + 1e-8 * NM)),
     ("rain", lambda o: o["rain"].__setitem__(1, o["rain"][1] * (1 + 4e-6))),
     ("books", lambda o: o["wc_total"].__setitem__(3, o["wc_total"][3] + 2e-3 * 0.6 * NM)),
-    ("counts", lambda o: o["n_walls_1"].__setitem__(0, o["n_walls_1"][0] - 1)),
-    ("counts", lambda o: o["n_outlet"].__setitem__(3, 2.0)),
+    ("series", lambda o: o["n_walls_1"].__setitem__(0, o["n_walls_1"][0] - 1)),
+    ("series", lambda o: o["n_outlet"].__setitem__(3, 2.0)),
+    ("series", lambda o: o["n_soil_0"].__setitem__(2, o["n_soil_0"][2] - 1)),          # a middle row
+    ("series", lambda o: o["psi_a_0"].__setitem__(2, np.nan)),
+    ("series", lambda o: o["top_unit_1"].__setitem__(1, np.inf)),
+    ("series", lambda o: o["time"].__setitem__(2, o["time"][1])),
     ("completed", lambda o: o["time"].__setitem__(3, 70000.0))])
 def test_each_gate_fails_on_its_own_fault(gate, spoil):
     s, o, start = _gate_case()
@@ -158,6 +162,16 @@ def test_each_gate_fails_on_its_own_fault(gate, spoil):
 def test_completed_needs_a_clean_end(done):
     s, o, start = _gate_case()
     assert not rc.gates(s, o, start, done)["completed"]["ok"]
+
+
+def test_the_series_gate_names_columns_and_rows_and_no_value():
+    s, o, start = _gate_case()
+    o["outlet"][2] = np.nan
+    o["n_outlet"][1:3] = 2.0
+    o["time"][2] = o["time"][1]
+    g = rc.gates(s, o, start, dict(rc=0, capped=False))["series"]
+    assert g == dict(ok=False, rows=4, columns=len(o), not_finite=["outlet"], not_finite_rows=1,
+                     time_not_increasing=1, wrong_counts=dict(n_outlet=[2, 1]), counts=len(sp.expected_counts(s)))
 
 
 def test_confirmations_read_area_and_slope():
@@ -257,3 +271,71 @@ def test_a_comparator_of_another_case_is_refused(tmp_path, over):
     ref = _comparator(str(tmp_path / "ref"), s, **over)
     with pytest.raises(ValueError):
         rc.load_comparator(ref, s)
+
+
+def _ats_readings():
+    s, o, _start = _gate_case()
+    return s, dict(site=rc.site_totals(o), units=rc.unit_readings(s, o), end=rc.end_readings(o, 100.0))
+
+
+def test_the_readings_gate_takes_a_crossing_that_is_not_reached():
+    s, ats = _ats_readings()
+    assert ats["end"]["t90"] is None and ats["units"][0]["t95"] is None
+    g = rc.readings_gate(s, ats)
+    assert g["ok"] and g["missing"] == [] and g["not_finite"] == []
+    assert g["number"] == 4 + 7 + 2 * (16 + 3)
+    assert set(g["not_reached"]) >= {"end t90", "unit 0 t95", "unit 1 t95"}
+
+
+def test_a_control_has_no_fill_readings_to_miss():
+    s = sp.Spec("loam", level=0, n_units=2, features=False)
+    o = dict(time=np.array(mu.TIMES), **mu.columns(s))
+    g = rc.readings_gate(s, dict(site=rc.site_totals(o), units=rc.unit_readings(s, o), end=rc.end_readings(o, 100.0)))
+    assert g["ok"] and g["number"] == 4 + 7 + 2 * 16, g
+
+
+@pytest.mark.parametrize("field,name,spoil", [
+    ("missing", "unit 1 I@end", lambda a: a["units"][1].pop("I@end")),
+    ("missing", "unit 0 t95", lambda a: a["units"][0].pop("t95")),
+    ("missing", "end t10", lambda a: a["end"].pop("t10")),
+    ("missing", "unit 1", lambda a: a["units"].pop()),
+    ("not_finite", "end peak", lambda a: a["end"].__setitem__("peak", None)),
+    ("not_finite", "unit 0 Sf_max", lambda a: a["units"][0].__setitem__("Sf_max", float("nan"))),
+    ("not_finite", "site Q_L", lambda a: a["site"].__setitem__("Q_L", float("inf"))),
+    ("not_finite", "end t50", lambda a: a["end"].__setitem__("t50", float("nan")))])
+def test_the_readings_gate_fails_on_a_missing_or_non_finite_reading(field, name, spoil):
+    s, ats = _ats_readings()
+    spoil(ats)
+    g = rc.readings_gate(s, ats)
+    assert not g["ok"] and g[field] == [name], g
+
+
+def _full(tmp_path, s, o):
+    cols = {k: v for k, v in o.items() if k != "time"}
+    d = mu.write_run(str(tmp_path / "run"), s, cols, times=list(o["time"]))
+    ref = _comparator(str(tmp_path / "ref"), s)
+    out = str(tmp_path / "full.json")
+    rc.main([d, out, "--comparator", ref])
+    return json.load(open(out))
+
+
+def test_the_full_report_counts_the_readings_gate(tmp_path):
+    s, o, _start = _gate_case()
+    r = _full(tmp_path, s, o)
+    assert r["gates"]["readings"]["ok"] and r["all_gates_ok"]
+
+
+def test_a_non_finite_reading_fails_the_full_report(tmp_path):
+    s, o, _start = _gate_case()
+    o["sat_fill_1"][2] = np.nan
+    r = _full(tmp_path, s, o)
+    assert not r["gates"]["readings"]["ok"] and r["gates"]["readings"]["not_finite"] == ["unit 1 Sf_max"]
+    assert not r["all_gates_ok"]
+
+
+def test_a_run_that_stops_early_is_reported_without_readings(tmp_path):
+    s, o, _start = _gate_case()
+    r = _full(tmp_path, s, {k: v[:3] for k, v in o.items()})
+    assert not r["gates"]["completed"]["ok"] and not r["gates"]["readings"]["ok"] and not r["all_gates_ok"]
+    assert "77760" in r["gates"]["readings"]["error"]
+    assert not {"ats", "comparator", "differences"} & set(r)
