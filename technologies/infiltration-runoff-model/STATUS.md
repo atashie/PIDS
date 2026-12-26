@@ -109,6 +109,26 @@ Passed outright: G0, V1a, V1b, V7. All four are standalone or featureless. **No 
    chains' 2.1–2.3 m); of the 13 plane-intervals with net upslope flow in the strips, four (clay 10 %, planes 5–8,
    recession) have the lowest cells' potential higher downslope at both ends, six (clay 2 % two-storm, planes 3–8) at
    the end only, three show no drop. The cause is not established.
+   The strip as the design tool, first qualification (Arik, 2026-12-23: "Strip as the design tool first", ahead of
+   two-way coupling in the chain; registration d4df945, build f9dc404; record
+   `validation/sanity/strip_tool_qualification__2026-12-25.md`): loam (F2) and clay (F1) both **Qualified for the
+   first version**. That means, for the long storm, this start recipe and this geometry only: the strip completes with
+   its balances and readings at 9 and 18 units at 10 % and at 36 units at 2 % and 10 %, each 36-unit run under 8
+   hours; and at nine units and 10 % the gated readings are within the marks across one mesh level (largest e 0.78
+   loam, 0.31 clay, both on t95) and within a quarter of the marks with the largest step halved (0.080 and 0.005). The
+   mesh screen has two levels and shows no trend; the step screen is weak for clay and does not exclude time-step
+   dependence; no 36-unit run has a mesh or step comparator. Cost: loam 36 units 1.1–1.2 h, clay 5.8–7.0 h per run (B4
+   and B6 ran over 1.5 times the table's projection on Arik's approval); 107,057 s of the 144,000 s budget, with the
+   two reruns. Descriptive parts, no outcome word: the outlet's share of the rain falls with length (14.7 % to 12.5 %
+   loam, 46.1 % to 43.1 % clay, 9 to 36 units at 10 %; the start differs with length, so nine units do not scale by
+   multiplication); an open downslope end (a fixed-pressure reservoir, not a seepage face) changes the last unit
+   (loam) or last two (clay) by more than a mark at 9 and at 36 units, lowers the outlet outflow by 73 L/m (loam) and
+   42–43 L/m (clay) and raises the total export by 34 and 49–51 L/m; with the fills the outlet outflow is lower than
+   in the control without them by 31.6 % of the rain (loam) and 23.2 % (clay) at 10 %, and by 31.9 % and 23.5 % at 2 %
+   (the 2 % comparison is supplemental, from reruns chosen after the results; a fault of the registration), with the
+   same amount more in subsurface storage at 0.9 d, which is not shown to be permanent retention; a start table 0.20 m
+   lower changes the outflow with fills by 10 and 16 L/m. Not shown: other storms, starts, slopes or lengths; any
+   check against another code or field data.
    Loam's working mesh is F2 and clay's F1 (Arik, 2026-12-21). No next step is named yet.
 6. Open: the full repository restructure (strategic review §7); what in `~/parflow-runs` must be kept. (`main` was pushed at Arik's request on 2026-12-19 at a917594, on 2026-12-21 at 4d15e43 and on 2026-12-23 at 30f3421.)
 
