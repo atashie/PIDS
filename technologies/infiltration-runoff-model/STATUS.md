@@ -141,8 +141,12 @@ Passed outright: G0, V1a, V1b, V7. All four are standalone or featureless. **No 
    more negative than with its upstream rule. Post hoc: those two runs have an unexplained outflow pulse at the start,
    so their single-run outflow, peak and t10 do not stand for the in-house rule. The record does not attribute the gap
    between the codes to the face rule, and does not rule it out. Full companion figures are in the record. Agreement
-   of two codes with the same equations, parameters and mesh is not field validation. Rungs 1 and 2 of the registered
-   ladder are not run.
+   of two codes with the same equations, parameters and mesh is not field validation.
+   Rung 2, loam, one sloped unit in both codes (Arik, 2026-12-27: "Run the comparison first"; supplement
+   `validation/sanity/ats_strip_rung2__2026-12-27.md`): against in-house F1, ATS gives 3.5 L (fills) and 4.7 L
+   (control) less outflow per metre of width (3.8 and 5.6 L against F2), about one ninth of the nine-unit gaps: a gap
+   of about the strip's per-unit size occurs without run-on. The difference that makes it is not found. ATS ran one
+   mesh. One in-house gate was re-read after the runs (supplement §4). Rung 1 is not run.
 6. Open: the full repository restructure (strategic review §7); what in `~/parflow-runs` must be kept. (`main` was pushed at Arik's request on 2026-12-19 at a917594, on 2026-12-21 at 4d15e43 and on 2026-12-23 at 30f3421.)
 
 ## 6. Where things are
