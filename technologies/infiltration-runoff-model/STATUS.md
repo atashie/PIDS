@@ -130,6 +130,19 @@ Passed outright: G0, V1a, V1b, V7. All four are standalone or featureless. **No 
    lower changes the outflow with fills by 10 and 16 L/m. Not shown: other storms, starts, slopes or lengths; any
    check against another code or field data.
    Loam's working mesh is F2 and clay's F1 (Arik, 2026-12-21). No next step is named yet.
+   ATS check of the sloped strip, step 1 (Arik, 2026-12-26: "Proceed with step 1"; registration c671c95; record
+   `validation/sanity/ats_strip_check__2026-12-27.md`): nine units at 10 %, long storm, with and without fills, ATS
+   against the in-house strip. Loam **Agrees within 2 % of rain**: the fills change the outlet outflow by -830.4 L in
+   ATS and -852.3 L in-house per metre of width, and the strict mark is missed by 4.8 L. ATS checked on two meshes
+   (F0, F1) and, on F0 only, at a tighter nonlinear tolerance. ATS result sensitive to mesh or tolerance. Clay
+   **Agrees within the mark** (-621.6 against -627.4 L). No ATS mesh or tolerance check for clay. No ATS run with the
+   in-house face rule for clay. Single runs agree less well: ATS gives 21 to 51 L less outflow than the in-house
+   model, and the cause is not found. In loam, ATS with the arithmetic-mean face rule gives -838.8 L, which is 8.4 L
+   more negative than with its upstream rule. Post hoc: those two runs have an unexplained outflow pulse at the start,
+   so their single-run outflow, peak and t10 do not stand for the in-house rule. The record does not attribute the gap
+   between the codes to the face rule, and does not rule it out. Full companion figures are in the record. Agreement
+   of two codes with the same equations, parameters and mesh is not field validation. Rungs 1 and 2 of the registered
+   ladder are not run.
 6. Open: the full repository restructure (strategic review §7); what in `~/parflow-runs` must be kept. (`main` was pushed at Arik's request on 2026-12-19 at a917594, on 2026-12-21 at 4d15e43 and on 2026-12-23 at 30f3421.)
 
 ## 6. Where things are
