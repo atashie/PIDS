@@ -95,7 +95,7 @@ def describe_storm(c):
     hours = 24.0 * sum(d for _n, _r, d in rain)
     peak = max(r for _n, r, _d in rain) * 1000.0 / 24.0
     blocks = "" if c["preset"] else f"{len(rain)} block{'s' if len(rain) != 1 else ''}, "
-    return (f"{c['storm_name']}: {blocks}{depth:g} mm in {hours:g} h, largest rate {peak:g} mm/h, then "
+    return (f"{c['storm_name']}: {blocks}{depth:g} mm in {hours:g} h, largest rate {peak:.1f} mm/h, then "
             f"{24.0 * c['phases'][-1][2]:g} h dry")
 
 

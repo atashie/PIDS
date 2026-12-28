@@ -16,7 +16,7 @@ import chain_read as cr  # noqa: E402
 import read_strip as rs  # noqa: E402
 import strip_gates as sg  # noqa: E402
 
-CONTROL_SCREENED = dict(loam=False, clay=False)             # set per soil from the record of the control screen (plan §3b)
+CONTROL_SCREENED = dict(loam=True, clay=True)               # per soil, from validation/sanity/strip_control_screen__2026-12-28.md
 LEVELS = dict(
     A="**Level A: screened.** The run with fills passed one mesh screen and one step screen.",
     B="**Level B: completed only.** A run like this completed with its balances and readings. Its accuracy was not checked.",

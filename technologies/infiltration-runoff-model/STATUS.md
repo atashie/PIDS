@@ -147,6 +147,13 @@ Passed outright: G0, V1a, V1b, V7. All four are standalone or featureless. **No 
    (control) less outflow per metre of width (3.8 and 5.6 L against F2), about one ninth of the nine-unit gaps: a gap
    of about the strip's per-unit size occurs without run-on. The difference that makes it is not found. ATS ran one
    mesh. One in-house gate was re-read after the runs (supplement §4). Rung 1 is not run.
+   The design tool, step 2 (Arik, 2026-12-27: "Proceed as recommended"; f236044, `prototype/design_tool/`): one case in,
+   the strip with and without fills, one report. Its level line says when a case is outside the qualified range. The
+   soil, slope, length and design storms of a real or typical site are not given yet.
+   Control screen (registration 7b25a01; record `validation/sanity/strip_control_screen__2026-12-28.md`): the strip
+   without fills, loam and clay, both **Control screened at nine units** (10 %, long storm: every reading within its
+   mark across one mesh level and within a quarter of it with the largest step halved; largest e 0.79 loam and 0.24
+   clay, both on t10). No change to the K0-K5 statement. Not a check against another code or field data.
 6. Open: the full repository restructure (strategic review §7); what in `~/parflow-runs` must be kept. (`main` was pushed at Arik's request on 2026-12-19 at a917594, on 2026-12-21 at 4d15e43 and on 2026-12-23 at 30f3421.)
 
 ## 6. Where things are

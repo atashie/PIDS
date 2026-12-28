@@ -94,8 +94,8 @@ def test_storm_rates_depth_and_names():
     assert durs == (1.0 / 24, 0.5 / 24, 2.0 / 24, 3.0 / 24)
     assert rates[0] == pytest.approx(0.030 * 24) and rates[1] == 0.0 and rates[3] == 0.0
     assert sum(r * d for r, d in zip(rates, durs)) * 1000 == pytest.approx(50.0)
-    assert dc.describe_storm(c) == "shower: 3 blocks, 50 mm in 3.5 h, largest rate 30 mm/h, then 3 h dry"
-    assert dc.describe_storm(dc.parse(CASE)) == "long: 300 mm in 14.4 h, largest rate 20.8333 mm/h, then 7.2 h dry"
+    assert dc.describe_storm(c) == "shower: 3 blocks, 50 mm in 3.5 h, largest rate 30.0 mm/h, then 3 h dry"
+    assert dc.describe_storm(dc.parse(CASE)) == "long: 300 mm in 14.4 h, largest rate 20.8 mm/h, then 7.2 h dry"
 
 
 # ---- runs, caps, wall times ---------------------------------------------------------------------------------------------
@@ -184,7 +184,7 @@ def test_report_totals_and_reduction(tmp_path):
                  "The control is outside the K0-K5 statement.", "These are not error bounds.",
                  "by 0.8 to 1.9 % of the rain", "In the ATS check, t10, t50 and t90 missed their mark of 0.005 d"):
         assert line in text
-    assert "Control screened" not in text and "None of these figures" not in text and "-0 " not in text
+    assert "None of these figures" not in text and "-0 " not in text
 
 
 def test_one_decimal():
@@ -192,9 +192,12 @@ def test_one_decimal():
 
 
 def test_report_control_screened_line(tmp_path, monkeypatch):
+    assert dr.CONTROL_SCREENED == dict(loam=True, clay=True)           # strip_control_screen__2026-12-28
     out, c = made_up(tmp_path)
-    monkeypatch.setitem(dr.CONTROL_SCREENED, "loam", True)
-    assert "Control screened at nine units (long storm, 10 %)." in dr.markdown(dr.build(out, c))
+    line = "The control is outside the K0-K5 statement. Control screened at nine units (long storm, 10 %)."
+    assert line in dr.markdown(dr.build(out, c))
+    monkeypatch.setitem(dr.CONTROL_SCREENED, "loam", False)
+    assert "Control screened" not in dr.markdown(dr.build(out, c))
 
 
 def test_report_new_storm_says_none_was_measured(tmp_path):
