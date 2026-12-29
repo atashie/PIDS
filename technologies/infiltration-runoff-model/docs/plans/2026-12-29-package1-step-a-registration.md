@@ -289,3 +289,25 @@ Probe runs on smaller meshes (12 checks and 4 strip runs, not registered cases) 
 **Strip balance gate.** It needs a finite value for the domain, for each of the nine unit regions and for each of the nine fill places. If one is absent or not finite, the gate fails.
 
 **"Step A failed".** The reader does not count repairs. Its word after a miss is interim. The record states the number of repairs and Arik's decision on each rerun.
+
+## Addition 3 (after the first results): the balance gate of the reader
+
+This addition comes after results. The first round ran at ee4df6a: all 12 check runs and the strip runs HA2, HA2a, HA2b, HA1 and HA4. HA3 did not run.
+
+**The first reading.** The strip report of the first round says "Not established" (`strip_report_before_HA3.json`, sha256 8b865324...). All 12 check runs pass (`checks_report.json`, sha256 b508cbb8...).
+
+**The defect.** The reader applied the limit of 0.05 L to the "fill" items of runs without fills. A run without fills has no fill cell. Its "fill" item is the intake of the surface at the place of the fill. It is not a balance. The value is 40.58 L in HA2, HA2a and HA2b, and 23.08 L in HA4. The kinematic partner runs record the same values.
+
+**What each run shows.** HA2, HA2a, HA2b and HA4 miss the balance gate only, and only because of these items. Their largest balance item of the domain is 4.4e-5 L. Their largest item of a unit region is 6.4e-6 L. HA1 has fills and passes all gates.
+
+**Who made the error.** The error is in the reader. The sentence "Strip balance gate" of addition 2 repeats it. Point 6 of the reviewer's read of the code asked for nine fill values and did not state the exception. §5 says "each fill", and a run without fills has no fill. An earlier reader in this repository has the correct rule (`reading_strip/strip_gates.py`).
+
+**The corrected gate.** It needs a finite value for the domain, for each of the nine unit regions and for each of the nine fill places. If one is absent or not finite, the gate fails. The limit of 0.05 L applies to the domain and to the unit regions. It applies to the fill places only in a run with fills (setting `features` is true).
+
+**What does not change.** No mark changes. No solver code changes. This repair is not one of the two solver repairs of §6.
+
+**The second round.** §6 applies: all check runs and all strip runs already done run again in new folders (`~/parflow-runs/package1/stepA_round2`). The first folders and the first reports stay as they are. Each start counts. The first round used 17 starts. The second round uses up to 18.
+
+**The record.** It gives both readings side by side: the reading of the reader as committed before the runs, and the reading of the corrected reader. It compares the values of the two rounds run by run. It states the outcome of step A "by the corrected reader" until Arik accepts the correction.
+
+**Approval.** Arik approved on 2026-12-29, in the reviewer session. The question was: "Do you approve the corrected balance gate and the 18 reruns of the first step?" The typed answer was: "Approved, please proceed". The builder session read this message in the transcript of the reviewer session before the commit.

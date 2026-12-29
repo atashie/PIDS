@@ -321,16 +321,16 @@ def load_comparison(spec, base):
     return json.loads(raw)
 
 
-def balance_gate(worst, n_units):
-    """(passes, the largest |imbalance| [L/m]): a finite domain value and n_units finite values each of units and fills,
-    else (False, None)."""
+def balance_gate(worst, n_units, fills=True):
+    """(passes, the largest gated |imbalance| [L/m]): a finite domain value and n_units finite values each of units and
+    fills, else (False, None). Without fills the "fill" items are the intake at the fill's place and take no limit."""
     worst = worst or {}
     unit, fill = list(worst.get("unit") or []), list(worst.get("fill") or [])
     values = [worst.get("domain")] + unit + fill
     if len(unit) != n_units or len(fill) != n_units or not all(
             isinstance(v, (int, float)) and math.isfinite(v) for v in values):
         return False, None
-    largest = float(max(abs(v) for v in values))
+    largest = float(max(abs(v) for v in [worst["domain"]] + unit + (fill if fills else [])))
     return largest <= 0.05, largest
 
 
@@ -352,7 +352,8 @@ def gates_of(run_dir, spec, partner_settings, registered=True):
     g["settings_of_partner"] = have == want and (st["kind"] == "read" or not registered)
     after = s["smallest_step_after_failure"]
     g["no_tiny_step"] = after is None or after >= 1e-7
-    g["balance"], g["worst_imbalance_L"] = balance_gate(s.get("worst_imbalance_L"), partner_settings["n_units"])
+    g["balance"], g["worst_imbalance_L"] = balance_gate(s.get("worst_imbalance_L"), partner_settings["n_units"],
+                                                       st.get("features", True))
     return g, s
 
 

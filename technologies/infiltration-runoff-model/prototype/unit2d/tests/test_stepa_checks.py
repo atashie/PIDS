@@ -252,6 +252,30 @@ def test_the_balance_gate_needs_every_value_finite():
         assert sr.balance_gate(bad, 9) == (False, None), bad
 
 
+def test_the_fill_limit_is_only_for_a_run_with_fills():
+    """Without fills there is no fill cell, so the "fill" item is the intake at the fill's place (strip9), not a balance."""
+    w = dict(domain=0.01, unit=[0.02] * 9, fill=[40.6] + [0.0] * 8)
+    assert sr.balance_gate(w, 9, fills=False) == (True, 0.02)
+    assert sr.balance_gate(w, 9, fills=True) == (False, 40.6)
+    assert sr.balance_gate(w, 9) == (False, 40.6)
+    assert sr.balance_gate(dict(w, domain=0.06), 9, fills=False)[0] is False
+    assert sr.balance_gate(dict(w, unit=[0.06] + [0.0] * 8), 9, fills=False)[0] is False
+    for bad in (dict(w, fill=[float("nan")] + [0.0] * 8), dict(w, fill=[])):
+        assert sr.balance_gate(bad, 9, fills=False) == (False, None), bad
+
+
+@pytest.mark.parametrize("features", [True, False])
+def test_the_balance_gate_of_a_run_follows_its_settings(tmp_path, features):
+    out = str(tmp_path / "run")
+    strip9.run(out, "loam", [("storm", 0.5, 0.03)], "F0", "inhouse", 5e-4, Settings(), n_units=2, kind="test",
+               slope=0.1, sheet_slope=0.1, anchor="last_nine", surface="head", features=features)
+    pset = json.load(open(os.path.join(out, "settings.json")))
+    fill = json.load(open(os.path.join(out, "summary.json")))["worst_imbalance_L"]["fill"]
+    g, _ = sr.gates_of(out, dict(cap=1800, g0=1e-4), pset, registered=False)
+    assert g["balance"], (g["worst_imbalance_L"], fill)
+    assert (max(fill) > 0.05) is (not features)                 # the run without fills does record an intake there
+
+
 # ---- the strip reader ---------------------------------------------------------------------------------------------------
 def fake_base(base):
     """A small kinematic partner and a comparison file made from it (its ATS block is the partner's own values)."""

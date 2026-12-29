@@ -6,7 +6,7 @@ set -eu
 ID=${1:?usage: stepa_launch.sh ID}
 pmset -g batt | head -1 | grep -q "AC Power" || { echo "on battery: not launched"; exit 1; }
 P=$(cd "$(dirname "$0")" && pwd)
-ROOT=$HOME/parflow-runs/package1/stepA
+ROOT=$HOME/parflow-runs/package1/stepA_round2
 OUT=$ROOT/$ID
 PY=$P/../../.venv/bin/python
 [ ! -e "$OUT" ] && [ ! -e "$OUT.cap.json" ] && [ ! -e "$OUT.log" ] || { echo "$OUT exists: not launched"; exit 1; }
