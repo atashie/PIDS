@@ -256,3 +256,45 @@ def test_each_solve_counts_how_it_ended(units, dt, how):
     assert got == {k: int(k == how) for k in got}
     assert largest == 0.0 if how == "gave_up" else largest <= hf.MOST
     assert (largest > hf.TOL) == (how == "by_round_off")
+
+
+def dry_model():
+    """Three units' columns on F1 widths, sealed and dry: a tiny rain leaves every residual at dt x rain at the start."""
+    sm = strip9.StripMesh(ms.Mesh(ms.family("F", 1).dx, ms.family("F", 0).dz, "dry"), 1)
+    m = Model(sm, "loam", False, "inhouse", 5e-4, slope=S10, sheet_slope=S10, surface="head", surface_end="closed",
+              ground_Ks=1e-12)
+    return m, np.zeros(m.n)
+
+
+@pytest.mark.parametrize("name", ["STALL", "MAX_ITER"])
+def test_a_solve_that_stops_iterating_gives_up_under_the_floor(monkeypatch, name):
+    """The floor accepts only where the line search finds no lower point (addition 1, rule 2)."""
+    m, u = dry_model()
+    monkeypatch.setattr(hf, name, 0)
+    with pytest.raises(hf.NotConverged):
+        hf.solve(m, u, u, 1e-3, 5e-8, 0.0)                           # residual / width 5e-11 m: TOL < r <= FLOOR
+    assert m.head_stats["gave_up"] == 1 and m.head_stats["at_floor"] == 0
+
+
+def test_the_floor_accepts_where_the_line_search_finds_no_lower_point(monkeypatch):
+    m, u = dry_model()
+    monkeypatch.setattr(hf, "solve_banded", lambda _bands, _ab, rhs: np.zeros_like(rhs))
+    hf.solve(m, u, u, 1e-3, 5e-8, 0.0)
+    assert m.head_stats["at_floor"] == 1 and m.head_stats["gave_up"] == 0
+
+
+def test_a_non_finite_derivative_gives_up(monkeypatch):
+    """A NaN that only the diagonal carries (the exchange derivative) is not replaced by the fallback value."""
+    m, u = dry_model()
+    real = m.exchange
+
+    def bad(*a):
+        out = list(real(*a))
+        out[4] = np.array(out[4], float)
+        out[4][3] = np.nan
+        return tuple(out)
+
+    monkeypatch.setattr(m, "exchange", bad)
+    with pytest.raises(hf.NotConverged, match="column 3: non-finite derivative"):
+        hf.solve(m, u, u, 1e-3, 5e-8, 0.0)
+    assert m.head_stats["gave_up"] == 1

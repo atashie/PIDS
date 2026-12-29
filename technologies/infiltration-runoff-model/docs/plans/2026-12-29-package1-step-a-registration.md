@@ -263,3 +263,29 @@ With F1 rows and fills, the 0.3 m pool of K1 on a 3 m strip gives 3.4e-9 m at 1e
 - K1 takes short steps and has failed steps. Its marks do not change. If K1 misses its 1e-6 m mark for this reason, it is a miss.
 - Deep water at rest costs many steps. At 0.5 m, one day needs at least 5,000 steps. At 0.9 m, one day needs more than 30,000 steps. At the largest step, one day needs 400 steps.
 - All the depths above pass at steps far above the minimum step of 1e-7 d. Thus the limit is a cost limit. It applies to ponded channels and closed ends in steps C to E.
+
+## Addition 2 (before the first run): what the review of the code at 882e613 changed
+
+The reviewer's read of commit 882e613 (Codex, then the reviewer's check) asked for these changes. No named run exists yet. No mark changes.
+
+**One code for all runs.** The reader judges only runs of one code. All 12 check runs and all 6 strip runs carry the same git head and a clean tree. Both reports state that head. A mixed set reads "not read", and the reports give no difference between two codes.
+
+A commit of any file changes the head. Thus no commit goes in between the first named run and the last one. This also holds while HA3 waits for Arik.
+
+**Rule 2 of addition 1.** The code also accepted a largest residual of 1e-10 after 10 iterations without halving, and after 200 iterations. Addition 1 did not state that. The code now gives up there. Rule 2 applies only where the line search finds no lower point. Here this means that no step length from 1 down to 1/1024 lowers the sum of |F| enough. "Enough" is the factor (1 - 1e-4 × step length) or less.
+
+Probe runs on smaller meshes (12 checks and 4 strip runs, not registered cases) had no solve that gave up and none that rule 2 accepted.
+
+**Rule 4 of addition 1 is corrected.** It said that a solve that gives up fails the step. That holds for the first inner solve of a step and for an inner solve in a pseudo-transient iteration. At a trial point of the outer line search, a solve that gives up rejects that trial point only. The step fails only if the outer solve then fails. An accepted step thus always has a converged inner solve.
+
+**A non-finite derivative.** A non-finite value in the diagonal of the inner Jacobian makes the solve give up (rule 3). The code no longer replaces it.
+
+**K5m.** If K5m did not take the accepted steps of K5, K5m is "not read". The reader tests this before the marks.
+
+**Set-up of a check run.** The reader reads a check run only if its records agree with §4. These records are the slope, the downslope end, sealed or not, the number of columns, the number of phases (not for K5m), a clean tree, and the end time within 1e-9 d.
+
+**K3 with halved widths.** The gate follows the text of §4: the largest depth error in metres with halved widths is not larger than at F1. The first code also gated the largest relative error. The reader now reports the relative error without a gate.
+
+**Strip balance gate.** It needs a finite value for the domain, for each of the nine unit regions and for each of the nine fill places. If one is absent or not finite, the gate fails.
+
+**"Step A failed".** The reader does not count repairs. Its word after a miss is interim. The record states the number of repairs and Arik's decision on each rerun.

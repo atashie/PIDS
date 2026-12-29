@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 
 import numpy as np
 import pytest
@@ -109,8 +110,9 @@ def small_root(tmp_path_factory):
 
 def test_small_checks_run_and_are_read(small_root):
     rep = sr.checks_report(small_root, registered=False)
-    assert set(rep) == set(sr.CHECK_IDS)
-    for cid, r in rep.items():
+    assert set(rep) == set(sr.CHECK_IDS) | {"head"}
+    for cid in sr.CHECK_IDS:
+        r = rep[cid]
         assert r["verdict"] in ("pass", "miss"), (cid, r)
         assert r["marks"]["balance_L"]["ok"], (cid, r["marks"]["balance_L"])
         c = r["surface_solve"]                                        # every run reports how its surface solves ended
@@ -122,7 +124,7 @@ def test_small_checks_run_and_are_read(small_root):
 
 def test_registered_reading_refuses_small_runs(small_root):
     rep = sr.checks_report(small_root)                              # no cap record beside these folders
-    assert all(r["verdict"] == "not read" for r in rep.values())
+    assert all(rep[c]["verdict"] == "not read" for c in sr.CHECK_IDS)
     assert sr.checks_report(small_root + "_none")["K1"]["verdict"] == "not run"
 
 
@@ -144,6 +146,110 @@ def test_marks_miss(small_root):
     assert not sr.eval_K1(bad)[0]["largest_change_m"]["ok"]
     bad = dict(k1["run"], imb=np.array([6e-5]))
     assert not sr.balance_mark("K1", bad)["ok"] and sr.balance_mark("K1", dict(bad, imb=np.array([4e-5])))["ok"]
+
+
+# ---- what the reader requires before it judges ----------------------------------------------------------------------------
+def copy_of(small_root, tmp_path):
+    root = tmp_path / "copy"
+    shutil.copytree(small_root, root)
+    return root
+
+
+def edit_json(path, change):
+    obj = json.load(open(path))
+    change(obj)
+    json.dump(obj, open(path, "w"))
+
+
+def edit_npz(path, change):
+    arrays = dict(np.load(path))
+    change(arrays)
+    np.savez(path, **arrays)
+
+
+def test_the_registered_set_up_is_the_runners(small_root):
+    for cid, spec in sc.CHECKS.items():
+        want, end = sr.registered_setup(cid)
+        e = spec["end"]
+        assert want["slope"] == spec["slope"] and want["surface_end"] == (list(e) if isinstance(e, tuple) else e), cid
+        assert want["sealed"] == spec.get("sealed", True) and want["nx"] == 9 * len(sc.unit_mesh(spec, 1).dx), cid
+        if cid != "K5m":
+            assert want["n_phases"] == len(spec["phases"]) and abs(end - sum(p[2] for p in spec["phases"])) < 1e-12, cid
+        st = json.load(open(os.path.join(small_root, cid, "settings.json")))
+        for k in ("slope", "surface_end", "sealed"):                 # the form in which a run records them
+            assert st[k] == want[k], (cid, k)
+        t_end = json.load(open(os.path.join(small_root, cid, "summary.json")))["t_end"]
+        assert abs(t_end - SMALL * end) < 1e-9, (cid, t_end)         # a completed run records its end time
+
+
+def registered_folder(root, cid):
+    """A folder that reads as a completed registered run of cid (no results)."""
+    want, end = sr.registered_setup(cid)
+    d = root / cid
+    os.makedirs(d)
+    st = dict(want, check=cid, level=1, time_scale=1.0, g0=sr.G0, delta=sr.DELTA, kind="read", surface="head",
+              git=dict(head="a" * 40, tree_clean=True, files=[dict(path="x", tracked=True, dirty=False)]))
+    json.dump(st, open(d / "settings.json", "w"))
+    json.dump(dict(outcome="completed", t_end=end), open(d / "summary.json", "w"))
+    json.dump(dict(capped=False, returncode=0, cap_s=sr.CHECK_CAP), open(root / (cid + ".cap.json"), "w"))
+    np.savez(d / "run.npz", t=np.array([end]))
+
+
+@pytest.mark.parametrize("cid, key, value", [
+    ("K1", "slope", 0.05), ("K2", "surface_end", "closed"), ("K3b", "surface_end", ["depth", 0.01]), ("K4", "sealed", False),
+    ("K3ah", "nx", 378), ("K5", "n_phases", 4), ("K1", "git", dict(head="a" * 40, tree_clean=False, files=[])),
+    ("K2h", "git", dict(head="a" * 40, tree_clean=True, files=[dict(path="x", tracked=True, dirty=True)]))])
+def test_a_check_run_with_another_set_up_is_not_read(tmp_path, cid, key, value):
+    registered_folder(tmp_path, cid)
+    assert sr.load_check(str(tmp_path), cid)[0] is None
+    edit_json(tmp_path / cid / "settings.json", lambda s: s.__setitem__(key, value))
+    assert sr.load_check(str(tmp_path), cid)[0].startswith("not read")
+
+
+def test_a_check_run_that_ends_elsewhere_is_not_read(tmp_path):
+    registered_folder(tmp_path, "K1")
+    edit_json(tmp_path / "K1" / "summary.json", lambda s: s.__setitem__("t_end", 0.1 - 2e-9))
+    assert sr.load_check(str(tmp_path), "K1")[0].startswith("not read: ended")
+
+
+def test_checks_of_two_codes_are_not_read(small_root, tmp_path):
+    one = sr.checks_report(small_root, registered=False)
+    assert len(one["head"]) == 40
+    root = copy_of(small_root, tmp_path)
+    edit_json(root / "K3c" / "settings.json", lambda s: s["git"].__setitem__("head", "0" * 40))
+    two = sr.checks_report(str(root), registered=False)
+    assert two["head"] is None and all(two[c]["verdict"] == "not read" for c in sr.CHECK_IDS)
+
+
+def test_k5m_on_other_steps_is_not_read_whatever_the_marks_say(small_root, tmp_path):
+    root = copy_of(small_root, tmp_path)
+    edit_npz(root / "K5m" / "run.npz",
+             lambda a: a.update({"dt": a["dt"] * 1.001, "h_t0.001": a["h_t0.001"] + 2e-6}))
+    r = sr.checks_report(str(root), registered=False)["K5m"]
+    assert not r["marks"]["mirror_t0.001_m"]["ok"] and r["verdict"] == "not read" and "steps" in r["why"]
+
+
+def test_the_halved_rule_gates_the_depth_error_in_metres():
+    def rep(rel, m):
+        return dict(K3a=dict(verdict="pass", marks={}, info=dict(largest_rel=0.010, largest_m=0.002)),
+                    K3ah=dict(verdict="pass", marks={}, info=dict(largest_rel=rel, largest_m=m)))
+
+    r = rep(0.015, 0.001)
+    sr.halved_rule(r)
+    assert r["K3ah"]["verdict"] == "pass" and r["K3ah"]["info"]["relative_not_larger_than_K3a"] is False
+    r = rep(0.005, 0.003)
+    sr.halved_rule(r)
+    assert r["K3ah"]["verdict"] == "miss" and not r["K3ah"]["marks"]["not_larger_than_K3a"]["ok"]
+
+
+def test_the_balance_gate_needs_every_value_finite():
+    good = dict(domain=0.01, unit=[0.0] * 9, fill=[-0.04] * 9)
+    assert sr.balance_gate(good, 9) == (True, 0.04)
+    assert sr.balance_gate(dict(good, fill=[0.06] + [0.0] * 8), 9)[0] is False
+    nan = float("nan")
+    for bad in (dict(good, domain=nan), dict(good, unit=[0.0, nan] + [0.0] * 7), dict(good, fill=[0.0] * 8 + [nan]),
+                dict(good, unit=[0.0] * 8), dict(good, fill=[]), dict(good, domain=None), None):
+        assert sr.balance_gate(bad, 9) == (False, None), bad
 
 
 # ---- the strip reader ---------------------------------------------------------------------------------------------------
@@ -180,6 +286,14 @@ def test_strip_reader(tmp_path):
     assert abs(r["minus_kinematic"]["outlet_end_pct_rain"] - r["minus_kinematic"]["outlet_end"] / 27.0) < 1e-12
     assert not sr.strip_run("HA1", spec, root, base)["gates_pass"]   # no cap record: not completed under the cap
     assert not sr.strip_run("HA1", dict(spec, g0=1e-3), root, base, registered=False)["gates"]["settings_of_partner"]
+    table = {rid: spec for rid in sr.STRIP}                          # only HA1 is run
+    head = r["head"]
+    checks = dict({c: dict(verdict="pass") for c in sr.CHECK_IDS}, head=head)
+    same = sr.strip_report(root, checks, base, table, registered=False)
+    assert same["head"] == head and same["outcome"].startswith("open") and "minus_ats" in same["runs"]["HA1"]
+    other = sr.strip_report(root, dict(checks, head="0" * 40), base, table, registered=False)
+    assert other["head"] is None and other["outcome"].startswith("not read") and "HA1" in other["outcome"]
+    assert other["runs"]["HA1"]["readings"] == "not read" and "minus_ats" not in other["runs"]["HA1"]
     with pytest.raises(SystemExit):
         sr.load_comparison(dict(spec, cmp=("cmp.json", "0" * 16)), base)
     assert sr.strip_run("HA4", spec, root, base)["state"] == "not run"

@@ -95,6 +95,31 @@ def level_pool(xc, dx, slope=0.1, volume=RAIN * 0.01 * LENGTH):
 
 
 # ---- the check runs -----------------------------------------------------------------------------------------------------
+def registered_setup(cid):
+    """(the settings that a registered check run records, its end time [d]): the registration's §4 table."""
+    s = dict(slope=0.1, surface_end="closed", sealed=True, nx=756 if cid.endswith("h") else 378)
+    n, end = 1, 0.1
+    if cid == "K1":
+        s["sealed"] = False
+    elif cid.startswith("K2"):
+        s["surface_end"], n, end = "normal", 3, 4.0 * tc_exact()
+    elif cid.startswith("K3"):
+        slope, h_end = K3[cid[:3]]
+        s["slope"], s["surface_end"], end = slope, ["depth", h_end], 0.2
+    elif cid == "K4":
+        n, end = 2, 1.0
+    else:
+        s["slope"], n = 0.0, 5 if cid == "K5" else None            # K5m's phases are K5's accepted steps
+    if n is not None:
+        s["n_phases"] = n
+    return s, end
+
+
+def clean_tree(settings):
+    g = settings["git"]
+    return bool(g["tree_clean"] and all(f["tracked"] and not f["dirty"] for f in g["files"]))
+
+
 def load_check(root, cid, registered=True):
     """(None, data) for a completed run, else (why not, None)."""
     d = os.path.join(root, cid)
@@ -116,10 +141,15 @@ def load_check(root, cid, registered=True):
     if s["outcome"] != "completed":
         return f"not read: {s['outcome']}", None
     if registered:
-        want = dict(check=cid, level=1, time_scale=1.0, g0=G0, delta=DELTA, kind="read", surface="head")
+        setup, end = registered_setup(cid)
+        want = dict(setup, check=cid, level=1, time_scale=1.0, g0=G0, delta=DELTA, kind="read", surface="head")
         wrong = {k: st.get(k) for k, v in want.items() if st.get(k) != v}
         if wrong:
             return f"not read: settings {wrong}", None
+        if not clean_tree(st):
+            return "not read: the tree was not clean", None
+        if abs(s["t_end"] - end) > 1e-9:
+            return f"not read: ended at t = {s['t_end']}, registered {end}", None
     r = dict(np.load(os.path.join(d, "run.npz")))
     return None, dict(summary=s, settings=st, run=r)
 
@@ -219,18 +249,31 @@ def checks_report(root, registered=True):
             marks, info = {"K1": eval_K1, "K2": eval_K2, "K2h": eval_K2, "K4": eval_K4, "K5": eval_K5}[cid](run)
         marks["balance_L"] = balance_mark(cid, run)
         verdict = "pass" if all(m["ok"] for m in marks.values()) else "miss"
-        if cid == "K5m" and verdict == "pass" and not info["takes_K5_steps"]:
-            verdict, info["why"] = "not read", "K5m did not take K5's accepted steps"
-        out[cid] = dict(verdict=verdict, marks=marks, info=info, wall_s=d["summary"]["wall_s"],
+        why = {}
+        if cid == "K5m" and not info["takes_K5_steps"]:            # before the marks: they compare other times
+            verdict, why = "not read", dict(why="K5m did not take K5's accepted steps")
+        out[cid] = dict(why, verdict=verdict, marks=marks, info=info, wall_s=d["summary"]["wall_s"],
                         steps=d["summary"]["accepted"], failed_steps=d["summary"]["failed"],
                         surface_solve=d["summary"]["surface_solve"], head=d["settings"]["git"]["head"])
-    for coarse, fine in (("K3a", "K3ah"), ("K3b", "K3bh")):            # the halved widths' error is not larger
-        if "info" in out.get(coarse, {}) and "info" in out.get(fine, {}):
-            ok = {k: bool(out[fine]["info"][k] <= out[coarse]["info"][k]) for k in ("largest_rel", "largest_m")}
-            out[fine]["marks"]["not_larger_than_" + coarse] = dict(ok=all(ok.values()), by=ok)
-            if not all(ok.values()):
-                out[fine]["verdict"] = "miss"
+    halved_rule(out)
+    heads = {d["settings"]["git"]["head"] for d in data.values()}
+    out["head"] = heads.pop() if len(heads) == 1 else None
+    if len(data) and out["head"] is None:                          # the runs of one report are of one code
+        for cid in data:
+            out[cid] = dict(out[cid], verdict="not read", why="the check runs are not of one code")
     return out
+
+
+def halved_rule(out):
+    """K3a and K3b: the largest depth error [m] with halved widths is not larger. The relative one is reported."""
+    for coarse, fine in (("K3a", "K3ah"), ("K3b", "K3bh")):
+        if "info" in out.get(coarse, {}) and "info" in out.get(fine, {}):
+            a, b = out[coarse]["info"], out[fine]["info"]
+            ok = bool(b["largest_m"] <= a["largest_m"])
+            out[fine]["marks"]["not_larger_than_" + coarse] = dict(value=b["largest_m"], mark=a["largest_m"], ok=ok)
+            b["relative_not_larger_than_" + coarse] = bool(b["largest_rel"] <= a["largest_rel"])
+            if not ok:
+                out[fine]["verdict"] = "miss"
 
 
 # ---- the strip runs -----------------------------------------------------------------------------------------------------
@@ -278,6 +321,19 @@ def load_comparison(spec, base):
     return json.loads(raw)
 
 
+def balance_gate(worst, n_units):
+    """(passes, the largest |imbalance| [L/m]): a finite domain value and n_units finite values each of units and fills,
+    else (False, None)."""
+    worst = worst or {}
+    unit, fill = list(worst.get("unit") or []), list(worst.get("fill") or [])
+    values = [worst.get("domain")] + unit + fill
+    if len(unit) != n_units or len(fill) != n_units or not all(
+            isinstance(v, (int, float)) and math.isfinite(v) for v in values):
+        return False, None
+    largest = float(max(abs(v) for v in values))
+    return largest <= 0.05, largest
+
+
 def gates_of(run_dir, spec, partner_settings, registered=True):
     """Completed under the cap, no tiny step after a failed one, the balances, finite readings, the partner's settings."""
     g = {}
@@ -296,10 +352,7 @@ def gates_of(run_dir, spec, partner_settings, registered=True):
     g["settings_of_partner"] = have == want and (st["kind"] == "read" or not registered)
     after = s["smallest_step_after_failure"]
     g["no_tiny_step"] = after is None or after >= 1e-7
-    w = s["worst_imbalance_L"]
-    worst = max([abs(w["domain"])] + [abs(v) for v in w["unit"]] + [abs(v) for v in w["fill"]])
-    g["balance"] = bool(worst <= 0.05)
-    g["worst_imbalance_L"] = float(worst)
+    g["balance"], g["worst_imbalance_L"] = balance_gate(s.get("worst_imbalance_L"), partner_settings["n_units"])
     return g, s
 
 
@@ -319,6 +372,10 @@ def strip_run(rid, spec, root, base, registered=True):
     if not os.path.isdir(run_dir) and not os.path.exists(run_dir + ".cap.json"):
         out["state"] = "not run"
         return out
+    st_file = os.path.join(run_dir, "settings.json")
+    if os.path.exists(st_file):                                    # the code of the run, capped or not
+        st = json.load(open(st_file))
+        out.update(head=st["git"]["head"], clean=clean_tree(st))
     g, s = gates_of(run_dir, spec, pset, registered)
     new = None
     if s is not None and s["outcome"] == "completed":
@@ -383,8 +440,28 @@ def strip_report(root, checks, base=RUNS_DIR, table=STRIP, registered=True):
         if has(fills) and has(control):
             out[f"channel_effect_{soil}"] = channel_effect(runs[fills], runs[control])
     if checks is not None:
-        out["outcome"] = outcome_word(checks, runs)
+        mixed = other_code(checks, runs, registered)
+        out["head"] = None if mixed else checks.get("head")
+        out["outcome"] = f"not read: {mixed}" if mixed else outcome_word(checks, runs)
+        if mixed:                                                  # no difference of two codes is reported
+            for r in runs.values():
+                if r["state"] == "run":
+                    r["readings"] = "not read"
+                    for k in ("minus_kinematic", "minus_ats", "minus_HA2"):
+                        r.pop(k, None)
+            for k in ("channel_effect_loam", "channel_effect_clay"):
+                out.pop(k, None)
     return out
+
+
+def other_code(checks, runs, registered=True):
+    """None, or why the strip runs and the checks report are not of one code (git head, clean tree)."""
+    head = checks.get("head")
+    other = [f"{rid} ({str(r['head'])[:7]})" for rid, r in runs.items()
+             if "head" in r and (r["head"] != head or (registered and not r["clean"]))]
+    if not other:
+        return None
+    return f"strip runs of another code than the checks ({str(head)[:7]}) or of an unclean tree: {', '.join(other)}"
 
 
 def projection(root, base=RUNS_DIR, table=STRIP):
@@ -410,8 +487,9 @@ def main(argv):
             raise SystemExit(f"{argv[2]} is there already")
         r = checks_report(argv[1])
         write_new(argv[2], r)
-        for c, v in r.items():
-            print(c, v["verdict"], v.get("why", ""))
+        for c in CHECK_IDS:
+            print(c, r[c]["verdict"], r[c].get("why", ""))
+        print("head", r["head"])
     elif len(argv) == 4 and argv[0] == "strip":
         if os.path.exists(argv[3]):
             raise SystemExit(f"{argv[3]} is there already")

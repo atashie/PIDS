@@ -27,7 +27,7 @@ import curves as cv
 A = 1.0 / cv.N_MANNING            # q = A h_up^(5/3) phi(G) [m^2/d]
 C_MIN = 1e-12                     # the least c of v = h + c p_s
 TOL = 1e-12                       # the solve's aim: the largest |residual| / column width [m]
-FLOOR = 1e-10                     # accepted where no trial point lowers the residual, as is the last iterate
+FLOOR = 1e-10                     # accepted only where the line search finds no lower point
 ROUND = 4.0                       # rounding errors of p_s allowed in a column's residual
 MOST = 1e-8                       # no residual / column width above this is accepted (the solver's tolerance) [m]
 STALL = 10                        # iterations without halving the residual after which a solve below NEAR gives up
@@ -176,6 +176,8 @@ def _solve(model, u, u_old, dt, rain, Qin):
             diag = dx * dh + dt * dqL + dt * de
             diag[1:] -= dt * dqR
             diag *= w
+            if not np.all(np.isfinite(diag)):                        # not to be hidden by the fallback value below
+                raise NotConverged(f"column {int(np.argmax(~np.isfinite(diag)))}: non-finite derivative")
             ab = np.zeros((3, nx))
             ab[0, 1:] = dt * dqR * w[1:]
             ab[1] = np.where(diag > 0.0, diag, dx)
@@ -201,8 +203,6 @@ def _solve(model, u, u_old, dt, rain, Qin):
         r = np.abs(F / dx).max()
         if rounded(F, parts):
             return parts[0], "at_aim" if r <= TOL else "by_round_off", r
-        if r <= FLOOR:
-            return parts[0], "at_floor", r
     raise NotConverged(f"column {int(np.argmax(np.abs(F / dx)))}: residual {r:.3e} m after {it} iterations")
 
 
