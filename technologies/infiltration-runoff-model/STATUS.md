@@ -154,7 +154,13 @@ Passed outright: G0, V1a, V1b, V7. All four are standalone or featureless. **No 
    without fills, loam and clay, both **Control screened at nine units** (10 %, long storm: every reading within its
    mark across one mesh level and within a quarter of it with the largest step halved; largest e 0.79 loam and 0.24
    clay, both on t10). No change to the K0-K5 statement. Not a check against another code or field data.
-6. Open: the full repository restructure (strategic review §7); what in `~/parflow-runs` must be kept. (`main` was pushed at Arik's request on 2026-12-19 at a917594, on 2026-12-21 at 4d15e43 and on 2026-12-23 at 30f3421.)
+6. **Full-model plan, package 1 (channels only, approved by Arik on 2026-12-29, at most 80 run hours).** Plan:
+   `docs/plans/2026-12-29-three-level-plan.md`. Step A, head-driven surface flow in the 2-D solver (record
+   `validation/sanity/package1_step_a__2026-12-29.md`): **Step A passed**, by the corrected reader. The reader as
+   committed before the runs reads Not established. On the nine-unit strip at 10 %, the new law changes no volume by
+   more than 0.02 L per metre against the kinematic law. No mesh or step study of the strip with the new law. No result
+   applies to the new sand. Step B needs its registration addition, and Arik must see the sand values first.
+7. Open: the full repository restructure (strategic review §7); what in `~/parflow-runs` must be kept. (`main` was pushed at Arik's request on 2026-12-19 at a917594, on 2026-12-21 at 4d15e43 and on 2026-12-23 at 30f3421.)
 
 ## 6. Where things are
 
