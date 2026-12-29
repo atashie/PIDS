@@ -27,12 +27,20 @@ The head-driven surface law (package 1 step A; surface="head"): the flow across 
 unit's gross inflow takes what enters it through either plane, and each step's largest flow up slope at any face is kept
 (summary q_up_max, m^2/d per metre). The kinematic law never flows up slope; its keys and numbers are unchanged.
 
+Package 1 step B: fill_sand gives the fill's material, and then settings records it and the fill's cell numbers, each step
+the largest Reynolds number in the fill (re) and the largest surface depth (h_surf), and each state file the summed signed
+balance error of each cell over its volume (bal). steps_from (the H1 runs) takes a parent run's folder and cuts each of
+its accepted steps in two halves, each its own phase; readings and states stay at the storm's own phase ends. surface_end
+is the head law's downslope end, and the anchor "middle" puts x = 4.5 m of the nine-unit frame in the strip's middle.
+
 A control has no fill readings (S_f, psi_b, t95). start.npz holds the start. The summary's site
 totals (§4): rain, the outflow Q, the change of subsurface water (stor) in all and per unit, the change of surface water,
 B_out, B_in and B; with features the sums over units of F and C + I at the last reading.
 """
 import argparse
 import csv
+import hashlib
+import io
 import json
 import os
 import sys
@@ -55,6 +63,7 @@ from solver import Settings  # noqa: E402
 
 L = 1000.0
 S_TARGET = 28.57
+RE_PER_FLUX = 1.1e-3 / (86400.0 * 1e-6)         # Reynolds number per m/d of Darcy flux: grain 1.1 mm, water 1e-6 m^2/s
 
 
 class StripMesh:
@@ -253,7 +262,54 @@ def anchor_x0(anchor, n_units):
         return 0.0
     if anchor == "last_nine":
         return 9.0 - n_units
+    if anchor == "middle":                                           # x = 4.5 m of that frame in the strip's middle
+        return case.X_TABLE - 0.5 * n_units
     raise ValueError(anchor)
+
+
+def half_schedule(parent, phases, tol=1e-9):
+    """The H1 phases (package 1 step B registration §3) and the sha256 of the parent's step file. The targets are the end
+    times of the parent's accepted steps, those closer than tol one target, the storm's phase ends kept exact. Each interval
+    between targets is cut at its middle, each half its own phase with the parent's rain. A half that ends a storm phase
+    takes its name; the others are h0, h1, ..."""
+    with open(os.path.join(parent, "settings.json")) as f:
+        same = json.load(f)["phases"] == [list(p) for p in phases]
+    if not same or load_summary(parent)["outcome"] != "completed":
+        raise SystemExit(f"{parent}: not a completed run of the same storm")
+    with open(os.path.join(parent, "steps.csv"), "rb") as f:
+        raw = f.read()
+    ends = np.cumsum([d for _n, _r, d in phases])
+    targets = []
+    for t in sorted(float(r["t"]) for r in csv.DictReader(io.StringIO(raw.decode())) if r["ok"] == "1"):
+        near = ends[np.abs(ends - t) < tol]
+        t = float(near[0]) if len(near) else t
+        if not targets or t - targets[-1] >= tol:
+            targets.append(t)
+    if not set(ends.tolist()) <= set(targets):
+        raise SystemExit(f"{parent}: its steps miss a phase end")
+    out, acc = [], 0.0
+    for target in targets:
+        k = int(np.searchsorted(ends, target))                       # the storm phase that holds the target
+        name, rain, _d = phases[k]
+        for end in (0.5 * (acc + target), target):
+            d = end - acc
+            out.append((name if end == ends[k] else f"h{len(out)}", rain, d))
+            acc = acc + d                                            # the integrator's and cumsum's own additions
+    return out, hashlib.sha256(raw).hexdigest()
+
+
+def fill_reynolds(model):
+    """The largest Reynolds number in the fill at the last residual: the Darcy flux through every face of a fill cell, the
+    top faces included (0 without fills)."""
+    fl, fill = model.last_fluxes(), model.fill
+    if not fill.any():
+        return 0.0
+    sel = fill[model.fa] | fill[model.fb]
+    q = np.abs(fl["F"][sel] / model.fA[sel]).max()
+    top = fill[model.top]
+    if top.any():
+        q = max(q, np.abs(fl["e"][top] / model.dxc[top]).max())
+    return float(RE_PER_FLUX * q)
 
 
 def start_potential(slope, x0, z_table):
@@ -264,17 +320,19 @@ def start_potential(slope, x0, z_table):
 
 def run(out, soil, phases, unit_spec, mode, eps, st, n_units=9, kind="smoke", checkpoint_s=60.0, deadline=None, slope=0.0,
         sheet_slope=cv.SLOPE, anchor="today", z_table=case.Z_WT, open_end=False, open_end_H=None, features=True,
-        surface="kinematic", g0=1e-4):
+        surface="kinematic", g0=1e-4, surface_end="normal", fill_sand=None, steps_from=None):
     """One STRIP-n run, with case.run's files; series.npz holds the per-unit and per-plane series ((steps, n), (steps, n+1))."""
     man = case.manifest()
     if kind == "read":
         case.check_read(man)
+    legs, parent_sha = (phases, None) if steps_from is None else half_schedule(steps_from, phases)
     os.makedirs(out, exist_ok=False)
     t_wall0 = time.time()
     sm = StripMesh(case.make_mesh(unit_spec), n_units)
     x0 = anchor_x0(anchor, n_units)
     H = float(open_end_H) if open_end_H is not None else (start_potential(slope, x0, z_table) if open_end else None)
-    model = Model(sm, soil, features, mode, eps, slope=slope, sheet_slope=sheet_slope, open_end_H=H, surface=surface, g0=g0)
+    model = Model(sm, soil, features, mode, eps, slope=slope, sheet_slope=sheet_slope, open_end_H=H, surface=surface,
+                  surface_end=surface_end, g0=g0, fill=fill_sand)
     u0 = case.initial_state(model, x0, z_table)
     settings = dict(soil=soil, unit_mesh=sm.unit.name, n_units=n_units, mesh=sm.name, nx=sm.nx, nz=sm.nz, cells=sm.ncell,
                     unknowns=model.n, mode=mode, eps=eps, krmean=model.krmean, delta=model.delta, solver=st.asdict(),
@@ -284,12 +342,18 @@ def run(out, soil, phases, unit_spec, mode, eps, st, n_units=9, kind="smoke", ch
                     started=time.strftime("%Y-%m-%d %H:%M:%S"), pid=os.getpid())
     if surface == "head":                                            # the downslope end of the surface: normal depth
         settings.update(surface=surface, g0=model.g0, surface_end=model.end)
+    if fill_sand is not None:                                        # package 1 step B
+        settings.update(fill_sand=dict(fill_sand), fill_cells=np.where(model.mat == 1)[0].tolist())
+    if steps_from is not None:
+        settings["steps_from"] = dict(folder=os.path.realpath(steps_from), sha256=parent_sha, n_phases=len(legs))
     with open(os.path.join(out, "settings.json"), "w") as f:
         json.dump(settings, f, indent=1)
     case.save_atomic(os.path.join(out, "start.npz"), u=u0)
     model.residual(u0, u0, 1e-6, 0.0, 0.0, jac=False)
     met = StripMeters(model, sm, u0)
-    ends = np.cumsum([d for _n, _r, d in phases])
+    ends = np.cumsum([d for _n, _r, d in legs])
+    read_names = {n for n, _r, _d in phases}                         # readings and states at the storm's own phase ends
+    bal = np.zeros(model.nc)                                         # summed signed balance error over volume, per cell
     steps_f = open(os.path.join(out, "steps.csv"), "w", newline="")
     steps = csv.DictWriter(steps_f, fieldnames=case.STEP_FIELDS)
     steps.writeheader()
@@ -311,17 +375,21 @@ def run(out, soil, phases, unit_spec, mode, eps, st, n_units=9, kind="smoke", ch
                     ls_nonfinite=info.get("ls_nonfinite", ""), ls_nonfinite_first=info.get("ls_nonfinite_first", ""))
 
     def on_accept(t0, dt, u_old, u, k, iters, landing, block, norm, info, Qin):
-        name, rain, _d = phases[k]
+        name, rain, _d = legs[k]
         tm = time.perf_counter()
-        model.residual(u, u_old, dt, rain, Qin, jac=False)
+        R, _none = model.residual(u, u_old, dt, rain, Qin, jac=False)
         met.accept(t0, dt, u_old, u, rain)
+        if fill_sand is not None:
+            bal[:] += R[:model.nc] / model.V
+            met.rows[-1].update(re=fill_reynolds(model), h_surf=float(model.pond_depth(u).max()))
         timer["meters"] += time.perf_counter() - tm
         step_row(row_of(t0, dt, 1, iters, "", block, int(landing), norm, info))
         series_f.write(json.dumps(met.rows[-1]) + "\n")
         series_f.flush()
-        if abs(t0 + dt - ends[k]) < 1e-12:
+        if name in read_names and abs(t0 + dt - ends[k]) < 1e-12:
             met.reading(name)
-            case.save_atomic(os.path.join(out, f"state_{name}.npz"), u=u, t=t0 + dt)
+            extra = {} if fill_sand is None else dict(bal=bal)
+            case.save_atomic(os.path.join(out, f"state_{name}.npz"), u=u, t=t0 + dt, **extra)
 
     def on_fail(t0, dt, u_try, reason, iters, block, norm=None, info=None):
         step_row(row_of(t0, dt, 0, iters, reason, block, 0, norm, info))
@@ -334,7 +402,7 @@ def run(out, soil, phases, unit_spec, mode, eps, st, n_units=9, kind="smoke", ch
             ck["t"] = time.time()
 
     on_tick(0.0, u0)
-    outcome, t_end, u_end = sr.integrate_series(model, u0, phases, None, st, on_accept, on_fail, deadline=deadline,
+    outcome, t_end, u_end = sr.integrate_series(model, u0, legs, None, st, on_accept, on_fail, deadline=deadline,
                                                 timer=timer, on_tick=on_tick)
     steps_f.close()
     series_f.close()
@@ -359,6 +427,9 @@ def run(out, soil, phases, unit_spec, mode, eps, st, n_units=9, kind="smoke", ch
                 kind=kind, wall_s=wall, cost=cost, ended=time.strftime("%Y-%m-%d %H:%M:%S"))
     if model.surface == "head":
         summ["surface_solve"] = model.head_stats
+    if fill_sand is not None:
+        summ.update(re_max=max((r["re"] for r in rows), default=0.0),
+                    h_surf_max=max((r["h_surf"] for r in rows), default=0.0))
     with open(os.path.join(out, "summary.json"), "w") as f:
         json.dump(summ, f, indent=1)
     print(f"{os.path.basename(out)}: {outcome} at t = {t_end:.6f} d; {summ['accepted']} steps, {summ['failed']} failed; "
@@ -381,18 +452,30 @@ def main(argv=None):
     ap.add_argument("--kind", choices=["read", "smoke", "verify", "test"], default="smoke")
     ap.add_argument("--slope", type=float, default=0.0, help="the soil slope S = sin theta (registration 68de303)")
     ap.add_argument("--sheet-slope", type=float, default=cv.SLOPE, help="the slope in the sheet's coefficient")
-    ap.add_argument("--anchor", choices=["today", "last_nine"], default="today", help="the start's anchor (d4df945 §2.2)")
+    ap.add_argument("--anchor", choices=["today", "last_nine", "middle"], default="today",
+                    help="the start's anchor (d4df945 §2.2; middle: package 1 step B)")
     ap.add_argument("--z-table", type=float, default=case.Z_WT, help="the start table's height above the base at x = 4.5 m of the nine-unit frame (x = N - 4.5 m with last_nine)")
     ap.add_argument("--open-end", action="store_true", help="open the downslope end at the start's potential (§2.3)")
     ap.add_argument("--open-end-H", type=float, default=None, help="open the downslope end at this outside potential")
     ap.add_argument("--no-features", action="store_true", help="the control without fills (§2.4)")
-    ap.add_argument("--dt-max", type=float, default=Settings.dt_max, help="the largest step [d], saved with the settings")
+    ap.add_argument("--dt-max", type=float, default=None, help="the largest step [d], saved with the settings")
     ap.add_argument("--surface", choices=["kinematic", "head"], default="kinematic", help="the surface law (package 1 step A)")
     ap.add_argument("--g0", type=float, default=1e-4, help="the head law's smoothing of the square root")
+    ap.add_argument("--surface-end", choices=["normal", "closed"], default="normal", help="the head law's downslope end")
+    ap.add_argument("--fill-sand", type=float, nargs=5, default=None, metavar=("THETA_R", "THETA_S", "ALPHA", "N", "KS"),
+                    help="the fill's material (package 1 step B)")
+    ap.add_argument("--steps-from", default=None, help="the parent run whose accepted steps are cut in two (step B, H1)")
     a = ap.parse_args(argv)
-    run(a.out, a.soil, case.STORMS[a.storm], a.unit_mesh, a.mode, 5e-4, Settings(dt_max=a.dt_max), n_units=a.n_units,
+    if a.steps_from is not None and a.dt_max is not None:
+        ap.error("--steps-from sets the step: give no --dt-max")
+    st = Settings(dt_max=Settings.dt_max if a.dt_max is None else a.dt_max)
+    if a.steps_from is not None:                                     # package 1 step B registration §3
+        st = Settings(dt_max=0.00125, dt_start=0.00125)
+    sand = None if a.fill_sand is None else dict(zip(("theta_r", "theta_s", "alpha", "n", "Ks"), a.fill_sand))
+    run(a.out, a.soil, case.STORMS[a.storm], a.unit_mesh, a.mode, 5e-4, st, n_units=a.n_units,
         kind=a.kind, slope=a.slope, sheet_slope=a.sheet_slope, anchor=a.anchor, z_table=a.z_table, open_end=a.open_end,
-        open_end_H=a.open_end_H, features=not a.no_features, surface=a.surface, g0=a.g0)
+        open_end_H=a.open_end_H, features=not a.no_features, surface=a.surface, g0=a.g0, surface_end=a.surface_end,
+        fill_sand=sand, steps_from=a.steps_from)
 
 
 if __name__ == "__main__":

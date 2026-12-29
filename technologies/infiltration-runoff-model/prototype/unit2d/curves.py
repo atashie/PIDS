@@ -3,9 +3,10 @@
 Van Genuchten–Mualem in ParFlow's form, exact for p < -eps. On [-eps, 0] the saturation S and the relative permeability
 kr are replaced by the cubic Hermite curve that joins the exact value and slope at -eps to the value 1 with slope 0 at
 p = 0; for p >= 0 they are 1. So S and kr are continuous with continuous, bounded first derivatives everywhere (C1). The
-exact clay curve (n = 1.25) has dkr/dp unbounded as p -> 0 from below; this removes it. The cubic is monotone because the
-ratio of the exact slope at -eps to the secant over [-eps, 0] tends to n (for S) and to n - 1 (for kr) as eps -> 0, both
-under 3 (Fritsch–Carlson); a test checks monotonicity on the three materials.
+exact clay curve (n = 1.25) has dkr/dp unbounded as p -> 0 from below; this removes it. The ratio of the exact slope at
+-eps to the secant over [-eps, 0] tends to n (for S) and to n - 1 (for kr) as eps -> 0. Under 3 (clay, loam, FILL) the
+cubic is monotone (Fritsch–Carlson). For SAND_1220 (n = 5.38) both ratios are above 3: at eps = 5e-4 m the cubic passes 1
+by about 1.3e-12 in S and 1.5e-10 in kr (package 1 step B registration §8). Tests check the materials.
 """
 import numpy as np
 
@@ -13,6 +14,7 @@ import numpy as np
 CLAY = dict(theta_r=0.098, theta_s=0.459, alpha=1.50, n=1.25, Ks=0.148)
 LOAM = dict(theta_r=0.078, theta_s=0.43, alpha=3.6, n=1.56, Ks=0.25)
 FILL = dict(theta_r=0.045, theta_s=0.43, alpha=14.5, n=2.68, Ks=864.0)
+SAND_1220 = dict(theta_r=0.017, theta_s=0.34, alpha=18.0, n=5.38, Ks=414.72)     # 12/20 sand, PNNL-23586 Table 2.4
 SOILS = dict(clay=CLAY, loam=LOAM)
 SS = 1.0e-6                                             # specific storage [1/m]
 N_MANNING = 0.05 / 86400.0                              # 0.05 s m^-1/3 in day units

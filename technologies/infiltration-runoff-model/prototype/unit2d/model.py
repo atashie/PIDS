@@ -47,8 +47,9 @@ class NonFiniteError(FloatingPointError):
 class Model:
     def __init__(self, mesh, soil, channels=True, mode="inhouse", eps=5e-4, krmean=None, bottom_head=None, materials=None,
                  delta=None, slope=0.0, sheet_slope=cv.SLOPE, open_end_H=None, surface="kinematic", surface_end="normal",
-                 g0=1e-4, ground_Ks=None):
-        """bottom_head and materials are verification options (V5: a water table held at the base; V6: a given map of
+                 g0=1e-4, ground_Ks=None, fill=None):
+        """fill: the fill's material (a dict as curves.FILL; None, the default, is curves.FILL).
+        bottom_head and materials are verification options (V5: a water table held at the base; V6: a given map of
         soil 0 and fill 1). Both are off in every read run. slope: the soil slope S = sin theta; sheet_slope: the slope in
         the sheet's coefficient (registration 68de303 §2.1); the defaults are the level soil under the sheet at 0.02.
         open_end_H: the outside potential of the open downslope end (registration d4df945 §2.3); None (the default) closes
@@ -76,7 +77,8 @@ class Model:
         if surface == "head" and not (mode == "inhouse" and self.delta > 0.0 and self.g0 > 0.0):
             raise ValueError("the surface law 'head' needs the mode 'inhouse', delta > 0 and g0 > 0")
         self.m, self.mode, self.channels, self.soil, self.eps = mesh, mode, channels, soil, eps
-        self.cur = [cv.Curves(cv.SOILS[soil], eps), cv.Curves(cv.FILL, eps)]
+        fill_mat = cv.FILL if fill is None else fill
+        self.cur = [cv.Curves(cv.SOILS[soil], eps), cv.Curves(fill_mat, eps)]
         nx, nz = mesh.nx, mesh.nz
         self.nc = mesh.ncell
         self.ns = nx if mode == "inhouse" else 0
@@ -86,12 +88,12 @@ class Model:
             mat[mesh.fill_mask()] = 1
         self.mat = mat.ravel() if materials is None else np.asarray(materials, int).copy()                                   # 0 soil, 1 fill, per cell (row-major, row 0 at the base)
         self.fill = self.mat == 1
-        Ks = np.where(self.mat == 1, cv.FILL["Ks"], cv.SOILS[soil]["Ks"])
+        Ks = np.where(self.mat == 1, fill_mat["Ks"], cv.SOILS[soil]["Ks"])
         if ground_Ks is not None:
             if channels or materials is not None:
                 raise ValueError("ground_Ks is for a run without fills")
             Ks = np.full(mesh.ncell, float(ground_Ks))
-        self.phi = np.where(self.mat == 1, cv.FILL["theta_s"], cv.SOILS[soil]["theta_s"])
+        self.phi = np.where(self.mat == 1, fill_mat["theta_s"], cv.SOILS[soil]["theta_s"])
         self.V = (mesh.dz[:, None] * mesh.dx[None, :]).ravel()
         self.z = np.repeat(mesh.zc, nx)
         self.x = np.tile(mesh.xc, nz)
