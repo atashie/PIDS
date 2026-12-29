@@ -19,6 +19,11 @@ the gravity term z becomes elev = z sqrt(1 - S^2) - x S (S = sin theta, the soil
 z = 3 m and for V5's held head at z = 0. The sheet's coefficient is sqrt(sheet slope) / n, this model's own. At S = 0
 elev is z and the surface's is 3 m exactly, and the sheet slope 0.02 gives curves.A_SHEET exactly: the level model.
 
+The head-driven surface law (package 1 step A; surface="head", off by default): the surface flow between columns follows
+the water surface, down slope or up it (headflow.py, which also gives the downslope end of the surface and solves the
+surface unknowns, all columns together). The default "kinematic" is the sheet above. The soil equations and the exchange
+between surface and soil are the same for both. ground_Ks (a check option, without fills) gives every cell one conductivity.
+
 The open downslope end (registration d4df945 §2.3; off unless open_end_H is given): for each cell i of the last column,
 a fixed outside pressure at the face p_b = H - z_i sqrt(1 - S^2) + x_N S (H the outside potential, x_N the face's x), and
 the outward flow Q_i = (K_i dz_i / h) (kr(p_i) + kr(p_b)) / 2 (p_i - p_b + S h), h = dx / 2, K_i and kr of the cell's own
@@ -30,6 +35,7 @@ import numpy as np
 import scipy.sparse as sp
 
 import curves as cv
+import headflow as hf
 
 H_TOP = 3.0
 
@@ -40,12 +46,21 @@ class NonFiniteError(FloatingPointError):
 
 class Model:
     def __init__(self, mesh, soil, channels=True, mode="inhouse", eps=5e-4, krmean=None, bottom_head=None, materials=None,
-                 delta=None, slope=0.0, sheet_slope=cv.SLOPE, open_end_H=None):
+                 delta=None, slope=0.0, sheet_slope=cv.SLOPE, open_end_H=None, surface="kinematic", surface_end="normal",
+                 g0=1e-4, ground_Ks=None):
         """bottom_head and materials are verification options (V5: a water table held at the base; V6: a given map of
         soil 0 and fill 1). Both are off in every read run. slope: the soil slope S = sin theta; sheet_slope: the slope in
         the sheet's coefficient (registration 68de303 §2.1); the defaults are the level soil under the sheet at 0.02.
         open_end_H: the outside potential of the open downslope end (registration d4df945 §2.3); None (the default) closes
-        it."""
+        it. surface: "kinematic" (the sheet, the default) or "head" (headflow.py), with surface_end its downslope end and
+        g0 its smoothing of the square root; sheet_slope has no part in "head". ground_Ks: a check option, one conductivity
+        [m/d] for every cell (channels off)."""
+        if surface not in ("kinematic", "head"):
+            raise ValueError(f"surface law {surface}")
+        self.surface, self.end, self.g0 = surface, hf.check_end(surface_end), float(g0)
+        if surface == "kinematic" and (self.end != "normal" or g0 != 1e-4):
+            raise ValueError("surface_end and g0 belong to the surface law 'head'")
+        self.head_stats = hf.stats() if surface == "head" else None       # this run's surface solves
         if mode not in ("inhouse", "parflow"):
             raise ValueError(mode)
         if krmean is None:                                           # the in-house rule, or ParFlow's
@@ -58,6 +73,8 @@ class Model:
         if mode == "parflow" and delta != 0.0:
             raise ValueError("the ParFlow-like mode keeps ParFlow's pond, max(p, 0)")
         self.delta = float(delta)
+        if surface == "head" and not (mode == "inhouse" and self.delta > 0.0 and self.g0 > 0.0):
+            raise ValueError("the surface law 'head' needs the mode 'inhouse', delta > 0 and g0 > 0")
         self.m, self.mode, self.channels, self.soil, self.eps = mesh, mode, channels, soil, eps
         self.cur = [cv.Curves(cv.SOILS[soil], eps), cv.Curves(cv.FILL, eps)]
         nx, nz = mesh.nx, mesh.nz
@@ -70,6 +87,10 @@ class Model:
         self.mat = mat.ravel() if materials is None else np.asarray(materials, int).copy()                                   # 0 soil, 1 fill, per cell (row-major, row 0 at the base)
         self.fill = self.mat == 1
         Ks = np.where(self.mat == 1, cv.FILL["Ks"], cv.SOILS[soil]["Ks"])
+        if ground_Ks is not None:
+            if channels or materials is not None:
+                raise ValueError("ground_Ks is for a run without fills")
+            Ks = np.full(mesh.ncell, float(ground_Ks))
         self.phi = np.where(self.mat == 1, cv.FILL["theta_s"], cv.SOILS[soil]["theta_s"])
         self.V = (mesh.dz[:, None] * mesh.dx[None, :]).ravel()
         self.z = np.repeat(mesh.zc, nx)
@@ -144,6 +165,31 @@ class Model:
         """The residual's weights: cell volume for a cell [m^2], column width for a surface unknown [m]."""
         return np.concatenate([self.V, self.dxc]) if self.ns else self.V.copy()
 
+    # ---- the exchange between surface and soil -----------------------------------------------------------------------
+    def top_kr(self, p_top):
+        """kr of every column's top cell at the pressure p_top, by the cell's material."""
+        kr = np.empty(self.m.nx)
+        for k, c in enumerate(self.cur):
+            sel = self.top_mat == k
+            if sel.any():
+                kr[sel] = c.kr(p_top[sel])[0]
+        return kr
+
+    def exchange(self, ps, p_top, kr_top):
+        """Per column, for the surface pressures ps: the potential difference into the ground dPs, its upwind side (True:
+        water enters the ground), kr of that side, the flow into the ground e [m^2/d] and de/dps."""
+        krs = np.empty(self.m.nx)
+        dkrs = np.empty(self.m.nx)
+        for k, c in enumerate(self.cur):
+            sel = self.top_mat == k
+            if sel.any():
+                krs[sel], dkrs[sel] = c.kr(ps[sel])
+        dPs = (ps + self.elev_s) - (p_top + self.elev[self.top])         # = ps - p_top + sqrt(1 - S^2) dz_top / 2
+        ups = dPs >= 0.0
+        kre = np.where(ups, krs, kr_top)
+        e = self.T_top * kre * dPs                                       # into the ground
+        return dPs, ups, kre, e, self.T_top * (kre + dPs * np.where(ups, dkrs, 0.0))
+
     # ---- the residual and its Jacobian -----------------------------------------------------------------------------
     def residual(self, u, u_old, dt, rain, Qin, jac=True):
         if not np.all(np.isfinite(u)):
@@ -191,17 +237,7 @@ class Model:
         if self.mode == "inhouse":
             s_idx = nc + np.arange(nx)
             ps, ps_old = u[nc:], u_old[nc:]
-            krs = np.empty(nx)
-            dkrs = np.empty(nx)
-            for k, c in enumerate(self.cur):
-                sel = self.top_mat == k
-                if sel.any():
-                    krs[sel], dkrs[sel] = c.kr(ps[sel])
-            dPs = (ps + self.elev_s) - (p[top] + self.elev[top])         # = ps - p_top + sqrt(1 - S^2) dz_top / 2
-            ups = dPs >= 0.0
-            kre = np.where(ups, krs, kr[top])
-            e = self.T_top * kre * dPs                                   # into the ground
-            de_s = self.T_top * (kre + dPs * np.where(ups, dkrs, 0.0))
+            dPs, ups, kre, e, de_s = self.exchange(ps, p[top], kr[top])
             de_c = self.T_top * (-kre + dPs * np.where(ups, 0.0, dkr[top]))
             R[top] -= dt * e
             rows += [top, top]
@@ -209,12 +245,22 @@ class Model:
             vals += [-dt * de_s, -dt * de_c]
             hs, dhs = cv.pond(ps, self.delta)
             hs0 = cv.pond(ps_old, self.delta)[0]
-            q, dq = self.sheet(hs)
+            if self.surface == "kinematic":
+                q, dq = self.sheet(hs)
+            else:
+                q, dqL, dqR = hf.face_flows(ps, self.dxc, self.slope, self.delta, self.g0, self.end)
             q_in = np.concatenate([[Qin], q[:-1]])
             R[nc:] = self.dxc * (hs - hs0) + dt * (q - q_in) - dt * rain * self.dxc + dt * e
-            rows += [s_idx, s_idx, s_idx, s_idx[1:]]
-            cols += [s_idx, s_idx, top, s_idx[:-1]]
-            vals += [self.dxc * dhs + dt * dq * dhs, dt * de_s, dt * de_c, -dt * (dq * dhs)[:-1]]
+            if self.surface == "kinematic":
+                rows += [s_idx, s_idx, s_idx, s_idx[1:]]
+                cols += [s_idx, s_idx, top, s_idx[:-1]]
+                vals += [self.dxc * dhs + dt * dq * dhs, dt * de_s, dt * de_c, -dt * (dq * dhs)[:-1]]
+            else:                                                        # tridiagonal: each face has two columns
+                own = dqL.copy()
+                own[1:] -= dqR
+                rows += [s_idx, s_idx, s_idx, s_idx[1:], s_idx[:-1]]
+                cols += [s_idx, s_idx, top, s_idx[:-1], s_idx[1:]]
+                vals += [self.dxc * dhs + dt * own, dt * de_s, dt * de_c, -dt * dqL[:-1], dt * dqR]
             self._last = dict(F=F, e=e, q=q, h=hs)
         else:
             hs, dhs = cv.pond(p[top])
@@ -255,8 +301,17 @@ class Model:
         Column i's surface residual dx (h - h_old) + dt (q - q_in) - dt r dx + dt e is increasing in p_s (h, q and e all
         are), and depends on the columns upslope only through q_in. So each column has one root, found by Newton steps
         kept inside a bracket (bisection when a step leaves it), in order from x = 0. Returns a copy of u with the surface
-        part replaced; the cells are unchanged."""
+        part replaced; the cells are unchanged.
+
+        With the surface law "head" a column depends on both neighbors, and headflow.solve finds all columns together."""
         nc, nx = self.nc, self.m.nx
+        if self.surface == "head":
+            v = u.copy()
+            try:
+                v[nc:] = hf.solve(self, u, u_old, dt, rain, Qin)
+            except hf.NotConverged as e:
+                raise NonFiniteError(f"surface solve: {e}") from None
+            return v
         v = u.copy()
         p = u[:nc]
         hs0 = cv.pond(u_old[nc:], self.delta)[0]

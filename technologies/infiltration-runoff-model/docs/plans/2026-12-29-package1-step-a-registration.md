@@ -233,3 +233,33 @@ applies to the new sand.
 - A capped, stalled or failed run is not run again without Arik. A written result is not rewritten.
 - The record goes to the reviewer (Codex and Antigravity at the reviewer's choice) before its commit. No push without
   Arik.
+
+## Addition 1 (before the first run): the stop rule of the inner surface solve
+
+§2 says that the tolerance does not change. The outer test does not change: the largest |R| / weight is at most 1e-8 m. The inner surface solve has its own aim and stop rule. The build made this rule before any named run, because tests showed that deep water at rest cannot meet the inner aim.
+
+**Rule.** The inner solve finds p_s for all columns together. The residual of column i is r_i = |F_i| / dx_i [m].
+
+1. A column passes if r_i is at most max(1e-12, n_i) and at most 1e-8. Here n_i = 4 × eps × Σ_j |∂F_i/∂p_j × p_j| / dx_i, and eps = 2.22e-16. The solve passes if all columns pass.
+2. If the line search finds no lower point and the largest r_i is at most 1e-10, the solve passes.
+3. If the largest r_i does not halve in 10 iterations and is at most 1e-6, the solve gives up. It also gives up after 200 iterations, or on a non-finite value.
+4. A solve that gives up fails the step. The registered step control then shortens the step.
+
+**Record.** Each run writes these counts to `summary.json`: solves accepted at the aim (1e-12), accepted by rule 1 above the aim, accepted by rule 2, and given up. It also writes the largest accepted r_i. The reader reports them. The counts include the trial points of the outer solver. They set no mark.
+
+**Measurements** (not registered cases): a level pool at rest on a 10 % slope, closed end, F1 column widths, F0 rows. The step sizes tried were 1e-7, 3e-7, 1e-6, 3e-6, 1e-5, 3e-5, 1e-4, 2e-4, 4e-4, 6e-4, 1e-3 and 2.5e-3 d.
+
+| Greatest depth [m] | Largest step that passes [d], sealed | Largest step that passes [d], with soil |
+|---|---|---|
+| 0.2 | 2.5e-3 | 2.5e-3 |
+| 0.3 | 2.5e-3 | 1e-3 |
+| 0.5 | 2e-4 | 2e-4 |
+| 0.9 | 3e-5 | 3e-5 |
+
+With F1 rows and fills, the 0.3 m pool of K1 on a 3 m strip gives 3.4e-9 m at 1e-4 d (pass), 1.009e-8 m at 6e-4 d (fail) and 2.1e-8 m at 2.5e-3 d (fail). The limit is not a smooth function of the mesh, because rounding differs between meshes.
+
+**What follows.**
+
+- K1 takes short steps and has failed steps. Its marks do not change. If K1 misses its 1e-6 m mark for this reason, it is a miss.
+- Deep water at rest costs many steps. At 0.5 m, one day needs at least 5,000 steps. At 0.9 m, one day needs more than 30,000 steps. At the largest step, one day needs 400 steps.
+- All the depths above pass at steps far above the minimum step of 1e-7 d. Thus the limit is a cost limit. It applies to ponded channels and closed ends in steps C to E.

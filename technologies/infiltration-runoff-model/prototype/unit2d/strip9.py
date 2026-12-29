@@ -21,7 +21,13 @@ or opens the downslope end, its outside potential the start's own (or open_end_H
 without fills (Model(channels=False)); the largest step is the Settings' dt_max, saved with the settings. The meters keep
 the open end's outward and inward volumes apart per face and step (B_out, B_in), take B out of the domain and the last
 region, add B_in to the last region's gross inflow, and record per step the largest change of the unknowns over the step
-and since the start. A control has no fill readings (S_f, psi_b, t95). start.npz holds the start. The summary's site
+and since the start.
+
+The head-driven surface law (package 1 step A; surface="head"): the flow across a plane is signed (positive down slope), a
+unit's gross inflow takes what enters it through either plane, and each step's largest flow up slope at any face is kept
+(summary q_up_max, m^2/d per metre). The kinematic law never flows up slope; its keys and numbers are unchanged.
+
+A control has no fill readings (S_f, psi_b, t95). start.npz holds the start. The summary's site
 totals (§4): rain, the outflow Q, the change of subsurface water (stor) in all and per unit, the change of surface water,
 B_out, B_in and B; with features the sums over units of F and C + I at the last reading.
 """
@@ -158,7 +164,11 @@ class StripMeters:
         self.pl["sub_neg"] += neg
         c["passed_on"] += surf[1:]
         c["rain"] += rain * 1.0 * dt
-        c["gross_in"] += surf[:-1] + pos[:-1] + neg[1:]
+        head = mod.surface == "head"                                   # its flow across a plane has either sign
+        if head:
+            c["gross_in"] += np.maximum(surf, 0.0)[:-1] + np.maximum(-surf, 0.0)[1:] + pos[:-1] + neg[1:]
+        else:
+            c["gross_in"] += surf[:-1] + pos[:-1] + neg[1:]
         Qb = fl.get("B")                                               # the open end: per face, outward and inward apart
         bo = float(np.maximum(Qb, 0.0).sum() * dt) if Qb is not None else 0.0
         bi = float(np.maximum(-Qb, 0.0).sum() * dt) if Qb is not None else 0.0
@@ -188,6 +198,8 @@ class StripMeters:
                    dp_step_max=float(np.abs(np.asarray(u) - np.asarray(u_old)).max()),
                    dp_start_max=float(np.abs(np.asarray(u) - self.u0).max()), **{k: v.tolist() for k, v in c.items()},
                    **{f"plane_{k}": v.tolist() for k, v in self.pl.items()})
+        if head:
+            row["q_up"] = float(max(-q.min(), 0.0))
         self.rows.append(row)
         self.t = t0 + dt
 
@@ -231,7 +243,8 @@ class StripMeters:
                                            fill=(L * self.worst["fill"]).tolist()),
                     unit_rain_L=(L * self.cum["rain"]).tolist(), unit_gross_in_L=(L * self.cum["gross_in"]).tolist(),
                     outlet_L=L * self.outlet, outlet_peak_rate=float(qs.max()) if len(qs) else None, steps=len(rows),
-                    B_out_L=L * self.B_out, B_in_L=L * self.B_in)
+                    B_out_L=L * self.B_out, B_in_L=L * self.B_in,
+                    **({"q_up_max": max((r["q_up"] for r in rows), default=0.0)} if self.model.surface == "head" else {}))
 
 
 def anchor_x0(anchor, n_units):
@@ -250,7 +263,8 @@ def start_potential(slope, x0, z_table):
 
 
 def run(out, soil, phases, unit_spec, mode, eps, st, n_units=9, kind="smoke", checkpoint_s=60.0, deadline=None, slope=0.0,
-        sheet_slope=cv.SLOPE, anchor="today", z_table=case.Z_WT, open_end=False, open_end_H=None, features=True):
+        sheet_slope=cv.SLOPE, anchor="today", z_table=case.Z_WT, open_end=False, open_end_H=None, features=True,
+        surface="kinematic", g0=1e-4):
     """One STRIP-n run, with case.run's files; series.npz holds the per-unit and per-plane series ((steps, n), (steps, n+1))."""
     man = case.manifest()
     if kind == "read":
@@ -260,7 +274,7 @@ def run(out, soil, phases, unit_spec, mode, eps, st, n_units=9, kind="smoke", ch
     sm = StripMesh(case.make_mesh(unit_spec), n_units)
     x0 = anchor_x0(anchor, n_units)
     H = float(open_end_H) if open_end_H is not None else (start_potential(slope, x0, z_table) if open_end else None)
-    model = Model(sm, soil, features, mode, eps, slope=slope, sheet_slope=sheet_slope, open_end_H=H)
+    model = Model(sm, soil, features, mode, eps, slope=slope, sheet_slope=sheet_slope, open_end_H=H, surface=surface, g0=g0)
     u0 = case.initial_state(model, x0, z_table)
     settings = dict(soil=soil, unit_mesh=sm.unit.name, n_units=n_units, mesh=sm.name, nx=sm.nx, nz=sm.nz, cells=sm.ncell,
                     unknowns=model.n, mode=mode, eps=eps, krmean=model.krmean, delta=model.delta, solver=st.asdict(),
@@ -268,6 +282,8 @@ def run(out, soil, phases, unit_spec, mode, eps, st, n_units=9, kind="smoke", ch
                     z_table=float(z_table), open_end_H=H, features=bool(features), kind=kind, checkpoint_s=checkpoint_s,
                     git=man,
                     started=time.strftime("%Y-%m-%d %H:%M:%S"), pid=os.getpid())
+    if surface == "head":                                            # the downslope end of the surface: normal depth
+        settings.update(surface=surface, g0=model.g0, surface_end=model.end)
     with open(os.path.join(out, "settings.json"), "w") as f:
         json.dump(settings, f, indent=1)
     case.save_atomic(os.path.join(out, "start.npz"), u=u0)
@@ -341,6 +357,8 @@ def run(out, soil, phases, unit_spec, mode, eps, st, n_units=9, kind="smoke", ch
                 fallback_uses=sum(1 for r in log if r["ptc_iters"] != ""),
                 nonfinite_trial_points=sum(int(r["ls_nonfinite"] or 0) for r in log),
                 kind=kind, wall_s=wall, cost=cost, ended=time.strftime("%Y-%m-%d %H:%M:%S"))
+    if model.surface == "head":
+        summ["surface_solve"] = model.head_stats
     with open(os.path.join(out, "summary.json"), "w") as f:
         json.dump(summ, f, indent=1)
     print(f"{os.path.basename(out)}: {outcome} at t = {t_end:.6f} d; {summ['accepted']} steps, {summ['failed']} failed; "
@@ -369,10 +387,12 @@ def main(argv=None):
     ap.add_argument("--open-end-H", type=float, default=None, help="open the downslope end at this outside potential")
     ap.add_argument("--no-features", action="store_true", help="the control without fills (§2.4)")
     ap.add_argument("--dt-max", type=float, default=Settings.dt_max, help="the largest step [d], saved with the settings")
+    ap.add_argument("--surface", choices=["kinematic", "head"], default="kinematic", help="the surface law (package 1 step A)")
+    ap.add_argument("--g0", type=float, default=1e-4, help="the head law's smoothing of the square root")
     a = ap.parse_args(argv)
     run(a.out, a.soil, case.STORMS[a.storm], a.unit_mesh, a.mode, 5e-4, Settings(dt_max=a.dt_max), n_units=a.n_units,
         kind=a.kind, slope=a.slope, sheet_slope=a.sheet_slope, anchor=a.anchor, z_table=a.z_table, open_end=a.open_end,
-        open_end_H=a.open_end_H, features=not a.no_features)
+        open_end_H=a.open_end_H, features=not a.no_features, surface=a.surface, g0=a.g0)
 
 
 if __name__ == "__main__":
