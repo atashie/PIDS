@@ -159,7 +159,12 @@ Passed outright: G0, V1a, V1b, V7. All four are standalone or featureless. **No 
    `validation/sanity/package1_step_a__2026-12-29.md`): **Step A passed**, by the corrected reader. The reader as
    committed before the runs reads Not established. On the nine-unit strip at 10 %, the new law changes no volume by
    more than 0.02 L per metre against the kinematic law. No mesh or step study of the strip with the new law. No result
-   applies to the new sand. Step B needs its registration addition, and Arik must see the sand values first.
+   applies to the new sand.
+   Step B, the new sand in one 2-D unit (record `validation/sanity/package1_step_b__2026-12-29.md`): **no branch
+   passed.** Loam at 10 %, loam level and clay at 10 % read Not established (one or two point heads move by more than
+   the time-step mark). Clay level reads Fails at F1 (one point head moves by more than the mesh mark), and that branch
+   stops. No volume, rate or time missed its mark in any run that ran. Six mesh-check runs did not start, by the skip
+   rule. Steps C to E cannot start without Arik's decision. 53 of 190 starts and 1.11 of 80 run hours are used.
 7. Open: the full repository restructure (strategic review §7); what in `~/parflow-runs` must be kept. (`main` was pushed at Arik's request on 2026-12-19 at a917594, on 2026-12-21 at 4d15e43 and on 2026-12-23 at 30f3421.)
 
 ## 6. Where things are
