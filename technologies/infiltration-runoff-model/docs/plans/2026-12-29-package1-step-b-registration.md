@@ -405,3 +405,75 @@ questions:
 - Answer 1: I read "usual values" as the PNNL set of §2. Arik gave no values from a supplier.
 - Answer 2: the launch limit is 190 starts. §9 shows the limit before this answer. The run-hour limit stays at 80.
 - The same message did not answer the open question on step A, "passed by the corrected reader".
+
+## Addition 1 (2026-12-30, after the round 1 results): heads are reported, and the six finer-mesh runs
+
+**Arik's words.** I asked two questions. Are pressure heads at fixed points a required accuracy target, or are water
+volumes, rates and timings the targets? Do you approve the six finer-mesh runs? Arik typed in the pids-03 session
+(e4a3e4a7):
+
+> "1) report any discrepencies in pressure heads, but for now the required accuracy targets can remain water volumes, rates, and timings. 2) the 6 finer mesh runs are approved"
+
+**This change comes after the results.** Round 1 ran under draft 3e. Under that rule no branch passed. Three branches
+were "Not established" and level clay was "Fails at F1". The record is
+`validation/sanity/package1_step_b__2026-12-29.md`. That record and those outcomes stay.
+
+**What changes in step B.**
+
+| Item | Draft 3e | From this addition |
+|---|---|---|
+| Heads | Tested and required | Reported only |
+| §6, pass rule, items 2 and 3 | Heads included | Volumes, rate and times only |
+| §4, F2 skip rule | A head miss at F1 to H1 stops the F2 runs | A head miss stops nothing |
+
+The marks for volumes, rates and times do not change. The gates do not change. A head that is missing or not finite is
+still a failed gate, because such a run is broken.
+
+**How heads are reported.**
+- Each head comparison stays in the output of the reader, with its mark of §6.
+- The reader lists each head difference over that mark, and the largest head difference of each branch.
+- The report to Arik gives these for each branch. The marks of §6 only select what the list shows. They decide nothing.
+
+**Level clay stays stopped.** Arik's answer did not speak about it. Draft 3e stops this branch, so its runs do not
+start. The reader gives it the word "stopped". Under the new rule its round 1 runs have no miss in a volume, rate or
+time. Only Arik can reopen it. That needs no new run.
+
+**Runs of round 2.** The run root is `~/parflow-runs/package1/stepB_round2/`. The folder `stepB` stays as it is.
+
+| Order | Runs | Cap per run [s] |
+|---|---|---|
+| 1 | loam F1: 10 % with, 10 % without, level with, level without | 1,800 |
+| 2 | loam H1, the same four | 1,800 |
+| 3 | loam F2, the same four | 3,600 |
+| 4 | clay F1: 10 % with, 10 % without | 1,800 |
+| 5 | clay H1, the same two | 1,800 |
+| 6 | clay F2, the same two | 3,600 |
+
+That is 18 runs. Six are the approved finer-mesh runs. Twelve are F1 and H1 runs again.
+
+**Why F1 and H1 run again.** The reader accepts one git head in a run root. This commit changes the reader and the
+launcher, so the head is new. My question to Arik said: "With the reruns they need, that is about 22 minutes of run
+time." The solver files do not change. So I expect the twelve reruns to give the values of round 1 exactly. The report
+compares them with round 1 and states each difference.
+
+**Ledger.** 53 of 190 starts are used. Round 2 makes this 71. 1.11 of 80 run hours are used. Round 2 is projected at
+0.36 h, from the wall times of round 1.
+
+**The link test (step E).** Plan §6.3 and §6.4 read heads with a mark of 5 mm. The same rule applies there: heads are
+reported, and volumes, rates and times are required. The registration of step E must follow this. A dated note in plan
+§6.4 says so.
+
+**What does not change.** The solver, its settings, the meshes, the sand and the storm do not change. The checks of the
+code in steps A, C and D, where two solutions of one problem must agree, do not change. Arik's words are about accuracy
+targets. This reading of them is mine.
+
+**What a pass means now.** A pass says nothing about pressure heads at points. In round 1 the largest head difference
+of a branch was 2.6 to 7.3 mm. A use that needs point pressures needs a new test. Examples are slope stability and a
+comparison with sensors.
+
+Arik wrote "for now". So the head requirement can return. Then the heads of these runs are read against the marks of §6
+again.
+
+**Code.** `stepb_read.py` no longer tests or requires heads, lists the head differences and holds level clay as
+stopped. A stopped branch holds no later group back. `stepb_launch.sh` has the new run root. I changed the tests before
+the code. Seven tests failed on the old code. The 63 step B tests pass on the new code.

@@ -1,4 +1,5 @@
 """Package 1 step B, the reader and the start rules (registration docs/plans/2026-12-29-package1-step-b-registration.md).
+Addition 1: heads are reported and do not decide, and the level clay branch is stopped.
 
 stepb_read.py report ROOT OUT.json   gates, comparisons and each branch's outcome, from the run folders in ROOT/<id>
 stepb_read.py may ROOT ID            exit 0 if run ID can start under §4's group order, skip rules and projections; 3 if not
@@ -33,6 +34,7 @@ HALF_STEP = 0.00125                                  # H1's first and largest st
 SAME_TIME = 1e-9                                     # [d]
 L = 1000.0                                           # litres per cubic metre
 BRANCHES = ("loam_s10", "loam_s0", "clay_s10", "clay_s0")
+STOPPED = dict(clay_s0="Fails at F1 in round 1 (registration §7): the branch is not run again. Only Arik can reopen it")
 PROBES = dict(P1=(22, 50), P2=(22, 44), P3=(12, 57), P4=(31, 57), P5=(22, 9), P6=(40, 57))     # F1 cells (§5)
 STATES = (("storm", 0.6, "0.6"), ("rec", 0.9, "0.9"))        # the state files: phase, time [d], label in a reading name
 HEAD_NAMES = [f"{p}@{label}" for p in PROBES for _name, _at, label in STATES]
@@ -322,13 +324,14 @@ def tested(section):
 
 
 def required(section, variant, name):
+    """Heads are not in this list: they are reported only (addition 1)."""
     if section == "s10":
         if variant == "effect":
             return name in ("outflow", "stored")
-        return name in ("outflow", "stored", "peak") or name in TIMES or "@" in name
+        return name in ("outflow", "stored", "peak") or name in TIMES
     if variant == "effect":
         return name == "surf06"
-    return name == "stored" or "@" in name or (name == "surf06" and variant == "no")
+    return name == "stored" or (name == "surf06" and variant == "no")
 
 
 def kind_of(name):
@@ -361,7 +364,7 @@ def row(pair, section, variant, name, c, f, finer_total, read=True):
     if decided:
         holds = bool(c is not None and f is not None and abs(c - f) <= mark)
     return dict(variant=variant, name=name, c=c, f=f, mark=mark, decided=bool(decided), holds=holds,
-                required=required(section, variant, name))
+                tested=kind != "head", required=required(section, variant, name))
 
 
 def minus(a, b):
@@ -400,16 +403,34 @@ def compare(runs, branch, pair):
     return rows
 
 
+def head_report(rows):
+    """The head differences of a branch: each one over the mark of §6, and the largest per comparison [mm]."""
+    over, largest = [], dict(H1=None, F2=None)
+    for pair, r in rows:
+        if r["tested"] or r["c"] is None or r["f"] is None:
+            continue
+        diff = 1000.0 * (r["f"] - r["c"])
+        largest[pair] = max(abs(diff), largest[pair] or 0.0)
+        if r["holds"] is False:
+            h = dict(pair=pair, variant=r["variant"], name=r["name"], f_minus_c_mm=diff, mark_mm=1000.0 * r["mark"])
+            if "note" in r:
+                h["note"] = r["note"]
+            over.append(h)
+    return over, largest
+
+
 def branch_result(runs, branch):
     ids = [rid for rid in ORDER if RUNS[rid]["branch"] == branch]
     out = dict(H1=compare(runs, branch, "H1"), F2=compare(runs, branch, "F2"))
     rows = [(pair, r) for pair in ("H1", "F2") for r in out[pair]]
-    misses = [f"{pair} {r['variant']} {r['name']}" for pair, r in rows if r["holds"] is False]
+    misses = [f"{pair} {r['variant']} {r['name']}" for pair, r in rows if r["tested"] and r["holds"] is False]
     not_decided = [f"{pair} {r['variant']} {r['name']}" for pair, r in rows if r["required"] and not r["decided"]]
     gate_misses = {rid: sorted(k for k, ok in runs[rid]["gates"].items() if not ok)
                    for rid in ids if runs[rid] is not None and not runs[rid]["passes"]}
     missing = [rid for rid in ids if runs[rid] is None]
-    if gate_misses or not_decided or any(m.startswith("H1 ") for m in misses):
+    if branch in STOPPED:
+        word = "stopped"
+    elif gate_misses or not_decided or any(m.startswith("H1 ") for m in misses):
         word = "Not established"
     elif missing:
         word = "open: not every run of the branch is done"
@@ -417,9 +438,13 @@ def branch_result(runs, branch):
         word = "Fails at F1"
     else:
         word = "Passes step B at F1"
-    out.update(outcome=word, misses=misses, not_decided=not_decided, gate_misses=gate_misses, not_run=missing)
+    over, largest = head_report(rows)
+    out.update(outcome=word, misses=misses, not_decided=not_decided, gate_misses=gate_misses, not_run=missing,
+               heads_over_mark=over, largest_head_difference_mm=largest)
     if word.startswith("open"):
         out["note"] = INTERIM
+    if word == "stopped":
+        out["note"] = STOPPED[branch]
     return out
 
 
@@ -439,7 +464,7 @@ def ledger(root):
 def report(root):
     runs = load_all(root)
     kept = ("gates", "passes", "wall_s", "capped", "outcome", "head", "values", "screen", "reported")
-    return clean(dict(registration="package 1 step B", root=os.path.abspath(root),
+    return clean(dict(registration="package 1 step B, addition 1", root=os.path.abspath(root),
                       runs={rid: {k: r[k] for k in kept} for rid, r in runs.items() if r is not None},
                       branches={b: branch_result(runs, b) for b in BRANCHES}, ledger=ledger(root)))
 
@@ -469,10 +494,11 @@ def branch_before(rid):
 
 
 def comparison_blocks(runs, rid):
-    """§4: an F2 run does not start if the F1 to H1 comparison of its branch has a miss or a required reading not decided."""
+    """§4: an F2 run does not start if the F1 to H1 comparison of its branch has a miss of a tested reading or a required
+    reading not decided."""
     if RUNS[rid]["kind"] != "F2":
         return False
-    return any(r["holds"] is False or (r["required"] and not r["decided"])
+    return any((r["tested"] and r["holds"] is False) or (r["required"] and not r["decided"])
                for r in compare(runs, RUNS[rid]["branch"], "H1"))
 
 
@@ -488,6 +514,8 @@ def moved_past(root, runs, rid):
 def may(root, rid, head, ok_id=None):
     """(True, "") if run rid can start on the code `head`, else (False, the reason)."""
     spec = RUNS[rid]
+    if spec["branch"] in STOPPED:
+        return False, f"{rid}: the branch {spec['branch']} is stopped. {STOPPED[spec['branch']]}"
     if started(root, rid):
         return False, f"{rid} was started before"
     runs = load_all(root)
@@ -504,7 +532,7 @@ def may(root, rid, head, ok_id=None):
     group = (spec["soil"], spec["kind"])                        # §4's groups; no order inside a group
     first = next(i for i, r in enumerate(ORDER) if (RUNS[r]["soil"], RUNS[r]["kind"]) == group)
     for earlier in ORDER[:first]:
-        if runs[earlier] is None and not moved_past(root, runs, earlier):
+        if RUNS[earlier]["branch"] not in STOPPED and runs[earlier] is None and not moved_past(root, runs, earlier):
             return False, f"{earlier} is in an earlier group of the run table and is not done"
     wall = projected(root, rid)
     if wall is not None and wall > spec["cap"] and ok_id != rid:
@@ -525,6 +553,9 @@ def main(argv):
         for b, r in rep["branches"].items():
             print(f"{b}: {r['outcome']}; misses {len(r['misses'])}, required not decided {len(r['not_decided'])}"
                   + (f" ({r['note']})" if "note" in r else ""))
+            big = [v for v in r["largest_head_difference_mm"].values() if v is not None]
+            print(f"  heads, reported only: {len(r['heads_over_mark'])} differences over the mark"
+                  + (f", largest {max(big):.2f} mm" if big else ""))
         print(f"ledger: {rep['ledger']}")
     elif len(argv) == 3 and argv[0] == "may":
         ok, why = may(argv[1], argv[2], git_head(), ok_id=os.environ.get("ARIK_OK"))

@@ -213,6 +213,10 @@ The linked model is compared with the full model on the same mesh.
 - Near that limit, a floor of 0.5 L is 25 % of the reading. The report gives the percent difference of each reading.
 - **A required reading that is missing or not decided cannot pass.**
 
+**Change of 2026-12-30 (Arik).** Pressure heads are reported and are not required. Water volumes, rates and times stay
+required. This applies to step B and to the link test (step E). The words of Arik and the reasons are in addition 1 of
+the step B registration.
+
 The numbers must be good enough before the link is judged. Each full-model reading, and each linked-minus-full
 difference, changes by at most half of its mark with 20 sections and with the next mesh level. With 2 times the steps,
 it changes by at most a quarter.

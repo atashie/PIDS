@@ -1,12 +1,12 @@
 #!/bin/bash
-# Package 1 step B: starts one named run under its cap (registration 2026-12-29 step B §4, §9).
+# Package 1 step B: starts one named run under its cap (registration 2026-12-29 step B §4, §9, addition 1).
 # stepb_launch.sh ID    ID: {loam|clay}_{s10|s0}_{ch|no}_{F1|H1|F2}
 # A run projected over its cap starts only with ARIK_OK=ID, after Arik's approval. DRY=1 prints the cap and the command.
 # One lock folder, $ROOT.lock, from before the existence checks to the end. A lock left by a killed launcher stays.
 set -eu
 ID=${1:?usage: stepb_launch.sh ID}
 P=$(cd "$(dirname "$0")" && pwd)
-ROOT=$HOME/parflow-runs/package1/stepB
+ROOT=$HOME/parflow-runs/package1/stepB_round2      # addition 1: the round 1 folder stepB stays as it is
 OUT=$ROOT/$ID
 PY=$P/../../.venv/bin/python
 

@@ -1,5 +1,6 @@
 """Package 1 step B (registration docs/plans/2026-12-29-package1-step-b-registration.md §8): the tests, written before the
-code. The stored head-surface run was written from the code of commit 39e274b, before any code change:
+code. The tests of addition 1 of the registration (heads reported, level clay stopped, a new run root) were also written
+before that code. The stored head-surface run was written from the code of commit 39e274b, before any code change:
 python tests/test_stepb.py --write (it refuses to overwrite). The stored settings and summaries of the default runs come from
 a checkout of commit 39e274b: this file copied into it, then python tests/test_stepb.py --write-fields."""
 import csv
@@ -333,7 +334,7 @@ def test_the_run_table_and_the_launcher():
         want = 600 if (soil, section, kind) == ("clay", "s0", "F1") else 3600 if kind == "F2" else 1800
         assert cap == want == sb.RUNS[rid]["cap"], rid
         opt = lambda name: cmd[cmd.index(name) + 1]                                              # noqa: E731
-        assert cmd[1].endswith("strip9.py") and cmd[2].endswith(f"/package1/stepB/{rid}")
+        assert cmd[1].endswith("strip9.py") and cmd[2].endswith(f"/package1/stepB_round2/{rid}")
         assert opt("--soil") == soil and opt("--unit-mesh") == ("F2" if kind == "F2" else "F1")
         assert opt("--n-units") == "1" and opt("--kind") == "read" and opt("--anchor") == "middle"
         assert float(opt("--slope")) == (0.1 if section == "s10" else 0.0)
@@ -341,7 +342,7 @@ def test_the_run_table_and_the_launcher():
         assert [float(v) for v in cmd[cmd.index("--fill-sand") + 1:][:5]] == [0.017, 0.34, 18.0, 5.38, 414.72]
         assert ("--no-features" in cmd) == (ch == "no")
         if kind == "H1":
-            assert opt("--steps-from").endswith(f"/package1/stepB/{soil}_{section}_{ch}_F1")
+            assert opt("--steps-from").endswith(f"/package1/stepB_round2/{soil}_{section}_{ch}_F1")
         else:
             assert "--steps-from" not in cmd
     assert subprocess.run(["bash", os.path.join(UNIT2D, "stepb_launch.sh"), "loam_s10_ch_F3"],
@@ -352,7 +353,7 @@ def test_the_launcher_holds_one_lock_to_the_end(tmp_path):
     """The launcher with stand-ins for pmset, git, pgrep and caffeinate on the PATH: no run is started."""
     home, bin_, seen = tmp_path / "home", tmp_path / "bin", tmp_path / "seen"
     bin_.mkdir()
-    lock = home / "parflow-runs" / "package1" / "stepB.lock"
+    lock = home / "parflow-runs" / "package1" / "stepB_round2.lock"
     stubs = dict(pmset="echo \"Now drawing from 'AC Power'\"", git="exit 0", pgrep="exit 1",
                  caffeinate=f'[ -d "{lock}" ] && echo held > "{seen}"\nexit 7')
     for name, body in stubs.items():
@@ -370,7 +371,7 @@ def test_the_launcher_holds_one_lock_to_the_end(tmp_path):
     r = launch()
     assert r.returncode == 1 and "lock" in r.stdout and lock.is_dir() and not seen.exists(), r.stdout + r.stderr
     lock.rmdir()
-    (home / "parflow-runs" / "package1" / "stepB" / "loam_s10_ch_F1").mkdir(parents=True)
+    (home / "parflow-runs" / "package1" / "stepB_round2" / "loam_s10_ch_F1").mkdir(parents=True)
     r = launch()
     assert r.returncode == 1 and "exists" in r.stdout and not lock.exists() and not seen.exists(), r.stdout + r.stderr
 
@@ -565,7 +566,9 @@ def test_the_reader_gives_known_values(tmp_path):
     assert row(b, "F2", "ch", "peak")["mark"] == 15.0 and row(b, "H1", "ch", "peak")["mark"] == 3.75
     assert row(b, "F2", "ch", "t10")["f"] == pytest.approx(0.36) and row(b, "F2", "ch", "t50")["c"] == pytest.approx(0.6)
     assert row(b, "H1", "ch", "t90")["f"] == pytest.approx(0.84) and row(b, "H1", "ch", "t90")["mark"] == 0.00125
-    assert row(b, "F2", "ch", "P3@0.6")["c"] == -0.5 and row(b, "F2", "ch", "P3@0.6")["mark"] == 0.005
+    h = row(b, "F2", "ch", "P3@0.6")
+    assert h["c"] == -0.5 and h["mark"] == 0.005 and not h["tested"] and not h["required"]
+    assert row(b, "F2", "ch", "outflow")["tested"] and row(b, "F2", "no", "surf09")["tested"]
     e = row(b, "F2", "effect", "outflow")
     assert (e["c"], e["f"]) == (-20.0, -20.0) and e["mark"] == 0.5 and e["required"]
     assert row(b, "F2", "effect", "surf06")["c"] == pytest.approx(-10.0) and row(b, "F2", "effect", "peak")["c"] == -100.0
@@ -575,7 +578,7 @@ def test_the_reader_gives_known_values(tmp_path):
     assert {n for v, n in names if v == "effect"} == {"stored", "surf06"}
     req = {(r["variant"], r["name"]) for r in level["F2"] if r["required"]}
     assert ("no", "surf06") in req and ("ch", "surf06") not in req and ("effect", "surf06") in req
-    assert ("effect", "stored") not in req and ("ch", "stored") in req and ("no", "P6@0.9") in req
+    assert ("effect", "stored") not in req and ("ch", "stored") in req and not any("@" in n for _v, n in req)
     assert level["outcome"] == "Passes step B at F1"
 
 
@@ -600,20 +603,56 @@ def test_the_marks_and_the_outcome_words(tmp_path):
     assert row(never, "F2", "ch", "t90")["c"] is None and not row(never, "F2", "ch", "t90")["holds"]
 
 
-def test_heads_and_the_convergence_screen(tmp_path):
+def test_heads_are_reported_and_do_not_decide(tmp_path):
     b = outcome(tmp_path, "p", ch_F2=dict(probes=dict(P3=-0.506), bal=dict(P3=1e-3)))
     r = row(b, "F2", "ch", "P3@0.6")
-    assert r["f"] == pytest.approx(-0.506) and not r["holds"] and b["outcome"] == "Fails at F1"
+    assert r["f"] == pytest.approx(-0.506) and not r["holds"] and not r["tested"] and not r["required"]
     assert r["screen_f"] > 0.00125 and r["screen_c"] == 0.0 and r["note"] == "convergence not excluded"
+    assert b["outcome"] == "Passes step B at F1" and not b["misses"] and not b["not_decided"]
+    got = b["heads_over_mark"]
+    assert [(h["pair"], h["variant"], h["name"]) for h in got] == [("F2", "ch", "P3@0.6"), ("F2", "ch", "P3@0.9")]
+    assert got[0]["f_minus_c_mm"] == pytest.approx(-6.0) and got[0]["mark_mm"] == pytest.approx(5.0)
+    assert got[0]["note"] == "convergence not excluded"
+    assert b["largest_head_difference_mm"] == dict(H1=0.0, F2=pytest.approx(6.0))
     c = cv.Curves(cv.LOAM, 5e-4)
     S, dS = (float(v[0]) for v in c.S(np.array([-0.506])))
     assert r["screen_f"] == pytest.approx(1e-3 / (0.43 * dS), rel=1e-12)          # the slope of theta_s S only
     q = outcome(tmp_path, "q", ch_F2=dict(probes=dict(P1=-0.506)))
-    assert "note" not in row(q, "F2", "ch", "P1@0.9") and q["outcome"] == "Fails at F1"
+    assert "note" not in row(q, "F2", "ch", "P1@0.9") and q["outcome"] == "Passes step B at F1"
+    assert "note" not in q["heads_over_mark"][0]
     s = outcome(tmp_path, "s", ch_F2=dict(probes=dict(P5=0.2), bal=dict(P5=1.0)), ch_F1=dict(probes=dict(P5=0.2)),
                 ch_H1=dict(probes=dict(P5=0.2)))
-    assert row(s, "F2", "ch", "P5@0.6")["screen_f"] is None
-    assert outcome(tmp_path, "t", ch_H1=dict(probes=dict(P6=-0.5013)))["outcome"] == "Not established"
+    assert row(s, "F2", "ch", "P5@0.6")["screen_f"] is None and not s["heads_over_mark"]
+    t = outcome(tmp_path, "t", ch_H1=dict(probes=dict(P6=-0.5013)))
+    assert t["outcome"] == "Passes step B at F1" and [h["pair"] for h in t["heads_over_mark"]] == ["H1", "H1"]
+    assert t["heads_over_mark"][0]["mark_mm"] == pytest.approx(1.25)
+    both = outcome(tmp_path, "both", ch_F2=dict(outflow=82.4, probes=dict(P3=-0.506)))
+    assert both["outcome"] == "Fails at F1" and not any("@" in m for m in both["misses"])
+
+
+def test_a_head_difference_holds_no_f2_run_back(tmp_path):
+    import stepb_read as sb
+    root = make(tmp_path, "h", (("F1", "H1"), ("s10",), dict(ch_H1=dict(probes=dict(P6=-0.6)))),
+                (("F1", "H1"), ("s0",), {}))
+    assert sb.may(root, "loam_s10_ch_F2", "a" * 40)[0]
+
+
+def test_level_clay_is_stopped_and_holds_no_run_back(tmp_path):
+    import stepb_read as sb
+    assert list(sb.STOPPED) == ["clay_s0"]
+    head = "a" * 40
+    root = make(tmp_path, "r", (("F1", "H1", "F2"), BOTH, {}))
+    ok, why = sb.may(root, "clay_s0_ch_F1", head)
+    assert not ok and "stopped" in why
+    assert sb.may(root, "clay_s10_ch_F1", head)[0]
+    branch(root, soil="clay", kinds=("F1",))
+    assert sb.may(root, "clay_s10_ch_H1", head)[0]                       # there is no level clay F1 run
+    branch(root, soil="clay", kinds=("H1",))
+    assert sb.may(root, "clay_s10_ch_F2", head)[0]
+    b = sb.report(root)["branches"]["clay_s0"]
+    assert b["outcome"] == "stopped" and "Fails at F1" in b["note"] and "Arik" in b["note"]
+    old = make(tmp_path, "old", (("F1", "H1", "F2"), ("s0",), dict(soil="clay")))
+    assert sb.report(old)["branches"]["clay_s0"]["outcome"] == "stopped"   # also with its round 1 runs in the root
 
 
 @pytest.mark.parametrize("change", [
@@ -663,9 +702,8 @@ def test_what_may_start(tmp_path):
     empty = make(tmp_path, "e")
     assert sb.may(empty, "loam_s10_ch_F1", head)[0] and sb.may(empty, "loam_s0_ch_F1", head)[0]
     assert not sb.may(empty, "loam_s10_no_F1", head)[0] and not sb.may(empty, "loam_s10_ch_H1", head)[0]
-    for rid in ("clay_s0_ch_F1", "clay_s10_ch_F1"):                            # clay comes after every loam group
-        ok, why = sb.may(empty, rid, head)
-        assert not ok and "earlier group" in why
+    ok, why = sb.may(empty, "clay_s10_ch_F1", head)                            # clay comes after every loam group
+    assert not ok and "earlier group" in why
     one = make(tmp_path, "one", (("F1",), ("s10",), {}))
     ok, why = sb.may(one, "loam_s10_ch_H1", head)                              # the level F1 runs come before any H1
     assert not ok and "loam_s0_ch_F1" in why
@@ -676,7 +714,7 @@ def test_what_may_start(tmp_path):
     h1 = make(tmp_path, "h1", (("F1", "H1"), BOTH, {}))
     assert sb.may(h1, "loam_s10_ch_F2", head)[0] and not sb.may(h1, "clay_s10_ch_F1", head)[0]
     full = make(tmp_path, "full", (("F1", "H1", "F2"), BOTH, {}))
-    assert sb.may(full, "clay_s10_ch_F1", head)[0] and sb.may(full, "clay_s0_ch_F1", head)[0]
+    assert sb.may(full, "clay_s10_ch_F1", head)[0]
     assert not sb.may(full, "clay_s10_ch_H1", head)[0]
     assert sb.projected(h1, "loam_s10_ch_F2") == 600.0 and sb.projected(h1, "loam_s10_ch_H1") == 200.0
     ratio = make(tmp_path, "t", (("F1", "H1"), ("s10",), dict(ch_H1=dict(wall=350.0))))
@@ -869,9 +907,10 @@ def test_an_open_branch_is_marked_as_interim(tmp_path, capsys):
     sb.main(["report", root, str(tmp_path / "out.json")])
     printed = capsys.readouterr().out
     b = sb.report(root)["branches"]
-    for name in sb.BRANCHES:
+    for name in ("loam_s10", "loam_s0", "clay_s10"):
         assert b[name]["outcome"].startswith("open") and "interim" in b[name]["note"] and "Not established" in b[name]["note"]
-    assert printed.count("interim") == 4
+    assert b["clay_s0"]["outcome"] == "stopped" and printed.count("interim") == 3
+    assert "reported only" in printed
     full = make(tmp_path, "f", (("F1", "H1", "F2"), ("s10",), {}))
     assert "note" not in sb.report(full)["branches"]["loam_s10"]
 
